@@ -1,0 +1,378 @@
+"""Regression for prose guesses outvoting the only executed calculation."""
+
+import asyncio
+import json
+from pathlib import Path
+import subprocess
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import apex_swarm
+
+
+def test_structured_prefers_executed_answer_over_repeated_guesses():
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("JSON", "Count."), 10)
+    program_calls = 0
+
+    async def ask(stage, *args):
+        nonlocal program_calls
+        if stage == "program":
+            program_calls += 1
+            if program_calls == 8:
+                return """print('{"count": 7}')"""
+        return '{"count": 0}'
+
+    def execute(source, **kwargs):
+        stdout = '{"count": 7}' if source.startswith("print(") else ""
+        return subprocess.CompletedProcess([], 0, stdout, "")
+
+    with (
+        patch.object(swarm, "ask", ask),
+        patch.object(apex_swarm.apex_sandbox, "execute", execute),
+    ):
+        answer = asyncio.run(swarm.structured(["enumerate"]))
+    assert json.loads(answer) == {"count": 7}
+
+
+def test_code_rejects_syntax_error_and_zero_pass_blind_tests():
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("Python", "Write f(x)."), 6)
+
+    async def ask(stage, *args, **kwargs):
+        if stage == "solver":
+            idx = ask.s_idx
+            ask.s_idx += 1
+            if idx == 0:
+                return "def f(x):\n    return x + 1\n"
+            return "def f(x):\n    return x\n"
+        if stage == "blind_test":
+            # Mix 1 truncated SyntaxError test and 1 valid test!
+            idx = ask.t_idx
+            ask.t_idx += 1
+            if idx == 0:
+                return "assert f(1) == (2"  # Truncated SyntaxError!
+            return "assert f(1) == 2\n"
+        return "A"
+
+    ask.s_idx = 0
+    ask.t_idx = 0
+
+    with patch.object(swarm, "ask", ask):
+        winner = asyncio.run(swarm.code(["plan"]))
+    assert "return x + 1" in winner
+    # Verify truncated SyntaxError suite was filtered out!
+    assert all(apex_swarm.is_valid_python_syntax(s) for s in swarm.matrix[0]["suites"])
+
+
+def test_patch_applies_and_validates_in_sandbox():
+    prompt = (
+        "Fix bug in `inc`:\n```python\ndef inc(x):\n    return x - 1\n```\n"
+        "Return SEARCH/REPLACE blocks."
+    )
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("SEARCH/REPLACE", prompt), 6)
+
+    good_patch = "<<<<<<< SEARCH\n    return x - 1\n=======\n    return x + 1\n>>>>>>> REPLACE"
+    bad_patch = "<<<<<<< SEARCH\n    return x - 1\n=======\n    return x * 0\n>>>>>>> REPLACE"
+    broken_patch = "<<<<<<< SEARCH\n    nonexistent\n=======\n    return x + 1\n>>>>>>> REPLACE"
+
+    async def ask(stage, *args, **kwargs):
+        if stage in ("direct_high", "patch"):
+            idx = ask.p_idx
+            ask.p_idx += 1
+            return (bad_patch, broken_patch, good_patch, bad_patch)[idx % 4]
+        if stage == "blind_test":
+            return "assert inc(5) == 6\n"
+        return "A"
+
+    ask.p_idx = 0
+
+    with patch.object(swarm, "ask", ask):
+        winner = asyncio.run(swarm.patch(["fix sign"]))
+    assert "return x + 1" in winner
+    assert swarm.matrix[0]["stage"] == "patch_sandbox"
+    assert swarm.matrix[0]["bug_catchers"] == [True]
+
+
+def test_pooled_kv_shrink_if_idle():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from inkling_lab.kv_cache import PooledQuantKVCache
+
+    kv = PooledQuantKVCache(max_slots=8, window=0, hkv=2, head_dim=128)
+    kv._ensure_cap(2048)
+    assert kv.capacity >= 2048 and kv.nbytes > 0
+    assert kv.shrink_if_idle(max_keep_cap=1024) is True
+    assert kv.capacity == 0 and kv.nbytes == 0
+    # Sliding window cache must NOT shrink
+    sw = PooledQuantKVCache(max_slots=8, window=1024, hkv=2, head_dim=128)
+    sw._ensure_cap(1040)
+    assert sw.shrink_if_idle(max_keep_cap=512) is False
+    assert sw.capacity == 1040
+
+
+def test_split_python_test_suite_isolates_broken_assert():
+    suite = "x = 10\nassert f(x) == 11\nassert f(0) == 999\nassert f(2) == 3\n"
+    parts = apex_swarm.split_python_test_suite(suite)
+    assert len(parts) == 3
+    assert "x = 10" in parts[0] and "assert f(x) == 11" in parts[0]
+    assert "assert f(0) == 999" in parts[1]
+    assert "assert f(2) == 3" in parts[2]
+
+
+def test_gather_with_quorum_cancels_stragglers():
+    cancelled = []
+
+    async def fast(v):
+        await asyncio.sleep(0.01)
+        return v
+
+    async def slow():
+        try:
+            await asyncio.sleep(5.0)
+            return "late"
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+
+    out = asyncio.run(
+        apex_swarm.gather_with_quorum([fast("a"), fast("b"), slow()], min_done=2, grace_sec=0.05)
+    )
+    assert out[:2] == ["a", "b"] and out[2] == ""
+    assert cancelled == [True]
+
+
+def test_code_cascade_fast_hit_skips_stage_b():
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("Python", "Write f(x)."), 12)
+    stages_seen = []
+
+    async def ask(stage, *args, **kwargs):
+        stages_seen.append(stage)
+        if stage == "fast_solver":
+            idx = ask.f_idx
+            ask.f_idx += 1
+            return f"def f(x):\n    # impl {idx}\n    return x + 1\n"
+        if stage == "blind_test":
+            return "assert f(0) == 1\nassert f(1) == 2\nassert f(5) == 6\nassert f(-1) == 0\n"
+        raise AssertionError(f"Should not escalate to {stage} on unanimous Stage A fast-hit!")
+
+    ask.f_idx = 0
+
+    with patch.object(swarm, "ask", ask):
+        winner = asyncio.run(swarm.code(["plan"]))
+    assert "return x + 1" in winner
+    assert swarm.matrix[-1]["stage"] == "cascade_fast_hit"
+    assert "solver" not in stages_seen
+
+
+def test_structured_cascade_fast_hit_skips_stage_b():
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("JSON", "Compute count." + (" " * 13000)), 12)
+    call_count = 0
+
+    async def ask(stage, *args, **kwargs):
+        nonlocal call_count
+        if stage == "program":
+            call_count += 1
+            return f"import json\nx = {call_count}\nprint(json.dumps({{'count': 42}}))\n"
+        raise AssertionError(f"Should not escalate to {stage} when 3/4 distinct fast programs agree!")
+
+    def execute(source, **kwargs):
+        return subprocess.CompletedProcess([], 0, '{"count": 42}', "")
+
+    with (
+        patch.object(swarm, "ask", ask),
+        patch.object(apex_swarm.apex_sandbox, "execute", execute),
+    ):
+        ans = asyncio.run(swarm.structured(["p"]))
+    assert json.loads(ans) == {"count": 42}
+    assert call_count == 4  # Closed on Stage A (4 fast lanes), never launched the 8 deep lanes!
+
+
+def test_wave_blackboard_render_bounds_and_dedup():
+    bb = apex_swarm.WaveBlackboard()
+    assert bb.is_empty() and bb.render() == ""
+    tb = "Traceback (most recent call last):\n  File '<stdin>', line 3\nZeroDivisionError: division by zero\n"
+    bb.add_error(tb)
+    bb.add_error(tb)  # duplicate ignored
+    bb.add_stdio_mismatch(0, "42\n", "41\n")
+    bb.add_disputed_test("assert f(0) == 1\nassert f(1) == 2\n")
+    bb.add_note("Stage A split across 2 outputs.")
+    rendered = bb.render(max_chars=260)
+    assert rendered.startswith("<blackboard>") and rendered.endswith("</blackboard>")
+    assert len(rendered) <= 260
+    assert rendered.count("ZeroDivisionError") == 1
+
+
+def test_code_cascade_stage_b_blackboard_and_clean_room():
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("Python", "Write f(x)."), 12)
+    stage_b_ops: list[str] = []
+
+    async def ask(stage, *args, **kwargs):
+        op = args[0] if args else ""
+        if stage == "fast_solver":
+            idx = ask.f_idx
+            ask.f_idx += 1
+            if idx == 0:
+                return "def f(x):\n    return x + 1\n"
+            if idx == 1:
+                return "def f(x):\n    return x / 0\n"
+            return "def f(x):\n    return x\n"
+        if stage == "blind_test":
+            return "assert f(1) == 2\nassert f(2) == 3\n"
+        if stage == "solver":
+            stage_b_ops.append(op)
+            return "def f(x):\n    return x + 1\n"
+        if stage in ("discriminator", "repair"):
+            return "def f(x):\n    return x + 1\n" if stage == "repair" else "assert f(3) == 4\n"
+        return "A"
+
+    ask.f_idx = 0
+
+    with patch.object(swarm, "ask", ask):
+        winner = asyncio.run(swarm.code(["plan"]))
+    assert "return x + 1" in winner
+    assert len(swarm.blackboards) == 1
+    assert stage_b_ops, "Expected escalation to Stage B"
+    informed = [op for op in stage_b_ops if op.startswith("<blackboard>")]
+    clean_room = [op for op in stage_b_ops if not op.startswith("<blackboard>")]
+    assert len(informed) >= 2 and len(clean_room) >= 1
+    # All informed lanes must share the exact same <blackboard> prefix for Prefix KV reuse
+    bb_blocks = {op.split("</blackboard>")[0] for op in informed}
+    assert len(bb_blocks) == 1
+    assert "ZeroDivisionError" in next(iter(bb_blocks)) or "AssertionError" in next(iter(bb_blocks))
+
+
+def test_structured_cascade_stage_b_blackboard_shares_errors_and_split():
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("JSON", "Compute count."), 10)
+    stage_b_ops: list[str] = []
+    call_idx = 0
+
+    async def ask(stage, *args):
+        nonlocal call_idx
+        op = args[0] if args else ""
+        if stage == "program":
+            call_idx += 1
+            if call_idx <= 4:
+                return f"# fast {call_idx}\nprint({call_idx})"
+            stage_b_ops.append(op)
+            return 'import json\nprint(json.dumps({"count": 7}))'
+        return '{"count": 7}'
+
+    def execute(source, **kwargs):
+        if "# fast 1" in source:
+            return subprocess.CompletedProcess([], 1, "", "Traceback:\nZeroDivisionError: division by zero\n")
+        if "# fast 2" in source:
+            return subprocess.CompletedProcess([], 0, '{"count": 5}', "")
+        if "# fast 3" in source:
+            return subprocess.CompletedProcess([], 0, '{"count": 7}', "")
+        if "# fast 4" in source:
+            return subprocess.CompletedProcess([], 0, '{"count": 9}', "")
+        return subprocess.CompletedProcess([], 0, '{"count": 7}', "")
+
+    with (
+        patch.object(swarm, "ask", ask),
+        patch.object(apex_swarm.apex_sandbox, "execute", execute),
+    ):
+        ans = asyncio.run(swarm.structured(["plan"]))
+    assert json.loads(ans) == {"count": 7}
+    informed = [op for op in stage_b_ops if op.startswith("<blackboard>")]
+    clean_room = [op for op in stage_b_ops if not op.startswith("<blackboard>")]
+    assert len(informed) >= 2 and len(clean_room) >= 1
+    bb_text = informed[0].split("</blackboard>")[0]
+    assert "ZeroDivisionError" in bb_text
+    assert "split across 3 distinct" in bb_text
+
+
+def test_radix_prefix_tree_incremental_extension_and_lru_reuse():
+    from collections import OrderedDict
+    import mlx.core as mx
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from inkling_lab.batch_engine import BatchRequest, ContinuousBatchEngine, TOK_END_MESSAGE
+    from inkling_lab.kv_cache import HadamardQuantKVCache
+
+    class _FakeConv:
+        def __init__(self):
+            self.arrs = [mx.zeros((1, 3, 4), dtype=mx.bfloat16) for _ in range(4)]
+
+        def __getitem__(self, i):
+            return self.arrs[i]
+
+        def __setitem__(self, i, v):
+            self.arrs[i] = v
+
+    class _FakePoolKV:
+        def __init__(self):
+            self.attached = None
+
+        def set_shared_prefix(self, kv):
+            self.attached = kv
+
+    class _FakeModel:
+        def __init__(self):
+            self.prefill_chunks: list[list[int]] = []
+
+        def make_cache(self, **kwargs):
+            return [[HadamardQuantKVCache(k_bits=8, v_bits=4), _FakeConv()]]
+
+        def __call__(self, xc, cache=None, **kwargs):
+            toks = xc[0].tolist()
+            self.prefill_chunks.append(toks)
+            L = len(toks)
+            k = mx.ones((1, 1, L, 128), dtype=mx.bfloat16)
+            v = mx.ones((1, 1, L, 128), dtype=mx.bfloat16)
+            cache[0][0].update(k, v)
+            return None
+
+    eng = object.__new__(ContinuousBatchEngine)
+    eng.model = _FakeModel()
+    eng.kv_mode = "tiered"
+    eng.sliding_kv_mode = "k8v4"
+    eng.k_schedule = None
+    eng.dspark_pool = None
+    eng.enable_prefix_cache = True
+    eng.max_prefix_entries = 6
+    eng.max_prefix_bytes = 512 * 1024**2
+    eng.prefix_cache = OrderedDict()
+    eng.active_prefix = None
+    eng.active_lanes = []
+    eng.pooled_cache = [[_FakePoolKV(), None]]
+    eng.prefix_hits = 0
+    eng.prefix_misses = 0
+    eng.prefix_tree_extensions = 0
+    eng.prefix_delta_tokens_saved = 0
+
+    def _req(toks):
+        return BatchRequest("r", toks, 32, 0.0, None, None, None, None)
+
+    p_root = list(range(10, 169)) + [TOK_END_MESSAGE]  # 160 tokens ending at message boundary
+    bb_ext = list(range(500, 595)) + [TOK_END_MESSAGE]  # +96 delta tokens ending at message boundary
+
+    # Wave 1: cold prefill of P_root (160 tokens; snaps trailing [901] tag back to TOK_END_MESSAGE!)
+    w1 = [_req(p_root + [901, i]) for i in range(3)]
+    eng._ensure_shared_prefix(w1)
+    assert eng.active_prefix is not None and eng.active_prefix.length == 160
+    assert sum(len(c) for c in eng.model.prefill_chunks) == 160
+    assert len(eng.prefix_cache) == 1
+
+    # Wave 2: extends P_root by +96 tokens -> must ONLY prefill the 96-token delta!
+    eng.model.prefill_chunks.clear()
+    w2 = [_req(p_root + bb_ext + [902, i]) for i in range(3)]
+    eng._ensure_shared_prefix(w2)
+    assert eng.active_prefix.length == 256
+    assert sum(len(c) for c in eng.model.prefill_chunks) == 96
+    assert eng.prefix_tree_extensions == 1
+    assert eng.prefix_delta_tokens_saved == 160
+    assert len(eng.prefix_cache) == 2  # Both P_root and P_root+bb_ext retained!
+
+    # Wave 3: returns to P_root -> 0 tokens prefilled (instant LRU tree hit!)
+    eng.model.prefill_chunks.clear()
+    w3 = [_req(p_root + [903, i]) for i in range(3)]
+    eng._ensure_shared_prefix(w3)
+    assert eng.active_prefix.length == 160
+    assert eng.model.prefill_chunks == []
+
+    # Wave 4: 3 swarm lanes on P_root + 1 unrelated outlier -> dominant cluster still hits P_root!
+    eng.model.prefill_chunks.clear()
+    w4 = [_req(p_root + [904, i]) for i in range(3)] + [_req(list(range(8000, 8200)))]
+    eng._ensure_shared_prefix(w4)
+    assert eng.active_prefix.length == 160
+    assert eng.model.prefill_chunks == []

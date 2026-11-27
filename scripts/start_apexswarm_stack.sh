@@ -1,0 +1,348 @@
+#!/usr/bin/env zsh
+# Start (or reuse) the full ApexSwarm local stack — works identically both in
+# the dev workspace AND inside the standalone bundled ApexSwarm Control.app!
+#
+#   1. Backend Engine (`APEX_ENGINE=splash` default: Splash 1.7.3 8L Metal + DFlash2 + Vision on :18888;
+#                      `APEX_ENGINE=clover`: Kapitsa Clover 35B-A3B Multi-Canal Wide Verify + VCORESET on :18938;
+#                      `APEX_ENGINE=mlx`: inkling_lab.server MLX 0.32.5 64L on :18936)
+#   2. ApexSwarm OpenAI proxy (`inkling_lab.apex_server` on :18940)
+
+set -euo pipefail
+
+RUNTIME_ROOT="${0:A:h:h}"
+DATA_DIR="${APEX_DATA_DIR:-$HOME/Library/Application Support/ApexSwarm}"
+ENGINE="${APEX_ENGINE:-splash}"
+PROXY_PORT="${APEX_PROXY_PORT:-18940}"
+RAM_GB="${APEX_MEM_GB:-$(sysctl -n hw.memsize 2>/dev/null | awk '{printf "%d", ($1/1073741824)+0.5}')}"
+# Auto-enable Eco Mode on 16-24 GB Macs unless user explicitly set APEX_ECO_MODE=0
+if [[ -z "${APEX_ECO_MODE:-}" ]]; then
+  if (( RAM_GB < 32 )); then
+    ECO_MODE="1"
+  else
+    ECO_MODE="0"
+  fi
+else
+  ECO_MODE="$APEX_ECO_MODE"
+fi
+DEEP_LANES="${APEX_DEEP_LANES:-12}"
+TOOL_LANES="${APEX_TOOL_LANES:-6}"
+if (( RAM_GB < 24 )); then
+  MAX_CONCURRENT="${APEX_MAX_CONCURRENT:-2}"
+  MAX_CTX="${APEX_MAX_CONTEXT:-32768}"
+  ECO_FLAG=(--eco-mode)
+elif [[ "$ECO_MODE" == "1" || "$ECO_MODE" == "true" ]]; then
+  MAX_CONCURRENT="${APEX_MAX_CONCURRENT:-4}"
+  MAX_CTX="${APEX_MAX_CONTEXT:-65536}"
+  ECO_FLAG=(--eco-mode)
+else
+  MAX_CONCURRENT="${APEX_MAX_CONCURRENT:-8}"
+  MAX_CTX="${APEX_MAX_CONTEXT:-65536}"
+  ECO_FLAG=()
+fi
+
+# Writable log directory: dev workspace if writable and not inside .app, else Application Support
+if [[ "$RUNTIME_ROOT" == *".app/"* ]]; then
+  LOG_DIR="$DATA_DIR/logs"
+elif [[ -d "$RUNTIME_ROOT/output" ]]; then
+  LOG_DIR="$RUNTIME_ROOT/output/apex_swarm"
+else
+  LOG_DIR="$DATA_DIR/logs"
+fi
+mkdir -p "$LOG_DIR"
+
+# Resolve proxy Python (App Support venv -> repo .venv)
+PROXY_PY=""
+for cand in "$DATA_DIR/venv/bin/python" "$RUNTIME_ROOT/.venv/bin/python" "$HOME/next-lm_v1.0/.venv/bin/python"; do
+  if [[ -x "$cand" ]] && "$cand" -c "import fastapi, uvicorn, aiohttp" >/dev/null 2>&1; then
+    PROXY_PY="$cand"
+    break
+  fi
+done
+if [[ -z "$PROXY_PY" ]]; then
+  print -u2 "[stack] Proxy Python environment not found. Run bootstrap_apexswarm.sh --install first."
+  exit 1
+fi
+
+export PYTHONPATH="$RUNTIME_ROOT:$RUNTIME_ROOT/scripts${PYTHONPATH:+:$PYTHONPATH}"
+
+FAST_BACKEND_ARGS=()
+if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
+  BACKEND_PORT="${APEX_BACKEND_PORT:-18888}"
+  BACKEND_MODEL="${APEX_BACKEND_MODEL:-thinkingmachines/Inkling-2-Mini}"
+
+  SPLASH_DIR=""
+  SPLASH_VER="1.7.3"
+  for cand in \
+    "$DATA_DIR/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
+    "$RUNTIME_ROOT/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
+    "$HOME/next-lm_v1.0/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
+    "$DATA_DIR/runtime/splash-1.7.2/splash-1.7.2-arm64-macos26" \
+    "$RUNTIME_ROOT/runtime/splash-1.7.2/splash-1.7.2-arm64-macos26"; do
+    if [[ -x "$cand/python/bin/python3" ]]; then
+      SPLASH_DIR="$cand"
+      [[ "$cand" == *"1.7.2"* ]] && SPLASH_VER="1.7.2"
+      break
+    fi
+  done
+  if [[ -z "$SPLASH_DIR" ]]; then
+    print -u2 "[stack] Splash 1.7.3 not installed. Run bootstrap_apexswarm.sh --install first."
+    exit 1
+  fi
+  SPLASH_PY="$SPLASH_DIR/python/bin/python3"
+
+  MODEL_DIR=""
+  MMPROJ_FILE=""
+  if (( RAM_GB >= 32 )); then
+    for cand in "$DATA_DIR/models/inkling-2-mini-nvfp4" "$HOME/.cache/kapitsa/models/inkling-2-mini-nvfp4"; do
+      if [[ -f "$cand/config.json" ]]; then
+        MODEL_DIR="$cand"
+        break
+      fi
+    done
+    if [[ -z "$MODEL_DIR" ]]; then
+      MODEL_DIR="$(ls -d "$HOME"/.cache/huggingface/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/* 2>/dev/null | tail -n 1 || true)"
+    fi
+  fi
+  # On 16-24 GB Macs (or fallback if NVFP4 not installed), auto-select installed GGUF + mmproj!
+  if [[ -z "$MODEL_DIR" ]]; then
+    for cand_dir in \
+      "$DATA_DIR/models/inkling-2-mini-gguf_iq3" \
+      "$DATA_DIR/models/inkling-2-mini-gguf_q2"; do
+      gfile="$(ls "$cand_dir"/Inkling-2-Mini-*.gguf 2>/dev/null | head -n 1 || true)"
+      if [[ -n "$gfile" && -f "$gfile" ]]; then
+        MODEL_DIR="$gfile"
+        [[ -f "$cand_dir/mmproj-F16.gguf" ]] && MMPROJ_FILE="$cand_dir/mmproj-F16.gguf"
+        break
+      fi
+    done
+  fi
+  if [[ -z "$MODEL_DIR" ]]; then
+    print -u2 "[stack] Model Inkling-2-Mini not installed for ${RAM_GB} GB RAM profile. Run bootstrap_apexswarm.sh --install first."
+    exit 1
+  fi
+
+  DRAFT_DIR=""
+  for cand in \
+    "$DATA_DIR/models/inkling-2-mini-dflash2" \
+    "$HOME/Library/Application Support/Splash/models/unsloth/Inkling-2-Mini-GGUF:UD-Q8_K_XL/draft"; do
+    if [[ -f "$cand/model.safetensors" ]]; then
+      DRAFT_DIR="$cand"
+      break
+    fi
+  done
+  if [[ -z "$DRAFT_DIR" ]]; then
+    DRAFT_DIR="$(ls -d "$HOME"/.cache/huggingface/hub/models--incoai--Inkling-2-Mini-DFlash2/snapshots/* 2>/dev/null | tail -n 1 || true)"
+  fi
+
+  # Free MLX (and Clover if pure splash) backends so GPU RAM stays clean
+  OTHER_PORTS=(18936)
+  [[ "$ENGINE" == "splash" ]] && OTHER_PORTS+=(18938)
+  for p_other in "${OTHER_PORTS[@]}"; do
+    if lsof -ti :"$p_other" >/dev/null 2>&1; then
+      kill $(lsof -ti :"$p_other") 2>/dev/null || true
+      sleep 1
+    fi
+  done
+
+  if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini"; then
+    print -r -- "[stack] Backend Splash $SPLASH_VER already healthy on :$BACKEND_PORT"
+  else
+    print -r -- "[stack] Starting Splash $SPLASH_VER (${RAM_GB} GB RAM · ${MAX_CONCURRENT}L · ctx=${MAX_CTX} · DFlash2 + Vision) on :$BACKEND_PORT..."
+    DRAFT_ARGS=()
+    if [[ -n "$DRAFT_DIR" && -f "$DRAFT_DIR/model.safetensors" ]]; then
+      DRAFT_ARGS=(--draft-model "$DRAFT_DIR")
+    fi
+    MMPROJ_ARGS=()
+    if [[ -n "$MMPROJ_FILE" && -f "$MMPROJ_FILE" ]]; then
+      MMPROJ_ARGS=(--mmproj "$MMPROJ_FILE")
+    fi
+    (
+      cd "$SPLASH_DIR" && nohup "$SPLASH_PY" -m install.launcher serve \
+        --model "$BACKEND_MODEL" \
+        --model-dir "$MODEL_DIR" \
+        "${MMPROJ_ARGS[@]}" \
+        "${DRAFT_ARGS[@]}" \
+        --offline --host 127.0.0.1 --port "$BACKEND_PORT" \
+        --max-context "$MAX_CTX" --max-concurrent-requests "$MAX_CONCURRENT" \
+        --verify-rows all --decode-share 1.0 --no-webui \
+        > "$LOG_DIR/splash-$BACKEND_PORT.log" 2>&1 &
+    )
+    for _ in {1..45}; do
+      if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini"; then
+        break
+      fi
+      sleep 1
+    done
+    curl -fsS -m 3 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini" || {
+      print -u2 "[stack] Splash $SPLASH_VER failed to start. See $LOG_DIR/splash-$BACKEND_PORT.log"
+      exit 1
+    }
+  fi
+fi
+
+if [[ "$ENGINE" == "clover" || "$ENGINE" == "hybrid" ]]; then
+  CLOVER_PORT="${APEX_CLOVER_PORT:-18938}"
+  CLOVER_MODEL="${APEX_CLOVER_MODEL:-clover-35b-a3b}"
+  if [[ "$ENGINE" == "clover" ]]; then
+    BACKEND_PORT="${APEX_BACKEND_PORT:-$CLOVER_PORT}"
+    BACKEND_MODEL="${APEX_BACKEND_MODEL:-$CLOVER_MODEL}"
+  else
+    FAST_BACKEND_ARGS=(--fast-backend-url "http://127.0.0.1:$CLOVER_PORT" --fast-backend-model "$CLOVER_MODEL")
+  fi
+  CLOVER_SLOTS="${APEX_CLOVER_SLOTS:-$MAX_CONCURRENT}"
+  CLOVER_CTX="${APEX_CLOVER_CONTEXT:-$MAX_CTX}"
+  CLOVER_BATCH_ROWS="${APEX_CLOVER_BATCH_ROWS:-32}"
+  CLOVER_VCORESET="${APEX_CLOVER_VCORESET:-0.90}"
+  CLOVER_WIDE_DEDUP="${APEX_CLOVER_WIDE_DEDUP:-1}"
+
+  KAPITSA_BIN=""
+  for cand in \
+    "$RUNTIME_ROOT/runtime/ialocal-kapitsa/build-clover-swarm/kapitsa" \
+    "$HOME/next-lm_v1.0/runtime/ialocal-kapitsa/build-clover-swarm/kapitsa" \
+    "$RUNTIME_ROOT/runtime/ialocal-kapitsa/build-turbo/kapitsa" \
+    "$HOME/next-lm_v1.0/runtime/ialocal-kapitsa/build-turbo/kapitsa" \
+    "$RUNTIME_ROOT/.runtime/kapitsa-0.2.36/bin/kapitsa" \
+    "$HOME/next-lm_v1.0/.runtime/kapitsa-0.2.36/bin/kapitsa"; do
+    if [[ -x "$cand" ]]; then
+      KAPITSA_BIN="$cand"
+      break
+    fi
+  done
+  if [[ -z "$KAPITSA_BIN" ]]; then
+    print -u2 "[stack] Kapitsa Clover binary not found. Build runtime/ialocal-kapitsa/build-clover-swarm first."
+    exit 1
+  fi
+
+  CLOVER_HOME=""
+  CLOVER_MODEL_DIR=""
+  for cand_root in "$RUNTIME_ROOT" "$HOME/next-lm_v1.0" "$DATA_DIR"; do
+    if [[ -f "$cand_root/.runtime/clover/kapitsa-home/models/clover-35b-a3b-hybrid/config.json" ]]; then
+      CLOVER_HOME="$cand_root/.runtime/clover/kapitsa-home"
+      CLOVER_MODEL_DIR="$CLOVER_HOME/models/clover-35b-a3b-hybrid"
+      break
+    fi
+  done
+  if [[ -z "$CLOVER_MODEL_DIR" ]]; then
+    print -u2 "[stack] Clover hybrid model not found in .runtime/clover/kapitsa-home/models/clover-35b-a3b-hybrid"
+    exit 1
+  fi
+
+  # Free MLX (and Splash if pure clover) backends so GPU RAM stays clean
+  OTHER_CLOVER_PORTS=(18936)
+  [[ "$ENGINE" == "clover" ]] && OTHER_CLOVER_PORTS+=(18888)
+  for p_other in "${OTHER_CLOVER_PORTS[@]}"; do
+    if lsof -ti :"$p_other" >/dev/null 2>&1; then
+      kill $(lsof -ti :"$p_other") 2>/dev/null || true
+      sleep 1
+    fi
+  done
+
+  if curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" 2>/dev/null | grep -q "$CLOVER_MODEL"; then
+    print -r -- "[stack] Backend Kapitsa Clover Multi-Canal already healthy on :$CLOVER_PORT"
+  else
+    print -r -- "[stack] Starting Kapitsa Clover Multi-Canal (${CLOVER_SLOTS}L · ctx=${CLOVER_CTX} · batch_rows=${CLOVER_BATCH_ROWS} · vcoreset=${CLOVER_VCORESET}) on :$CLOVER_PORT..."
+    (
+      export KAPITSA_HOME="$CLOVER_HOME"
+      export KAPITSA_NO_AUTO_UPDATE="1"
+      export NI_KFLASH_BLOCK="8"
+      export NI_KFLASH_SELUPD="0"
+      export NI_CLOVER_VCORESET="$CLOVER_VCORESET"
+      export NI_BATCH="1"
+      export NI_BATCH_MAX_ROWS="$CLOVER_BATCH_ROWS"
+      export NI_KFLASH_WIDE_DEDUP="$CLOVER_WIDE_DEDUP"
+      nohup "$KAPITSA_BIN" serve \
+        --model "$CLOVER_MODEL_DIR" \
+        --model-id "$CLOVER_MODEL" \
+        --private --local --host 127.0.0.1 --port "$CLOVER_PORT" \
+        --context "$CLOVER_CTX" --slots "$CLOVER_SLOTS" --profile fast \
+        --dflash "$CLOVER_MODEL_DIR/dflash2" \
+        > "$LOG_DIR/clover-$CLOVER_PORT.log" 2>&1 &
+    )
+    for _ in {1..45}; do
+      if curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" 2>/dev/null | grep -q "$CLOVER_MODEL"; then
+        break
+      fi
+      sleep 1
+    done
+    curl -fsS -m 3 "http://127.0.0.1:$CLOVER_PORT/v1/models" 2>/dev/null | grep -q "$CLOVER_MODEL" || {
+      print -u2 "[stack] Kapitsa Clover Multi-Canal failed to start. See $LOG_DIR/clover-$CLOVER_PORT.log"
+      exit 1
+    }
+  fi
+fi
+
+if [[ "$ENGINE" == "mlx" ]]; then
+  BACKEND_PORT="${APEX_BACKEND_PORT:-18936}"
+  BACKEND_MODEL="${APEX_BACKEND_MODEL:-inkling-apex-0325}"
+  if [[ -x "$RUNTIME_ROOT/.runtime/apex-mlx0325/bin/python" ]]; then
+    BACKEND_PY="$RUNTIME_ROOT/.runtime/apex-mlx0325/bin/python"
+  elif [[ -x "$HOME/next-lm_v1.0/.runtime/apex-mlx0325/bin/python" ]]; then
+    BACKEND_PY="$HOME/next-lm_v1.0/.runtime/apex-mlx0325/bin/python"
+  else
+    BACKEND_PY="$PROXY_PY"
+  fi
+
+  # Free Splash / Clover backends if running so GPU RAM stays clean
+  for p_other in 18888 18938; do
+    if lsof -ti :"$p_other" >/dev/null 2>&1; then
+      kill $(lsof -ti :"$p_other") 2>/dev/null || true
+      sleep 1
+    fi
+  done
+
+  if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/health" >/dev/null 2>&1; then
+    print -r -- "[stack] Backend inkling_lab.server (MLX 0.32.5) already healthy on :$BACKEND_PORT"
+  else
+    print -r -- "[stack] Starting inkling_lab.server ($BACKEND_PY) on :$BACKEND_PORT..."
+    nohup "$BACKEND_PY" -u -m inkling_lab.server \
+      --host 127.0.0.1 --port "$BACKEND_PORT" \
+      --model-name "$BACKEND_MODEL" \
+      --drafter "${APEX_DRAFTER:-dflash2}" \
+      --max-lanes 64 --kv-mode tiered --sliding-kv-mode k8v4 \
+      > "$LOG_DIR/backend-server.log" 2>&1 &
+    for _ in {1..45}; do
+      if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/health" >/dev/null 2>&1; then
+        break
+      fi
+      sleep 1
+    done
+    curl -fsS -m 3 "http://127.0.0.1:$BACKEND_PORT/health" >/dev/null || {
+      print -u2 "[stack] Backend MLX failed to start. See $LOG_DIR/backend-server.log"
+      exit 1
+    }
+  fi
+fi
+
+# Always ensure proxy points to the chosen backend engine/port
+if curl -fsS -m 2 "http://127.0.0.1:$PROXY_PORT/health" 2>/dev/null | grep -q "\"backend_engine\":\"$ENGINE\""; then
+  print -r -- "[stack] ApexSwarm proxy already healthy on :$PROXY_PORT -> :$BACKEND_PORT ($ENGINE)"
+else
+  if lsof -ti :"$PROXY_PORT" >/dev/null 2>&1; then
+    kill $(lsof -ti :"$PROXY_PORT") 2>/dev/null || true
+    sleep 0.5
+  fi
+  print -r -- "[stack] Starting inkling_lab.apex_server on :$PROXY_PORT -> :$BACKEND_PORT ($ENGINE)..."
+  nohup "$PROXY_PY" -u -m inkling_lab.apex_server \
+    --host 127.0.0.1 --port "$PROXY_PORT" \
+    --backend-url "http://127.0.0.1:$BACKEND_PORT" \
+    --backend-model "$BACKEND_MODEL" \
+    --backend-engine "$ENGINE" \
+    "${FAST_BACKEND_ARGS[@]}" \
+    --deep-lanes "$DEEP_LANES" --tool-lanes "$TOOL_LANES" \
+    "${ECO_FLAG[@]}" \
+    > "$LOG_DIR/apex-proxy.log" 2>&1 &
+  for _ in {1..15}; do
+    if curl -fsS -m 2 "http://127.0.0.1:$PROXY_PORT/health" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+  curl -fsS -m 3 "http://127.0.0.1:$PROXY_PORT/health" >/dev/null || {
+    print -u2 "[stack] ApexSwarm proxy failed to start. See $LOG_DIR/apex-proxy.log"
+    exit 1
+  }
+fi
+
+print -r -- ""
+print -r -- "ApexSwarm Stack READY -> http://127.0.0.1:$PROXY_PORT/v1 (engine=$ENGINE, backend=:$BACKEND_PORT)"
+print -r -- "  Models:   apex-swarm-auto | apex-swarm-max | apex-swarm-fast"
