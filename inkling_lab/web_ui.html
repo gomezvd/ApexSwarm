@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ApexSwarm Control</title>
+<style>
+  :root {
+    --s0: #0B0D11;
+    --s1: #11141B;
+    --s2: #181C25;
+    --s3: #202531;
+    --line: rgba(255,255,255,0.08);
+    --line-strong: rgba(255,255,255,0.15);
+    --accent: #5AA9FF;
+    --accent-bright: #9ED0FF;
+    --accent-deep: #3879DB;
+    --accent-soft: rgba(90,169,255,0.13);
+    --accent-border: rgba(90,169,255,0.34);
+    --ok: #3DD18F;
+    --warn: #E6AB3D;
+    --err: #F0616B;
+    --t1: #F0F5FC;
+    --t2: #A3B0C7;
+    --t3: #707D94;
+    --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    --sans: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, Inter, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; background: var(--s0); color: var(--t1); font-family: var(--sans); overflow: hidden; }
+  button, select, textarea, input { font-family: inherit; color: inherit; }
+
+  .shell { display: flex; height: 100vh; width: 100vw; }
+  .rail {
+    width: 216px; min-width: 216px; background: var(--s1); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; padding: 14px 10px; gap: 6px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px 14px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+  .brand-title { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; }
+  .brand-sub { font-size: 11px; color: var(--t3); margin-top: 1px; }
+
+  .nav-btn {
+    display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 10px;
+    border: 1px solid transparent; background: transparent; color: var(--t2); font-size: 13px;
+    font-weight: 500; cursor: pointer; text-align: left; transition: all .14s ease;
+  }
+  .nav-btn:hover { background: var(--s3); color: var(--t1); }
+  .nav-btn.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-bright); font-weight: 600; }
+
+  .rail-footer { margin-top: auto; padding: 10px; background: var(--s2); border: 1px solid var(--line); border-radius: 12px; font-size: 11.5px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+    background: var(--s2); border: 1px solid var(--line-strong); font-size: 11.5px; font-weight: 600;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px rgba(61,209,143,.5); }
+  .dot.err { background: var(--err); }
+
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .ribbon {
+    height: 52px; min-height: 52px; background: var(--s1); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 10px; padding: 0 16px;
+  }
+  .metric-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px;
+    background: var(--s2); border: 1px solid var(--line); font-family: var(--mono); font-size: 11.5px; color: var(--t2);
+  }
+  .metric-chip strong { color: var(--t1); }
+  .spacer { flex: 1; }
+  .sel {
+    background: var(--s2); border: 1px solid var(--line-strong); border-radius: 8px;
+    padding: 5px 9px; font-size: 12px; color: var(--t1); outline: none; cursor: pointer;
+  }
+  .btn {
+    background: var(--s2); border: 1px solid var(--line-strong); border-radius: 8px;
+    padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--t1);
+    transition: all .14s ease;
+  }
+  .btn:hover { background: var(--s3); border-color: var(--accent-border); }
+  .btn.primary { background: linear-gradient(180deg, var(--accent), var(--accent-deep)); border-color: transparent; color: #fff; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .tab { display: none; flex: 1; min-height: 0; }
+  .tab.active { display: flex; }
+
+  /* Studio split */
+  .studio { width: 100%; height: 100%; display: flex; min-height: 0; }
+  .chat-col { flex: 1; display: flex; flex-direction: column; min-width: 360px; min-height: 0; }
+  .art-col {
+    width: 48%; min-width: 400px; border-left: 1px solid var(--line); background: var(--s1);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .art-col.hidden { display: none; }
+
+  .messages { flex: 1; overflow-y: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .empty-hero { margin: auto; max-width: 600px; text-align: center; padding: 20px; }
+  .empty-hero h1 { font-size: 22px; margin: 12px 0 6px; letter-spacing: -0.02em; }
+  .empty-hero p { color: var(--t2); font-size: 13.5px; margin: 0 0 18px; }
+  .starters { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; text-align: left; }
+  .starter {
+    background: var(--s2); border: 1px solid var(--line); border-radius: 12px; padding: 12px;
+    cursor: pointer; transition: all .15s ease;
+  }
+  .starter:hover { border-color: var(--accent-border); background: var(--s3); transform: translateY(-1px); }
+  .starter .st-t { font-size: 12.5px; font-weight: 600; color: var(--accent-bright); margin-bottom: 4px; }
+  .starter .st-d { font-size: 11.5px; color: var(--t2); line-height: 1.35; }
+
+  .msg { display: flex; flex-direction: column; gap: 6px; max-width: 92%; }
+  .msg.user { align-self: flex-end; }
+  .msg.assistant { align-self: flex-start; width: 100%; max-width: 100%; }
+  .bubble {
+    padding: 12px 14px; border-radius: 14px; line-height: 1.5; font-size: 13.5px;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .msg.user .bubble { background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--t1); }
+  .msg.assistant .bubble { background: var(--s2); border: 1px solid var(--line); }
+  .msg-meta { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--t3); font-family: var(--mono); }
+  .delib {
+    background: rgba(90,169,255,0.06); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 10px; font-family: var(--mono); font-size: 11.5px; color: var(--t2);
+  }
+  .delib summary { cursor: pointer; color: var(--accent-bright); font-weight: 600; }
+  .delib pre { margin: 6px 0 0; white-space: pre-wrap; max-height: 180px; overflow-y: auto; }
+  .msg-imgs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .msg-imgs img { max-height: 120px; border-radius: 8px; border: 1px solid var(--line-strong); }
+
+  .composer {
+    padding: 12px 16px; border-top: 1px solid var(--line); background: var(--s1);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .attach-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .attach-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px;
+    background: var(--s3); border: 1px solid var(--line-strong); font-size: 11px; color: var(--t2);
+  }
+  .composer-row { display: flex; gap: 8px; align-items: flex-end; }
+  .composer textarea {
+    flex: 1; resize: none; min-height: 44px; max-height: 160px; padding: 10px 12px;
+    background: var(--s2); border: 1px solid var(--line-strong); border-radius: 10px;
+    font-size: 13.5px; outline: none; line-height: 1.4;
+  }
+  .composer textarea:focus { border-color: var(--accent); }
+
+  /* Artifact Pane */
+  .art-head {
+    display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line);
+  }
+  .art-body { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
+  .art-iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+  .art-code {
+    flex: 1; margin: 0; padding: 14px; overflow: auto; font-family: var(--mono); font-size: 12px;
+    line-height: 1.45; background: var(--s0); color: #D7E6FF; white-space: pre;
+  }
+  .art-out {
+    max-height: 180px; overflow: auto; border-top: 1px solid var(--line); background: #080A0E;
+    padding: 10px 14px; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap;
+  }
+
+  /* Telemetry & Cards */
+  .page { flex: 1; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+  .card {
+    background: var(--s2); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+  }
+  .card.hi { border-color: var(--accent-border); }
+  .kpi-lbl { font-size: 11.5px; color: var(--t3); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi-val { font-size: 26px; font-weight: 700; font-family: var(--mono); margin-top: 4px; color: var(--t1); }
+  .kpi-sub { font-size: 11.5px; color: var(--t2); margin-top: 3px; }
+  canvas.spark { width: 100%; height: 74px; display: block; margin-top: 8px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12px; font-family: var(--mono); }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--t3); font-weight: 600; }
+
+  .code-box {
+    background: var(--s0); border: 1px solid var(--line); border-radius: 10px; padding: 12px;
+    font-family: var(--mono); font-size: 12px; color: var(--accent-bright); overflow-x: auto; white-space: pre;
+    margin: 8px 0 0;
+  }
+  .toast {
+    position: fixed; right: 18px; bottom: 18px; background: var(--s3); border: 1px solid var(--accent-border);
+    padding: 9px 14px; border-radius: 10px; font-size: 12.5px; color: var(--t1); opacity: 0;
+    pointer-events: none; transition: opacity .2s ease; z-index: 99;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">
+      <svg width="30" height="30" viewBox="0 0 32 32" fill="none">
+        <rect x="1" y="1" width="30" height="30" rx="8" fill="url(#gbg)" stroke="rgba(90,169,255,0.4)"/>
+        <path d="M16 6L25.6 25H20.5L16 15L11.5 25H6.4L16 6Z" fill="url(#gac)"/>
+        <path d="M16 18.5L18.9 23.7L16 26.2L13.1 23.7L16 18.5Z" fill="#F0F5FC"/>
+        <defs>
+          <linearGradient id="gbg" x1="0" y1="0" x2="32" y2="32"><stop stop-color="#1E293D"/><stop offset="1" stop-color="#0F141F"/></linearGradient>
+          <linearGradient id="gac" x1="16" y1="6" x2="16" y2="25"><stop stop-color="#9ED0FF"/><stop offset="0.5" stop-color="#5AA9FF"/><stop offset="1" stop-color="#3879DB"/></linearGradient>
+        </defs>
+      </svg>
+      <div>
+        <div class="brand-title">ApexSwarm Control</div>
+        <div class="brand-sub" id="railEngine">Conectando…</div>
+      </div>
+    </div>
+
+    <button class="nav-btn active" data-tab="studio">▣ &nbsp;Estudio y Artefactos</button>
+    <button class="nav-btn" data-tab="telemetry">∿ &nbsp;Telemetría GPU</button>
+    <button class="nav-btn" data-tab="harnesses">&gt;_ &nbsp;Integraciones</button>
+    <button class="nav-btn" data-tab="settings">⚙ &nbsp;Motor y Sistema</button>
+
+    <div class="rail-footer">
+      <div style="display:flex;align-items:center;gap:7px;margin-bottom:6px;">
+        <span class="dot" id="railDot"></span>
+        <strong id="railStatus">Verificando…</strong>
+      </div>
+      <div style="color:var(--t2);font-family:var(--mono);font-size:11px;" id="railGpu">GPU: —</div>
+      <div style="color:var(--t3);font-family:var(--mono);font-size:11px;margin-top:3px;" id="railStats">0 tok/s · 0.0 GB</div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="ribbon">
+      <span class="pill"><span class="dot" id="topDot"></span><span id="topStatus">Iniciando…</span></span>
+      <span class="metric-chip"><strong id="topTps">0.0</strong> tok/s</span>
+      <span class="metric-chip">Lanes <strong id="topLanes">0/8</strong></span>
+      <span class="metric-chip">VRAM <strong id="topMem">0.0 GB</strong></span>
+      <div class="spacer"></div>
+      <select class="sel" id="modelSel" title="Modo ApexSwarm">
+        <option value="apex-swarm-auto">apex-swarm-auto (Inteligente)</option>
+        <option value="apex-swarm-max">apex-swarm-max (Máx. precisión)</option>
+        <option value="apex-swarm-fast">apex-swarm-fast (Directo 1L)</option>
+      </select>
+      <select class="sel" id="effortSel" title="Profundidad de cómputo">
+        <option value="medium">Equilibrado</option>
+        <option value="high">Profundo</option>
+        <option value="xhigh">Ultra</option>
+      </select>
+      <button class="btn" id="toggleArtBtn">Panel Artefacto</button>
+      <button class="btn" id="newChatBtn">Nuevo Chat</button>
+    </header>
+
+    <!-- TAB 1: STUDIO -->
+    <section class="tab active" id="tab-studio">
+      <div class="studio">
+        <div class="chat-col">
+          <div class="messages" id="messages"></div>
+          <div class="composer">
+            <div class="attach-row" id="attachRow"></div>
+            <div class="composer-row">
+              <input type="file" id="imgInput" accept="image/*" hidden />
+              <button class="btn" id="imgBtn" title="Adjuntar imagen (Visión)">🖼 Imagen</button>
+              <textarea id="promptInput" rows="2" placeholder="Escribe tu petición para ApexSwarm (Enter para enviar, Shift+Enter nueva línea)…"></textarea>
+              <button class="btn primary" id="sendBtn">Enviar</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="art-col hidden" id="artCol">
+          <div class="art-head">
+            <strong id="artTitle" style="font-size:13px;">Vista previa</strong>
+            <span class="metric-chip" id="artKind">HTML5</span>
+            <div class="spacer"></div>
+            <button class="btn" id="artPreviewBtn">Preview</button>
+            <button class="btn" id="artCodeBtn">Código</button>
+            <button class="btn" id="artRunBtn" style="display:none;">▶ Sandbox</button>
+            <button class="btn" id="artAuditBtn" style="display:none;">✓ Auditar</button>
+            <button class="btn" id="artDownloadBtn">Descargar</button>
+          </div>
+          <div class="art-body">
+            <iframe id="artIframe" class="art-iframe" sandbox="allow-scripts allow-forms allow-modals"></iframe>
+            <pre id="artCode" class="art-code" style="display:none;"></pre>
+            <div id="artOut" class="art-out" style="display:none;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: TELEMETRY -->
+    <section class="tab" id="tab-telemetry">
+      <div class="page">
+        <div class="grid-4">
+          <div class="card hi">
+            <div class="kpi-lbl">Throughput Agregado</div>
+            <div class="kpi-val" id="kpiTps">0.0 tok/s</div>
+            <div class="kpi-sub" id="kpiDrafter">—</div>
+            <canvas class="spark" id="sparkTps" width="320" height="74"></canvas>
+          </div>
+          <div class="card">
+            <div class="kpi-lbl">Memoria GPU / VRAM</div>
+            <div class="kpi-val" id="kpiMem">0.0 GB</div>
+            <div class="kpi-sub" id="kpiMemSub">Pico: 0.0 GB</div>
+          </div>
+          <div class="card">
+            <div class="kpi-lbl">Carriles Activos</div>
+            <div class="kpi-val" id="kpiLanes">0 / 8</div>
+            <div class="kpi-sub" id="kpiStage">idle</div>
+          </div>
+          <div class="card">
+            <div class="kpi-lbl">Verificación y Fast-Hit</div>
+            <div class="kpi-val" id="kpiVer">100%</div>
+            <div class="kpi-sub" id="kpiReq">0 peticiones · 0% Fast-Hit</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="kpi-lbl" style="margin-bottom:8px;">Carriles en ejecución (Live)</div>
+          <table>
+            <thead><tr><th>Slot</th><th>ID</th><th>Estado</th><th>tok/s</th><th>tok/paso</th></tr></thead>
+            <tbody id="lanesTbody"><tr><td colspan="5" style="color:var(--t3);">Sin peticiones activas</td></tr></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="kpi-lbl" style="margin-bottom:8px;">Ejecuciones recientes del enjambre</div>
+          <table>
+            <thead><tr><th>ID</th><th>Tier</th><th>Tipo</th><th>Lanes</th><th>Tiempo</th><th>Tokens</th></tr></thead>
+            <tbody id="runsTbody"><tr><td colspan="6" style="color:var(--t3);">Aún no hay ejecuciones registradas</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: HARNESSES -->
+    <section class="tab" id="tab-harnesses">
+      <div class="page">
+        <div class="card hi">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <div>
+              <strong>Endpoint OpenAI Local de ApexSwarm</strong>
+              <div style="color:var(--t2);font-size:12.5px;margin-top:3px;">Compatible con OpenCode 2, Pi, Oh My Pi, Aider, Continue, Cursor y cualquier cliente OpenAI.</div>
+            </div>
+            <button class="btn primary" onclick="copyText(location.origin + '/v1')">Copiar Base URL</button>
+          </div>
+          <pre class="code-box" id="baseUrlBox"></pre>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong>OpenCode 2 (`opencode.json`)</strong>
+            <button class="btn" onclick="copyEl('cfgOpencode')">Copiar</button>
+          </div>
+          <pre class="code-box" id="cfgOpencode"></pre>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong>Python OpenAI SDK / PowerShell `curl`</strong>
+            <button class="btn" onclick="copyEl('cfgCurl')">Copiar</button>
+          </div>
+          <pre class="code-box" id="cfgCurl"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SETTINGS & SYSTEM -->
+    <section class="tab" id="tab-settings">
+      <div class="page">
+        <div class="card hi">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong>Estado del Motor y Hardware</strong>
+            <button class="btn primary" id="selfTestBtn">Probar Sandbox + API</button>
+          </div>
+          <pre class="code-box" id="sysJson">Cargando…</pre>
+        </div>
+        <div class="card" id="selfTestCard" style="display:none;">
+          <div class="kpi-lbl">Resultado de autocomprobación</div>
+          <pre class="code-box" id="selfTestOut"></pre>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const STARTERS = [
+  { t: "Tetris Espacial", d: "Juego HTML5 con planetas orbitando, partículas y controles precisos", p: "Crea un juego de Tetris con inspiración espacial, con planetas orbitando y estrellas en el fondo en un único archivo HTML5." },
+  { t: "Panel Solar Interactivo", d: "Dashboard HTML5 con gráficos animados en Canvas en tiempo real", p: "Crea un panel interactivo en HTML5 con gráficos animados en tiempo real para monitorizar energía solar y baterías." },
+  { t: "Algoritmo Python Verificado", d: "Código verificado en el sandbox local con auto-tests ejecutables", p: "Implementa en Python 3 un algoritmo de flujo máximo de coste mínimo (MCMF) con auto-tests ejecutables." },
+  { t: "Sintetizador Web Audio", d: "Teclado interactivo + visualizador de onda en Canvas + Web Audio API", p: "Crea una aplicación web de sintetizador musical con teclado interactivo, visualizador de onda en Canvas y controles de audio." }
+];
+
+const state = {
+  messages: [],
+  pendingImages: [],
+  artifact: null,
+  artView: 'preview',
+  streaming: false,
+  tpsHistory: [],
+};
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2200);
+}
+function copyText(t) { navigator.clipboard.writeText(t); toast('Copiado al portapapeles'); }
+function copyEl(id) { copyText(document.getElementById(id).textContent); }
+
+// Navigation tabs
+document.querySelectorAll('.nav-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+    if (btn.dataset.tab === 'settings') loadSystem();
+  });
+});
+
+// Harness snippets
+const baseV1 = location.origin + '/v1';
+document.getElementById('baseUrlBox').textContent = `Base URL: ${baseV1}\nAPI Key:  apex-local\nModelos:  apex-swarm-auto | apex-swarm-max | apex-swarm-fast`;
+document.getElementById('cfgOpencode').textContent = JSON.stringify({
+  provider: {
+    apexswarm: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "ApexSwarm Local",
+      options: { baseURL: baseV1, apiKey: "apex-local" },
+      models: {
+        "apex-swarm-auto": { name: "ApexSwarm Auto" },
+        "apex-swarm-max": { name: "ApexSwarm Max" },
+        "apex-swarm-fast": { name: "ApexSwarm Fast" }
+      }
+    }
+  },
+  model: "apexswarm/apex-swarm-auto"
+}, null, 2);
+document.getElementById('cfgCurl').textContent =
+`curl ${baseV1}/chat/completions \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"apex-swarm-auto","messages":[{"role":"user","content":"Hola ApexSwarm"}]}'`;
+
+function extractArtifact(text) {
+  if (!text) return null;
+  const htmlMatch = text.match(/```(?:html|htm)\s*\n([\s\S]*?)```/i);
+  if (htmlMatch) return { kind: 'html', title: 'Aplicación HTML5', code: htmlMatch[1].trim() };
+  if (/<!doctype html/i.test(text) && /<\/html>/i.test(text)) {
+    const s = text.search(/<!doctype html/i);
+    const e = text.toLowerCase().lastIndexOf('</html>') + 7;
+    return { kind: 'html', title: 'Aplicación HTML5', code: text.slice(s, e) };
+  }
+  const svgMatch = text.match(/```svg\s*\n([\s\S]*?)```/i) || text.match(/(<svg[\s\S]*?<\/svg>)/i);
+  if (svgMatch) return { kind: 'svg', title: 'Gráfico SVG', code: svgMatch[1].trim() };
+  const pyMatch = text.match(/```(?:python|py)\s*\n([\s\S]*?)```/i);
+  if (pyMatch) return { kind: 'python', title: 'Script Python 3', code: pyMatch[1].trim() };
+  const jsMatch = text.match(/```(?:javascript|js)\s*\n([\s\S]*?)```/i);
+  if (jsMatch) return { kind: 'javascript', title: 'Script JavaScript', code: jsMatch[1].trim() };
+  return null;
+}
+
+function showArtifact(art) {
+  state.artifact = art;
+  const col = document.getElementById('artCol');
+  col.classList.remove('hidden');
+  document.getElementById('artTitle').textContent = art.title;
+  document.getElementById('artKind').textContent = art.kind.toUpperCase();
+  const isWeb = art.kind === 'html' || art.kind === 'svg';
+  const isRun = art.kind === 'python' || art.kind === 'javascript';
+  document.getElementById('artRunBtn').style.display = isRun ? '' : 'none';
+  document.getElementById('artAuditBtn').style.display = art.kind === 'html' ? '' : 'none';
+  document.getElementById('artOut').style.display = 'none';
+  setArtView(isWeb ? 'preview' : 'code');
+}
+
+function setArtView(mode) {
+  state.artView = mode;
+  const art = state.artifact;
+  if (!art) return;
+  const iframe = document.getElementById('artIframe');
+  const codeEl = document.getElementById('artCode');
+  if (mode === 'preview' && (art.kind === 'html' || art.kind === 'svg')) {
+    iframe.style.display = '';
+    codeEl.style.display = 'none';
+    iframe.srcdoc = art.kind === 'svg'
+      ? `<!doctype html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0B0D11">${art.code}</body></html>`
+      : art.code;
+  } else {
+    iframe.style.display = 'none';
+    codeEl.style.display = '';
+    codeEl.textContent = art.code;
+  }
+}
+
+document.getElementById('artPreviewBtn').onclick = () => setArtView('preview');
+document.getElementById('artCodeBtn').onclick = () => setArtView('code');
+document.getElementById('toggleArtBtn').onclick = () => document.getElementById('artCol').classList.toggle('hidden');
+document.getElementById('artDownloadBtn').onclick = () => {
+  if (!state.artifact) return;
+  const ext = { html: 'html', svg: 'svg', python: 'py', javascript: 'js' }[state.artifact.kind] || 'txt';
+  const blob = new Blob([state.artifact.code], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `apexswarm_artifact.${ext}`;
+  a.click();
+};
+document.getElementById('artRunBtn').onclick = async () => {
+  if (!state.artifact) return;
+  const out = document.getElementById('artOut');
+  out.style.display = '';
+  out.textContent = 'Ejecutando en sandbox aislado…';
+  try {
+    const r = await fetch('/v1/apex/sandbox/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: state.artifact.code, language: state.artifact.kind, timeout: 8 })
+    });
+    const d = await r.json();
+    out.style.color = d.ok ? 'var(--ok)' : 'var(--err)';
+    out.textContent = `[exit=${d.returncode} · ${d.seconds}s]\n${d.stdout || ''}${d.stderr ? '\nSTDERR:\n' + d.stderr : ''}`.trim();
+  } catch (e) {
+    out.style.color = 'var(--err)';
+    out.textContent = 'Error: ' + e;
+  }
+};
+document.getElementById('artAuditBtn').onclick = async () => {
+  if (!state.artifact) return;
+  const out = document.getElementById('artOut');
+  out.style.display = '';
+  out.style.color = 'var(--t2)';
+  out.textContent = 'Validando estructura HTML/JS y runtime…';
+  try {
+    const r = await fetch('/v1/apex/visual_audit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: state.artifact.code, prompt: 'Auditoría HTML5 interactiva' })
+    });
+    const d = await r.json();
+    out.style.color = d.ok ? 'var(--ok)' : 'var(--warn)';
+    out.textContent = `[score=${d.score}/10 · ${d.seconds}s] ${d.summary}` + (d.issues?.length ? '\n- ' + d.issues.join('\n- ') : '');
+  } catch (e) {
+    out.style.color = 'var(--err)';
+    out.textContent = 'Error: ' + e;
+  }
+};
+
+function renderMessages() {
+  const box = document.getElementById('messages');
+  if (!state.messages.length) {
+    box.innerHTML = `<div class="empty-hero">
+      <h1>ApexSwarm Studio</h1>
+      <p>Enjambre multi-carril con verificación en sandbox, visión y vista previa interactiva local.</p>
+      <div class="starters">${STARTERS.map((s, i) => `
+        <div class="starter" onclick="useStarter(${i})">
+          <div class="st-t">${s.t}</div><div class="st-d">${s.d}</div>
+        </div>`).join('')}
+      </div>
+    </div>`;
+    return;
+  }
+  box.innerHTML = '';
+  for (const m of state.messages) {
+    const div = document.createElement('div');
+    div.className = 'msg ' + m.role;
+    if (m.images?.length) {
+      const im = document.createElement('div');
+      im.className = 'msg-imgs';
+      m.images.forEach(src => { const img = document.createElement('img'); img.src = src; im.appendChild(img); });
+      div.appendChild(im);
+    }
+    if (m.reasoning) {
+      const det = document.createElement('details');
+      det.className = 'delib';
+      det.innerHTML = `<summary>Deliberación del enjambre</summary><pre></pre>`;
+      det.querySelector('pre').textContent = m.reasoning;
+      div.appendChild(det);
+    }
+    const bub = document.createElement('div');
+    bub.className = 'bubble';
+    bub.textContent = m.content || (m.streaming ? 'Pensando…' : '');
+    div.appendChild(bub);
+    if (m.meta) {
+      const meta = document.createElement('div');
+      meta.className = 'msg-meta';
+      meta.textContent = m.meta;
+      div.appendChild(meta);
+    }
+    box.appendChild(div);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+window.useStarter = (i) => {
+  document.getElementById('promptInput').value = STARTERS[i].p;
+  sendMessage();
+};
+
+function renderAttachments() {
+  const row = document.getElementById('attachRow');
+  row.innerHTML = '';
+  state.pendingImages.forEach((img, idx) => {
+    const ch = document.createElement('span');
+    ch.className = 'attach-chip';
+    ch.innerHTML = `🖼 ${img.name} <button style="background:none;border:0;color:var(--err);cursor:pointer;" onclick="removeImg(${idx})">✕</button>`;
+    row.appendChild(ch);
+  });
+}
+window.removeImg = (idx) => { state.pendingImages.splice(idx, 1); renderAttachments(); };
+
+document.getElementById('imgBtn').onclick = () => document.getElementById('imgInput').click();
+document.getElementById('imgInput').onchange = (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => { state.pendingImages.push({ name: f.name, url: rd.result }); renderAttachments(); };
+  rd.readAsDataURL(f);
+  e.target.value = '';
+};
+
+document.getElementById('newChatBtn').onclick = () => {
+  if (state.streaming) return;
+  state.messages = [];
+  state.artifact = null;
+  document.getElementById('artCol').classList.add('hidden');
+  renderMessages();
+};
+
+async function sendMessage() {
+  if (state.streaming) return;
+  const inp = document.getElementById('promptInput');
+  const text = inp.value.trim();
+  if (!text && !state.pendingImages.length) return;
+  const imgs = state.pendingImages.map(x => x.url);
+  state.pendingImages = [];
+  renderAttachments();
+  inp.value = '';
+
+  state.messages.push({ role: 'user', content: text, images: imgs });
+  const assistant = { role: 'assistant', content: '', reasoning: '', streaming: true, meta: '' };
+  state.messages.push(assistant);
+  state.streaming = true;
+  document.getElementById('sendBtn').disabled = true;
+  renderMessages();
+
+  const apiMsgs = state.messages.slice(0, -1).map(m => {
+    if (m.images?.length) {
+      return {
+        role: m.role,
+        content: [{ type: 'text', text: m.content || 'Analiza esta imagen.' }, ...m.images.map(u => ({ type: 'image_url', image_url: { url: u } }))]
+      };
+    }
+    return { role: m.role, content: m.content };
+  });
+
+  const t0 = performance.now();
+  try {
+    const resp = await fetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: document.getElementById('modelSel').value,
+        reasoning_effort: document.getElementById('effortSel').value,
+        messages: apiMsgs,
+        stream: true
+      })
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() || '';
+      for (const ln of lines) {
+        if (!ln.startsWith('data:')) continue;
+        const raw = ln.slice(5).trim();
+        if (!raw || raw === '[DONE]') continue;
+        let ev;
+        try { ev = JSON.parse(raw); } catch { continue; }
+        const d = ev.choices?.[0]?.delta || {};
+        if (d.reasoning_content || d.reasoning) assistant.reasoning += (d.reasoning_content || d.reasoning);
+        if (d.content) assistant.content += d.content;
+        if (ev.x_apex) {
+          const x = ev.x_apex;
+          assistant.meta = `${x.tier} · ${x.lanes} lanes · ${x.seconds || ((performance.now()-t0)/1000).toFixed(1)}s`;
+        }
+        renderMessages();
+      }
+    }
+    if (!assistant.meta) assistant.meta = `${((performance.now() - t0) / 1000).toFixed(1)}s`;
+    const art = extractArtifact(assistant.content);
+    if (art) showArtifact(art);
+  } catch (err) {
+    assistant.content = 'Error de conexión con ApexSwarm: ' + err.message;
+  } finally {
+    assistant.streaming = false;
+    state.streaming = false;
+    document.getElementById('sendBtn').disabled = false;
+    renderMessages();
+  }
+}
+
+document.getElementById('sendBtn').onclick = sendMessage;
+document.getElementById('promptInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+});
+
+// Live Telemetry SSE
+function drawSpark(canvas, vals) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  if (vals.length < 2) return;
+  const hi = Math.max(10, ...vals);
+  ctx.beginPath();
+  vals.forEach((v, i) => {
+    const x = (i / (vals.length - 1)) * w;
+    const y = h - (v / hi) * (h - 8) - 4;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = '#5AA9FF';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function connectTelemetry() {
+  const es = new EventSource('/v1/apex/telemetry/stream');
+  es.onmessage = (e) => {
+    let snap;
+    try { snap = JSON.parse(e.data); } catch { return; }
+    const u = snap.unified || {};
+    const ok = !!snap.backend_ok;
+    const tps = Number(u.aggregate_tps || u.last_aggregate_tps || 0);
+    state.tpsHistory.push(Number(u.aggregate_tps || 0));
+    if (state.tpsHistory.length > 60) state.tpsHistory.shift();
+
+    for (const id of ['railDot', 'topDot']) {
+      const d = document.getElementById(id);
+      d.className = 'dot ' + (ok ? 'ok' : 'err');
+    }
+    document.getElementById('railStatus').textContent = u.status || (ok ? 'Listo' : 'Desconectado');
+    document.getElementById('topStatus').textContent = u.status || (ok ? 'Listo' : 'Desconectado');
+    document.getElementById('railEngine').textContent = (snap.backend_engine || 'auto').toUpperCase();
+    document.getElementById('topTps').textContent = tps.toFixed(1);
+    document.getElementById('topLanes').textContent = `${u.active_lanes || 0}/${u.max_lanes || 8}`;
+    document.getElementById('topMem').textContent = `${Number(u.active_memory_gb || 0).toFixed(1)} GB`;
+    document.getElementById('railStats').textContent = `${tps.toFixed(0)} tok/s · ${Number(u.active_memory_gb || 0).toFixed(1)} / ${Number(u.total_memory_gb || 0).toFixed(0)} GB`;
+
+    document.getElementById('kpiTps').textContent = `${tps.toFixed(1)} tok/s`;
+    document.getElementById('kpiDrafter').textContent = snap.detail?.engine?.drafter || '—';
+    document.getElementById('kpiMem').textContent = `${Number(u.active_memory_gb || 0).toFixed(1)} GB`;
+    document.getElementById('kpiMemSub').textContent = `Pico: ${Number(snap.detail?.memory?.peak_gb || 0).toFixed(1)} GB · Total: ${Number(u.total_memory_gb || 0).toFixed(0)} GB`;
+    document.getElementById('kpiLanes').textContent = `${u.active_lanes || 0} / ${u.max_lanes || 8}`;
+    document.getElementById('kpiStage').textContent = `Fase: ${u.stage || 'idle'}`;
+    document.getElementById('kpiVer').textContent = `${Number(u.verified_pct || 100).toFixed(0)}%`;
+    document.getElementById('kpiReq').textContent = `${u.total_requests || 0} peticiones · ${Number(u.cascade_fast_hit_pct || 0).toFixed(0)}% Fast-Hit`;
+    drawSpark(document.getElementById('sparkTps'), state.tpsHistory);
+
+    const lanes = snap.detail?.lanes || [];
+    document.getElementById('lanesTbody').innerHTML = lanes.length
+      ? lanes.map(l => `<tr><td>#${l.slot}</td><td>${l.req_id}</td><td>${l.state}</td><td>${l.tps}</td><td>${l.tok_per_step}</td></tr>`).join('')
+      : `<tr><td colspan="5" style="color:var(--t3);">Sin peticiones activas</td></tr>`;
+
+    const runs = (snap.detail?.recent_runs || []).slice().reverse();
+    document.getElementById('runsTbody').innerHTML = runs.length
+      ? runs.map(r => `<tr><td>${r.id}</td><td>${r.tier}</td><td>${r.kind}</td><td>${r.lanes}</td><td>${r.seconds}s</td><td>${r.tokens}</td></tr>`).join('')
+      : `<tr><td colspan="6" style="color:var(--t3);">Aún no hay ejecuciones registradas</td></tr>`;
+  };
+  es.onerror = () => {
+    document.getElementById('topStatus').textContent = 'Reconectando…';
+  };
+}
+
+async function loadSystem() {
+  try {
+    const r = await fetch('/v1/apex/system');
+    const d = await r.json();
+    document.getElementById('railGpu').textContent = 'GPU: ' + (d.gpu || '—');
+    document.getElementById('sysJson').textContent = JSON.stringify(d, null, 2);
+  } catch (e) {
+    document.getElementById('sysJson').textContent = 'Error: ' + e;
+  }
+}
+
+document.getElementById('selfTestBtn').onclick = async () => {
+  const card = document.getElementById('selfTestCard');
+  const out = document.getElementById('selfTestOut');
+  card.style.display = '';
+  out.textContent = 'Ejecutando comprobación de /health + /v1/apex/sandbox/run…';
+  const [h, s] = await Promise.all([
+    fetch('/health').then(r => r.json()),
+    fetch('/v1/apex/sandbox/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'print(sum(range(1, 101)))', language: 'python', timeout: 5 })
+    }).then(r => r.json())
+  ]);
+  out.textContent = JSON.stringify({ health_ok: h.backend_ok, engine: h.backend_engine, sandbox_ok: s.ok, sandbox_stdout: s.stdout.trim() }, null, 2);
+};
+
+renderMessages();
+loadSystem();
+connectTelemetry();
+</script>
+</body>
+</html>

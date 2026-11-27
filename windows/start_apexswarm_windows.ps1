@@ -1,0 +1,187 @@
+﻿<#
+.SYNOPSIS
+    Starts the full ApexSwarm stack on Windows (Strata-Inkling 0.1.70 / llama.cpp / Dual-Brain Hybrid)
+    and optionally opens the frameless Edge WebView2 desktop window at http://127.0.0.1:18940/.
+#>
+
+param(
+    [string]$InstallDir = "$env:LOCALAPPDATA\ApexSwarm",
+    [ValidateSet("strata", "llamacpp", "clover", "hybrid")]
+    [string]$Engine = "strata",
+    [int]$ProxyPort = 18940,
+    [int]$BackendPort = 18888,
+    [int]$CloverPort = 18938,
+    [int]$MaxContext = 65536,
+    [int]$Parallel = 8,
+    [switch]$EcoMode,
+    [switch]$OpenUI
+)
+
+$ErrorActionPreference = "Stop"
+$venvPy = "$InstallDir\venv\Scripts\python.exe"
+$appDir = "$InstallDir\app"
+$logDir = "$InstallDir\logs"
+$pidDir = "$InstallDir\pids"
+New-Item -ItemType Directory -Force -Path $logDir, $pidDir | Out-Null
+
+if (-not (Test-Path $venvPy)) {
+    throw "No se encontró el entorno Python en $venvPy. Ejecuta Instalar-ApexSwarm.bat primero."
+}
+
+$env:PYTHONPATH = "$appDir;$appDir\scripts"
+$env:PYTHONUTF8 = "1"
+
+function Wait-HttpJson {
+    param([string]$Url, [int]$TimeoutSec = 90)
+    for ($i = 0; $i -lt $TimeoutSec; $i++) {
+        try {
+            $r = Invoke-WebRequest -Uri $Url -TimeoutSec 2 -UseBasicParsing
+            if ($r.StatusCode -eq 200) { return $true }
+        } catch {}
+        Start-Sleep -Seconds 1
+    }
+    return $false
+}
+
+$backendModel = "inkling-2-mini"
+$fastArgs = @()
+
+# 1. Start primary Inkling-2-Mini backend (Strata-Inkling or llama.cpp)
+if ($Engine -eq "strata" -or $Engine -eq "hybrid") {
+    if (-not (Wait-HttpJson "http://127.0.0.1:$BackendPort/v1/models" 2)) {
+        $strataBin = Get-ChildItem -Path "$InstallDir\engines\strata-inkling" -Filter "strata-inkling.exe" -Recurse | Select-Object -First 1
+        $controlDir = (Get-ChildItem -Path "$InstallDir\engines\strata-control" -Filter "serve" -Directory -Recurse | Select-Object -First 1).Parent.FullName
+        if (-not $strataBin -or -not $controlDir) {
+            throw "Strata-Inkling no instalado en $InstallDir\engines\strata-inkling."
+        }
+        $modelPath = "$InstallDir\models\inkling-2-mini\Inkling-2-Mini-UD-Q4_K_M.gguf"
+        $dsparkPath = "$InstallDir\models\inkling-2-mini\dspark-Inkling-2-Mini-Q8_0.gguf"
+        $mmprojPath = "$InstallDir\models\inkling-2-mini\mmproj-F16.gguf"
+        $tokPack = "$InstallDir\models\inkling-tok-pack"
+
+        $sArgs = @("--native", $modelPath, "--max-context", "$MaxContext", "--parallel", "$Parallel", "--kv", "k8v4")
+        if (Test-Path $dsparkPath) { $sArgs += @("--dspark", $dsparkPath) }
+        if (Test-Path $mmprojPath) { $sArgs += @("--mmproj", $mmprojPath) }
+
+        $cfgObj = @{
+            arch = "inkling2_loop"
+            exe = $strataBin.FullName
+            cwd = $strataBin.DirectoryName
+            args = $sArgs
+            tokenizer = $tokPack
+            model_name = "inkling-2-mini"
+            log = "$logDir\strata-engine.log"
+            port = $BackendPort
+            gpu = 0
+        }
+        if (Test-Path $mmprojPath) {
+            $cfgObj.vision = @{ in_engine = $true; max_tokens = 1024 }
+        }
+        $cfgPath = "$InstallDir\strata-inkling.json"
+        $cfgObj | ConvertTo-Json -Depth 5 | Set-Content -Path $cfgPath -Encoding UTF8
+
+        Write-Host "[stack] Iniciando Strata-Inkling 0.1.70 (CUDA/HIP · ${Parallel}L · ctx=$MaxContext) en :$BackendPort..." -ForegroundColor Cyan
+        $pStrata = Start-Process -FilePath $venvPy -ArgumentList @("-m", "serve.server", "--engine", "strata", "--config", $cfgPath, "--port", "$BackendPort") `
+            -WorkingDirectory $controlDir -RedirectStandardOutput "$logDir\strata-server.log" -RedirectStandardError "$logDir\strata-server.err.log" `
+            -WindowStyle Hidden -PassThru
+        $pStrata.Id | Set-Content "$pidDir\strata.pid"
+
+        if (-not (Wait-HttpJson "http://127.0.0.1:$BackendPort/v1/models" 240)) {
+            throw "Strata-Inkling no respondió en :$BackendPort. Revisa $logDir\strata-server.err.log"
+        }
+    } else {
+        Write-Host "[stack] Strata-Inkling ya activo en :$BackendPort" -ForegroundColor Green
+    }
+}
+
+# 2. Start llama.cpp backend (standalone llamacpp, standalone clover, or hybrid fast Clover on GPU 1)
+if ($Engine -eq "llamacpp" -or $Engine -eq "clover" -or $Engine -eq "hybrid") {
+    $llamaBin = Get-ChildItem -Path "$InstallDir\engines\llamacpp" -Filter "llama-server.exe" -Recurse | Select-Object -First 1
+    if (-not $llamaBin) {
+        throw "llama-server.exe no encontrado en $InstallDir\engines\llamacpp."
+    }
+    $targetPort = if ($Engine -eq "hybrid" -or $Engine -eq "clover") { $CloverPort } else { $BackendPort }
+    $isCloverModel = ($Engine -eq "clover" -or $Engine -eq "hybrid")
+    $ggufPath = if ($isCloverModel) {
+        "$InstallDir\models\clover-35b\Qwen3.6-35B-A3B-MXFP4_MOE.gguf"
+    } else {
+        "$InstallDir\models\inkling-2-mini\Inkling-2-Mini-UD-Q4_K_M.gguf"
+    }
+    if (-not (Test-Path $ggufPath)) { throw "Modelo GGUF no encontrado: $ggufPath" }
+
+    if ($Engine -eq "hybrid") {
+        $fastArgs = @("--fast-backend-url", "http://127.0.0.1:$CloverPort", "--fast-backend-model", "clover-35b-a3b")
+    } elseif ($Engine -eq "clover") {
+        $BackendPort = $CloverPort
+        $backendModel = "clover-35b-a3b"
+    }
+
+    if (-not (Wait-HttpJson "http://127.0.0.1:$targetPort/v1/models" 2)) {
+        $lArgs = @(
+            "-m", $ggufPath,
+            "-ngl", "99",
+            "-c", "$MaxContext",
+            "-np", "$Parallel",
+            "--flash-attn", "on",
+            "-ctk", "q8_0",
+            "-ctv", "q8_0",
+            "--alias", $(if ($isCloverModel) { "clover-35b-a3b" } else { "inkling-2-mini" }),
+            "--host", "127.0.0.1",
+            "--port", "$targetPort"
+        )
+        if ($Engine -eq "hybrid") {
+            # If dual-GPU system, pin fast Clover to GPU 1 so both brains run in parallel at 609 + 512 tok/s
+            $gpuRows = @(& nvidia-smi --query-gpu=index --format=csv,noheader 2>$null | Where-Object { $_.Trim() })
+            if ($gpuRows.Count -ge 2) { $lArgs += @("--main-gpu", "1", "--tensor-split", "0,1") }
+        }
+        Write-Host "[stack] Iniciando llama-server.exe ($Engine · ${Parallel}L) en :$targetPort..." -ForegroundColor Cyan
+        $pLlama = Start-Process -FilePath $llamaBin.FullName -ArgumentList $lArgs `
+            -WorkingDirectory $llamaBin.DirectoryName -RedirectStandardOutput "$logDir\llamacpp-$targetPort.log" -RedirectStandardError "$logDir\llamacpp-$targetPort.err.log" `
+            -WindowStyle Hidden -PassThru
+        $pLlama.Id | Set-Content "$pidDir\llamacpp-$targetPort.pid"
+
+        if (-not (Wait-HttpJson "http://127.0.0.1:$targetPort/v1/models" 90)) {
+            throw "llama-server.exe no respondió en :$targetPort. Revisa $logDir\llamacpp-$targetPort.err.log"
+        }
+    }
+}
+
+# 3. Start ApexSwarm OpenAI Proxy + Unified Web Control UI on :18940
+if (-not (Wait-HttpJson "http://127.0.0.1:$ProxyPort/health" 2)) {
+    $proxyArgs = @(
+        "-u", "-m", "inkling_lab.apex_server",
+        "--host", "127.0.0.1",
+        "--port", "$ProxyPort",
+        "--backend-url", "http://127.0.0.1:$BackendPort",
+        "--backend-model", $backendModel,
+        "--backend-engine", $Engine,
+        "--deep-lanes", "12",
+        "--tool-lanes", "6"
+    ) + $fastArgs
+    if ($EcoMode) { $proxyArgs += "--eco-mode" }
+
+    Write-Host "[stack] Iniciando ApexSwarm Proxy + Control UI en http://127.0.0.1:$ProxyPort/..." -ForegroundColor Cyan
+    $pProxy = Start-Process -FilePath $venvPy -ArgumentList $proxyArgs `
+        -WorkingDirectory $appDir -RedirectStandardOutput "$logDir\apex-proxy.log" -RedirectStandardError "$logDir\apex-proxy.err.log" `
+        -WindowStyle Hidden -PassThru
+    $pProxy.Id | Set-Content "$pidDir\proxy.pid"
+
+    if (-not (Wait-HttpJson "http://127.0.0.1:$ProxyPort/health" 30)) {
+        throw "ApexSwarm Proxy no arrancó. Revisa $logDir\apex-proxy.err.log"
+    }
+}
+
+Write-Host "`nApexSwarm Stack READY -> http://127.0.0.1:$ProxyPort/ (API: /v1 | engine=$Engine)" -ForegroundColor Green
+
+# 4. Open native frameless Edge WebView2 App window
+if ($OpenUI) {
+    $edge = @(
+        "$env:ProgramFiles (x86)\Microsoft\Edge\Application\msedge.exe",
+        "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($edge) {
+        Start-Process -FilePath $edge -ArgumentList @("--app=http://127.0.0.1:$ProxyPort/", "--window-size=1360,860")
+    } else {
+        Start-Process "http://127.0.0.1:$ProxyPort/"
+    }
+}

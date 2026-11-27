@@ -1,0 +1,360 @@
+import Foundation
+
+enum ApexControlTab: String, CaseIterable, Identifiable {
+    case chatStudio = "Estudio"
+    case telemetry = "Telemetría"
+    case harnesses = "Integraciones"
+    case settings = "Motor y Ajustes"
+
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .chatStudio: return "rectangle.split.2x1"
+        case .telemetry: return "waveform.path.ecg"
+        case .harnesses: return "terminal"
+        case .settings: return "slider.horizontal.3"
+        }
+    }
+}
+
+enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
+    case splash = "splash"
+    case hybrid = "hybrid"
+    case clover = "clover"
+    case mlx = "mlx"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .splash: return "Splash 1.7.3 (8L rápido + Visión)"
+        case .hybrid: return "Híbrido Dual-Brain (Clover + Inkling · 16L)"
+        case .clover: return "Clover Turbo (8L Multi-Canal)"
+        case .mlx: return "MLX 0.32.5 (64L contexto largo)"
+        }
+    }
+    var shortTitle: String {
+        switch self {
+        case .splash: return "Splash 1.7.3"
+        case .hybrid: return "Híbrido (Clover+Inkling)"
+        case .clover: return "Clover Turbo"
+        case .mlx: return "MLX 0.32.5"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .splash: return "NVFP4+MXFP8 Metal + DFlash2 + Visión · ~525 tok/s · revisión visual en vivo"
+        case .hybrid: return "Clover 35B-A3B (borradores ultrarrápidos) + Inkling-2-Mini (juez/verificador/visión) · ~41 GB RAM (Mac ≥64 GB)"
+        case .clover: return "Clover 35B-A3B Híbrido Q8/Q4 · Kapitsa 32-row wide dedup + DFlash2 + VCORESET · ~452–577 tok/s en 8L"
+        case .mlx: return "Motor Python MLX 64 carriles · ideal para repositorios enormes (>64K tokens)"
+        }
+    }
+    var port: Int {
+        switch self {
+        case .splash: return 18888
+        case .hybrid: return 18888
+        case .clover: return 18938
+        case .mlx: return 18936
+        }
+    }
+    var logFilename: String {
+        switch self {
+        case .splash: return "splash-18888.log"
+        case .hybrid: return "splash-18888.log"
+        case .clover: return "clover-18938.log"
+        case .mlx: return "backend-server.log"
+        }
+    }
+}
+
+enum ApexComputeDepth: String, CaseIterable, Identifiable, Codable {
+    case balanced = "medium"
+    case deep = "high"
+    case ultra = "xhigh"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .balanced: return "Equilibrado"
+        case .deep: return "Profundo (Plan + 4L)"
+        case .ultra: return "Ultra (Máx. cómputo)"
+        }
+    }
+    var shortTitle: String {
+        switch self {
+        case .balanced: return "Normal"
+        case .deep: return "Profundo"
+        case .ultra: return "Ultra"
+        }
+    }
+}
+
+enum ApexModelMode: String, CaseIterable, Identifiable, Codable {
+    case auto = "apex-swarm-auto"
+    case max = "apex-swarm-max"
+    case fast = "apex-swarm-fast"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .auto: return "Inteligente (Auto)"
+        case .max: return "Máxima Precisión"
+        case .fast: return "Respuesta Rápida"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .auto: return "Equilibrio automático entre velocidad y verificación"
+        case .max: return "Razonamiento profundo con máxima verificación"
+        case .fast: return "Respuesta directa inmediata"
+        }
+    }
+}
+
+enum ArtifactKind: String, Codable {
+    case html
+    case svg
+    case python
+    case javascript
+    case json
+    case code
+
+    var label: String {
+        switch self {
+        case .html: return "HTML5 / App"
+        case .svg: return "SVG"
+        case .python: return "Python 3"
+        case .javascript: return "JavaScript"
+        case .json: return "JSON"
+        case .code: return "Código"
+        }
+    }
+
+    var fileExtension: String {
+        switch self {
+        case .html: return "html"
+        case .svg: return "svg"
+        case .python: return "py"
+        case .javascript: return "js"
+        case .json: return "json"
+        case .code: return "txt"
+        }
+    }
+
+    var isWebPreviewable: Bool { self == .html || self == .svg }
+    var isSandboxRunnable: Bool { self == .python || self == .javascript }
+}
+
+struct ArtifactVersion: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var version: Int
+    var title: String
+    var kind: ArtifactKind
+    var code: String
+    var createdAt: Date = Date()
+    var sourcePrompt: String
+
+    var isWebPreviewable: Bool { kind.isWebPreviewable }
+    var isSandboxRunnable: Bool { kind.isSandboxRunnable }
+}
+
+struct DeliberationStep: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var timestamp: Double
+    var label: String
+    var kind: String // route | progress | gate | done
+}
+
+struct ChatMessage: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var role: String // "user" | "assistant"
+    var content: String
+    var reasoning: String = ""
+    var deliberation: [DeliberationStep] = []
+    var artifactId: UUID? = nil
+    var imageDataURLs: [String] = []
+    var wallSeconds: Double? = nil
+    var totalTokens: Int? = nil
+    var tierBadge: String? = nil
+    var createdAt: Date = Date()
+
+    enum CodingKeys: String, CodingKey {
+        case id, role, content, reasoning, deliberation, artifactId, imageDataURLs, wallSeconds, totalTokens, tierBadge, createdAt
+    }
+
+    init(
+        id: UUID = UUID(),
+        role: String,
+        content: String,
+        reasoning: String = "",
+        deliberation: [DeliberationStep] = [],
+        artifactId: UUID? = nil,
+        imageDataURLs: [String] = [],
+        wallSeconds: Double? = nil,
+        totalTokens: Int? = nil,
+        tierBadge: String? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.reasoning = reasoning
+        self.deliberation = deliberation
+        self.artifactId = artifactId
+        self.imageDataURLs = imageDataURLs
+        self.wallSeconds = wallSeconds
+        self.totalTokens = totalTokens
+        self.tierBadge = tierBadge
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        role = try c.decode(String.self, forKey: .role)
+        content = try c.decode(String.self, forKey: .content)
+        reasoning = try c.decodeIfPresent(String.self, forKey: .reasoning) ?? ""
+        deliberation = try c.decodeIfPresent([DeliberationStep].self, forKey: .deliberation) ?? []
+        artifactId = try c.decodeIfPresent(UUID.self, forKey: .artifactId)
+        imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
+        wallSeconds = try c.decodeIfPresent(Double.self, forKey: .wallSeconds)
+        totalTokens = try c.decodeIfPresent(Int.self, forKey: .totalTokens)
+        tierBadge = try c.decodeIfPresent(String.self, forKey: .tierBadge)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+    }
+}
+
+struct ControlSession: Identifiable, Codable {
+    var id: UUID = UUID()
+    var title: String
+    var createdAt: Date = Date()
+    var updatedAt: Date = Date()
+    var messages: [ChatMessage] = []
+    var artifacts: [ArtifactVersion] = []
+}
+
+struct ConsoleEntry: Identifiable, Equatable {
+    var id: UUID = UUID()
+    var level: String // log | warn | error
+    var message: String
+    var line: Int? = nil
+    var timestamp: Date = Date()
+}
+
+struct SandboxRunResult: Codable, Equatable {
+    var ok: Bool
+    var returncode: Int
+    var stdout: String
+    var stderr: String
+    var seconds: Double
+    var language: String?
+}
+
+struct SetupStatus: Codable, Equatable {
+    var ready: Bool
+    var splash_ok: Bool
+    var venv_ok: Bool
+    var model_ok: Bool
+    var draft_ok: Bool
+    var free_gb: Double
+    var ram_gb: Int?
+    var required_disk_gb: Double?
+    var recommended_eco: Bool?
+    var model_profile: String?
+    var model_label: String?
+    var model_source: String?
+    var splash_dir: String
+    var proxy_py: String
+    var model_dir: String
+    var draft_dir: String
+    var data_dir: String
+}
+
+// MARK: - Live Telemetry Snapshot (Unified Level 1 + Detailed Level 2)
+
+struct TelemetrySnapshot: Codable {
+    var ts: Double
+    var backend_ok: Bool
+    var backend_engine: String?
+    var unified: UnifiedTelemetry
+    var detail: DetailedTelemetry
+}
+
+struct UnifiedTelemetry: Codable {
+    var status: String
+    var stage: String
+    var aggregate_tps: Double
+    var last_aggregate_tps: Double
+    var dflash2_speedup_x: Double
+    var active_memory_gb: Double
+    var total_memory_gb: Double
+    var active_lanes: Int
+    var max_lanes: Int
+    var last_wall_sec: Double
+    var avg_wall_sec: Double
+    var last_verified_badge: String
+    var cascade_fast_hit_pct: Double
+    var verified_pct: Double
+    var total_requests: Int
+}
+
+struct DetailedTelemetry: Codable {
+    var engine: EngineDetail
+    var memory: MemoryDetail
+    var lanes: [LaneDetail]
+    var proxy: ProxyDetail
+    var recent_runs: [RecentRunRow]
+}
+
+struct EngineDetail: Codable {
+    var model: String?
+    var drafter: String?
+    var active_lanes: Int?
+    var max_lanes: Int?
+    var aggregate_tps: Double?
+    var last_aggregate_tps: Double?
+    var dflash2_avg_tok_per_step: Double?
+    var step_ms_ema: Double?
+    var total_tokens_emitted: Int?
+}
+
+struct MemoryDetail: Codable {
+    var active_gb: Double?
+    var peak_gb: Double?
+    var weights_gb: Double?
+    var pool_kv_gb: Double?
+    var prefix_cached_tokens: Int?
+    var prefix_hit_ratio: Double?
+    var idle_shrink_events: Int?
+}
+
+struct LaneDetail: Codable, Identifiable {
+    var id: Int { slot }
+    var slot: Int
+    var req_id: String
+    var state: String
+    var tokens: Int
+    var think_tokens: Int
+    var tps: Double
+    var tok_per_step: Double
+}
+
+struct ProxyDetail: Codable {
+    var tier0_fast: Int
+    var tier1_tool_swarm: Int
+    var tier2_apex_deep: Int
+    var cascade_fast_hits: Int
+    var invalid_tool_calls_rejected: Int
+    var default_deep_lanes: Int
+    var default_tool_lanes: Int
+}
+
+struct RecentRunRow: Codable, Identifiable {
+    var id: String
+    var ts: Double
+    var tier: String
+    var kind: String
+    var lanes: Int
+    var seconds: Double
+    var tokens: Int
+    var status: String
+}

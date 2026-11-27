@@ -1,0 +1,192 @@
+import SwiftUI
+
+/// Native first-run Setup Wizard shown automatically on any Mac where Splash 1.7.3,
+/// the lightweight proxy venv, Inkling-2-Mini NVFP4, or DFlash2 have not yet been downloaded.
+struct SetupWizardView: View {
+    @ObservedObject var controller: StackController
+
+    var body: some View {
+        ZStack {
+            ApexTheme.surface0.ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 14) {
+                    ApexLogoMark(size: 46)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Configuración inicial de ApexSwarm")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundColor(ApexTheme.textPrimary)
+                        Text("La app solo incluye nuestro código (~3 MB). Descarga ahora los componentes abiertos desde fuentes oficiales para ejecutar IA local con visión en tu Mac.")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(ApexTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    if controller.setupStatus?.ready == true && !controller.isInstallingSetup {
+                        Button(action: { controller.showSetupWizard = false }) {
+                            Image(systemName: "xmark")
+                                .foregroundColor(ApexTheme.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if let st = controller.setupStatus, let ram = st.ram_gb {
+                    HStack(spacing: 10) {
+                        Image(systemName: "memorychip")
+                            .foregroundColor(ApexTheme.accentBright)
+                        Text("Mac detectado: \(ram) GB RAM · Perfil automático: \(st.model_profile == "nvfp4" ? "NVFP4 oficial (8L)" : (st.model_profile == "gguf_iq3" ? "GGUF UD-IQ3_XXS (24 GB · Eco 4L)" : "GGUF UD-Q2_K_XL (16 GB · Eco 2L)"))")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(ApexTheme.accentBright)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(ApexTheme.accentSoft))
+                }
+
+                ApexCard {
+                    VStack(alignment: .leading, spacing: 11) {
+                        componentRow(
+                            title: "Motor Splash 1.7.3 (Metal + Visión + Python 3.13)",
+                            source: "GitHub Releases · incoai/splash · ~103 MB · SHA256",
+                            installed: controller.setupStatus?.splash_ok == true
+                        )
+                        Divider().overlay(ApexTheme.hairline)
+                        componentRow(
+                            title: "Entorno ligero del proxy ApexSwarm",
+                            source: "PyPI · fastapi, uvicorn, aiohttp · ~15 MB",
+                            installed: controller.setupStatus?.venv_ok == true
+                        )
+                        Divider().overlay(ApexTheme.hairline)
+                        componentRow(
+                            title: controller.setupStatus?.model_label ?? "Modelo Inkling-2-Mini (NVFP4 + MXFP8 + Visión)",
+                            source: controller.setupStatus?.model_source ?? "Hugging Face · thinkingmachines/Inkling-2-Mini · ~20.0 GB",
+                            installed: controller.setupStatus?.model_ok == true
+                        )
+                        Divider().overlay(ApexTheme.hairline)
+                        componentRow(
+                            title: "Acelerador especulativo DFlash2",
+                            source: "Hugging Face · incoai/Inkling-2-Mini-DFlash2 · ~944 MB",
+                            installed: controller.setupStatus?.draft_ok == true
+                        )
+                    }
+                }
+
+                if let st = controller.setupStatus {
+                    let reqGb = st.required_disk_gb ?? 22.0
+                    HStack(spacing: 12) {
+                        Image(systemName: "internaldrive")
+                            .foregroundColor(st.free_gb >= reqGb ? ApexTheme.ok : ApexTheme.warn)
+                        Text(String(format: "Espacio libre: %.1f GB (necesario ~%.0f GB) · Destino: ~/Library/Application Support/ApexSwarm", st.free_gb, reqGb))
+                            .font(.system(size: 11.5))
+                            .foregroundColor(ApexTheme.textSecondary)
+                        Spacer()
+                    }
+                }
+
+                if controller.isInstallingSetup || controller.setupProgress > 0 {
+                    ApexCard(highlight: true) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(controller.setupStepLabel.isEmpty ? "Preparando instalación..." : controller.setupStepLabel)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(ApexTheme.textPrimary)
+                                Spacer()
+                                Text("\(Int(controller.setupProgress))%")
+                                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                    .foregroundColor(ApexTheme.accentBright)
+                            }
+                            ProgressView(value: controller.setupProgress, total: 100.0)
+                                .tint(ApexTheme.accent)
+                            if !controller.setupLog.isEmpty {
+                                ScrollView {
+                                    Text(controller.setupLog)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundColor(ApexTheme.textMuted)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .textSelection(.enabled)
+                                }
+                                .frame(height: 110)
+                                .padding(8)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(ApexTheme.surface0))
+                            }
+                        }
+                    }
+                }
+
+                if let err = controller.setupError {
+                    Text(err)
+                        .font(.system(size: 12))
+                        .foregroundColor(ApexTheme.err)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(ApexTheme.surface2))
+                }
+
+                HStack(spacing: 12) {
+                    if !controller.isInstallingSetup {
+                        Button("Comprobar de nuevo") {
+                            controller.checkSetupStatus(openWizardIfMissing: false)
+                        }
+                        .buttonStyle(.bordered)
+
+                        if controller.setupStatus?.ready != true {
+                            Button("Omitir por ahora") {
+                                controller.showSetupWizard = false
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundColor(ApexTheme.textMuted)
+                        }
+                    }
+
+                    Spacer()
+
+                    if controller.setupStatus?.ready == true {
+                        Button("Continuar a ApexSwarm") {
+                            controller.showSetupWizard = false
+                            if !controller.isOnline { controller.startStack() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(ApexTheme.accent)
+                    } else {
+                        Button(controller.isInstallingSetup ? "Descargando..." : "Descargar e instalar componentes") {
+                            controller.runSetupInstaller()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(ApexTheme.accent)
+                        .disabled(controller.isInstallingSetup)
+                    }
+                }
+            }
+            .padding(28)
+            .frame(maxWidth: 680)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(ApexTheme.surface1)
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(ApexTheme.hairlineStrong, lineWidth: 1))
+            )
+            .shadow(color: Color.black.opacity(0.5), radius: 30)
+        }
+    }
+
+    private func componentRow(title: String, source: String, installed: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: installed ? "checkmark.circle.fill" : "arrow.down.circle")
+                .font(.system(size: 16))
+                .foregroundColor(installed ? ApexTheme.ok : ApexTheme.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(ApexTheme.textPrimary)
+                Text(source)
+                    .font(.system(size: 11))
+                    .foregroundColor(ApexTheme.textMuted)
+            }
+            Spacer()
+            Text(installed ? "Instalado" : "Pendiente")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(installed ? ApexTheme.ok : ApexTheme.textSecondary)
+        }
+    }
+}
