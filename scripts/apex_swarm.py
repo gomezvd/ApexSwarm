@@ -479,7 +479,7 @@ class Swarm:
         )
         target_endpoint = self.fast_endpoint if use_fast_brain else self.endpoint
         target_model = self.fast_model if use_fast_brain else self.model
-        is_clover = "clover" in str(target_model or "").lower()
+        is_clover = bool(use_fast_brain or ("clover" in str(target_model or "").lower()))
         temp_val = (
             (0.6 if is_clover else 0.5)
             if (stage in _sample_stages or eff in ("medium", "high", "xhigh"))

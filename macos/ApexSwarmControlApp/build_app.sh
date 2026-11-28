@@ -44,6 +44,8 @@ RUNTIME_DST="$APP_DIR/Contents/Resources/ApexRuntime"
 mkdir -p "$RUNTIME_DST/inkling_lab" "$RUNTIME_DST/scripts"
 cp "$REPO_ROOT/inkling_lab/__init__.py" "$RUNTIME_DST/inkling_lab/"
 cp "$REPO_ROOT/inkling_lab/apex_server.py" "$RUNTIME_DST/inkling_lab/"
+cp "$REPO_ROOT/inkling_lab/jev_router.py" "$RUNTIME_DST/inkling_lab/"
+[[ -f "$REPO_ROOT/inkling_lab/web_ui.html" ]] && cp "$REPO_ROOT/inkling_lab/web_ui.html" "$RUNTIME_DST/inkling_lab/"
 for f in apex_swarm.py apex_review.py apex_sandbox.py apex_utils.py bootstrap_apexswarm.sh start_apexswarm_stack.sh; do
   cp "$REPO_ROOT/scripts/$f" "$RUNTIME_DST/scripts/$f"
 done

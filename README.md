@@ -20,11 +20,41 @@ the interactive demos and charts. [Original presentation](ApexSwarm-Presentacion
 
 | Highlight | Reported result |
 | --- | --- |
+| **v0.1.3 (v5 Hybrid-Jev Unified) LiveCodeBench record (`40/40`)** | **37/40 (92.5% ± 4.16%)** at `158.0 s/prob` (`+2.5 pts`, `1.27×` faster vs v4 Balanced `36/40 = 90.0%`), with **`24.2–24.7 GB` total RAM** (`Inkling-2-Mini` + unified `Qwen3.5-4B` Jev/Tier-0) and **`0.20–0.60 s`** everyday replies |
 | **v0.1.2 (v4.1 engine) single-pass record (`v3.1-extreme`, 24/24)** | **96.75 / 100 (22/24 full pass)** in `74.9 min` using **Inkling-2-Mini NVFP4 + Vision on Splash 1.7.3** (default ≥32 GB) + **GSQ-RCO IQ3_S (11.43 GB)** for 16–24 GB Macs |
 | Gain vs single-lane baseline (Splash 1.7.3) | **+44.75 points** (`52.00 → 96.75`), 4/6 pillars at 100%, 27% faster than v3 Balanced |
 | v4 default-model shootout (`24/24` single pass) | **Inkling-2-Mini (96.75 · ~19.5 GB)** beats Hybrid Dual-Brain (`81.08 · ~40 GB`) by **+15.67 pts** and Clover (`64.82 · 23.0m`) by **+31.93 pts** |
 | Four-turn agentic debugging | **9.26 s**, within a six-scenario suite with 6/6 passes and zero ApexSwarm JSON-schema errors |
-| Distributable installers (`v0.1.2`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.1.2.dmg`) + Windows ZIP (`installers/ApexSwarm-Windows-Installer-0.1.2.zip`) + Python wheel |
+| Distributable installers (`v0.1.3`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.1.3.dmg`) + Windows ZIP (`installers/ApexSwarm-Windows-Installer-0.1.3.zip`) + Python wheel |
+
+## Release v0.1.3 — Unified Hybrid-Jev System-1 Architecture
+
+`v0.1.3` introduces a **single-process System-1 Jev 3-way Cascade Router**
+(`inkling_lab/jev_router.py`) integrated directly into `inkling_lab/apex_server.py`
+and `scripts/start_apexswarm_stack.sh`, replacing the legacy 40 GB `Clover` hybrid
+stack with a compact **`24.7 GB` unified architecture** that fits 32 GB+ Macs:
+
+- **One compact fast model (`Qwen3.5-4B-4bit + DFlash2`, ~4.6 GB on Kapitsa) does both jobs:**
+  1. **System-1 Jev 3-way Router (`openai_1tok` mode, `max_tokens=1`, ~61 ms p50):** classifies every eligible turn into `FAST_DIRECT`, `HYBRID_CASCADE`, or `STRONG_DIRECT` with **20/20 (100%)** real-world 3-way accuracy, **0/24** under-routing on `v3.1-extreme`, and **0/65** under-routing on LiveCodeBench / AIME25 / MMLU-Pro preflight — zero extra RAM and zero external Python sidecar required (external SemIf `/score_shared` remains supported via `--jev-mode semif`).
+  2. **Ultra-fast Tier-0 Worker (`540 tok/s`, `32 ms` TTFT, `reasoning_effort=none`):** handles `FAST_DIRECT` turns (chat, titles, JSON extraction, log summaries, tiny helpers) in **`0.20–0.60 s`** (41×–336× faster than over-escalated 12-lane turns), running Jev **before** English pivot so trivial non-English prompts never pay a translation round-trip.
+- **Verified Live A/B/C Decision Benchmark (12 auto-graded tasks · 4 Daily + 4 Medium Engineering + 4 Frontier `v3.1-extreme`, Apple M5 Max):**
+
+| Stack | Score (12 tasks) | Total Wall Time | Daily `fast_direct` | Medium (4) | Frontier (4) | Total RAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control: `Inkling-2-Mini` only (`Splash`, heuristic) | 95.95% (`11/12`) | 22.8 min (`1,369 s`) | 52.9 s (`75%`) | 100% (`656 s`) | 100% (`592 s`) | ~20.2 GB |
+| **★ Profile A Universal (`Inkling` + `Qwen3.5-4B` + Jev)** | **100.0% (`12/12`)** | **12.6 min (`759 s` · 1.80×)** | **1.3 s (`100%` · 41×)** | **100% (`424 s`)** | **100% (`252 s`)** | **~24.7 GB** *(unified)* |
+| Profile B Power (`Inkling` + `Qwen3.6-35B-A3B` + Jev) | 100.0% (`12/12`) | 15.7 min (`945 s` · 1.45×) | 1.5 s (`100%` · 35×) | 100% (`595 s`) | 100% (`257 s`) | ~45.2 GB |
+
+- **New Public LiveCodeBench Record (`40/40`, 20 Medium + 20 Hard):** **`37/40 (92.5% ± 4.16%)`** at **`158.0 s/prob`** mean (`+2.5 pts` and `1.27×` faster than `v4 Balanced` `36/40 = 90.0%` at `199.9 s/prob`), running at **`24.2 GB`** active RAM with `0` Jev fallbacks.
+- **Optional Fast Profiles (`scripts/start_apexswarm_stack.sh`):** `APEX_ENGINE=hybrid` now defaults to unified `APEX_FAST_PROFILE=qwen35-4b` with `--jev-router-url self --jev-mode openai_1tok` (`APEX_FAST_PROFILE=qwen36-35b` and `clover` remain available as opt-in profiles; `APEX_JEV_ROUTER_URL=off` disables Jev).
+
+### Prebuilt Installers (`v0.1.3`)
+
+Prebuilt distributable installers are included under [`installers/`](installers/)
+with checksums in [`installers/SHA256SUMS.txt`](installers/SHA256SUMS.txt):
+- **macOS (Apple Silicon):** `installers/ApexSwarm-Control-Installer-0.1.3.dmg`
+- **Windows (portable bundle):** `installers/ApexSwarm-Windows-Installer-0.1.3.zip`
+- **Python wheel:** `installers/apexswarm-0.1.3-py3-none-any.whl`
 
 ## Release v0.1.2 — v4.1 Engine, Default Model & Compact GSQ-RCO Tier
 
@@ -59,14 +89,6 @@ strict OS `sandbox-exec` isolation, and per-lane usage reporting.
 - **mlx-serve 26.11.4:** `68.9` (1L) · `68.8` (4L) · `68.8 tok/s` (8L) · `242.4` (16L)
 - **TensorFold 1.3.6:** `28.6` (1L) · `42.2` (4L) · `50.4 tok/s` (8L)
 - **Kapitsa Clover Multi-Canal (optional Turbo):** `278.9` (1L) · `422.6` (4L) · **`476.4–577.0 tok/s` (8L)**
-
-### Prebuilt Installers (`v0.1.2`)
-
-Prebuilt distributable installers are included under [`installers/`](installers/)
-with checksums in [`installers/SHA256SUMS.txt`](installers/SHA256SUMS.txt):
-- **macOS (Apple Silicon):** `installers/ApexSwarm-Control-Installer-0.1.2.dmg`
-- **Windows (portable bundle):** `installers/ApexSwarm-Windows-Installer-0.1.2.zip`
-- **Python wheel:** `installers/apexswarm-0.1.2-py3-none-any.whl`
 
 ## The three layers of a local AI stack
 
@@ -581,7 +603,7 @@ python -m pytest
 
 This independent repository was extracted from the `next-lm_v1.0` workspace,
 whose base commit was `26c1124`, together with the ApexSwarm working sources
-present at export time. The package version is `0.1.2`.
+present at export time. The package version is `0.1.3`.
 
 ## License
 

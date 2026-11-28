@@ -300,9 +300,22 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
   fi
 fi
 
+if [[ -n "${APEX_FAST_PROFILE:-}" ]]; then
+  FAST_PROFILE="$APEX_FAST_PROFILE"
+elif [[ "$ENGINE" == "hybrid" && ( -f "$RUNTIME_ROOT/output/models/qwen35-4b-mlx4-dflash/config.json" || -f "$HOME/next-lm_v1.0/output/models/qwen35-4b-mlx4-dflash/config.json" ) ]]; then
+  FAST_PROFILE="qwen35-4b"
+else
+  FAST_PROFILE="clover"
+fi
 if [[ "$ENGINE" == "clover" || "$ENGINE" == "hybrid" ]]; then
   CLOVER_PORT="${APEX_CLOVER_PORT:-18938}"
-  CLOVER_MODEL="${APEX_CLOVER_MODEL:-clover-35b-a3b}"
+  if [[ "$ENGINE" == "hybrid" && "$FAST_PROFILE" == "qwen35-4b" ]]; then
+    CLOVER_MODEL="${APEX_CLOVER_MODEL:-qwen35-4b}"
+  elif [[ "$ENGINE" == "hybrid" && "$FAST_PROFILE" == "qwen36-35b" ]]; then
+    CLOVER_MODEL="${APEX_CLOVER_MODEL:-qwen3.6-35b-a3b}"
+  else
+    CLOVER_MODEL="${APEX_CLOVER_MODEL:-clover-35b-a3b}"
+  fi
   if [[ "$ENGINE" == "clover" ]]; then
     BACKEND_PORT="${APEX_BACKEND_PORT:-$CLOVER_PORT}"
     BACKEND_MODEL="${APEX_BACKEND_MODEL:-$CLOVER_MODEL}"
@@ -335,16 +348,42 @@ if [[ "$ENGINE" == "clover" || "$ENGINE" == "hybrid" ]]; then
 
   CLOVER_HOME=""
   CLOVER_MODEL_DIR=""
-  for cand_root in "$RUNTIME_ROOT" "$HOME/next-lm_v1.0" "$DATA_DIR"; do
-    if [[ -f "$cand_root/.runtime/clover/kapitsa-home/models/clover-35b-a3b-hybrid/config.json" ]]; then
-      CLOVER_HOME="$cand_root/.runtime/clover/kapitsa-home"
-      CLOVER_MODEL_DIR="$CLOVER_HOME/models/clover-35b-a3b-hybrid"
-      break
+  if [[ "$ENGINE" == "hybrid" && "$FAST_PROFILE" == "qwen35-4b" ]]; then
+    for cand_bin in "$RUNTIME_ROOT/.runtime/kapitsa-0.2.39/bin/kapitsa" "$HOME/next-lm_v1.0/.runtime/kapitsa-0.2.39/bin/kapitsa"; do
+      [[ -x "$cand_bin" ]] && KAPITSA_BIN="$cand_bin" && break
+    done
+    for cand_root in "$RUNTIME_ROOT" "$HOME/next-lm_v1.0"; do
+      if [[ -f "$cand_root/output/models/qwen35-4b-mlx4-dflash/config.json" ]]; then
+        CLOVER_MODEL_DIR="$cand_root/output/models/qwen35-4b-mlx4-dflash"
+        break
+      fi
+    done
+    if [[ -z "$CLOVER_MODEL_DIR" ]]; then
+      print -u2 "[stack] Qwen3.5-4B fast profile model not found in output/models/qwen35-4b-mlx4-dflash"
+      exit 1
     fi
-  done
-  if [[ -z "$CLOVER_MODEL_DIR" ]]; then
-    print -u2 "[stack] Clover hybrid model not found in .runtime/clover/kapitsa-home/models/clover-35b-a3b-hybrid"
-    exit 1
+  elif [[ "$ENGINE" == "hybrid" && "$FAST_PROFILE" == "qwen36-35b" ]]; then
+    for cand_bin in "$RUNTIME_ROOT/.runtime/kapitsa-0.2.39/bin/kapitsa" "$HOME/next-lm_v1.0/.runtime/kapitsa-0.2.39/bin/kapitsa"; do
+      [[ -x "$cand_bin" ]] && KAPITSA_BIN="$cand_bin" && break
+    done
+    if [[ -f "$HOME/.cache/kapitsa/models/qwen3.6-35b-a3b-4bit/config.json" ]]; then
+      CLOVER_MODEL_DIR="$HOME/.cache/kapitsa/models/qwen3.6-35b-a3b-4bit"
+    else
+      print -u2 "[stack] Qwen3.6-35B-A3B 4-bit model not found in ~/.cache/kapitsa/models/qwen3.6-35b-a3b-4bit (run: kapitsa pull 35b)"
+      exit 1
+    fi
+  else
+    for cand_root in "$RUNTIME_ROOT" "$HOME/next-lm_v1.0" "$DATA_DIR"; do
+      if [[ -f "$cand_root/.runtime/clover/kapitsa-home/models/clover-35b-a3b-hybrid/config.json" ]]; then
+        CLOVER_HOME="$cand_root/.runtime/clover/kapitsa-home"
+        CLOVER_MODEL_DIR="$CLOVER_HOME/models/clover-35b-a3b-hybrid"
+        break
+      fi
+    done
+    if [[ -z "$CLOVER_MODEL_DIR" ]]; then
+      print -u2 "[stack] Clover hybrid model not found in .runtime/clover/kapitsa-home/models/clover-35b-a3b-hybrid"
+      exit 1
+    fi
   fi
 
   # Free MLX (and Splash if pure clover) backends so GPU RAM stays clean
@@ -355,12 +394,12 @@ if [[ "$ENGINE" == "clover" || "$ENGINE" == "hybrid" ]]; then
   done
 
   if curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" 2>/dev/null | grep -q "$CLOVER_MODEL"; then
-    print -r -- "[stack] Backend Kapitsa Clover Multi-Canal already healthy on :$CLOVER_PORT"
+    print -r -- "[stack] Backend Kapitsa Fast ($CLOVER_MODEL) already healthy on :$CLOVER_PORT"
   else
     prepare_port "$CLOVER_PORT"
-    print -r -- "[stack] Starting Kapitsa Clover Multi-Canal (${CLOVER_SLOTS}L · ctx=${CLOVER_CTX} · batch_rows=${CLOVER_BATCH_ROWS} · vcoreset=${CLOVER_VCORESET}) on :$CLOVER_PORT..."
+    print -r -- "[stack] Starting Kapitsa Fast ($CLOVER_MODEL · ${CLOVER_SLOTS}L · ctx=${CLOVER_CTX}) on :$CLOVER_PORT..."
     (
-      export KAPITSA_HOME="$CLOVER_HOME"
+      [[ -n "$CLOVER_HOME" ]] && export KAPITSA_HOME="$CLOVER_HOME"
       export KAPITSA_NO_AUTO_UPDATE="1"
       export NI_KFLASH_BLOCK="8"
       export NI_KFLASH_SELUPD="0"
@@ -430,6 +469,16 @@ if [[ "$ENGINE" == "mlx" ]]; then
   fi
 fi
 
+JEV_ROUTER_ARGS=()
+if [[ -n "${APEX_JEV_ROUTER_URL:-}" ]]; then
+  JEV_ROUTER_ARGS+=(--jev-router-url "$APEX_JEV_ROUTER_URL")
+elif [[ "$ENGINE" == "hybrid" ]]; then
+  # Unified single-process Jev System-1 router: reuses the fast Kapitsa backend (0 extra RAM, ~61 ms p50!)
+  JEV_ROUTER_ARGS+=(--jev-router-url self --jev-mode openai_1tok)
+fi
+[[ -n "${APEX_JEV_POLICY:-}" ]] && JEV_ROUTER_ARGS+=(--jev-policy "$APEX_JEV_POLICY")
+[[ -n "${APEX_JEV_MODE:-}" ]] && JEV_ROUTER_ARGS+=(--jev-mode "$APEX_JEV_MODE")
+
 # Always ensure proxy points to the chosen backend engine/port
 if curl -fsS -m 2 "http://127.0.0.1:$PROXY_PORT/health" 2>/dev/null | grep -q "\"backend_engine\":\"$ENGINE\""; then
   print -r -- "[stack] ApexSwarm proxy already healthy on :$PROXY_PORT -> :$BACKEND_PORT ($ENGINE)"
@@ -442,6 +491,7 @@ else
     --backend-model "$BACKEND_MODEL" \
     --backend-engine "$ENGINE" \
     "${FAST_BACKEND_ARGS[@]}" \
+    "${JEV_ROUTER_ARGS[@]}" \
     --deep-lanes "$DEEP_LANES" --tool-lanes "$TOOL_LANES" \
     "${ECO_FLAG[@]}" \
     < /dev/null > "$LOG_DIR/apex-proxy.log" 2>&1 &

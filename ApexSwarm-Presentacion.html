@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>ApexSwarm v0.1.2 — Motor de Razonamiento Compuesto Local para Apple Silicon</title>
+<title>ApexSwarm v0.1.3 — Motor de Razonamiento Compuesto Local (v5 Unified Hybrid-Jev) para Apple Silicon</title>
 <style>
   :root {
     --s0: #0B0D11;
@@ -239,7 +239,7 @@
       <a href="#harnesses">OpenCode / OMP / Pi</a>
       <a href="#instalador">Instalador 2.6 MB</a>
     </nav>
-    <span class="pill-badge"><span class="dot"></span>v0.1.2 · Apple Silicon · 100% Local</span>
+    <span class="pill-badge"><span class="dot"></span>v0.1.3 · v5 Unified Hybrid-Jev · Apple Silicon · 100% Local</span>
   </div>
 </header>
 
@@ -876,6 +876,7 @@
           <li><strong>Auditoría de tests + Reparación dual:</strong> rescata casos límite válidos y ejecuta parche quirúrgico + reescritura <em>clean-room</em> en paralelo.</li>
           <li><strong>Streaming Sample-First Early-Abort + TIR Self-Repair (v4.1):</strong> verifica muestras STDIN en streaming (<code>FIRST_COMPLETED</code>) cancelando rezagados al llegar a 2 aprobados, auto-repara scripts Python en 1 turno aislado y añade <code>exec_arbiter</code> + <em>Empty-Zero Sentinel</em>.</li>
           <li><strong>Death-Spiral Rescue + <code>SpecVerify</code> + <code>sandbox_scope()</code> (v4.1):</strong> rescata bucles de fallos agénticos (<code>B=3..6</code>), aísla borradores rápidos en modo Híbrido sin contaminar Inkling y limpia subprocesos con <code>SIGKILL</code> al cancelar.</li>
+          <li><strong>Router System-1 Jev Unificado + <code>Qwen3.5-4B-4bit + DFlash2</code> (v5 · v0.1.3):</strong> un único proceso Kapitsa (<code>4.6 GB</code>, <strong>~540 tok/s</strong>) realiza tanto el enrutado 3 vías (<code>FAST_DIRECT / HYBRID_CASCADE / STRONG_DIRECT</code>, <code>61 ms</code> p50, <strong>20/20 = 100%</strong>) como las respuestas directas en <code>0.2–0.6 s</code> (<code>41×</code> más rápido en diario), bajando el stack Híbrido completo a <strong>24.7 GB RAM</strong> (apto para Macs 32 GB) y elevando <strong>LiveCodeBench a 37/40 (92.5%)</strong> en <code>158 s/prob</code> (<code>1.27×</code> más rápido que v4).</li>
         </ul>
       </div>
       <div class="card">
@@ -1102,7 +1103,7 @@ r = client.chat.completions.create(model="apex-swarm-auto", messages=[{"role":"u
 
 <footer>
   <div class="container">
-    <strong>ApexSwarm v0.1.2 (motor v4.1)</strong> · Motor de Razonamiento Compuesto Local para Apple Silicon · Modelo por defecto: <strong>Inkling-2-Mini NVFP4 + Visión (Splash 1.7.3)</strong> · Modo Turbo opcional: Clover-35B-A3B (Kapitsa) · Todas las métricas medidas en Apple M5 Max (128 GB).
+    <strong>ApexSwarm v0.1.3 (motor v5 Unified Hybrid-Jev)</strong> · Motor de Razonamiento Compuesto Local para Apple Silicon · Modelo por defecto: <strong>Inkling-2-Mini NVFP4 + Visión (Splash 1.7.3)</strong> + <strong>Qwen3.5-4B-4bit DFlash2 (Kapitsa, 24.7 GB totales)</strong> · Perfil Power opcional: Qwen3.6-35B-A3B-4bit · Todas las métricas medidas en Apple M5 Max (128 GB).
   </div>
 </footer>
 

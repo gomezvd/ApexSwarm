@@ -26,6 +26,7 @@ fi
 
 # Copy latest Layer 3 runtime + unified Web UI + Windows installer
 cp "$ROOT/inkling_lab/apex_server.py" "$STAGE/ApexSwarm-Windows/inkling_lab/"
+cp "$ROOT/inkling_lab/jev_router.py" "$STAGE/ApexSwarm-Windows/inkling_lab/"
 cp "$ROOT/inkling_lab/web_ui.html" "$STAGE/ApexSwarm-Windows/inkling_lab/"
 touch "$STAGE/ApexSwarm-Windows/inkling_lab/__init__.py"
 for f in apex_swarm.py apex_sandbox.py apex_review.py apex_utils.py; do

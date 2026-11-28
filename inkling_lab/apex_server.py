@@ -61,6 +61,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 import apex_sandbox  # noqa: E402
 import apex_swarm  # noqa: E402
+from inkling_lab import jev_router  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
 
 
@@ -500,6 +501,8 @@ class RouteDecision:
     lanes: int
     reason: str
     problem_kind: str = "general"  # "python" | "js" | "json" | "patch" | "general"
+    route_mode: str = ""  # "" | "fast_direct" | "hybrid_cascade" | "strong_direct"
+    use_fast_wave1a: bool | None = None  # None=default hybrid; False=skip fast draft Wave 1A
 
 
 _QUANT_REASONING_RE = re.compile(
@@ -993,6 +996,11 @@ class ProxyStats:
     tier2_apex_deep: int = 0
     invalid_tool_calls_rejected: int = 0
     death_spiral_rescues: int = 0
+    jev_routed: int = 0
+    jev_fast_direct: int = 0
+    jev_hybrid_cascade: int = 0
+    jev_strong_direct: int = 0
+    jev_fallbacks: int = 0
     total_requests: int = 0
     cascade_fast_hits: int = 0
     sandbox_verified_count: int = 0
@@ -1019,11 +1027,34 @@ class ApexSwarmProxy:
         eco_mode: bool = False,
         fast_backend_url: str | None = None,
         fast_backend_model: str | None = None,
+        jev_router_url: str | None = None,
+        jev_policy: str = "balanced",
+        jev_mode: str = "auto",
     ):
         self.backend_url = backend_url.rstrip("/")
         self.backend_model = backend_model
         self.fast_backend_url = fast_backend_url.rstrip("/") if fast_backend_url else None
         self.fast_backend_model = fast_backend_model or None
+        raw_jev = (jev_router_url or "").strip()
+        if raw_jev.lower() in ("off", "none", "disabled"):
+            resolved_jev_url = None
+        elif raw_jev.lower() == "self":
+            resolved_jev_url = self.fast_backend_url
+        else:
+            resolved_jev_url = raw_jev.rstrip("/") if raw_jev else None
+        self.jev_router_url = resolved_jev_url
+        self.jev_policy = jev_policy if jev_policy in jev_router.VALID_POLICIES else "balanced"
+        self.jev_mode = jev_mode if jev_mode in jev_router.VALID_MODES else "auto"
+        self.jev_router = (
+            jev_router.JevRouterClient(
+                self.jev_router_url,
+                model=self.fast_backend_model or "qwen35-4b",
+                mode=self.jev_mode,
+                policy=self.jev_policy,
+            )
+            if self.jev_router_url
+            else None
+        )
         self.eco_mode = bool(eco_mode)
         self.default_deep_lanes = min(default_deep_lanes, 6) if self.eco_mode else default_deep_lanes
         self.default_tool_lanes = min(default_tool_lanes, 4) if self.eco_mode else default_tool_lanes
@@ -1326,7 +1357,8 @@ class ApexSwarmProxy:
         is_hyb = self.is_hybrid
         fast_ready = (await self._probe_fast_ready()) if is_hyb else False
         if is_hyb and fast_ready and sys.platform == "darwin":
-            active_gb = round(active_gb + 21.0, 2)
+            fast_add_gb = 4.6 if jev_router.is_small_fast_model(self.fast_backend_model) else 21.0
+            active_gb = round(active_gb + fast_add_gb, 2)
         kt = self._kapitsa_telemetry if is_clover else {}
         llama_slots = (await self._probe_llamacpp_slots()) if (is_llamacpp and ready) else 0
         if is_clover:
@@ -1434,17 +1466,19 @@ class ApexSwarmProxy:
         target_model = self.fast_backend_model if routed_fast else self.backend_model
         p["model"] = target_model
         tm_low = str(target_model or "").lower()
-        is_clover_call = (self.resolved_engine == "clover") or (
+        is_fast_nonthink = (self.resolved_engine == "clover") or routed_fast
+        is_text_only_fast = (self.resolved_engine == "clover") or (
             routed_fast and ("clover" in tm_low or "qwen3.6" in tm_low or "qwen36" in tm_low)
         )
-        if is_clover_call:
-            # Clover Turbo optimal settings: fast non-thinking mode + recommended sampling (top_p=0.95, top_k=20)
+        if is_fast_nonthink:
+            # Fast backend optimal settings: non-thinking mode + recommended sampling (top_p=0.95, top_k=20)
             p["reasoning_effort"] = "none"
             p.pop("thinking_token_budget", None)
             p.pop("k_schedule", None)
             p.setdefault("top_p", 0.95)
             p.setdefault("top_k", 20)
-            # Strip multimodal image blocks gracefully if any (Clover is text-only)
+        if is_text_only_fast:
+            # Strip multimodal image blocks gracefully if any (text-only MoE fast backends like Clover)
             msgs = p.get("messages")
             if isinstance(msgs, list):
                 clean_msgs = []
@@ -2290,6 +2324,9 @@ class ApexSwarmProxy:
                         "role": "system",
                         "content": base_sys
                         + "\nDeliver ONE complete, self-contained, production-quality HTML5 file (with inline <style> and <script>). "
+                        "Default Design System (apply ONLY when the user prompt does not specify another theme, aesthetic, or palette): "
+                        "commit to a disciplined tonal palette (neutral elevation scale + 1 signature accent color), crisp typographic hierarchy with tabular numerals, generous negative space, WCAG>=4.5 contrast, and zero overlapping UI. "
+                        "If the user explicitly requests a specific theme, style, or multicolor palette (e.g., neon, space, arcade, retro, pastel), honor the user's request literally. "
                         "Write crisp, compact, zero-bloat CSS and JS (~240-380 lines total) so the ENTIRE file completes cleanly through </html> without ever truncating. "
                         "Always define an explicit `.hidden { display: none !important; }` CSS rule for every modal/overlay (start, pause, game-over) so hidden overlays never block gameplay. "
                         "Zero placeholders, zero TODOs, zero broken external links. Output raw HTML (or one ```html block).",
@@ -2455,13 +2492,15 @@ class ApexSwarmProxy:
             cands: list[tuple[str, str]] = []
             fallback_stage_a_reasons: list[str] = []
             stage_a_all_truncated = False
+            allow_fast_wave1a = bool(self.is_hybrid and (decision.use_fast_wave1a is not False))
             use_stage_a = (cprof["level"] == "balanced" or cprof.get("eco")) and k_lanes >= 2
             if use_stage_a:
-                if self.is_hybrid:
+                if allow_fast_wave1a:
                     # Zero-GPU-Contention Dual-Brain Stage A:
-                    # Wave A1: 2 fast Clover lanes at 100% GPU bandwidth -> Wave A2: 1 fast Inkling cross-verifier if Clover agrees!
+                    # Wave A1: 2 fast draft lanes at 100% GPU bandwidth -> Wave A2: 1 fast Inkling cross-verifier if drafts agree!
+                    fast_lbl = self.fast_backend_model or "fast"
                     await on_progress(
-                        f"[ApexSwarm · Dual-Brain Stage A1 · {cprof['level']}] Running 2 fast Clover lanes at 100% GPU bandwidth...\n"
+                        f"[ApexSwarm · Dual-Brain Stage A1 · {cprof['level']}] Running 2 fast {fast_lbl} lanes at 100% GPU bandwidth...\n"
                     )
                     a_outs = await asyncio.gather(
                         *(
@@ -2530,7 +2569,7 @@ class ApexSwarmProxy:
                     k0 = _extract_canonical_answer(a_texts[0])
                     k1 = _extract_canonical_answer(a_texts[1])
                     if k0 is not None and k0 == k1:
-                        if self.is_hybrid:
+                        if allow_fast_wave1a:
                             # Wave A2: 1 fast Inkling cross-model verification at 100% GPU bandwidth (zero contention!)
                             await on_progress(
                                 f"[ApexSwarm · Dual-Brain Stage A2] Clover 2/2 agreed ({k0}) -> verifying with 1 Inkling lane...\n"
@@ -2784,7 +2823,12 @@ class ApexSwarmProxy:
 
         # Executable / structured problem (python / js / json / patch) -> full ApexSwarm with sandbox!
         prob = apex_swarm.Problem(contract, prompt, kind_override=decision.problem_kind)
-        swarm_lanes = int(cprof["swarm_lanes"])
+        allow_fast_swarm = bool(self.is_hybrid and (decision.use_fast_wave1a is not False))
+        swarm_lanes = (
+            min(int(cprof["swarm_lanes"]), int(decision.lanes))
+            if decision.route_mode == "hybrid_cascade"
+            else int(cprof["swarm_lanes"])
+        )
         swarm = apex_swarm.Swarm(
             sess,
             self.backend_url,
@@ -2793,8 +2837,8 @@ class ApexSwarmProxy:
             swarm_lanes,
             on_progress=on_progress,
             max_tokens_cap=int(cprof["swarm_max_tok_cap"]),
-            fast_endpoint=self.fast_backend_url if self.is_hybrid else None,
-            fast_model=self.fast_backend_model if self.is_hybrid else None,
+            fast_endpoint=self.fast_backend_url if allow_fast_swarm else None,
+            fast_model=self.fast_backend_model if allow_fast_swarm else None,
         )
         with apex_sandbox.sandbox_scope():
             answer = await swarm.solve()
@@ -2856,7 +2900,8 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             fast_ok = (await proxy._probe_fast_ready()) if proxy.is_hybrid else False
             active_gb, rss_gb = (await proxy._get_backend_memory_gb()) if backend_ok else (0.0, 0.0)
             if proxy.is_hybrid and fast_ok and sys.platform == "darwin":
-                active_gb = round(active_gb + 21.0, 2)
+                fast_add_gb = 4.6 if jev_router.is_small_fast_model(proxy.fast_backend_model) else 21.0
+                active_gb = round(active_gb + fast_add_gb, 2)
             backend_info = {
                 "status": "ok" if backend_ok else "offline",
                 "engine": proxy._resolved_engine,
@@ -2899,6 +2944,17 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 "tier1_tool_swarm": proxy.stats.tier1_tool_swarm,
                 "tier2_apex_deep": proxy.stats.tier2_apex_deep,
                 "invalid_tool_calls_rejected": proxy.stats.invalid_tool_calls_rejected,
+                "jev_routed": proxy.stats.jev_routed,
+                "jev_fast_direct": proxy.stats.jev_fast_direct,
+                "jev_hybrid_cascade": proxy.stats.jev_hybrid_cascade,
+                "jev_strong_direct": proxy.stats.jev_strong_direct,
+                "jev_fallbacks": proxy.stats.jev_fallbacks,
+            },
+            "jev_router": {
+                "enabled": bool(proxy.jev_router and proxy.jev_router.enabled),
+                "url": proxy.jev_router_url,
+                "mode": proxy.jev_router.mode if proxy.jev_router else None,
+                "policy": proxy.jev_policy,
             },
         }
 
@@ -3215,22 +3271,67 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         created = int(time.time())
 
         body = _maybe_inject_antiloop_nudge(body)
-        body, pivot_meta = await proxy.maybe_pivot_to_english(body)
-        decision = classify_turn(
+        pre_decision = classify_turn(
             body,
             default_deep_lanes=proxy.default_deep_lanes,
             default_tool_lanes=proxy.default_tool_lanes,
         )
-        if (
-            pivot_meta
-            and pivot_meta.get("kind") in ("web_app", "svg", "python", "js", "json", "patch")
-            and not (body.get("tools") or [])
-            and decision.tier == "fast"
-            and req_model != MODEL_FAST
-        ):
-            pk = pivot_meta["kind"]
-            lanes_pick = min(proxy.default_deep_lanes, 6 if pk == "svg" else 8) if pk in ("web_app", "svg") else proxy.default_deep_lanes
-            decision = RouteDecision("apex_deep", lanes_pick, f"pivoted:{pk}", pk)
+        # Run System-1 Jev router BEFORE English pivot so trivial non-English FAST_DIRECT turns
+        # never pay a 5-6s Inkling translation round-trip!
+        jev_res = None
+        if proxy.jev_router and proxy.jev_router.enabled and not jev_router.should_skip_jev(body, pre_decision):
+            jev_res = await proxy.jev_router.classify(body, await proxy.session())
+            if jev_res is not None:
+                proxy.stats.jev_routed += 1
+                if jev_res.route == "fast_direct":
+                    proxy.stats.jev_fast_direct += 1
+                elif jev_res.route == "hybrid_cascade":
+                    proxy.stats.jev_hybrid_cascade += 1
+                else:
+                    proxy.stats.jev_strong_direct += 1
+            else:
+                proxy.stats.jev_fallbacks += 1
+
+        if jev_res is not None and jev_res.route == "fast_direct":
+            pivot_meta = None
+            decision = jev_router.apply_jev_override(
+                pre_decision,
+                jev_res,
+                body,
+                is_hybrid=proxy.is_hybrid,
+                fast_backend_model=proxy.fast_backend_model,
+                default_deep_lanes=proxy.default_deep_lanes,
+                default_tool_lanes=proxy.default_tool_lanes,
+                route_decision_cls=RouteDecision,
+            )
+        else:
+            body, pivot_meta = await proxy.maybe_pivot_to_english(body)
+            decision = classify_turn(
+                body,
+                default_deep_lanes=proxy.default_deep_lanes,
+                default_tool_lanes=proxy.default_tool_lanes,
+            )
+            if (
+                pivot_meta
+                and pivot_meta.get("kind") in ("web_app", "svg", "python", "js", "json", "patch")
+                and not (body.get("tools") or [])
+                and decision.tier == "fast"
+                and req_model != MODEL_FAST
+            ):
+                pk = pivot_meta["kind"]
+                lanes_pick = min(proxy.default_deep_lanes, 6 if pk == "svg" else 8) if pk in ("web_app", "svg") else proxy.default_deep_lanes
+                decision = RouteDecision("apex_deep", lanes_pick, f"pivoted:{pk}", pk)
+            if jev_res is not None:
+                decision = jev_router.apply_jev_override(
+                    decision,
+                    jev_res,
+                    body,
+                    is_hybrid=proxy.is_hybrid,
+                    fast_backend_model=proxy.fast_backend_model,
+                    default_deep_lanes=proxy.default_deep_lanes,
+                    default_tool_lanes=proxy.default_tool_lanes,
+                    route_decision_cls=RouteDecision,
+                )
 
         # ---- TIER 0: DIRECT 1-LANE PASSTHROUGH (ZERO LATENCY OVERHEAD!) ----
         if decision.tier == "fast":
@@ -3272,7 +3373,10 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
 
             out = await proxy._backend_chat(fwd, use_fast=use_fast_t0)
             out["model"] = req_model
-            out["x_apex"] = {"tier": decision.tier, "lanes": decision.lanes, "reason": decision.reason}
+            x_meta = {"tier": decision.tier, "lanes": decision.lanes, "reason": decision.reason}
+            if decision.route_mode:
+                x_meta["route_mode"] = decision.route_mode
+            out["x_apex"] = x_meta
             return JSONResponse(out)
 
         # ---- TIER 1 (TOOL-SWARM) & TIER 2 (APEX-DEEP) ----
@@ -3308,6 +3412,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                         "lanes": decision.lanes,
                         "reason": decision.reason,
                         "problem_kind": decision.problem_kind,
+                        **({"route_mode": decision.route_mode} if decision.route_mode else {}),
                         "seconds": round(time.perf_counter() - t0, 2),
                     },
                 }
@@ -3536,7 +3641,10 @@ def main():
         help="Backend engine telemetry driver (auto, splash, clover, hybrid, strata, llamacpp, or mlx)",
     )
     p.add_argument("--fast-backend-url", default="", help="Optional fast draft backend URL for hybrid Dual-Brain mode (e.g. Clover on :18938)")
-    p.add_argument("--fast-backend-model", default="", help="Optional fast draft model ID for hybrid Dual-Brain mode (e.g. clover-35b-a3b)")
+    p.add_argument("--fast-backend-model", default="", help="Optional fast draft model ID for hybrid Dual-Brain mode (e.g. clover-35b-a3b, qwen35-4b, qwen3.6-35b-a3b)")
+    p.add_argument("--jev-router-url", default="", help="Optional System-1 Jev router URL (SemIf /score_shared, e.g. http://127.0.0.1:8099)")
+    p.add_argument("--jev-policy", choices=list(jev_router.VALID_POLICIES), default="", help="Jev router confidence policy (conservative, balanced, aggressive)")
+    p.add_argument("--jev-mode", choices=list(jev_router.VALID_MODES), default="", help="Jev router protocol mode (auto, openai_1tok, semif)")
     p.add_argument("--deep-lanes", type=int, default=12, help="Parallel lanes for Tier 2 Apex-Deep")
     p.add_argument("--tool-lanes", type=int, default=6, help="Parallel lanes for Tier 1 Tool-Swarm")
     p.add_argument("--eco-mode", action="store_true", help="Enable thermal-friendly Eco mode (4L cap + aggressive cascade)")
@@ -3552,11 +3660,15 @@ def main():
         eco_mode=eco_flag,
         fast_backend_url=args.fast_backend_url or None,
         fast_backend_model=args.fast_backend_model or None,
+        jev_router_url=(args.jev_router_url or os.environ.get("APEX_JEV_ROUTER_URL", "").strip() or None),
+        jev_policy=(args.jev_policy or os.environ.get("APEX_JEV_POLICY", "").strip() or "balanced"),
+        jev_mode=(args.jev_mode or os.environ.get("APEX_JEV_MODE", "").strip() or "auto"),
     )
     fast_tag = f" + fast={args.fast_backend_url} ({args.fast_backend_model})" if (args.fast_backend_url and args.fast_backend_model) else ""
+    jev_tag = f" + jev={proxy.jev_router_url} ({proxy.jev_router.mode}/{proxy.jev_policy})" if (proxy.jev_router and proxy.jev_router.enabled) else ""
     print(
         f"[apex_server] Listening on http://{args.host}:{args.port}/v1 | engine={args.backend_engine} | backend={args.backend_url} "
-        f"({args.backend_model}){fast_tag} | models=[{MODEL_AUTO}, {MODEL_MAX}, {MODEL_FAST}] "
+        f"({args.backend_model}){fast_tag}{jev_tag} | models=[{MODEL_AUTO}, {MODEL_MAX}, {MODEL_FAST}] "
         f"| deep_lanes={args.deep_lanes} tool_lanes={args.tool_lanes}",
         flush=True,
     )
