@@ -756,5 +756,62 @@ class TestApexHarness(unittest.TestCase):
         asyncio.run(_run())
 
 
+
+    def test_death_spiral_detection_and_rescue_routing(self):
+        from inkling_lab.apex_server import (
+            ApexSwarmProxy,
+            MODEL_AUTO,
+            classify_turn,
+            detect_death_spiral,
+        )
+
+        tools = [{"type": "function", "function": {"name": "bash", "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}}}}]
+        msgs_spiral = [
+            {"role": "user", "content": "Fix failing tests"},
+            {"role": "assistant", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "bash", "arguments": '{"cmd":"pytest"}'}}]},
+            {"role": "tool", "tool_call_id": "1", "content": "FAILED tests/test_a.py - AssertionError: 1 != 2"},
+            {"role": "assistant", "tool_calls": [{"id": "2", "type": "function", "function": {"name": "bash", "arguments": '{"cmd":"pytest"}'}}]},
+            {"role": "tool", "tool_call_id": "2", "content": "Traceback (most recent call last):\nValueError: bad state"},
+        ]
+        is_sp, streak, excerpt = detect_death_spiral(msgs_spiral)
+        self.assertTrue(is_sp)
+        self.assertEqual(streak, 2)
+        self.assertIn("ValueError", excerpt)
+
+        dec = classify_turn({"model": MODEL_AUTO, "tools": tools, "messages": msgs_spiral}, default_tool_lanes=6)
+        self.assertEqual(dec.tier, "tool_swarm")
+        self.assertTrue(dec.reason.startswith("death_spiral_rescue:"))
+        self.assertGreaterEqual(dec.lanes, 3)
+
+        # Verify run_tool_swarm injects backtracking directive on majority lanes and keeps clean-room lanes
+        seen_bodies = []
+
+        async def _run():
+            proxy = ApexSwarmProxy("http://127.0.0.1:18888", "thinkingmachines/Inkling-2-Mini")
+
+            async def fake_chat(sub, use_fast=False):
+                seen_bodies.append(sub)
+                return {
+                    "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Let us inspect root cause."}}],
+                    "usage": {"prompt_tokens": 50, "completion_tokens": 12, "total_tokens": 62},
+                }
+
+            proxy._backend_chat = fake_chat
+            prog = []
+
+            async def on_prog(s):
+                prog.append(s)
+
+            await proxy.run_tool_swarm({"model": MODEL_AUTO, "tools": tools, "messages": msgs_spiral}, 3, on_prog)
+            self.assertEqual(proxy.stats.death_spiral_rescues, 1)
+            self.assertTrue(any("Death-Spiral Rescue" in p for p in prog))
+            await proxy.close()
+
+        asyncio.run(_run())
+        rescued = [b for b in seen_bodies if any("Death-Spiral Rescue" in str(m.get("content", "")) for m in b["messages"])]
+        clean = [b for b in seen_bodies if not any("Death-Spiral Rescue" in str(m.get("content", "")) for m in b["messages"])]
+        self.assertEqual(len(rescued), 2)
+        self.assertEqual(len(clean), 1)
+
 if __name__ == "__main__":
     unittest.main()

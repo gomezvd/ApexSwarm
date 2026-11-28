@@ -1,8 +1,8 @@
 #!/usr/bin/env zsh
 # Portable online bootstrapper for ApexSwarm Control with automatic RAM-tier selection:
 #   - >= 32 GB RAM : thinkingmachines/Inkling-2-Mini (NVFP4+MXFP8 + native Vision, ~20.0 GB, 8L)
-#   - 24..31 GB RAM: unsloth/Inkling-2-Mini-GGUF (UD-IQ3_XXS + mmproj-F16, ~12.3 GB, Eco 4L)
-#   - < 24 GB RAM  : unsloth/Inkling-2-Mini-GGUF (UD-Q2_K_XL + mmproj-F16, ~9.8 GB, Eco 2L)
+#   - 24..31 GB RAM: ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF (IQ3_S + mmproj-BF16, ~12.0 GB, Eco 4L)
+#   - < 24 GB RAM  : ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF (Q2_K_XL + mmproj-BF16, ~10.4 GB, Eco 2L)
 #
 # Usage:
 #   bootstrap_apexswarm.sh --check     # Prints JSON status of installed components + RAM profile
@@ -18,8 +18,8 @@ SPLASH_URL="https://github.com/incoai/splash/releases/download/${SPLASH_VER}/${S
 SPLASH_SHA_URL="${SPLASH_URL}.sha256"
 
 DRAFT_REPO="incoai/Inkling-2-Mini-DFlash2"
-GGUF_REPO="unsloth/Inkling-2-Mini-GGUF"
-GGUF_MMPROJ="mmproj-F16.gguf"
+GGUF_REPO="ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF"
+GGUF_MMPROJ="mmproj-Inkling-2-Mini-BF16.gguf"
 
 mkdir -p "$DATA_DIR/runtime" "$DATA_DIR/models" "$DATA_DIR/logs" "$DATA_DIR/sessions"
 
@@ -44,20 +44,20 @@ if (( RAM_GB >= 32 )); then
   REQUIRED_DISK_GB="23"
   RECOMMENDED_ECO="false"
 elif (( RAM_GB >= 24 )); then
-  MODEL_PROFILE="gguf_iq3"
+  MODEL_PROFILE="gguf_gsq_iq3s"
   MODEL_REPO="$GGUF_REPO"
-  GGUF_FILE="Inkling-2-Mini-UD-IQ3_XXS.gguf"
-  MODEL_LABEL="Modelo Inkling-2-Mini · Perfil 24 GB (UD-IQ3_XXS + Visión)"
-  MODEL_SOURCE="Hugging Face · unsloth/Inkling-2-Mini-GGUF · ~12.3 GB (Modo Eco 4L)"
+  GGUF_FILE="Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"
+  MODEL_LABEL="Modelo Inkling-2-Mini · Perfil 24 GB (GSQ-RCO IQ3_S + Visión · 99.2%)"
+  MODEL_SOURCE="Hugging Face · ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF · ~12.0 GB (Modo Eco 4L)"
   REQUIRED_DISK_GB="15"
   RECOMMENDED_ECO="true"
 else
-  MODEL_PROFILE="gguf_q2"
+  MODEL_PROFILE="gguf_gsq_q2"
   MODEL_REPO="$GGUF_REPO"
-  GGUF_FILE="Inkling-2-Mini-UD-Q2_K_XL.gguf"
-  MODEL_LABEL="Modelo Inkling-2-Mini · Perfil 16 GB (UD-Q2_K_XL + Visión)"
-  MODEL_SOURCE="Hugging Face · unsloth/Inkling-2-Mini-GGUF · ~9.8 GB (Modo Eco 2L)"
-  REQUIRED_DISK_GB="12"
+  GGUF_FILE="Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf"
+  MODEL_LABEL="Modelo Inkling-2-Mini · Perfil 16 GB (GSQ-RCO Q2_K_XL + Visión · 98.0%)"
+  MODEL_SOURCE="Hugging Face · ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF · ~10.4 GB (Modo Eco 2L)"
+  REQUIRED_DISK_GB="13"
   RECOMMENDED_ECO="true"
 fi
 

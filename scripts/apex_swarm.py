@@ -89,6 +89,29 @@ def _speed_tier(total_ms: float) -> int:
     return 0
 
 
+def _is_suspicious_empty_zero_json(result_json: str) -> bool:
+    """Empty-Zero Sentinel Guard: block premature Stage-A fast-hit on degenerate all-zero/empty dicts
+    (e.g. accidental sum([]) == 0 or empty filter match) so Stage B verifies whether zero is genuine."""
+    try:
+        obj = json.loads(result_json)
+    except Exception:
+        return False
+    if not isinstance(obj, dict) or not obj:
+        return True
+    vals = list(obj.values())
+
+    def _is_zero_or_empty(v) -> bool:
+        if isinstance(v, bool):
+            return False
+        if isinstance(v, (int, float)):
+            return v == 0
+        if isinstance(v, (list, dict, str)):
+            return len(v) == 0
+        return v is None
+
+    return all(_is_zero_or_empty(v) for v in vals)
+
+
 def _parse_valid_verdict(text: str) -> bool:
     """Strict VALID parser for 0%-pass test auditing (any INVALID or unclear reply -> False)."""
     s = (text or "").strip()
@@ -241,12 +264,12 @@ def extract_stdio_examples(prompt: str) -> list[tuple[str, str]]:
     patterns = (
         re.compile(
             r"(?:Sample|Example)\s+Input(?:\s*\d+)?\s*:?\s*\n+(?:```[^\n]*\n)?(.*?)(?:\n```)?\s*\n+"
-            r"(?:Sample|Example)\s+Output(?:\s*\d+)?\s*:?\s*\n+(?:```[^\n]*\n)?(.*?)(?:\n```|\n\s*\n\s*(?:Sample|Example|Note|Explanation|Constraint)|\n(?:Sample|Example)\s+Input|\nNote\b|\nExplanation\b|\Z)",
+            r"(?:Sample|Example)\s+Output(?:\s*\d+)?\s*:?\s*\n+(?:```[^\n]*\n)?(.*?)(?:\n```|(?=\n\s*\n\s*(?:Sample|Example|Note|Explanation|Constraint)|\n(?:Sample|Example)\s+Input|\nNote\b|\nExplanation\b|\Z))",
             re.S | re.I,
         ),
         re.compile(
             r"(?:^|\n)Input(?:\s*\d+)?\s*:?\s*\n+(?:```[^\n]*\n)?(.*?)(?:\n```)?\s*\n+"
-            r"Output(?:\s*\d+)?\s*:?\s*\n+(?:```[^\n]*\n)?(.*?)(?:\n```|\n\s*\n\s*(?:Input|Note|Explanation)|\nInput|\nNote\b|\nExplanation\b|\Z)",
+            r"Output(?:\s*\d+)?\s*:?\s*\n+(?:```[^\n]*\n)?(.*?)(?:\n```|(?=\n\s*\n\s*(?:Input|Note|Explanation)|\nInput|\nNote\b|\nExplanation\b|\Z))",
             re.S | re.I,
         ),
     )
@@ -450,7 +473,7 @@ class Swarm:
             self.fast_endpoint
             and self.fast_model
             and (
-                stage in {"plan", "fast_solver", "fast_program"}
+                stage in {"fast_solver", "fast_program", "fast_tir_repair"}
                 or (stage in {"program", "direct_candidate"} and budget <= 448 and not direct)
             )
         )
@@ -724,7 +747,42 @@ class Swarm:
                 budget,
             )
             if tool:
+                t_exec_before = len(self.trace)
                 source, data = await execute(answer, f"{'f' if fast else 'd'}{i}")
+                # Zero-Anchoring Executable TIR Self-Repair: 1 fast isolated turn on THIS lane's own stderr/stdout
+                # without leaking any other lane's answer (avoids unnecessary Stage B escalations on trivial typos).
+                if source and not isinstance(data, dict):
+                    last_exec = next(
+                        (r for r in reversed(self.trace[t_exec_before:]) if r.get("stage") == "execution"),
+                        None,
+                    )
+                    err_diag = (last_exec.get("error") or "").strip() if last_exec else ""
+                    out_diag = (last_exec.get("stdout") or "").strip() if last_exec else ""
+                    diag_text = (
+                        f"stderr: {_summarize_sandbox_error(err_diag)}"
+                        if err_diag
+                        else (f"stdout (not valid JSON dict): {out_diag[:240]}" if out_diag else "empty stdout / non-zero exit")
+                    )
+                    tir_stage = "fast_tir_repair" if (fast and self.fast_endpoint and self.fast_model) else "tir_repair"
+                    repaired = await self.ask(
+                        tir_stage,
+                        "Your Python 3 program failed execution or did not print a valid JSON object.\n"
+                        f"Diagnostic: {diag_text}\n"
+                        "Fix ONLY this bug cleanly and print one JSON object using json.dumps. Output Python code only.\n"
+                        f"Broken code:\n```python\n{source[:4500]}\n```",
+                        2048,
+                        256,
+                    )
+                    rep_src = extract_code_block(repaired, "python")
+                    if rep_src and rep_src.strip() != source.strip():
+                        try:
+                            ast.parse(rep_src)
+                        except SyntaxError:
+                            rep_src = ""
+                    if rep_src:
+                        rep_src2, rep_data = await execute(rep_src, f"{'f' if fast else 'd'}{i}-tir")
+                        if isinstance(rep_data, dict):
+                            source, data = rep_src2, rep_data
             else:
                 source, data = "", extract_json_object(answer)
             result = (
@@ -735,6 +793,7 @@ class Swarm:
             return source, result
 
         eff_lanes = min(self.lanes, 8) if len(self.p.prompt) > 30000 else self.lanes
+        is_hybrid_sv = bool(self.fast_endpoint and self.fast_model)
         answers = []
         evidence = {}
         # Adaptive 2-stage Cascade (Fast-4 probe -> Deep escalation ONLY on disagreement / missing consensus!)
@@ -757,15 +816,39 @@ class Swarm:
             fast_exec_all_votes = Counter(r for s, r in fast_raw if s and r)
             fast_exec_votes = Counter(r for _, r in evidence.values())
             fast_direct_votes = Counter(r for s, r in fast_raw if (not s) and r)
-            # Fast-path close: >=3 executed programs agree unanimously (even if 2 share identical clean AST!),
-            # OR for >=40K needle prompts >=3 direct lanes agree!
-            fast_hit = (len(fast_exec_all_votes) == 1 and sum(fast_exec_all_votes.values()) >= 3) or (
-                len(self.p.prompt) >= 40000
-                and fast_direct_votes
-                and fast_direct_votes.most_common(1)[0][1] >= 3
+            sole_fast_exec = next(iter(fast_exec_all_votes)) if len(fast_exec_all_votes) == 1 else ""
+            # Empty-Zero Sentinel Guard: never early-close on degenerate all-zero/empty JSON dicts
+            empty_zero_blocked = bool(sole_fast_exec and _is_suspicious_empty_zero_json(sole_fast_exec))
+            # SpecVerify in Hybrid mode requires >=2 distinct-AST executed solvers (plus >=3 total unanimous)
+            # so a single fast-brain template error cannot bypass Inkling.
+            min_distinct_for_hit = 2 if is_hybrid_sv else 1
+            fast_hit = (
+                (
+                    len(fast_exec_all_votes) == 1
+                    and sum(fast_exec_all_votes.values()) >= 3
+                    and len(evidence) >= min_distinct_for_hit
+                    and not empty_zero_blocked
+                )
+                or (
+                    len(self.p.prompt) >= 40000
+                    and fast_direct_votes
+                    and fast_direct_votes.most_common(1)[0][1] >= 3
+                    and not _is_suspicious_empty_zero_json(fast_direct_votes.most_common(1)[0][0])
+                )
             )
             if not fast_hit:
                 bb = WaveBlackboard()
+                if empty_zero_blocked:
+                    bb.add_note(
+                        f"Stage A unanimously returned degenerate zero/empty output {sole_fast_exec} — "
+                        "verify non-empty input parsing, loop bounds, and filter predicates before returning zero."
+                    )
+                if is_hybrid_sv:
+                    # SpecVerify Clean-Bypass Escalation: fast brain missed strict unanimous mechanical proof ->
+                    # discard fast-brain answers/evidence so they NEVER contaminate Inkling's votes!
+                    answers.clear()
+                    evidence.clear()
+                    self.trace.append(dict(stage="spec_verify_escalate", kind="structured"))
                 for row in self.trace[t0_fast_exec:]:
                     if row.get("stage") == "execution" and row.get("status", 0) != 0 and row.get("error"):
                         bb.add_error(str(row["error"]))
@@ -935,6 +1018,28 @@ class Swarm:
             return result
         ranked = votes.most_common()
         if len(ranked) > 1 and ranked[0][1] < ranked[1][1] + 2:
+            top_a, top_b = ranked[0][0], ranked[1][0]
+            src_a = next((s for s, r in evidence.values() if r == top_a), "")
+            src_b = next((s for s, r in evidence.values() if r == top_b), "")
+            if src_a and src_b:
+                arb_raw = await self.ask(
+                    "exec_arbiter",
+                    "EXECUTABLE ARBITER: Two candidate Python programs produced different JSON answers.\n"
+                    f"Candidate A ({ranked[0][1]} votes): {top_a}\n```python\n{src_a[:2600]}\n```\n"
+                    f"Candidate B ({ranked[1][1]} votes): {top_b}\n```python\n{src_b[:2600]}\n```\n"
+                    "Identify the exact mathematical/logic bug between A and B and write ONE concise, independent "
+                    "exact verification Python 3 script (using fractions/decimal/brute-force on small cases or exact DP) "
+                    "that prints the true JSON object via json.dumps. Output Python code only.",
+                    3072,
+                    768,
+                )
+                arb_src, arb_data = await execute(arb_raw, "exec-arbiter")
+                if arb_src and isinstance(arb_data, dict):
+                    arb_json = json.dumps(arb_data, sort_keys=True, ensure_ascii=False)
+                    if arb_json in (top_a, top_b):
+                        self.trace.append(dict(stage="exec_arbiter_hit", picked=arb_json))
+                        await self._progress(f"[ApexSwarm · Exec Arbiter] Mechanical tie-break selected: {arb_json}\n")
+                        return arb_json
             return await self.judge(ranked[0][0], ranked[1][0])
         return ranked[0][0]
 
@@ -1072,18 +1177,113 @@ class Swarm:
             fast_buds = [192, 320, 448, 640]
             fast_nt = min(3, ntests)
             t0_fast = len(self.trace)
-            if self.fast_endpoint and self.fast_model:
-                # Zero-GPU-Contention Sequential Waves for Apple Silicon Dual-Brain:
+            bb = WaveBlackboard()
+            is_hybrid_code = bool(self.fast_endpoint and self.fast_model)
+            # Streaming Sample-First Early-Abort (Cortheon CodeForge v7 pattern):
+            # When the prompt already includes >=2 literal Sample Input/Output examples (Python),
+            # dedicate all 4 Stage-A slots to diverse solvers, verify each in the sandbox the instant
+            # it completes via FIRST_COMPLETED, cancel slow stragglers as soon as >=2 pass 100%,
+            # and rank by _speed_tier to avoid O(N^2) TLE traps!
+            if (not js) and len(stdio_public_ex) >= 2:
+                async def _check_stdio_timed(cand_src: str) -> tuple[bool, float]:
+                    tot_ms = 0.0
+                    for j_ex, (inp_s, exp_s) in enumerate(stdio_public_ex):
+                        async with gate:
+                            t_s0 = time.perf_counter()
+                            proc = await asyncio.to_thread(
+                                apex_sandbox.execute, cand_src, node=None, timeout=4, input_text=inp_s
+                            )
+                            tot_ms += (time.perf_counter() - t_s0) * 1000.0
+                        if proc.returncode != 0:
+                            if proc.stderr:
+                                bb.add_error(proc.stderr)
+                            return False, tot_ms
+                        got_l = [ln.rstrip() for ln in proc.stdout.strip().splitlines()]
+                        exp_l = [ln.rstrip() for ln in exp_s.strip().splitlines()]
+                        if got_l != exp_l:
+                            bb.add_stdio_mismatch(j_ex, exp_s, proc.stdout)
+                            return False, tot_ms
+                    return True, tot_ms
+
+                fsol_map = {
+                    asyncio.create_task(_make_solver_coro(i, fast_buds[i], True)): i
+                    for i in range(len(fast_buds))
+                }
+                pending_stream = set(fsol_map.keys())
+                stream_ok_idx: list[int] = []
+                stream_ms: dict[int, float] = {}
+                stream_vecs: list[tuple[bool]] = []
+                while pending_stream:
+                    done_s, pending_stream = await asyncio.wait(
+                        pending_stream, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for t in done_s:
+                        slot_i = fsol_map[t]
+                        if t.cancelled() or t.exception() is not None:
+                            continue
+                        raw_ans = t.result()
+                        fast_rows_now = [r for r in self.trace[t0_fast:] if r.get("stage") == "fast_solver"]
+                        trunc_now = bool(fast_rows_now and fast_rows_now[-1].get("finish") == "length")
+                        code_s = extract_code_block(raw_ans, kind)
+                        if not code_s or code_s in candidates:
+                            continue
+                        idx_c = len(candidates)
+                        candidates.append(code_s)
+                        cand_trunc[code_s] = trunc_now
+                        cand_budget[code_s] = fast_buds[slot_i]
+                        ok_io, ms_io = await _check_stdio_timed(code_s)
+                        stream_ms[idx_c] = ms_io
+                        stream_vecs.append((ok_io,))
+                        if ok_io and not trunc_now:
+                            stream_ok_idx.append(idx_c)
+                    if len(stream_ok_idx) >= 2:
+                        for pt in pending_stream:
+                            pt.cancel()
+                        if pending_stream:
+                            await asyncio.gather(*pending_stream, return_exceptions=True)
+                        pending_stream.clear()
+                        break
+
+                if len(stream_ok_idx) >= 2:
+                    best_f = max(
+                        stream_ok_idx,
+                        key=lambda i: (
+                            _speed_tier(stream_ms.get(i, 9999.0)),
+                            cand_budget.get(candidates[i], 0),
+                            -stream_ms.get(i, 9999.0),
+                            -i,
+                        ),
+                    )
+                    self.matrix.append(
+                        dict(
+                            stage="cascade_fast_hit",
+                            suites=[f"stdio_example_{j}" for j in range(len(stdio_public_ex))],
+                            candidates=candidates,
+                            vectors=stream_vecs,
+                            truncated=[cand_trunc.get(c, False) for c in candidates],
+                            ranking=stream_ok_idx,
+                            streaming_early_abort=True,
+                        )
+                    )
+                    await self._progress(
+                        f"[ApexSwarm · Streaming Fast-Hit STDIN] {len(stream_ok_idx)}/{len(candidates)} solvers passed all "
+                        f"{len(stdio_public_ex)} public I/O samples (speed_tier={_speed_tier(stream_ms.get(best_f, 0.0))}) -> instant close!\n"
+                    )
+                    return candidates[best_f]
+                # Streaming sample-first did not reach >=2 passing solvers -> let Stage B generate full blind tests
+                fast_nt = 0
+            elif is_hybrid_code:
+                # Zero-GPU-Contention Sequential Waves for Apple Silicon Dual-Brain (SpecVerify Stage A):
                 # Wave 1A: 100% Clover bandwidth (4 fast drafts) -> Wave 1B: 100% Inkling bandwidth (3 adversarial blind tests)
                 await self._progress(
-                    "[ApexSwarm · Dual-Brain Wave 1A] Running 4 fast Clover drafts at 100% GPU bandwidth...\n"
+                    "[ApexSwarm · SpecVerify Wave 1A] Running 4 fast Clover drafts at 100% GPU bandwidth...\n"
                 )
                 fast_sol_res = await asyncio.gather(*(_make_solver_coro(i, fast_buds[i], True) for i in range(len(fast_buds))))
                 fast_rows = [r for r in self.trace[t0_fast:] if r.get("stage") == "fast_solver"]
                 _ingest_solvers(fast_sol_res, fast_buds, fast_rows, candidates, cand_trunc, cand_budget)
                 if candidates:
                     await self._progress(
-                        f"[ApexSwarm · Dual-Brain Wave 1B] Running {fast_nt} Inkling adversarial blind tests at 100% GPU bandwidth...\n"
+                        f"[ApexSwarm · SpecVerify Wave 1B] Running {fast_nt} Inkling adversarial blind tests at 100% GPU bandwidth...\n"
                     )
                     fast_test_res = await asyncio.gather(*(_make_test_coro(i) for i in range(fast_nt)))
                     suites = _expand_suites(fast_test_res)
@@ -1119,8 +1319,6 @@ class Swarm:
                 fast_rows = [r for r in self.trace[t0_fast:] if r.get("stage") == "fast_solver"]
                 _ingest_solvers([_ftval(t) for t in fsol_tasks], fast_buds, fast_rows, candidates, cand_trunc, cand_budget)
                 suites = _expand_suites([_ftval(t) for t in ftest_tasks])
-
-            bb = WaveBlackboard()
             if candidates:
                 v_flags = await asyncio.gather(*(suite_is_valid(s) for s in suites))
                 fast_useful = [s for s, keep in zip(suites, v_flags) if keep]
@@ -1182,47 +1380,68 @@ class Swarm:
                     )
                     return candidates[best_f]
 
-                # STDIN/STDOUT fast-hit: verify fast_solvers against public Input/Output examples in spec!
-                if not js and len(fast_useful) < 4:
-                    stdio_ex = extract_stdio_examples(self.p.prompt)
-                    if stdio_ex:
-                        async def _check_stdio(cand_src):
-                            for j_ex, (inp_s, exp_s) in enumerate(stdio_ex):
-                                async with gate:
-                                    proc = await asyncio.to_thread(
-                                        apex_sandbox.execute, cand_src, node=None, timeout=4, input_text=inp_s
-                                    )
-                                if proc.returncode != 0:
-                                    if proc.stderr:
-                                        bb.add_error(proc.stderr)
-                                    return False
-                                got_l = [ln.rstrip() for ln in proc.stdout.strip().splitlines()]
-                                exp_l = [ln.rstrip() for ln in exp_s.strip().splitlines()]
-                                if got_l != exp_l:
-                                    bb.add_stdio_mismatch(j_ex, exp_s, proc.stdout)
-                                    return False
-                            return True
-
-                        stdio_ok = await asyncio.gather(*(_check_stdio(c) for c in candidates))
-                        stdio_perfect = [
-                            i for i, ok in enumerate(stdio_ok) if ok and not cand_trunc.get(candidates[i], False)
-                        ]
-                        if len(stdio_perfect) >= 3:
-                            best_f = max(stdio_perfect, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
-                            self.matrix.append(
-                                dict(
-                                    stage="cascade_fast_hit",
-                                    suites=[f"stdio_example_{j}" for j in range(len(stdio_ex))],
-                                    candidates=candidates,
-                                    vectors=[(ok,) for ok in stdio_ok],
-                                    truncated=[cand_trunc.get(c, False) for c in candidates],
-                                    ranking=stdio_perfect,
+                # STDIN/STDOUT fast-hit (1-sample fallback): verify fast_solvers and rank by _speed_tier!
+                if not js and len(fast_useful) < 4 and len(stdio_public_ex) == 1:
+                    stdio_ex = stdio_public_ex
+                    async def _check_stdio(cand_src):
+                        tot_ms = 0.0
+                        for j_ex, (inp_s, exp_s) in enumerate(stdio_ex):
+                            async with gate:
+                                t_s0 = time.perf_counter()
+                                proc = await asyncio.to_thread(
+                                    apex_sandbox.execute, cand_src, node=None, timeout=4, input_text=inp_s
                                 )
+                                tot_ms += (time.perf_counter() - t_s0) * 1000.0
+                            if proc.returncode != 0:
+                                if proc.stderr:
+                                    bb.add_error(proc.stderr)
+                                return False, tot_ms
+                            got_l = [ln.rstrip() for ln in proc.stdout.strip().splitlines()]
+                            exp_l = [ln.rstrip() for ln in exp_s.strip().splitlines()]
+                            if got_l != exp_l:
+                                bb.add_stdio_mismatch(j_ex, exp_s, proc.stdout)
+                                return False, tot_ms
+                        return True, tot_ms
+
+                    stdio_res = await asyncio.gather(*(_check_stdio(c) for c in candidates))
+                    stdio_ok = [ok for ok, _ in stdio_res]
+                    stdio_ms = [ms for _, ms in stdio_res]
+                    stdio_perfect = [
+                        i for i, ok in enumerate(stdio_ok) if ok and not cand_trunc.get(candidates[i], False)
+                    ]
+                    if len(stdio_perfect) >= 3:
+                        best_f = max(
+                            stdio_perfect,
+                            key=lambda i: (_speed_tier(stdio_ms[i]), cand_budget.get(candidates[i], 0), -stdio_ms[i], -i),
+                        )
+                        self.matrix.append(
+                            dict(
+                                stage="cascade_fast_hit",
+                                suites=[f"stdio_example_{j}" for j in range(len(stdio_ex))],
+                                candidates=candidates,
+                                vectors=[(ok,) for ok in stdio_ok],
+                                truncated=[cand_trunc.get(c, False) for c in candidates],
+                                ranking=stdio_perfect,
                             )
-                            await self._progress(
-                                f"[ApexSwarm · Cascade Fast-Hit STDIN] {len(stdio_perfect)}/{len(candidates)} fast solvers passed all {len(stdio_ex)} public I/O examples -> instant close!\n"
-                            )
-                            return candidates[best_f]
+                        )
+                        await self._progress(
+                            f"[ApexSwarm · Cascade Fast-Hit STDIN] {len(stdio_perfect)}/{len(candidates)} fast solvers passed all {len(stdio_ex)} public I/O examples -> instant close!\n"
+                        )
+                        return candidates[best_f]
+
+            # SpecVerify Clean-Bypass Escalation for Hybrid mode:
+            # If the fast draft brain (Clover) failed to pass the strict mechanical Stage-A gate,
+            # discard Clover's drafts before Stage B so Inkling solves cleanly without weak-draft contamination
+            # (preserving verified Inkling blind tests and sandbox error facts in WaveBlackboard).
+            if is_hybrid_code and candidates:
+                dropped_n = len(candidates)
+                candidates.clear()
+                cand_trunc.clear()
+                cand_budget.clear()
+                self.trace.append(dict(stage="spec_verify_escalate", kind=kind, dropped_fast_drafts=dropped_n))
+                await self._progress(
+                    f"[ApexSwarm · SpecVerify Escalation] Discarded {dropped_n} unverified fast drafts -> running clean Inkling Stage B...\n"
+                )
 
             # Stage B: Escalate to deep full-k=8 solvers reusing the SAME warmed Zero-Copy Shared Prefix KV!
             deep_n = max(4, nsol - len(fast_buds))

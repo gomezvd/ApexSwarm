@@ -222,12 +222,18 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
   # On 16-24 GB Macs (or fallback if NVFP4 not installed), auto-select installed GGUF + mmproj!
   if [[ -z "$MODEL_DIR" ]]; then
     for cand_dir in \
+      "$DATA_DIR/models/inkling-2-mini-gguf_gsq_iq3s" \
+      "$DATA_DIR/models/inkling-2-mini-gguf_gsq_q2" \
       "$DATA_DIR/models/inkling-2-mini-gguf_iq3" \
       "$DATA_DIR/models/inkling-2-mini-gguf_q2"; do
       gfile="$(ls "$cand_dir"/Inkling-2-Mini-*.gguf 2>/dev/null | head -n 1 || true)"
       if [[ -n "$gfile" && -f "$gfile" ]]; then
         MODEL_DIR="$gfile"
-        [[ -f "$cand_dir/mmproj-F16.gguf" ]] && MMPROJ_FILE="$cand_dir/mmproj-F16.gguf"
+        if [[ -f "$cand_dir/mmproj-Inkling-2-Mini-BF16.gguf" ]]; then
+          MMPROJ_FILE="$cand_dir/mmproj-Inkling-2-Mini-BF16.gguf"
+        elif [[ -f "$cand_dir/mmproj-F16.gguf" ]]; then
+          MMPROJ_FILE="$cand_dir/mmproj-F16.gguf"
+        fi
         break
       fi
     done

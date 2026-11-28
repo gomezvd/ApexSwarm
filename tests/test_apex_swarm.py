@@ -535,3 +535,185 @@ def test_speed_tier_breaks_tie_for_faster_implementation():
     assert apex_swarm._parse_valid_verdict("INVALID — helper is wrong") is False
     assert apex_swarm._parse_referee_verdict("NEITHER") == "NEITHER"
     assert apex_swarm._parse_referee_verdict("B") == "B"
+
+
+def test_streaming_sample_first_early_abort_and_speed_tier():
+    """With >=2 literal Sample Input/Output examples, code() verifies solvers in streaming,
+    cancels slow stragglers once >=2 pass 100%, and prefers the faster runtime tier."""
+    prompt = (
+        "Read an integer n and print n*2.\n"
+        "Sample Input 1:\n3\nSample Output 1:\n6\n"
+        "Sample Input 2:\n10\nSample Output 2:\n20\n"
+    )
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("STDIO", prompt, kind_override="python"), 8)
+    cancelled_straggler = False
+    blind_test_calls = 0
+    fast_code = "import sys\nprint(int(sys.stdin.read().strip()) * 2)\n"
+    slow_code = "import sys, time\ntime.sleep(0.35)\nprint(int(sys.stdin.read().strip()) * 2)\n"
+
+    async def ask(stage, *args):
+        nonlocal cancelled_straggler, blind_test_calls
+        if stage == "blind_test":
+            blind_test_calls += 1
+            return ""
+        if stage == "fast_solver":
+            ask.idx += 1
+            i = ask.idx
+            if i == 1:
+                return f"```python\n{slow_code}```"
+            if i == 2:
+                await asyncio.sleep(0.02)
+                return f"```python\n{fast_code}```"
+            try:
+                await asyncio.sleep(5.0)
+                return f"```python\n{fast_code}```"
+            except asyncio.CancelledError:
+                cancelled_straggler = True
+                raise
+        return ""
+
+    ask.idx = 0
+    with patch.object(swarm, "ask", ask):
+        winner = asyncio.run(swarm.code(["plan"]))
+
+    assert winner.strip() == fast_code.strip()
+    assert blind_test_calls == 0
+    assert cancelled_straggler is True
+    assert swarm.matrix and swarm.matrix[0].get("streaming_early_abort") is True
+
+
+def test_structured_zero_anchoring_tir_self_repair():
+    """A crashing Python lane in structured() gets 1 isolated TIR self-repair turn with its own stderr."""
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("JSON", "Compute 6*7."), 4)
+    tir_ops: list[str] = []
+
+    async def ask(stage, *args):
+        op = args[0] if args else ""
+        if stage == "program":
+            return "```python\nimport json\nprint(json.dumps({'ans': undefined_var}))\n```"
+        if stage == "tir_repair":
+            tir_ops.append(op)
+            return "```python\nimport json\nprint(json.dumps({'ans': 42}))\n```"
+        return '{"ans": 42}'
+
+    with patch.object(swarm, "ask", ask):
+        ans = asyncio.run(swarm.structured(["plan"]))
+
+    assert json.loads(ans) == {"ans": 42}
+    assert tir_ops and "NameError" in tir_ops[0]
+
+
+def test_structured_empty_zero_sentinel_blocks_stage_a_fast_hit():
+    """Degenerate all-zero JSON from Stage A must not early-close; Stage B verifies the true answer."""
+    assert apex_swarm._is_suspicious_empty_zero_json('{"count": 0}') is True
+    assert apex_swarm._is_suspicious_empty_zero_json('{"items": [], "total": 0}') is True
+    assert apex_swarm._is_suspicious_empty_zero_json('{"count": 7}') is False
+
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("JSON", "Count valid paths."), 8)
+    stage_b_seen = 0
+
+    async def ask(stage, *args):
+        nonlocal stage_b_seen
+        if stage == "program":
+            budget = args[2] if len(args) >= 3 else 0
+            if budget <= 448:
+                return '```python\nimport json\nprint(json.dumps({"count": 0}))\n```'
+            stage_b_seen += 1
+            return f'```python\nimport json\n_lane = {stage_b_seen}\nprint(json.dumps({{"count": 11}}))\n```'
+        return '{"count": 11}'
+
+    with patch.object(swarm, "ask", ask):
+        ans = asyncio.run(swarm.structured(["plan"]))
+
+    assert stage_b_seen >= 3
+    assert json.loads(ans) == {"count": 11}
+    assert any("degenerate zero/empty" in bb["text"] for bb in swarm.blackboards)
+
+
+def test_structured_exec_arbiter_breaks_tie_mechanically():
+    """When two distinct executed JSON answers tie closely, exec_arbiter resolves via executed Python."""
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("JSON", "Compute exact value."), 4)
+    arbiter_called = False
+    judge_called = False
+
+    async def ask(stage, *args):
+        nonlocal arbiter_called
+        if stage == "program":
+            ask.i += 1
+            if ask.i <= 2:
+                return f'```python\nimport json\n# a{ask.i}\nprint(json.dumps({{"val": 10}}))\n```'
+            return f'```python\nimport json\n# b{ask.i}\nprint(json.dumps({{"val": 12}}))\n```'
+        if stage == "audit_program":
+            return ""
+        if stage == "exec_arbiter":
+            arbiter_called = True
+            return '```python\nimport json\nprint(json.dumps({"val": 12}))\n```'
+        return ""
+
+    async def fake_judge(a, b):
+        nonlocal judge_called
+        judge_called = True
+        return a
+
+    ask.i = 0
+    with patch.object(swarm, "ask", ask), patch.object(swarm, "judge", fake_judge):
+        ans = asyncio.run(swarm.structured(["plan"]))
+
+    assert arbiter_called is True
+    assert judge_called is False
+    assert json.loads(ans) == {"val": 12}
+
+
+def test_spec_verify_hybrid_clean_bypass_discards_weak_drafts():
+    """In Hybrid mode (fast_endpoint set), unverified fast drafts are discarded before Inkling Stage B."""
+    swarm = apex_swarm.Swarm(
+        None,
+        "http://primary",
+        "thinkingmachines/Inkling-2-Mini",
+        apex_swarm.Problem("PY", "Write Python def f(x): return x + 1", kind_override="python"),
+        8,
+        fast_endpoint="http://fast",
+        fast_model="clover-35b-a3b",
+    )
+
+    async def ask(stage, *args):
+        if stage == "fast_solver":
+            return "```python\ndef f(x):\n    return x - 999  # clover buggy draft\n```"
+        if stage == "blind_test":
+            return "```python\nassert f(2) == 3\nassert f(0) == 1\n```"
+        if stage == "solver":
+            return "```python\ndef f(x):\n    return x + 1  # inkling clean\n```"
+        return ""
+
+    with patch.object(swarm, "ask", ask):
+        winner = asyncio.run(swarm.code(["plan"]))
+
+    assert "x + 1" in winner
+    assert "x - 999" not in winner
+    assert any(r.get("stage") == "spec_verify_escalate" for r in swarm.trace)
+    # Confirm Clover's draft was never present in Stage B's candidate matrix
+    assert all("x - 999" not in c for c in swarm.matrix[-1]["candidates"])
+
+
+def test_sandbox_scope_kills_lingering_children_on_cancel():
+    """sandbox_scope() cleanly terminates active child process groups when cancelled."""
+    import threading
+    import time
+
+    res_holder = {}
+
+    def _run_sleeper():
+        with apex_swarm.apex_sandbox.sandbox_scope() as scope:
+            res_holder["scope"] = scope
+            res_holder["proc"] = apex_swarm.apex_sandbox.execute("import time; time.sleep(10)", timeout=10)
+
+    t = threading.Thread(target=_run_sleeper)
+    t.start()
+    t0 = time.monotonic()
+    while "scope" not in res_holder and time.monotonic() - t0 < 2.0:
+        time.sleep(0.02)
+    time.sleep(0.15)
+    res_holder["scope"].cancel()
+    t.join(timeout=3.0)
+    assert not t.is_alive()
+    assert res_holder["proc"].returncode != 0

@@ -14,7 +14,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
@@ -81,9 +84,60 @@ def _terminate_worker(proc):
             os.killpg(proc.pid, signal.SIGKILL)
         else:
             proc.kill()
-    except ProcessLookupError:
+    except (ProcessLookupError, OSError):
         pass
-    proc.wait()
+    try:
+        proc.wait(timeout=1.0)
+    except Exception:
+        pass
+
+
+class _SandboxScope:
+    """Tracks live sandbox child processes inside a request/task scope for guaranteed cleanup."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._procs: set = set()
+        self._cancelled = False
+
+    def register(self, proc) -> bool:
+        with self._lock:
+            if self._cancelled:
+                _terminate_worker(proc)
+                return False
+            self._procs.add(proc)
+            return True
+
+    def unregister(self, proc) -> None:
+        with self._lock:
+            self._procs.discard(proc)
+
+    def cancel(self) -> int:
+        with self._lock:
+            self._cancelled = True
+            live = list(self._procs)
+            self._procs.clear()
+        killed = 0
+        for p in live:
+            if p.poll() is None:
+                _terminate_worker(p)
+                killed += 1
+        return killed
+
+
+_CURRENT_SCOPE: ContextVar[_SandboxScope | None] = ContextVar("apex_sandbox_scope", default=None)
+
+
+@contextmanager
+def sandbox_scope():
+    """Context manager that kills any lingering sandbox process groups on exit or cancellation."""
+    scope = _SandboxScope()
+    token = _CURRENT_SCOPE.set(scope)
+    try:
+        yield scope
+    finally:
+        scope.cancel()
+        _CURRENT_SCOPE.reset(token)
 
 
 def _run_portable(command, *, binary: Path, source: Path, python: Path, is_python: bool, timeout, input_text=None):
@@ -247,21 +301,28 @@ def run(command, *, timeout, input_text=None, require_isolation=False, **unused)
             stderr=stderr,
             start_new_session=True,
         ) as proc:
-            deadline = time.monotonic() + timeout + 1
-            while proc.poll() is None:
-                try:
-                    proc.wait(timeout=0.1)
-                except subprocess.TimeoutExpired:
-                    rss = subprocess.run(
-                        ["/bin/ps", "-o", "rss=", "-p", str(proc.pid)],
-                        capture_output=True,
-                    )
-                    if (
-                        time.monotonic() >= deadline
-                        or int(rss.stdout.strip() or 0) > 512 * 1024
-                    ):
-                        _terminate_worker(proc)
-                        raise subprocess.TimeoutExpired(command, timeout)
+            scope = _CURRENT_SCOPE.get()
+            if scope is not None and not scope.register(proc):
+                raise subprocess.TimeoutExpired(command, 0)
+            try:
+                deadline = time.monotonic() + timeout + 1
+                while proc.poll() is None:
+                    try:
+                        proc.wait(timeout=0.1)
+                    except subprocess.TimeoutExpired:
+                        rss = subprocess.run(
+                            ["/bin/ps", "-o", "rss=", "-p", str(proc.pid)],
+                            capture_output=True,
+                        )
+                        if (
+                            time.monotonic() >= deadline
+                            or int(rss.stdout.strip() or 0) > 512 * 1024
+                        ):
+                            _terminate_worker(proc)
+                            raise subprocess.TimeoutExpired(command, timeout)
+            finally:
+                if scope is not None:
+                    scope.unregister(proc)
         stdout.seek(0)
         stderr.seek(0)
         return subprocess.CompletedProcess(

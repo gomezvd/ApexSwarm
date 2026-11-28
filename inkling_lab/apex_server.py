@@ -737,6 +737,50 @@ def _maybe_inject_antiloop_nudge(body: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+def detect_death_spiral(messages: list[dict[str, Any]]) -> tuple[bool, int, str]:
+    """Detect consecutive failing tool results (>=2) within the current user turn (Death-Spiral).
+
+    Returns (is_spiral, consecutive_error_streak, last_error_excerpt).
+    """
+    if not messages or messages[-1].get("role") != "tool":
+        return False, 0, ""
+    streak = 0
+    last_excerpt = ""
+    for m in reversed(messages):
+        role = m.get("role")
+        if role == "user":
+            break
+        if role != "tool":
+            continue
+        txt = _text_of(m.get("content"))
+        if _ERROR_RE.search(txt):
+            streak += 1
+            if not last_excerpt:
+                err_lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+                last_excerpt = " | ".join(err_lines[-3:])[:260]
+        else:
+            break
+    return streak >= 2, streak, last_excerpt
+
+
+def _inject_death_spiral_backtrack(body: dict[str, Any], streak: int, excerpt: str) -> dict[str, Any]:
+    """Return a shallow-copied request body with a clean-context backtracking directive appended."""
+    msgs = list(body.get("messages") or [])
+    if not msgs:
+        return body
+    directive = (
+        f"[ApexSwarm Death-Spiral Rescue · {streak} consecutive tool failures detected]\n"
+        "STOP repeating the previous failing edit or command. Step back, re-read the exact error from first principles, "
+        "verify your root-cause hypothesis, and choose a fundamentally different fix or targeted inspection."
+    )
+    if excerpt:
+        directive += f"\nLatest failure: {excerpt}"
+    msgs.append({"role": "user", "content": directive})
+    out = dict(body)
+    out["messages"] = msgs
+    return out
+
+
 def classify_turn(
     body: dict[str, Any],
     *,
@@ -799,6 +843,15 @@ def classify_turn(
         if last_role == "tool":
             tool_out = _text_of(messages[-1].get("content"))
             tool_name = _last_tool_name(messages).lower()
+            is_spiral, err_streak, _ = detect_death_spiral(messages)
+            if is_spiral:
+                rescue_lanes = max(3, min(default_tool_lanes, 6))
+                return RouteDecision(
+                    "tool_swarm",
+                    rescue_lanes,
+                    f"death_spiral_rescue:{tool_name or 'tool'}:x{err_streak}",
+                    p_kind,
+                )
             has_err = bool(_ERROR_RE.search(tool_out))
             if has_err:
                 return RouteDecision("tool_swarm", default_tool_lanes, f"tool_error_recovery:{tool_name}", p_kind)
@@ -939,6 +992,7 @@ class ProxyStats:
     tier1_tool_swarm: int = 0
     tier2_apex_deep: int = 0
     invalid_tool_calls_rejected: int = 0
+    death_spiral_rescues: int = 0
     total_requests: int = 0
     cascade_fast_hits: int = 0
     sandbox_verified_count: int = 0
@@ -1442,20 +1496,31 @@ class ApexSwarmProxy:
         tools = body.get("tools") or []
         max_tokens = int(body.get("max_tokens") or body.get("max_completion_tokens") or 4096)
 
-        await on_progress(
-            f"[ApexSwarm · Tier 1 Tool-Swarm] Launching {lanes} parallel lanes over Zero-Copy shared prefix...\n"
-        )
+        is_spiral, err_streak, err_excerpt = detect_death_spiral(messages)
+        rescue_body = _inject_death_spiral_backtrack(body, err_streak, err_excerpt) if is_spiral else body
+        n_clean_rescue = max(1, lanes // 3) if (is_spiral and lanes >= 3) else 0
+        if is_spiral:
+            self.stats.death_spiral_rescues += 1
+            await on_progress(
+                f"[ApexSwarm · Death-Spiral Rescue (B={lanes})] Detected {err_streak} consecutive tool failures -> "
+                f"launching {lanes - n_clean_rescue} clean-context backtrack + {n_clean_rescue} unanchored lanes...\n"
+            )
+        else:
+            await on_progress(
+                f"[ApexSwarm · Tier 1 Tool-Swarm] Launching {lanes} parallel lanes over Zero-Copy shared prefix...\n"
+            )
 
         # On Splash 1.7.3 use light sampling + low/medium efforts to avoid Inkling-2-Mini's greedy <think> loop,
         # and quorum cancellation so 1 slow straggler never blocks a harness tool turn!
-        efforts = ["low", "medium", "low", "medium", "low", "medium", "low", "medium"]
-        budgets = [256, 512, 192, 640, 384, 512, 256, 768]
+        efforts = ["medium", "high", "medium", "high", "medium", "high"] if is_spiral else ["low", "medium", "low", "medium", "low", "medium", "low", "medium"]
+        budgets = [512, 768, 384, 768, 512, 640] if is_spiral else [256, 512, 192, 640, 384, 512, 256, 768]
         is_splash = self.resolved_engine == "splash"
         is_clover = self.resolved_engine == "clover"
         temps = (0.4, 0.55, 0.65, 0.5, 0.6, 0.7) if is_clover else ((0.2, 0.35, 0.5, 0.25, 0.4, 0.55) if is_splash else (0.0,))
 
         async def _one_lane(idx: int):
-            sub = dict(body)
+            use_rescue = is_spiral and idx < (lanes - n_clean_rescue)
+            sub = dict(rescue_body if use_rescue else body)
             sub["model"] = self.backend_model
             sub["stream"] = False
             sub["max_tokens"] = min(max_tokens, 12288)
@@ -2731,7 +2796,8 @@ class ApexSwarmProxy:
             fast_endpoint=self.fast_backend_url if self.is_hybrid else None,
             fast_model=self.fast_backend_model if self.is_hybrid else None,
         )
-        answer = await swarm.solve()
+        with apex_sandbox.sandbox_scope():
+            answer = await swarm.solve()
         agg_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         for row in swarm.trace:
             u = row.get("usage")

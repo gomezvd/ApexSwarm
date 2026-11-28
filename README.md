@@ -20,13 +20,13 @@ the interactive demos and charts. [Original presentation](ApexSwarm-Presentacion
 
 | Highlight | Reported result |
 | --- | --- |
-| **v0.1.1 (v4 engine) single-pass record (`v3.1-extreme`, 24/24)** | **96.75 / 100 (22/24 full pass)** in `74.9 min` using **Inkling-2-Mini NVFP4 + Vision on Splash 1.7.3** (official default) |
+| **v0.1.2 (v4.1 engine) single-pass record (`v3.1-extreme`, 24/24)** | **96.75 / 100 (22/24 full pass)** in `74.9 min` using **Inkling-2-Mini NVFP4 + Vision on Splash 1.7.3** (default ≥32 GB) + **GSQ-RCO IQ3_S (11.43 GB)** for 16–24 GB Macs |
 | Gain vs single-lane baseline (Splash 1.7.3) | **+44.75 points** (`52.00 → 96.75`), 4/6 pillars at 100%, 27% faster than v3 Balanced |
 | v4 default-model shootout (`24/24` single pass) | **Inkling-2-Mini (96.75 · ~19.5 GB)** beats Hybrid Dual-Brain (`81.08 · ~40 GB`) by **+15.67 pts** and Clover (`64.82 · 23.0m`) by **+31.93 pts** |
 | Four-turn agentic debugging | **9.26 s**, within a six-scenario suite with 6/6 passes and zero ApexSwarm JSON-schema errors |
-| Distributable installers (`v0.1.1`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.1.1.dmg`) + Windows ZIP (`installers/ApexSwarm-Windows-Installer-0.1.1.zip`) + Python wheel |
+| Distributable installers (`v0.1.2`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.1.2.dmg`) + Windows ZIP (`installers/ApexSwarm-Windows-Installer-0.1.2.zip`) + Python wheel |
 
-## Release v0.1.1 — Default Model Decision & Engine Shootout
+## Release v0.1.2 — v4.1 Engine, Default Model & Compact GSQ-RCO Tier
 
 Following the November 28, 2026 single-pass **ApexSwarm v4 · Balanced (8L)**
 evaluations across all 24 `v3.1-extreme` tasks (Apple M5 Max 128 GB),
@@ -44,20 +44,29 @@ with clean-room diversity lanes, `Diff-Probe` + symmetric referee on tied
 candidates, test-suite auditing, parallel dual repair (surgical + clean-room),
 strict OS `sandbox-exec` isolation, and per-lane usage reporting.
 
-**Multi-lane Engine Shootout (`Inkling-2-Mini NVFP4`, Apple M5 Max):**
-- **Splash 1.7.3 (default):** `90.6` (1L) · `180.9` (4L) · **`271.7 tok/s` (8L)** · `293.4` (16L), TTFT `228–325 ms`
+**What's new in v0.1.2 (ApexSwarm v4.1):**
+- **Streaming Sample-First Early-Abort + `_speed_tier` STDIN ranking:** verifies public `Sample Input/Output` lanes in streaming (`FIRST_COMPLETED`), cancels slow stragglers at `>=2` passes, and ranks by runtime tier to avoid `O(N²)` TLE traps.
+- **Zero-Anchoring TIR Self-Repair + Empty-Zero Sentinel + 1-Call `exec_arbiter`:** rescues single-lane Python crashes in 1 isolated turn, blocks premature Stage-A close on degenerate all-zero JSON, and breaks ties with executed Python verification.
+- **`SpecVerify` Clean-Bypass for Hybrid (`Clover → Inkling`):** discards unverified fast drafts before Stage B so Inkling solves cleanly with zero contamination.
+- **Automatic Death-Spiral Rescue (`B=3..6`) + `sandbox_scope()`:** detects `>=2` consecutive failing agent tool results and injects clean-context backtracking lanes, while killing lingering sandbox process groups via `SIGKILL` on cancel.
+- **Compact 16–24 GB Tier upgraded to `ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF`:** `IQ3_S` (`11.43 GB`, −38.5% smaller than NVFP4) runs natively on Splash 1.7.3 + DFlash2 (`+8%` to `+28%` faster than NVFP4!) and passed **5/6 of the hardest `v3.1-extreme` tasks at 100%** (`21/25` in `29.5 min` vs NVFP4 `25/25` in `30.6 min`).
+
+**Multi-lane Engine Shootout (`Inkling-2-Mini`, Apple M5 Max · 256 tok, minimal):**
+- **Splash 1.7.3 + NVFP4 (default ≥32 GB):** `90.6` (1L) · `180.9` (4L) · **`271.7 tok/s` (8L)** · `258.6` (12L) · `293.4` (16L), TTFT `228–325 ms`
+- **Splash 1.7.3 + GSQ-RCO `IQ3_S` (11.43 GB · 16–24 GB tier):** **`100.3`** (1L) · `186.9` (4L) · **`293.4 tok/s` (8L)** · **`331.6` (12L)** · **`347.0` (16L)**, TTFT `190–256 ms`
+- **Strata 0.1.70 (Metal M5 Max, no drafter on legacy SQ-20 / GGUF):** `64.9` (1L) · `244.6` (8L) · `338.8` (16L)
 - **oMLX 0.8.4 (Off):** `68.0` (1L) · `84.6` (4L) · `141.3 tok/s` (8L)
 - **mlx-serve 26.11.4:** `68.9` (1L) · `68.8` (4L) · `68.8 tok/s` (8L) · `242.4` (16L)
 - **TensorFold 1.3.6:** `28.6` (1L) · `42.2` (4L) · `50.4 tok/s` (8L)
 - **Kapitsa Clover Multi-Canal (optional Turbo):** `278.9` (1L) · `422.6` (4L) · **`476.4–577.0 tok/s` (8L)**
 
-### Prebuilt Installers (`v0.1.1`)
+### Prebuilt Installers (`v0.1.2`)
 
 Prebuilt distributable installers are included under [`installers/`](installers/)
 with checksums in [`installers/SHA256SUMS.txt`](installers/SHA256SUMS.txt):
-- **macOS (Apple Silicon):** `installers/ApexSwarm-Control-Installer-0.1.1.dmg`
-- **Windows (portable bundle):** `installers/ApexSwarm-Windows-Installer-0.1.1.zip`
-- **Python wheel:** `installers/apexswarm-0.1.1-py3-none-any.whl`
+- **macOS (Apple Silicon):** `installers/ApexSwarm-Control-Installer-0.1.2.dmg`
+- **Windows (portable bundle):** `installers/ApexSwarm-Windows-Installer-0.1.2.zip`
+- **Python wheel:** `installers/apexswarm-0.1.2-py3-none-any.whl`
 
 ## The three layers of a local AI stack
 
@@ -572,7 +581,7 @@ python -m pytest
 
 This independent repository was extracted from the `next-lm_v1.0` workspace,
 whose base commit was `26c1124`, together with the ApexSwarm working sources
-present at export time. The package version is `0.1.1`.
+present at export time. The package version is `0.1.2`.
 
 ## License
 
