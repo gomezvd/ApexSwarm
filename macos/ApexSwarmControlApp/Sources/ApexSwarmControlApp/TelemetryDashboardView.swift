@@ -1,8 +1,18 @@
+import Darwin
 import SwiftUI
 
 struct TelemetryDashboardView: View {
-    @ObservedObject var controller: StackController
+    @ObservedObject var telemetry: ApexTelemetryFeed
     @State private var showInternalDetail: Bool = false
+
+    private static let processorName: String? = {
+        let field = "machdep.cpu.brand_string"
+        var size = 0
+        guard sysctlbyname(field, nil, &size, nil, 0) == 0, size > 1 else { return nil }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard sysctlbyname(field, &buffer, &size, nil, 0) == 0 else { return nil }
+        return String(cString: buffer)
+    }()
 
     var body: some View {
         ScrollView {
@@ -20,7 +30,7 @@ struct TelemetryDashboardView: View {
                         VStack(alignment: .leading, spacing: 14) {
                             gpuLaneHeatmapCard
                             memoryBreakdownCard
-                            if let lanes = controller.telemetry?.detail.lanes, !lanes.isEmpty {
+                            if let lanes = telemetry.snapshot?.detail.lanes, !lanes.isEmpty {
                                 activeLanesTable(lanes)
                             }
                             proxyStatsCard
@@ -31,7 +41,7 @@ struct TelemetryDashboardView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "cpu")
                                 .foregroundColor(ApexTheme.accent)
-                            Text("Ver detalle técnico interno (64 carriles GPU · Memoria KV · Prefijo compartido)")
+                            Text("Carriles GPU, memoria KV y prefijo compartido")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundColor(ApexTheme.textPrimary)
                         }
@@ -55,20 +65,20 @@ struct TelemetryDashboardView: View {
                 Text("Telemetría del Sistema")
                     .font(.system(size: 20, weight: .bold))
                     .foregroundColor(ApexTheme.textPrimary)
-                Text("Estado y rendimiento unificado de ApexSwarm en Apple Silicon M5 Max")
+                Text(Self.processorName ?? "Estado y rendimiento de ApexSwarm")
                     .font(.system(size: 12))
                     .foregroundColor(ApexTheme.textSecondary)
             }
             Spacer()
             StatusPill(
-                text: controller.unifiedStatusLabel,
-                dotColor: controller.isOnline ? ApexTheme.ok : ApexTheme.err
+                text: telemetry.snapshot?.unified.status ?? "Sin conexión",
+                dotColor: telemetry.snapshot?.backend_ok == true ? ApexTheme.ok : ApexTheme.err
             )
         }
     }
 
     private var unifiedKpiGrid: some View {
-        let u = controller.telemetry?.unified
+        let u = telemetry.snapshot?.unified
         return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
             ApexCard(highlight: true) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -79,7 +89,7 @@ struct TelemetryDashboardView: View {
                     Text(tps > 0 ? String(format: "%.1f tok/s", tps) : "En reposo")
                         .font(.system(size: 21, weight: .bold, design: .monospaced))
                         .foregroundColor(ApexTheme.accentBright)
-                    SparklineView(values: controller.tpsHistory, color: ApexTheme.accent, maxOverride: 450)
+                    SparklineView(values: telemetry.tpsHistory, color: ApexTheme.accent)
                         .frame(height: 36)
                 }
             }
@@ -120,13 +130,16 @@ struct TelemetryDashboardView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(ApexTheme.textMuted)
                     let mem = u?.active_memory_gb ?? 0
-                    let tot = u?.total_memory_gb ?? 128
+                    let fallback = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
+                    let tot = u.flatMap { $0.total_memory_gb > 0 ? $0.total_memory_gb : nil } ?? fallback
+                    let usage = min(max(mem / max(1, tot), 0), 1)
+                    let highUsage = usage >= 0.8
                     Text(String(format: "%.1f GB", mem))
                         .font(.system(size: 21, weight: .bold, design: .monospaced))
-                        .foregroundColor(mem > 42 ? ApexTheme.warn : ApexTheme.textPrimary)
-                    ProgressView(value: min(mem / max(1, tot), 1.0))
-                        .tint(mem > 42 ? ApexTheme.warn : ApexTheme.accent)
-                    Text("de \(Int(tot)) GB · liberación automática en reposo")
+                        .foregroundColor(highUsage ? ApexTheme.warn : ApexTheme.textPrimary)
+                    ProgressView(value: usage)
+                        .tint(highUsage ? ApexTheme.warn : ApexTheme.accent)
+                    Text("de \(Int(tot)) GB")
                         .font(.system(size: 10.5))
                         .foregroundColor(ApexTheme.textMuted)
                 }
@@ -135,14 +148,14 @@ struct TelemetryDashboardView: View {
     }
 
     private var unifiedSessionSummary: some View {
-        let u = controller.telemetry?.unified
+        let u = telemetry.snapshot?.unified
         return ApexCard {
             HStack(spacing: 28) {
                 summaryItem("Solicitudes", "\(u?.total_requests ?? 0)", false)
                 summaryItem("Tiempo medio", u?.avg_wall_sec ?? 0 > 0 ? String(format: "%.1fs", u?.avg_wall_sec ?? 0) : "—", true)
                 summaryItem("Cierres rápidos", String(format: "%.0f%%", u?.cascade_fast_hit_pct ?? 0), false)
-                summaryItem("Verificadas", String(format: "%.0f%%", u?.verified_pct ?? 100), false)
-                summaryItem("Carga actual", "\(u?.active_lanes ?? 0) / \(u?.max_lanes ?? 64)", (u?.active_lanes ?? 0) > 0)
+                summaryItem("Verificadas", u.map { String(format: "%.0f%%", $0.verified_pct) } ?? "—", false)
+                summaryItem("Carga actual", u.map { "\($0.active_lanes) / \($0.max_lanes)" } ?? "—", (u?.active_lanes ?? 0) > 0)
                 Spacer()
             }
         }
@@ -160,7 +173,7 @@ struct TelemetryDashboardView: View {
     }
 
     private var recentRunsCard: some View {
-        let runs = controller.telemetry?.detail.recent_runs ?? []
+        let runs = telemetry.snapshot?.detail.recent_runs ?? []
         return ApexCard {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Actividad reciente")
@@ -196,13 +209,13 @@ struct TelemetryDashboardView: View {
     // MARK: - Level 2 Technical Drill-Down (Tonal Blues/Slates)
 
     private var gpuLaneHeatmapCard: some View {
-        let lanesBySlot = Dictionary(uniqueKeysWithValues: (controller.telemetry?.detail.lanes ?? []).map { ($0.slot, $0) })
-        let maxSlots = controller.telemetry?.unified.max_lanes ?? 64
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 4), count: 16)
+        let lanesBySlot = Dictionary(uniqueKeysWithValues: (telemetry.snapshot?.detail.lanes ?? []).map { ($0.slot, $0) })
+        let maxSlots = max(0, telemetry.snapshot?.unified.max_lanes ?? 0)
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 4), count: max(1, min(16, maxSlots)))
         return ApexCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Mapa de 64 carriles GPU (DFlash2 + Batching)")
+                    Text(maxSlots > 0 ? "Mapa de \(maxSlots) carriles GPU" : "Sin datos de carriles GPU")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(ApexTheme.textPrimary)
                     Spacer()
@@ -244,14 +257,14 @@ struct TelemetryDashboardView: View {
     }
 
     private var memoryBreakdownCard: some View {
-        let m = controller.telemetry?.detail.memory
+        let m = telemetry.snapshot?.detail.memory
         return ApexCard {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Desglose de Memoria GPU y Prefijo Zero-Copy")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(ApexTheme.textPrimary)
                 HStack(spacing: 24) {
-                    summaryItem("Pesos Modelo", String(format: "%.2f GB", m?.weights_gb ?? 16.9), false)
+                    summaryItem("Pesos Modelo", String(format: "%.2f GB", m?.weights_gb ?? 0), false)
                     summaryItem("Pool KV", String(format: "%.2f GB", m?.pool_kv_gb ?? 0), true)
                     summaryItem("Pico Sesión", String(format: "%.2f GB", m?.peak_gb ?? 0), false)
                     summaryItem("Prefijo Compartido", "\(m?.prefix_cached_tokens ?? 0) tok", true)
@@ -282,7 +295,7 @@ struct TelemetryDashboardView: View {
     }
 
     private var proxyStatsCard: some View {
-        let p = controller.telemetry?.detail.proxy
+        let p = telemetry.snapshot?.detail.proxy
         return ApexCard {
             HStack(spacing: 24) {
                 summaryItem("Rápido (Tier 0)", "\(p?.tier0_fast ?? 0)", false)

@@ -21,16 +21,10 @@ def _valid_py_syntax(source: str) -> bool:
 
 
 async def recover_json(swarm, answer, executions):
-    candidates = [x.get("output", "") for x in swarm.trace if x.get("stage") == "program" and x.get("output")]
     examples = {}
     for row in executions:
-        i = row["candidate"]
-        if isinstance(i, int):
-            # Map the original lane to its code-only request, skipping each fifth analytical lane.
-            code_idx = i - i // 5
-            if code_idx < len(candidates):
-                error = row["error"].strip().splitlines()[-1:] or ["No printed JSON"]
-                examples.setdefault(error[0], candidates[code_idx])
+        error = row.get("error", "").strip().splitlines()[-1:] or ["No printed JSON"]
+        examples.setdefault(error[0], row.get("source", ""))
     repairs = list(examples.items())[:3]
     if not repairs:
         repairs = [("No printed JSON", "")]
@@ -176,6 +170,8 @@ async def review_code(swarm, answer, last):
     suites = list(
         dict.fromkeys(s for s in [*last["suites"], *(source(x) for x in work[2:])] if s)
     )
+    rescued = set(last.get("rescued_suites") or ())
+    stdio_examples = last.get("stdio_examples") or []
     gate = asyncio.Semaphore(4)
     end = "console.log('APEX_COMPLETE')" if js else "print('APEX_COMPLETE')"
 
@@ -194,6 +190,8 @@ async def review_code(swarm, answer, last):
         return ok
 
     async def suite_valid(test):
+        if test in rescued:
+            return True
         if not test or not test.strip():
             return False
         if not js and not _valid_py_syntax(test):
@@ -204,19 +202,39 @@ async def review_code(swarm, answer, last):
     valid_flags = await asyncio.gather(*(suite_valid(test) for test in suites))
     suites = [s for s, ok in zip(suites, valid_flags) if ok]
 
+    async def check_stdio(candidate, sample_input, expected):
+        async with gate:
+            proc = await asyncio.to_thread(
+                apex_sandbox.execute, candidate, input_text=sample_input, timeout=4
+            )
+        actual_lines = [line.rstrip() for line in proc.stdout.strip().splitlines()]
+        expected_lines = [line.rstrip() for line in expected.strip().splitlines()]
+        return proc.returncode == 0 and actual_lines == expected_lines
+
+    # A stdin program is validated by running the published examples rather than with an empty stdin.
     async def test_candidate(c):
-        return await asyncio.gather(*(check(c, s) for s in ["", *suites]))
+        if not stdio_examples:
+            return await asyncio.gather(*(check(c, s) for s in ["", *suites]))
+        results = await asyncio.gather(
+            *(check(c, s) for s in suites),
+            *(check_stdio(c, sample_input, expected) for sample_input, expected in stdio_examples),
+        )
+        return [_valid_py_syntax(c), *results]
 
     matrix = await asyncio.gather(*(test_candidate(c) for c in candidates))
     # Drop suites that fail on 100% of syntactically valid candidates (broken test / wrong signature)
     valid_rows = [v for v in matrix if v and v[0]]
     if suites and valid_rows:
-        keep_idx = [j for j in range(len(suites)) if any(v[1 + j] for v in valid_rows)]
+        keep_idx = [j for j, s in enumerate(suites) if s in rescued or any(v[1 + j] for v in valid_rows)]
         if len(keep_idx) < len(suites):
+            public_offset = 1 + len(suites)
             suites = [suites[j] for j in keep_idx]
-            matrix = [[v[0], *(v[1 + j] for j in keep_idx)] for v in matrix]
+            matrix = [[v[0], *(v[1 + j] for j in keep_idx), *v[public_offset:]] for v in matrix]
 
-    ranks = [(v[0], not cand_trunc.get(c, False), sum(v[1:])) for c, v in zip(candidates, matrix)]
+    ranks = [
+        (v[0], sum(v[1 + len(suites):]), not cand_trunc.get(c, False), sum(v[1:]))
+        for c, v in zip(candidates, matrix)
+    ]
     top = [i for i, score in enumerate(ranks) if score == max(ranks)]
     winner = (
         candidates[top[0]]
@@ -227,6 +245,8 @@ async def review_code(swarm, answer, last):
         dict(
             stage="contract_review",
             suites=suites,
+            rescued_suites=[s for s in suites if s in rescued],
+            stdio_examples=stdio_examples,
             candidates=candidates,
             vectors=matrix,
             selected=candidates.index(winner),

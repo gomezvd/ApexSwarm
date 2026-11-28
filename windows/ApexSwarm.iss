@@ -1,7 +1,7 @@
 ; Inno Setup script to build ApexSwarm-Windows-Setup.exe (optional CI / Windows build)
 [Setup]
 AppName=ApexSwarm Control
-AppVersion=1.0.0
+AppVersion=0.1.1
 AppPublisher=ApexSwarm
 DefaultDirName={localappdata}\ApexSwarm\bundle
 DefaultGroupName=ApexSwarm Control

@@ -4,12 +4,14 @@ import SwiftUI
 @main
 struct ApexSwarmControlApp: App {
     @StateObject private var controller = StackController()
+    @NSApplicationDelegateAdaptor(StackLifecycleDelegate.self) private var lifecycle
 
     var body: some Scene {
         WindowGroup("ApexSwarm Control") {
             MainControlShell(controller: controller)
                 .frame(minWidth: 1060, minHeight: 700)
                 .preferredColorScheme(.dark)
+                .onAppear { lifecycle.controller = controller }
         }
         .windowStyle(.titleBar)
 
@@ -20,12 +22,7 @@ struct ApexSwarmControlApp: App {
                     Text("ApexSwarm Control")
                         .font(.system(size: 12.5, weight: .bold))
                 }
-                if let u = controller.telemetry?.unified {
-                    Text("Estado: \(u.status)")
-                        .font(.system(size: 11))
-                    Text(String(format: "%.0f tok/s · %.1f GB RAM", u.aggregate_tps > 0 ? u.aggregate_tps : u.last_aggregate_tps, u.active_memory_gb))
-                        .font(.system(size: 11, design: .monospaced))
-                }
+                MenuTelemetrySummary(telemetry: controller.telemetry)
                 Divider()
                 Button("Abrir Ventana") {
                     NSApp.activate(ignoringOtherApps: true)
@@ -41,9 +38,24 @@ struct ApexSwarmControlApp: App {
                 Button("Salir") { NSApp.terminate(nil) }
             }
             .padding(8)
+            .onAppear { lifecycle.controller = controller }
         } label: {
             Image(systemName: controller.isOnline ? "triangle.fill" : "bolt.slash")
         }
+    }
+}
+
+@MainActor
+final class StackLifecycleDelegate: NSObject, NSApplicationDelegate {
+    weak var controller: StackController?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let controller else { return .terminateNow }
+        Task {
+            let stopped = await controller.stopOwnedStackBeforeQuitting()
+            sender.reply(toApplicationShouldTerminate: stopped)
+        }
+        return .terminateLater
     }
 }
 
@@ -60,7 +72,7 @@ struct MainControlShell: View {
                     case .chatStudio:
                         ChatStudioView(controller: controller)
                     case .telemetry:
-                        TelemetryDashboardView(controller: controller)
+                        TelemetryDashboardView(telemetry: controller.telemetry)
                     case .harnesses:
                         HarnessesView(controller: controller)
                     case .settings:
@@ -143,11 +155,7 @@ struct MainControlShell: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(ApexTheme.textPrimary)
                 }
-                if let u = controller.telemetry?.unified {
-                    Text(String(format: "%.1f GB · %d activos", u.active_memory_gb, u.active_lanes))
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundColor(ApexTheme.textMuted)
-                }
+                SidebarTelemetrySummary(telemetry: controller.telemetry)
                 if !controller.isOnline {
                     Button("Iniciar") { controller.startStack() }
                         .buttonStyle(.borderedProminent)
@@ -166,5 +174,31 @@ struct MainControlShell: View {
         }
         .frame(width: 184)
         .background(ApexTheme.surface1)
+    }
+}
+
+private struct MenuTelemetrySummary: View {
+    @ObservedObject var telemetry: ApexTelemetryFeed
+
+    var body: some View {
+        if let values = telemetry.snapshot?.unified {
+            Text(values.status)
+                .font(.system(size: 11))
+            let rate = values.aggregate_tps > 0 ? values.aggregate_tps : values.last_aggregate_tps
+            Text(String(format: "%.0f tok/s · %.1f GB RAM", rate, values.active_memory_gb))
+                .font(.system(size: 11, design: .monospaced))
+        }
+    }
+}
+
+private struct SidebarTelemetrySummary: View {
+    @ObservedObject var telemetry: ApexTelemetryFeed
+
+    var body: some View {
+        if let values = telemetry.snapshot?.unified {
+            Text(String(format: "%.1f GB · %d activos", values.active_memory_gb, values.active_lanes))
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundColor(ApexTheme.textMuted)
+        }
     }
 }

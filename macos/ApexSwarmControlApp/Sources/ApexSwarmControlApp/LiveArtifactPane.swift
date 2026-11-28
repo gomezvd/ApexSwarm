@@ -21,14 +21,15 @@ struct ApexWebView: NSViewRepresentable {
         let ucc = WKUserContentController()
         ucc.add(context.coordinator, name: "apexConsole")
         ucc.add(context.coordinator, name: "apexFps")
+        ucc.addUserScript(WKUserScript(source: Self.bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         cfg.userContentController = ucc
-        cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        cfg.websiteDataStore = .nonPersistent()
+        cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
 
         let webView = WKWebView(frame: .zero, configuration: cfg)
         webView.setValue(false, forKey: "drawsBackground")
-        context.coordinator.lastToken = reloadToken
-        context.coordinator.lastHTML = htmlContent
-        webView.loadHTMLString(Self.injectBridge(into: htmlContent), baseURL: URL(string: "http://127.0.0.1/"))
+        webView.navigationDelegate = context.coordinator
+        loadPreview(into: webView, coordinator: context.coordinator)
         registerSnapshotClosure(for: webView)
         registerInteractProbeClosure(for: webView)
         return webView
@@ -38,10 +39,34 @@ struct ApexWebView: NSViewRepresentable {
         registerSnapshotClosure(for: webView)
         registerInteractProbeClosure(for: webView)
         if context.coordinator.lastToken != reloadToken || context.coordinator.lastHTML != htmlContent {
-            context.coordinator.lastToken = reloadToken
-            context.coordinator.lastHTML = htmlContent
-            webView.loadHTMLString(Self.injectBridge(into: htmlContent), baseURL: URL(string: "http://127.0.0.1/"))
+            loadPreview(into: webView, coordinator: context.coordinator)
         }
+    }
+
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.isActive = false
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        let content = webView.configuration.userContentController
+        content.removeAllScriptMessageHandlers()
+        content.removeAllUserScripts()
+    }
+
+    private func loadPreview(into webView: WKWebView, coordinator: Coordinator) {
+        let url = URL(string: "https://apex-preview.invalid/\(UUID().uuidString)")!
+        let policy = [
+            "default-src 'none'", "connect-src 'none'", "script-src 'unsafe-inline' blob:",
+            "style-src 'unsafe-inline'", "img-src data: blob:", "media-src data: blob:", "font-src data:",
+            "worker-src blob:", "frame-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'none'",
+        ].joined(separator: "; ")
+        guard let response = HTTPURLResponse(
+            url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": policy]
+        ) else { return }
+        coordinator.lastToken = reloadToken
+        coordinator.lastHTML = htmlContent
+        coordinator.nextPreviewURL = url
+        webView.loadSimulatedRequest(URLRequest(url: url), response: response, responseData: Data(htmlContent.utf8))
     }
 
     private func registerInteractProbeClosure(for webView: WKWebView) {
@@ -60,24 +85,7 @@ struct ApexWebView: NSViewRepresentable {
                     const r = el.getBoundingClientRect();
                     return r.width > 4 && r.height > 4;
                   }
-                  function canvasSig(){
-                    const c = document.querySelector('canvas');
-                    if(!c) return {has:false, blank:false, hash:''};
-                    try{
-                      const ctx = c.getContext('2d');
-                      if(!ctx || c.width<2 || c.height<2) return {has:true, blank:false, hash:'webgl'};
-                      const d = ctx.getImageData(0,0,c.width,c.height).data;
-                      let nonZero=0, h=0;
-                      const step = Math.max(4, Math.floor(d.length/2400)*4);
-                      for(let i=0;i<d.length;i+=step){
-                        const v = d[i]+d[i+1]+d[i+2];
-                        if(v>24) nonZero++;
-                        h = ((h*31) + v + d[i+3]) | 0;
-                      }
-                      return {has:true, blank: nonZero < 6, hash: String(h)};
-                    }catch(e){ return {has:true, blank:false, hash:'err'}; }
-                  }
-                  const before = canvasSig();
+                  const before = window.__apexCanvasSignature();
                   const btns = Array.from(document.querySelectorAll('button, [role="button"], a.btn, input[type="button"]')).filter(isVis);
                   const startRe = /\\b(jugar|play|start|comenzar|iniciar|empezar|begin|new game|nueva partida|go)\\b/i;
                   let btn = btns.find(b => startRe.test((b.innerText||b.value||'').trim()));
@@ -110,34 +118,20 @@ struct ApexWebView: NSViewRepresentable {
                             const r = el.getBoundingClientRect();
                             return r.width > 4 && r.height > 4;
                           }
-                          function canvasSig(){
-                            const c = document.querySelector('canvas');
-                            if(!c) return {has:false, blank:false, hash:''};
-                            try{
-                              const ctx = c.getContext('2d');
-                              if(!ctx || c.width<2 || c.height<2) return {has:true, blank:false, hash:'webgl'};
-                              const d = ctx.getImageData(0,0,c.width,c.height).data;
-                              let nonZero=0, h=0;
-                              const step = Math.max(4, Math.floor(d.length/2400)*4);
-                              for(let i=0;i<d.length;i+=step){
-                                const v = d[i]+d[i+1]+d[i+2];
-                                if(v>24) nonZero++;
-                                h = ((h*31) + v + d[i+3]) | 0;
-                              }
-                              return {has:true, blank: nonZero < 6, hash: String(h)};
-                            }catch(e){ return {has:true, blank:false, hash:'err'}; }
-                          }
-                          const after = canvasSig();
+                          const after = window.__apexCanvasSignature();
                           const before = window.__apexProbeBefore || {};
                           const ov = window.__apexProbeOverlay;
                           const btn = window.__apexProbeBtn;
                           const ovStill = ov ? isVis(ov) : (btn ? isVis(btn) : false);
-                          return {
+                          const result = {
                             hasCanvas: after.has,
                             canvasBlank: after.blank,
                             overlayStillVisible: ovStill,
-                            canvasChanged: (before.hash && after.hash) ? (before.hash !== after.hash) : true
                           };
+                          if (typeof before.hash === 'number' && typeof after.hash === 'number') {
+                            result.canvasChanged = before.hash !== after.hash;
+                          }
+                          return result;
                         })();
                         """
                         wv.evaluateJavaScript(checkJS) { res2, _ in
@@ -172,12 +166,41 @@ struct ApexWebView: NSViewRepresentable {
         }
     }
 
-    static func injectBridge(into raw: String) -> String {
-        let hook = """
-        <script>
+    private static let bridge = """
         (function(){
           if (window.__apexBridgeInstalled) return;
           window.__apexBridgeInstalled = true;
+          // Observe the context chosen by the app without creating one on its canvas.
+          const contexts = new WeakMap();
+          const getContext = HTMLCanvasElement.prototype.getContext;
+          HTMLCanvasElement.prototype.getContext = function(type, ...options) {
+            const context = getContext.call(this, type, ...options);
+            if (context) contexts.set(this, type);
+            return context;
+          };
+          window.__apexCanvasSignature = function() {
+            const canvas = document.querySelector('canvas');
+            if (!canvas) return {has:false, blank:false};
+            if (contexts.get(canvas) !== '2d' || canvas.width < 2 || canvas.height < 2) {
+              return {has:true, blank:false};
+            }
+            try {
+              const sample = document.createElement('canvas');
+              sample.width = 64;
+              sample.height = 36;
+              const ctx = getContext.call(sample, '2d', {willReadFrequently:true});
+              ctx.drawImage(canvas, 0, 0, sample.width, sample.height);
+              const pixels = ctx.getImageData(0, 0, sample.width, sample.height).data;
+              let nonZero = 0, hash = 0;
+              for (let i = 0; i < pixels.length; i += 4) {
+                if (pixels[i] + pixels[i+1] + pixels[i+2] > 24) nonZero++;
+                for (let j = 0; j < 4; j++) hash = ((hash * 31) + pixels[i+j]) | 0;
+              }
+              return {has:true, blank:nonZero < 6, hash};
+            } catch(e) {
+              return {has:true, blank:false};
+            }
+          };
           function post(level, msg, line) {
             try { window.webkit.messageHandlers.apexConsole.postMessage({level: level, message: String(msg), line: line || 0}); } catch(e) {}
           }
@@ -204,38 +227,51 @@ struct ApexWebView: NSViewRepresentable {
           }
           requestAnimationFrame(tick);
         })();
-        </script>
         """
-        if let range = raw.range(of: "<head>", options: .caseInsensitive) {
-            var s = raw
-            s.insert(contentsOf: "\n" + hook + "\n", at: range.upperBound)
-            return s
-        }
-        return hook + "\n" + raw
-    }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let onConsole: (ConsoleEntry) -> Void
         let onFPS: (Int) -> Void
         var lastToken: UUID = UUID()
         var lastHTML: String = ""
+        var nextPreviewURL: URL?
+        var isActive = true
 
         init(onConsole: @escaping (ConsoleEntry) -> Void, onFPS: @escaping (Int) -> Void) {
             self.onConsole = onConsole
             self.onFPS = onFPS
         }
 
+        func webView(
+            _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            guard let url = nextPreviewURL,
+                  navigationAction.targetFrame?.isMainFrame == true,
+                  navigationAction.request.url == url else {
+                decisionHandler(.cancel)
+                return
+            }
+            nextPreviewURL = nil
+            decisionHandler(.allow)
+        }
+
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard isActive, message.frameInfo.isMainFrame else { return }
             if message.name == "apexFps", let fps = message.body as? Int {
-                DispatchQueue.main.async { self.onFPS(fps) }
+                DispatchQueue.main.async { [weak self] in
+                    if self?.isActive == true { self?.onFPS(fps) }
+                }
                 return
             }
             if message.name == "apexConsole", let dict = message.body as? [String: Any] {
                 let lv = dict["level"] as? String ?? "log"
-                let msg = dict["message"] as? String ?? ""
+                let msg = String((dict["message"] as? String ?? "").prefix(2000))
                 let ln = dict["line"] as? Int
                 let entry = ConsoleEntry(level: lv, message: msg, line: (ln ?? 0) > 0 ? ln : nil)
-                DispatchQueue.main.async { self.onConsole(entry) }
+                DispatchQueue.main.async { [weak self] in
+                    if self?.isActive == true { self?.onConsole(entry) }
+                }
             }
         }
     }
@@ -405,6 +441,7 @@ struct LiveArtifactPane: View {
 
     @ViewBuilder
     private func webPreviewBody(_ art: ArtifactVersion) -> some View {
+        let sessionId = controller.currentSessionId
         let htmlDoc: String = art.kind == .svg
             ? "<!doctype html><html><body style='margin:0;background:#0b0d11;display:flex;align-items:center;justify-content:center;height:100vh'>\(art.code)</body></html>"
             : art.code
@@ -418,20 +455,31 @@ struct LiveArtifactPane: View {
                         htmlContent: htmlDoc,
                         reloadToken: reloadToken,
                         onConsole: { entry in
+                            guard controller.currentSessionId == sessionId,
+                                  controller.activeArtifact?.id == art.id else { return }
                             controller.consoleEntries.append(entry)
                             if controller.consoleEntries.count > 100 {
                                 controller.consoleEntries.removeFirst()
                             }
                             if entry.level == "error" { showConsole = true }
                         },
-                        onFPS: { fps in controller.liveFPS = fps },
+                        onFPS: { fps in
+                            guard controller.currentSessionId == sessionId,
+                                  controller.activeArtifact?.id == art.id else { return }
+                            controller.liveFPS = fps
+                        },
                         onRegisterSnapshot: { handler in
+                            guard controller.currentSessionId == sessionId,
+                                  controller.activeArtifact?.id == art.id else { return }
                             controller.captureWebSnapshot = handler
                         },
                         onRegisterInteractProbe: { handler in
+                            guard controller.currentSessionId == sessionId,
+                                  controller.activeArtifact?.id == art.id else { return }
                             controller.runWebInteractProbe = handler
                         }
                     )
+                    .id(art.id)
                     .frame(width: min(targetW, geo.size.width), height: geo.size.height)
                     .clipShape(RoundedRectangle(cornerRadius: viewportMode == "desktop" ? 0 : 12))
                     Spacer(minLength: 0)

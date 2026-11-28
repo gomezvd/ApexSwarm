@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -18,22 +19,28 @@ final class StackController: ObservableObject {
     @Published var deepLanesSetting: Int = 12
     @Published var toolLanesSetting: Int = 6
     @Published var attachActiveArtifact: Bool = false
-    @Published var showStudioPane: Bool = false
+    @Published var showStudioPane: Bool = false {
+        didSet { if oldValue && !showStudioPane { invalidatePreview() } }
+    }
     @Published var isVisualAuditing: Bool = false
     @Published var visualQABadge: String? = nil
     @Published var visualQAOK: Bool = true
 
     // Live Unified + Detailed Telemetry
-    @Published var telemetry: TelemetrySnapshot? = nil
-    @Published var tpsHistory: [Double] = []
-    @Published var memHistory: [Double] = []
+    let telemetry = ApexTelemetryFeed()
+    @Published private(set) var isOnline = false
+    @Published private var reportedEngine: ApexEngineKind?
     @Published var stackBusy: Bool = false
     @Published var stackLogPreview: String = ""
 
     // Sessions, Chat & Live Studio Artifacts
     @Published var sessions: [ControlSession] = []
-    @Published var currentSessionId: UUID = UUID()
-    @Published var selectedArtifactId: UUID? = nil
+    @Published var currentSessionId: UUID = UUID() {
+        didSet { if currentSessionId != oldValue { invalidatePreview() } }
+    }
+    @Published var selectedArtifactId: UUID? = nil {
+        didSet { if selectedArtifactId != oldValue { invalidatePreview() } }
+    }
     @Published var isGenerating: Bool = false
     @Published var streamStartTime: Date? = nil
     @Published var consoleEntries: [ConsoleEntry] = []
@@ -66,21 +73,24 @@ final class StackController: ObservableObject {
     let sessionsDir: URL
 
     var activeBackendPort: Int {
-        if let engStr = telemetry?.backend_engine, let eng = ApexEngineKind(rawValue: engStr) {
-            return eng.port
-        }
-        return selectedEngine.port
+        activeEngineKind.port
     }
 
     var activeEngineKind: ApexEngineKind {
-        if let engStr = telemetry?.backend_engine, let eng = ApexEngineKind(rawValue: engStr) {
-            return eng
-        }
-        return selectedEngine
+        reportedEngine ?? selectedEngine
     }
 
     private var telemetryTask: Task<Void, Never>? = nil
     private var chatTask: Task<Void, Never>? = nil
+    private var generationMessageId: UUID?
+    private var generationSessionId: UUID?
+    private var visualAuditId: UUID?
+    private var visualAuditTask: Task<Void, Never>?
+    private var previewRevision = UUID()
+    private var stackTask: Task<Void, Never>?
+    private let stackOwner = UUID().uuidString
+    private var isQuitting = false
+    private var hasStartedStack = false
 
     init() {
         let fm = FileManager.default
@@ -140,26 +150,15 @@ final class StackController: ObservableObject {
     // MARK: - Portable First-Run Setup Check & Online Downloader
 
     func checkSetupStatus(openWizardIfMissing: Bool = false) {
-        let script = repoRoot.appendingPathComponent("scripts/bootstrap_apexswarm.sh").path
-        guard FileManager.default.fileExists(atPath: script) else { return }
-        let dataPath = dataDir.path
-        Task.detached {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            p.arguments = ["-lc", "APEX_DATA_DIR='\(dataPath)' '\(script)' --check"]
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            p.standardError = Pipe()
-            try? p.run()
-            p.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            if let status = try? JSONDecoder().decode(SetupStatus.self, from: data) {
-                await MainActor.run {
-                    self.setupStatus = status
-                    if openWizardIfMissing && !status.ready {
-                        self.showSetupWizard = true
-                    }
-                }
+        guard FileManager.default.fileExists(atPath: repoRoot.appendingPathComponent("scripts/bootstrap_apexswarm.sh").path) else { return }
+        Task {
+            guard let result = try? await Self.runScript(
+                "bootstrap_apexswarm.sh", arguments: ["--check"], root: repoRoot,
+                environment: ["APEX_DATA_DIR": dataDir.path], includeStderr: false
+            ), let status = try? JSONDecoder().decode(SetupStatus.self, from: result.output) else { return }
+            setupStatus = status
+            if openWizardIfMissing && !status.ready {
+                showSetupWizard = true
             }
         }
     }
@@ -176,47 +175,16 @@ final class StackController: ObservableObject {
         setupProgress = 2.0
         setupStepLabel = "Iniciando descarga de componentes..."
         setupLog = ""
-        let dataPath = dataDir.path
-
-        Task.detached {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            p.arguments = ["-lc", "APEX_DATA_DIR='\(dataPath)' '\(script)' --install"]
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            p.standardError = pipe
-
-            let handle = pipe.fileHandleForReading
-            handle.readabilityHandler = { fh in
-                let chunk = fh.availableData
-                guard !chunk.isEmpty, let txt = String(data: chunk, encoding: .utf8) else { return }
-                let lines = txt.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-                Task { @MainActor in
-                    for ln in lines {
-                        let trimmed = ln.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if trimmed.isEmpty { continue }
-                        if trimmed.hasPrefix("PROGRESS:") {
-                            let parts = trimmed.split(separator: ":", maxSplits: 2).map(String.init)
-                            if parts.count >= 3, let pct = Double(parts[1]) {
-                                self.setupProgress = pct
-                                self.setupStepLabel = parts[2]
-                            }
-                        } else {
-                            self.setupLog += trimmed + "\n"
-                            if self.setupLog.count > 8000 {
-                                self.setupLog = String(self.setupLog.suffix(6000))
-                            }
-                        }
-                    }
+        Task { [self] in
+            defer { isInstallingSetup = false }
+            do {
+                let result = try await Self.runScript(
+                    "bootstrap_apexswarm.sh", arguments: ["--install"], root: repoRoot,
+                    environment: ["APEX_DATA_DIR": dataDir.path]
+                ) { lines in
+                    await self.updateSetupLog(lines)
                 }
-            }
-
-            try? p.run()
-            p.waitUntilExit()
-            handle.readabilityHandler = nil
-            let exitCode = p.terminationStatus
-            await MainActor.run {
-                self.isInstallingSetup = false
+                let exitCode = result.status
                 if exitCode == 0 {
                     self.setupProgress = 100.0
                     self.setupStepLabel = "Instalación completada"
@@ -227,6 +195,23 @@ final class StackController: ObservableObject {
                 } else {
                     self.setupError = "La instalación se detuvo (código \(exitCode)). Puedes reintentar; las descargas se reanudan automáticamente."
                 }
+            } catch {
+                setupError = "No se pudo iniciar el instalador. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func updateSetupLog(_ lines: [String]) {
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let parts = trimmed.split(separator: ":", maxSplits: 2)
+            if parts.count == 3, parts[0] == "PROGRESS", let progress = Double(parts[1]) {
+                setupProgress = progress
+                setupStepLabel = String(parts[2])
+            } else {
+                setupLog += trimmed + "\n"
+                if setupLog.count > 8000 { setupLog = String(setupLog.suffix(6000)) }
             }
         }
     }
@@ -250,15 +235,6 @@ final class StackController: ObservableObject {
 
     var proxyBaseURL: String { "http://127.0.0.1:\(proxyPort)" }
     var backendBaseURL: String { "http://127.0.0.1:\(activeBackendPort)" }
-
-    var isOnline: Bool { telemetry?.backend_ok == true }
-
-    var unifiedStatusLabel: String {
-        if isGenerating {
-            return telemetry?.unified.status ?? "Razonando..."
-        }
-        return telemetry?.unified.status ?? "Sin conexión"
-    }
 
     // MARK: - Session Management
 
@@ -344,11 +320,35 @@ final class StackController: ObservableObject {
     func startTelemetryLoop() {
         telemetryTask?.cancel()
         telemetryTask = Task { [weak self] in
-            guard let self else { return }
             while !Task.isCancelled {
+                guard let self else { return }
+                await self.consumeTelemetryStream()
+                guard !Task.isCancelled else { return }
                 await self.pollTelemetryOnce()
-                try? await Task.sleep(nanoseconds: 400_000_000)
+                try? await Task.sleep(for: .seconds(1))
             }
+        }
+    }
+
+    private func consumeTelemetryStream() async {
+        guard let url = URL(string: "\(proxyBaseURL)/v1/apex/telemetry/stream") else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        do {
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.mimeType == "text/event-stream" else { return }
+            let decoder = JSONDecoder()
+            for try await line in bytes.lines {
+                guard !Task.isCancelled else { return }
+                if line.hasPrefix("data:"),
+                   let snapshot = try? decoder.decode(TelemetrySnapshot.self, from: Data(line.dropFirst(5).utf8)) {
+                    updateTelemetry(snapshot)
+                }
+            }
+        } catch {
+            // The caller polls once before reconnecting the stream.
         }
     }
 
@@ -358,108 +358,146 @@ final class StackController: ObservableObject {
         req.timeoutInterval = 2.0
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
-            if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
-                let snap = try JSONDecoder().decode(TelemetrySnapshot.self, from: data)
-                self.telemetry = snap
-                self.tpsHistory.append(snap.unified.aggregate_tps)
-                if self.tpsHistory.count > 90 { self.tpsHistory.removeFirst(self.tpsHistory.count - 90) }
-                self.memHistory.append(snap.unified.active_memory_gb)
-                if self.memHistory.count > 90 { self.memHistory.removeFirst(self.memHistory.count - 90) }
+            if (resp as? HTTPURLResponse)?.statusCode == 200 {
+                let snapshot = try JSONDecoder().decode(TelemetrySnapshot.self, from: data)
+                if !Task.isCancelled { updateTelemetry(snapshot) }
+                return
             }
         } catch {
-            if let prev = self.telemetry {
-                var off = prev
-                off.backend_ok = false
-                off.unified.status = "Stack detenido"
-                off.unified.stage = "offline"
-                off.unified.active_lanes = 0
-                off.unified.aggregate_tps = 0
-                self.telemetry = off
-            }
+            // An unavailable or incompatible proxy is shown as disconnected.
         }
+        guard !Task.isCancelled else { return }
+        if isOnline { isOnline = false }
+        telemetry.disconnect()
+    }
+
+    private func updateTelemetry(_ snapshot: TelemetrySnapshot) {
+        if isOnline != snapshot.backend_ok { isOnline = snapshot.backend_ok }
+        let engine = snapshot.backend_engine.flatMap(ApexEngineKind.init(rawValue:))
+        if reportedEngine != engine { reportedEngine = engine }
+        telemetry.update(snapshot)
     }
 
     // MARK: - Stack Process Control
 
-    func startStack() {
-        guard !stackBusy else { return }
-        stackBusy = true
-        let root = repoRoot.path
-        let eng = selectedEngine.rawValue
-        let engLabel = selectedEngine.shortTitle
-        let deepL = deepLanesSetting
-        let toolL = toolLanesSetting
-        let ecoVal = ecoModeEnabled ? "1" : "0"
-        Task.detached {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            p.arguments = ["-lc", "cd '\(root)' && APEX_ENGINE=\(eng) APEX_ECO_MODE=\(ecoVal) APEX_DEEP_LANES=\(deepL) APEX_TOOL_LANES=\(toolL) scripts/start_apexswarm_stack.sh"]
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            p.standardError = pipe
-            try? p.run()
-            p.waitUntilExit()
-            let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            await MainActor.run {
-                self.stackBusy = false
-                self.stackLogPreview = out
-                self.showToast(p.terminationStatus == 0 ? "Motor \(engLabel) activo" : "Error al iniciar motor")
+    private struct ScriptResult: Sendable {
+        let status: Int32
+        let output: Data
+    }
+
+    private nonisolated static func runScript(
+        _ script: String, arguments: [String], root: URL, environment: [String: String],
+        includeStderr: Bool = true, onLines: (@Sendable ([String]) async -> Void)? = nil
+    ) async throws -> ScriptResult {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.currentDirectoryURL = root
+        process.arguments = [root.appendingPathComponent("scripts/\(script)").path] + arguments
+        process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
+        process.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = includeStderr ? pipe : FileHandle.nullDevice
+        try process.run()
+        let reader = pipe.fileHandleForReading
+        defer { try? reader.close() }
+
+        var output = Data()
+        if let onLines {
+            var partialLine = Data()
+            while true {
+                let chunk = reader.availableData
+                if chunk.isEmpty { break }
+                partialLine.append(chunk)
+                if let lastNewline = partialLine.lastIndex(of: 10) {
+                    let lines = partialLine[..<lastNewline].split(separator: 10).map {
+                        String(decoding: $0, as: UTF8.self)
+                    }
+                    await onLines(lines)
+                    partialLine.removeSubrange(...lastNewline)
+                }
             }
+            if !partialLine.isEmpty {
+                await onLines([String(decoding: partialLine, as: UTF8.self)])
+            }
+        } else {
+            output = reader.readDataToEndOfFile()
         }
+        process.waitUntilExit()
+        return ScriptResult(status: process.terminationStatus, output: output)
+    }
+
+    private var stackEnvironment: [String: String] {
+        [
+            "APEX_DATA_DIR": dataDir.path,
+            "APEX_STACK_OWNER": stackOwner,
+            "APEX_PROXY_PORT": String(proxyPort),
+            "APEX_ENGINE": selectedEngine.rawValue,
+            "APEX_ECO_MODE": ecoModeEnabled ? "1" : "0",
+            "APEX_DEEP_LANES": String(deepLanesSetting),
+            "APEX_TOOL_LANES": String(toolLanesSetting),
+        ]
+    }
+
+    func startStack() {
+        runStackCommand([], success: "Motor \(selectedEngine.shortTitle) activo", failure: "Error al iniciar motor")
     }
 
     func stopStack() {
-        guard !stackBusy else { return }
+        runStackCommand(["--stop"], success: "Motor detenido", failure: "No se pudo detener el motor")
+    }
+
+    func restartStack() {
+        runStackCommand(["--restart"], success: "Motor \(selectedEngine.shortTitle) reiniciado", failure: "Error al reiniciar motor")
+    }
+
+    private func runStackCommand(_ arguments: [String], success: String, failure: String) {
+        guard !stackBusy, !isQuitting else { return }
         stackBusy = true
-        let sp = splashPort
-        let cp = cloverPort
-        let mp = mlxPort
-        let pp = proxyPort
-        Task.detached {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            p.arguments = ["-lc", "kill $(lsof -ti :\(sp)) $(lsof -ti :\(cp)) $(lsof -ti :\(mp)) $(lsof -ti :\(pp)) 2>/dev/null || true"]
-            try? p.run()
-            p.waitUntilExit()
-            await MainActor.run {
-                self.stackBusy = false
-                self.showToast("Motor detenido")
+        telemetryTask?.cancel()
+        if !arguments.isEmpty && isGenerating { cancelGeneration() }
+        let environment = stackEnvironment
+        stackTask = Task {
+            defer {
+                stackBusy = false
+                stackTask = nil
+                if !isQuitting { startTelemetryLoop() }
+            }
+            do {
+                let result = try await Self.runScript(
+                    "start_apexswarm_stack.sh", arguments: arguments, root: repoRoot, environment: environment
+                )
+                if arguments != ["--stop"] { hasStartedStack = true }
+                stackLogPreview = String(decoding: result.output, as: UTF8.self)
+                showToast(result.status == 0 ? success : failure)
+            } catch {
+                stackLogPreview = error.localizedDescription
+                showToast(failure)
             }
         }
     }
 
-    func restartStack() {
-        guard !stackBusy else { return }
-        stackBusy = true
-        let root = repoRoot.path
-        let sp = splashPort
-        let cp = cloverPort
-        let mp = mlxPort
-        let pp = proxyPort
-        let eng = selectedEngine.rawValue
-        let engLabel = selectedEngine.shortTitle
-        let deepL = deepLanesSetting
-        let toolL = toolLanesSetting
-        let ecoVal = ecoModeEnabled ? "1" : "0"
-        Task.detached {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            p.arguments = [
-                "-lc",
-                "kill $(lsof -ti :\(sp)) $(lsof -ti :\(cp)) $(lsof -ti :\(mp)) $(lsof -ti :\(pp)) 2>/dev/null || true; sleep 1; cd '\(root)' && APEX_ENGINE=\(eng) APEX_ECO_MODE=\(ecoVal) APEX_DEEP_LANES=\(deepL) APEX_TOOL_LANES=\(toolL) scripts/start_apexswarm_stack.sh",
-            ]
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            p.standardError = pipe
-            try? p.run()
-            p.waitUntilExit()
-            let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            await MainActor.run {
-                self.stackBusy = false
-                self.stackLogPreview = out
-                self.showToast(p.terminationStatus == 0 ? "Motor \(engLabel) reiniciado" : "Error al reiniciar motor")
-            }
+    func stopOwnedStackBeforeQuitting() async -> Bool {
+        isQuitting = true
+        telemetryTask?.cancel()
+        if isGenerating { cancelGeneration() }
+        await stackTask?.value
+        if !hasStartedStack {
+            return true
         }
+        do {
+            let result = try await Self.runScript(
+                "start_apexswarm_stack.sh", arguments: ["--stop-owned"], root: repoRoot, environment: stackEnvironment
+            )
+            if result.status == 0 { return true }
+            stackLogPreview = String(decoding: result.output, as: UTF8.self)
+        } catch {
+            stackLogPreview = error.localizedDescription
+        }
+        isQuitting = false
+        startTelemetryLoop()
+        showToast("No se pudieron detener los procesos de ApexSwarm")
+        return false
     }
 
     func refreshLogs() {
@@ -513,11 +551,29 @@ final class StackController: ObservableObject {
         return "data:image/jpeg;base64,\(jpegData.base64EncodedString())"
     }
 
+    private static let thumbnailCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 48
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
+
     static func decodeDataURLToNSImage(_ dataURL: String) -> NSImage? {
+        let key = dataURL as NSString
+        if let cached = thumbnailCache.object(forKey: key) { return cached }
         guard let comma = dataURL.firstIndex(of: ",") else { return nil }
         let b64 = String(dataURL[dataURL.index(after: comma)...])
-        guard let data = Data(base64Encoded: b64) else { return nil }
-        return NSImage(data: data)
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 512,
+        ]
+        guard let data = Data(base64Encoded: b64),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let image = NSImage(cgImage: thumbnail, size: .zero)
+        thumbnailCache.setObject(image, forKey: key, cost: thumbnail.bytesPerRow * thumbnail.height + key.length * 2)
+        return image
     }
 
     func pickImagesFromPanel() {
@@ -554,16 +610,19 @@ final class StackController: ObservableObject {
     }
 
     func visualReviewActiveArtifact() {
-        guard activeArtifact?.isWebPreviewable == true, !isGenerating, !isCapturingSnapshot else { return }
+        guard let artifact = activeArtifact, artifact.isWebPreviewable,
+              !isGenerating, !isCapturingSnapshot, !isVisualAuditing else { return }
         guard let capture = captureWebSnapshot else {
             showToast("Abre la Vista Previa para capturar la pantalla")
             return
         }
+        let revision = previewRevision
         isCapturingSnapshot = true
         capture { [weak self] dataURL in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.previewRevision == revision else { return }
                 self.isCapturingSnapshot = false
+                guard !self.isGenerating else { return }
                 guard let img = dataURL else {
                     self.showToast("No se pudo capturar la vista previa")
                     return
@@ -588,8 +647,15 @@ final class StackController: ObservableObject {
 
     func cancelGeneration() {
         chatTask?.cancel()
+        chatTask = nil
+        if let sessionId = generationSessionId {
+            saveUpdatedSession(sessionId)
+        }
+        generationMessageId = nil
+        generationSessionId = nil
         isGenerating = false
-        showToast("Generación cancelada (carriles GPU liberados)")
+        streamStartTime = nil
+        showToast("Generación cancelada")
     }
 
     private static func compactHistoryMessage(_ text: String, role: String) -> String {
@@ -622,14 +688,18 @@ final class StackController: ObservableObject {
     }
 
     func sendPrompt(_ rawPrompt: String, extraImages: [String] = [], forceAttachArtifact: Bool = false, isAutoRepair: Bool = false) {
-        let attachedImages = pendingImages + extraImages
+        let attachedImages = (isAutoRepair ? [] : pendingImages) + extraImages
         var trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty && !attachedImages.isEmpty {
             trimmed = "Analiza esta imagen en detalle."
         }
         guard !trimmed.isEmpty, !isGenerating else { return }
         guard let sIdx = currentSessionIndex else { return }
-        pendingImages = []
+        if !isAutoRepair {
+            pendingImages = []
+            cancelVisualAudit()
+        }
+        let sessionId = sessions[sIdx].id
 
         if sessions[sIdx].messages.isEmpty {
             sessions[sIdx].title = String(trimmed.prefix(46))
@@ -640,6 +710,8 @@ final class StackController: ObservableObject {
         let assistantMsg = ChatMessage(role: "assistant", content: "")
         sessions[sIdx].messages.append(assistantMsg)
         let msgId = assistantMsg.id
+        generationSessionId = sessionId
+        generationMessageId = msgId
         sessions[sIdx].updatedAt = Date()
         saveSession(sessions[sIdx])
 
@@ -676,7 +748,7 @@ final class StackController: ObservableObject {
         chatTask = Task { [weak self] in
             guard let self else { return }
             let t0 = Date()
-            var extractedArtifact: (ArtifactKind, String)? = nil
+            var extractedArtifact: ArtifactVersion?
             do {
                 guard let url = URL(string: "\(self.proxyBaseURL)/v1/chat/completions") else { return }
                 var req = URLRequest(url: url)
@@ -706,6 +778,7 @@ final class StackController: ObservableObject {
                 var accReasoning = ""
                 var totalTok: Int? = nil
                 var tierBadge: String? = nil
+                var finishReason: String?
 
                 for try await line in bytes.lines {
                     if Task.isCancelled { break }
@@ -726,12 +799,14 @@ final class StackController: ObservableObject {
                             let piv = (ev["pivoted"] as? Bool ?? false) ? " · Pivot EN" : ""
                             tierBadge = "\(tier) · \(lanes)L · \(kind)"
                             self.appendDeliberation(
+                                sessionId: sessionId,
                                 msgId: msgId,
                                 step: DeliberationStep(timestamp: elapsed, label: "Enrutado: \(tier) (\(lanes) carriles · \(kind)\(piv))", kind: "route")
                             )
                         } else if evType == "progress", let msg = ev["message"] as? String, !msg.isEmpty {
                             let clean = msg.replacingOccurrences(of: "[ApexSwarm · ", with: "").replacingOccurrences(of: "]", with: "")
                             self.appendDeliberation(
+                                sessionId: sessionId,
                                 msgId: msgId,
                                 step: DeliberationStep(timestamp: elapsed, label: clean, kind: "progress")
                             )
@@ -746,28 +821,35 @@ final class StackController: ObservableObject {
                         tierBadge = "\(tier) · \(lanes)L"
                     }
 
-                    if let choices = obj["choices"] as? [[String: Any]], let c0 = choices.first,
-                       let delta = c0["delta"] as? [String: Any] {
+                    if let choices = obj["choices"] as? [[String: Any]], let c0 = choices.first {
+                        if let reason = c0["finish_reason"] as? String {
+                            finishReason = reason
+                        }
+                        guard let delta = c0["delta"] as? [String: Any] else { continue }
                         if let r = delta["reasoning_content"] as? String {
                             accReasoning += r
                         }
                         if let c = delta["content"] as? String {
                             accContent += c
                         }
-                        self.updateAssistantMessage(msgId: msgId, content: accContent, reasoning: accReasoning, wallSec: elapsed, tokens: totalTok, badge: tierBadge)
+                        self.updateAssistantMessage(sessionId: sessionId, msgId: msgId, content: accContent, reasoning: accReasoning, wallSec: elapsed, tokens: totalTok, badge: tierBadge)
                     }
                 }
 
+                try Task.checkCancellation()
                 let finalElapsed = Date().timeIntervalSince(t0)
-                self.updateAssistantMessage(msgId: msgId, content: accContent, reasoning: accReasoning, wallSec: finalElapsed, tokens: totalTok, badge: tierBadge)
+                self.updateAssistantMessage(
+                    sessionId: sessionId, msgId: msgId, content: accContent, reasoning: accReasoning,
+                    wallSec: finalElapsed, tokens: totalTok, badge: tierBadge, finishReason: finishReason
+                )
 
                 if let extracted = Self.extractArtifact(from: accContent, prompt: trimmed) {
-                    self.registerArtifact(extracted, forMessage: msgId)
-                    extractedArtifact = extracted
+                    extractedArtifact = self.registerArtifact(extracted, sessionId: sessionId, forMessage: msgId)
                 }
             } catch {
                 if !Task.isCancelled {
                     self.updateAssistantMessage(
+                        sessionId: sessionId,
                         msgId: msgId,
                         content: "Error al conectar con ApexSwarm (`\(self.proxyBaseURL)`): \(error.localizedDescription)\n\nAsegúrate de que el stack esté iniciado en *Motor y Ajustes*.",
                         reasoning: "",
@@ -777,10 +859,11 @@ final class StackController: ObservableObject {
                     )
                 }
             }
-            if let idx = self.currentSessionIndex {
-                self.sessions[idx].updatedAt = Date()
-                self.saveSession(self.sessions[idx])
-            }
+            guard self.generationMessageId == msgId else { return }
+            self.saveUpdatedSession(sessionId)
+            self.generationSessionId = nil
+            self.generationMessageId = nil
+            self.chatTask = nil
             self.isGenerating = false
             self.streamStartTime = nil
 
@@ -788,9 +871,11 @@ final class StackController: ObservableObject {
             if !Task.isCancelled,
                self.autoVisualQAEnabled,
                (self.activeEngineKind == .splash || self.activeEngineKind == .hybrid),
-               let ext = extractedArtifact,
-               (ext.0 == .html || ext.0 == .svg) {
+               let artifact = extractedArtifact, artifact.isWebPreviewable,
+               self.currentSessionId == sessionId, self.activeArtifact?.id == artifact.id {
                 self.scheduleAutoVisualQA(
+                    sessionId: sessionId,
+                    artifact: artifact,
                     forMessage: msgId,
                     originalPrompt: trimmed,
                     repairPass: isAutoRepair ? 1 : 0
@@ -799,132 +884,132 @@ final class StackController: ObservableObject {
         }
     }
 
-    private func scheduleAutoVisualQA(forMessage msgId: UUID, originalPrompt: String, repairPass: Int) {
+    private func cancelVisualAudit() {
+        visualAuditTask?.cancel()
+        visualAuditTask = nil
+        visualAuditId = nil
+        isVisualAuditing = false
+        visualQABadge = nil
+    }
+
+    private func invalidatePreview() {
+        previewRevision = UUID()
+        captureWebSnapshot = nil
+        runWebInteractProbe = nil
+        isCapturingSnapshot = false
+        liveFPS = 0
+        cancelVisualAudit()
+    }
+
+    private func scheduleAutoVisualQA(
+        sessionId: UUID, artifact: ArtifactVersion, forMessage msgId: UUID,
+        originalPrompt: String, repairPass: Int
+    ) {
+        cancelVisualAudit()
+        let auditId = UUID()
+        let revision = previewRevision
+        visualAuditId = auditId
         isVisualAuditing = true
         visualQABadge = repairPass == 0 ? "Auditando vista..." : "Verificando reparación..."
         visualQAOK = true
-        Task { @MainActor [weak self] in
-            // Wait ~1.7s for WKWebView to finish loading HTML, render animation frames, and surface runtime JS errors
-            try? await Task.sleep(nanoseconds: 1_700_000_000)
-            guard let self, !self.isGenerating, self.activeArtifact?.isWebPreviewable == true else {
-                self?.isVisualAuditing = false
-                return
+
+        visualAuditTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.visualAuditId == auditId {
+                    self.visualAuditId = nil
+                    self.visualAuditTask = nil
+                    self.isVisualAuditing = false
+                }
             }
-            guard let capture = self.captureWebSnapshot else {
-                self.isVisualAuditing = false
-                self.visualQABadge = nil
-                return
+            @MainActor func isCurrent() -> Bool {
+                !Task.isCancelled && self.visualAuditId == auditId && self.previewRevision == revision
+                    && self.currentSessionId == sessionId && self.activeArtifact?.id == artifact.id
+                    && !self.isGenerating
             }
-            // Run live interactive click-to-start + canvas-movement probe BEFORE capturing screenshot!
-            var interactReport: [String: Any] = [:]
+
+            // Give the preview time to render and surface runtime errors.
+            try? await Task.sleep(for: .milliseconds(1700))
+            guard isCurrent() else { return }
+            var interaction: [String: Any] = [:]
             if let probe = self.runWebInteractProbe {
-                interactReport = await withCheckedContinuation { cont in
-                    probe { dict in cont.resume(returning: dict) }
+                interaction = await withCheckedContinuation { continuation in
+                    probe { continuation.resume(returning: $0) }
                 }
             }
+            guard isCurrent() else { return }
 
-            let capturedImg: String? = await withCheckedContinuation { cont in
-                capture { dataURL in
-                    cont.resume(returning: dataURL)
+            var image: String?
+            if let capture = self.captureWebSnapshot {
+                image = await withCheckedContinuation { continuation in
+                    capture { continuation.resume(returning: $0) }
                 }
             }
-            guard let img = capturedImg else {
-                self.isVisualAuditing = false
-                self.visualQABadge = nil
-                return
+            guard isCurrent(), let url = URL(string: "\(self.proxyBaseURL)/v1/apex/visual_audit") else { return }
+
+            let errors = self.consoleEntries.filter { $0.level == "error" }.suffix(5).map { entry in
+                entry.message + (entry.line.map { " (línea \($0))" } ?? "")
             }
-
-            let errMsgs = self.consoleEntries
-                .filter { $0.level == "error" }
-                .suffix(5)
-                .map { e in
-                    let ln = e.line.map { " (línea \($0))" } ?? ""
-                    return "\(e.message)\(ln)"
-                }
-
-            struct VisualAuditResp: Decodable {
-                let ok: Bool
-                let score: Int
+            struct VisualAuditResponse: Decodable {
+                let ok: Bool?
+                let score: Int?
                 let summary: String
                 let issues: [String]
                 let seconds: Double
             }
 
-            guard let url = URL(string: "\(self.proxyBaseURL)/v1/apex/visual_audit") else {
-                self.isVisualAuditing = false
-                return
-            }
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.timeoutInterval = 30
-            req.httpBody = try? JSONSerialization.data(withJSONObject: [
-                "image_data_url": img,
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.timeoutInterval = 30
+            request.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "image_data_url": image ?? "",
                 "prompt": String(originalPrompt.prefix(1200)),
-                "code": self.activeArtifact?.code ?? "",
-                "console_errors": errMsgs,
-                "interaction": interactReport,
+                "code": artifact.code,
+                "console_errors": errors,
+                "interaction": interaction,
             ])
-
-            defer { self.isVisualAuditing = false }
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                  let http = resp as? HTTPURLResponse, http.statusCode == 200,
-                  let audit = try? JSONDecoder().decode(VisualAuditResp.self, from: data) else {
-                self.visualQABadge = nil
+            let response = try? await URLSession.shared.data(for: request)
+            guard isCurrent() else { return }
+            guard let (data, rawResponse) = response,
+                  (rawResponse as? HTTPURLResponse)?.statusCode == 200,
+                  let audit = try? JSONDecoder().decode(VisualAuditResponse.self, from: data),
+                  let ok = audit.ok, let score = audit.score else {
+                self.visualQAOK = false
+                self.visualQABadge = "Revisión visual no disponible"
                 return
             }
 
-            if audit.ok && audit.score >= 8 {
-                self.visualQAOK = true
-                self.visualQABadge = "✓ Visual \(audit.score)/10"
-                self.appendDeliberation(
-                    msgId: msgId,
-                    step: DeliberationStep(
-                        timestamp: audit.seconds,
-                        label: "✓ Revisión visual automática (\(audit.score)/10): \(audit.summary)",
-                        kind: "verify"
-                    )
-                )
-                self.showToast("Verificación visual OK (\(audit.score)/10)")
-                if let idx = self.currentSessionIndex { self.saveSession(self.sessions[idx]) }
-                return
+            self.visualQAOK = ok && score >= 8
+            let shouldRepair = !self.visualQAOK && repairPass == 0
+            if self.visualQAOK {
+                self.visualQABadge = "✓ Visual \(score)/10"
+                self.showToast("Verificación visual OK (\(score)/10)")
+            } else if shouldRepair {
+                self.visualQABadge = "Reparando (\(score)/10)..."
+                self.showToast("Fallos visuales detectados (\(score)/10). Reparando automáticamente…")
+            } else {
+                self.visualQABadge = "Visual \(score)/10"
             }
-
-            // Issues detected!
-            self.visualQAOK = false
-            let issuesText = audit.issues.isEmpty
-                ? "- \(audit.summary)"
-                : audit.issues.map { "- \($0)" }.joined(separator: "\n")
-
-            if repairPass == 0 {
-                self.visualQABadge = "Reparando (\(audit.score)/10)..."
-                self.appendDeliberation(
-                    msgId: msgId,
-                    step: DeliberationStep(
-                        timestamp: audit.seconds,
-                        label: "Revisión visual (\(audit.score)/10) detectó fallos → auto-reparando...",
-                        kind: "repair"
-                    )
+            self.appendDeliberation(
+                sessionId: sessionId,
+                msgId: msgId,
+                step: DeliberationStep(
+                    timestamp: audit.seconds,
+                    label: "Revisión visual (\(score)/10): \(audit.summary)",
+                    kind: shouldRepair ? "repair" : "verify"
                 )
-                self.showToast("Fallos visuales detectados (\(audit.score)/10) — reparando automáticamente...")
-                if let idx = self.currentSessionIndex { self.saveSession(self.sessions[idx]) }
+            )
+            self.saveUpdatedSession(sessionId)
+            if shouldRepair {
+                let issues = (audit.issues.isEmpty ? [audit.summary] : audit.issues)
+                    .map { "- \($0)" }.joined(separator: "\n")
                 self.sendPrompt(
-                    "Revisión visual automática detectó problemas en la captura real de la vista previa (puntuación \(audit.score)/10):\n\(issuesText)\n\nCorrige todos estos fallos visuales y de ejecución manteniendo toda la jugabilidad y funcionalidad original, y devuelve el archivo HTML5 completo y verificado.",
-                    extraImages: [img],
+                    "La revisión visual automática encontró problemas (\(score)/10):\n\(issues)\n\nCorrígelos manteniendo la funcionalidad original y devuelve el archivo \(artifact.kind.label) completo.",
+                    extraImages: image.map { [$0] } ?? [],
                     forceAttachArtifact: true,
                     isAutoRepair: true
                 )
-            } else {
-                self.visualQABadge = "Visual \(audit.score)/10"
-                self.appendDeliberation(
-                    msgId: msgId,
-                    step: DeliberationStep(
-                        timestamp: audit.seconds,
-                        label: "Verificación post-reparación (\(audit.score)/10): \(audit.summary)",
-                        kind: "verify"
-                    )
-                )
-                if let idx = self.currentSessionIndex { self.saveSession(self.sessions[idx]) }
             }
         }
     }
@@ -1016,38 +1101,50 @@ final class StackController: ObservableObject {
 
     // MARK: - Helpers
 
-    private func appendDeliberation(msgId: UUID, step: DeliberationStep) {
-        guard let sIdx = currentSessionIndex,
+    private func saveUpdatedSession(_ sessionId: UUID) {
+        guard let sIdx = sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        sessions[sIdx].updatedAt = Date()
+        saveSession(sessions[sIdx])
+    }
+
+    private func appendDeliberation(sessionId: UUID, msgId: UUID, step: DeliberationStep) {
+        guard let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
               let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) else { return }
         if sessions[sIdx].messages[mIdx].deliberation.last?.label != step.label {
             sessions[sIdx].messages[mIdx].deliberation.append(step)
         }
     }
 
-    private func updateAssistantMessage(msgId: UUID, content: String, reasoning: String, wallSec: Double, tokens: Int?, badge: String?) {
-        guard let sIdx = currentSessionIndex,
+    private func updateAssistantMessage(
+        sessionId: UUID, msgId: UUID, content: String, reasoning: String,
+        wallSec: Double, tokens: Int?, badge: String?, finishReason: String? = nil
+    ) {
+        guard let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
               let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) else { return }
         sessions[sIdx].messages[mIdx].content = content
         sessions[sIdx].messages[mIdx].reasoning = reasoning
         sessions[sIdx].messages[mIdx].wallSeconds = wallSec
         if let tokens { sessions[sIdx].messages[mIdx].totalTokens = tokens }
         if let badge { sessions[sIdx].messages[mIdx].tierBadge = badge }
+        if let finishReason { sessions[sIdx].messages[mIdx].finishReason = finishReason }
     }
 
-    private func registerArtifact(_ proto: (ArtifactKind, String), forMessage msgId: UUID) {
-        guard let sIdx = currentSessionIndex else { return }
+    private func registerArtifact(_ proto: (ArtifactKind, String), sessionId: UUID, forMessage msgId: UUID) -> ArtifactVersion? {
+        guard let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
+              let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) else { return nil }
         let nextVer = sessions[sIdx].artifacts.count + 1
         let prompt = sessions[sIdx].messages.last(where: { $0.role == "user" })?.content ?? "Artefacto"
         let title = String(prompt.prefix(36))
         let art = ArtifactVersion(version: nextVer, title: title, kind: proto.0, code: proto.1, sourcePrompt: prompt)
         sessions[sIdx].artifacts.append(art)
-        if let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) {
-            sessions[sIdx].messages[mIdx].artifactId = art.id
+        sessions[sIdx].messages[mIdx].artifactId = art.id
+        if currentSessionId == sessionId {
+            selectedArtifactId = art.id
+            showStudioPane = true
+            consoleEntries = []
+            sandboxResult = nil
         }
-        selectedArtifactId = art.id
-        showStudioPane = true
-        consoleEntries = []
-        sandboxResult = nil
+        return art
     }
 
     static func extractArtifact(from text: String, prompt: String) -> (ArtifactKind, String)? {
@@ -1077,7 +1174,12 @@ final class StackController: ObservableObject {
                 } else {
                     kind = .code
                 }
-                if best == nil || (kind == .html && best!.0 != .html) || code.count > best!.1.count {
+                if let (bestKind, bestCode) = best {
+                    if (kind == .html && bestKind != .html)
+                        || ((bestKind != .html || kind == .html) && code.count > bestCode.count) {
+                        best = (kind, code)
+                    }
+                } else {
                     best = (kind, code)
                 }
             }
@@ -1092,5 +1194,27 @@ final class StackController: ObservableObject {
             return (.svg, trimmed)
         }
         return nil
+    }
+}
+
+@MainActor
+final class ApexTelemetryFeed: ObservableObject {
+    @Published private(set) var snapshot: TelemetrySnapshot?
+    private(set) var tpsHistory: [Double] = []
+
+    func update(_ snapshot: TelemetrySnapshot) {
+        tpsHistory.append(snapshot.unified.aggregate_tps)
+        if tpsHistory.count > 90 { tpsHistory.removeFirst(tpsHistory.count - 90) }
+        self.snapshot = snapshot
+    }
+
+    func disconnect() {
+        guard var offline = snapshot, offline.backend_ok || offline.unified.stage != "offline" else { return }
+        offline.backend_ok = false
+        offline.unified.status = "Stack detenido"
+        offline.unified.stage = "offline"
+        offline.unified.active_lanes = 0
+        offline.unified.aggregate_tps = 0
+        snapshot = offline
     }
 }

@@ -55,3 +55,10 @@ node_modules/
 *.tar.gz
 *.exe
 *.dll
+
+# Versioned distributable installers
+!installers/
+!installers/*.dmg
+!installers/*.zip
+!installers/*.whl
+!installers/SHA256SUMS.txt

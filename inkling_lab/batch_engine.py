@@ -555,10 +555,12 @@ class ContinuousBatchEngine:
 
         lane = ActiveLane(slot=slot, req=req, next_tok=first_tok, stats=stats, p_len=p_len)
         lane.track_thinking(first_tok)
-        self._emit(req, ("tok", first_tok))
-        if first_tok in self.eos_ids or req.max_tokens <= 1:
+        hit_eos = first_tok in self.eos_ids
+        if not hit_eos:
+            self._emit(req, ("tok", first_tok))
+        if hit_eos or req.max_tokens <= 1:
             lane.stats.decode_sec = 0.0
-            self._emit(req, ("done", "stop" if first_tok in self.eos_ids else "length", lane.stats))
+            self._emit(req, ("done", "stop" if hit_eos else "length", lane.stats))
             self.free_slots.append(slot)
             return None
         return lane
@@ -1218,6 +1220,7 @@ class ContinuousBatchEngine:
                         self.dspark_pool is not None
                         and B <= 20
                         and all(lane.dspark_ready for lane in self.active_lanes)
+                        and any(lane.req.temperature <= 0.0 for lane in self.active_lanes)
                     )
                     try:
                         for pair in self.pooled_cache:
@@ -1308,6 +1311,7 @@ class ContinuousBatchEngine:
                 self.dspark_pool is not None
                 and B <= 20
                 and all(lane.dspark_ready for lane in self.active_lanes)
+                and any(lane.req.temperature <= 0.0 for lane in self.active_lanes)
             )
             active_slots = [lane.slot for lane in self.active_lanes]
             try:

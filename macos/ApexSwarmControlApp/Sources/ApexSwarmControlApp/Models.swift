@@ -175,10 +175,11 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     var wallSeconds: Double? = nil
     var totalTokens: Int? = nil
     var tierBadge: String? = nil
+    var finishReason: String? = nil
     var createdAt: Date = Date()
 
     enum CodingKeys: String, CodingKey {
-        case id, role, content, reasoning, deliberation, artifactId, imageDataURLs, wallSeconds, totalTokens, tierBadge, createdAt
+        case id, role, content, reasoning, deliberation, artifactId, imageDataURLs, wallSeconds, totalTokens, tierBadge, finishReason, createdAt
     }
 
     init(
@@ -219,6 +220,7 @@ struct ChatMessage: Identifiable, Codable, Equatable {
         wallSeconds = try c.decodeIfPresent(Double.self, forKey: .wallSeconds)
         totalTokens = try c.decodeIfPresent(Int.self, forKey: .totalTokens)
         tierBadge = try c.decodeIfPresent(String.self, forKey: .tierBadge)
+        finishReason = try c.decodeIfPresent(String.self, forKey: .finishReason)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
 }

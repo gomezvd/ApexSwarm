@@ -59,6 +59,7 @@ _SCRIPTS_DIR = _REPO_ROOT / "scripts"
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+import apex_sandbox  # noqa: E402
 import apex_swarm  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
 
@@ -214,7 +215,7 @@ def _node_web_runtime_smoke(js_code: str) -> str | None:
     Catches real runtime crashes that `node --check` misses (e.g. `TypeError: Assignment to constant variable`
     on first wall collision, `ReferenceError`, `Cannot read properties of null`, or broken physics loops).
     """
-    if not _NODE_BIN or not js_code.strip():
+    if not _NODE_BIN or not js_code.strip() or not apex_sandbox.supports_os_isolation():
         return None
     harness = r"""
 const noop = () => {};
@@ -271,9 +272,7 @@ globalThis.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.
 globalThis.cancelAnimationFrame = noop;
 globalThis.setInterval = noop;
 globalThis.setTimeout = noop;
-const fs = require('fs');
 const vm = require('vm');
-const code = fs.readFileSync(process.argv[2], 'utf8');
 vm.runInThisContext(code, { filename: 'inline_script.js', timeout: 1500 });
 for (let frame = 0; frame < 40 && rafQueue.length > 0; frame++) {
   __now += 16.67;
@@ -282,25 +281,18 @@ for (let frame = 0; frame < 40 && rafQueue.length > 0; frame++) {
 }
 """
     try:
-        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=True) as tf_code, \
-             tempfile.NamedTemporaryFile("w", suffix=".cjs", encoding="utf-8", delete=True) as tf_run:
-            tf_code.write(js_code)
-            tf_code.flush()
-            tf_run.write(harness)
-            tf_run.flush()
-            proc = subprocess.run(
-                [_NODE_BIN, "--max-old-space-size=128", tf_run.name, tf_code.name],
-                capture_output=True,
-                text=True,
-                timeout=3,
+        proc = apex_sandbox.execute(
+            f"const code = {json.dumps(js_code)};\n" + harness,
+            node=_NODE_BIN, timeout=3, require_isolation=True,
+        )
+        if proc.returncode:
+            raw = (proc.stderr or proc.stdout or "").strip()
+            diagnostic = re.search(
+                r"^(?:TypeError|ReferenceError|RangeError|SyntaxError): .+", raw, re.M
             )
-            if proc.returncode != 0:
-                raw = (proc.stderr or proc.stdout or "JS runtime error").strip()
-                # Only treat genuine JS TypeErrors/ReferenceErrors/RangeErrors/SyntaxErrors as fatal runtime bugs
-                if re.search(r"(TypeError|ReferenceError|RangeError|SyntaxError|Assignment to constant)", raw):
-                    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
-                    return " | ".join(lines[:3])[:260]
-    except Exception:
+            if diagnostic:
+                return diagnostic[0][:260]
+    except (OSError, RuntimeError):
         return None
     return None
 
@@ -547,6 +539,18 @@ def _extract_reasoning_text(choice: dict[str, Any]) -> str:
     return str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
 
 
+def _add_swarm_usage(aggregate: dict[str, int], sample: dict[str, int]) -> None:
+    """Expose one lane's context size and track collective compute separately."""
+    prompt = int(sample.get("prompt_tokens") or 0)
+    completion = int(sample.get("completion_tokens") or 0)
+    aggregate["prompt_tokens"] = max(aggregate["prompt_tokens"], prompt)
+    aggregate["completion_tokens"] = max(aggregate["completion_tokens"], completion)
+    aggregate["total_tokens"] = aggregate["prompt_tokens"] + aggregate["completion_tokens"]
+    aggregate["swarm_total_tokens"] = aggregate.get("swarm_total_tokens", 0) + int(
+        sample.get("swarm_total_tokens") or sample.get("total_tokens") or (prompt + completion)
+    )
+
+
 def _extract_canonical_answer(text: str) -> str | None:
     """Extract a canonical short final answer for lossless Stage-A consensus checks (math, MCQ, exact values)."""
     clean = (text or "").strip()
@@ -623,6 +627,7 @@ def resolve_compute_profile(body: dict[str, Any], *, eco_mode: bool = False) -> 
             "general_efforts": ("high", "high", "xhigh", "high", "xhigh", "high"),
             "general_fast_max_tok": 10240,
             "synth_effort": "xhigh",
+            "synth_thinking_budget": 4096,
             "swarm_lanes": 20,
             "swarm_max_tok_cap": 12288,
             "max_tok_exec": 12288,
@@ -644,6 +649,7 @@ def resolve_compute_profile(body: dict[str, Any], *, eco_mode: bool = False) -> 
             "general_efforts": ("medium", "high", "high", "medium", "high"),
             "general_fast_max_tok": 8192,
             "synth_effort": "high",
+            "synth_thinking_budget": 3072,
             "swarm_lanes": 12,
             "swarm_max_tok_cap": 12288,
             "max_tok_exec": 12288,
@@ -665,6 +671,7 @@ def resolve_compute_profile(body: dict[str, Any], *, eco_mode: bool = False) -> 
             "general_efforts": ("medium", "medium", "high", "medium"),
             "general_fast_max_tok": 6144,
             "synth_effort": "high",
+            "synth_thinking_budget": 2048,
             "swarm_lanes": 8,
             "swarm_max_tok_cap": 10240,
             "max_tok_exec": 10240,
@@ -987,7 +994,9 @@ class ApexSwarmProxy:
         self._kapitsa_telemetry: dict[str, Any] = {}
         self._llamacpp_active_slots: int = 0
         self._gpu_name_cache: str = ""
-        self._total_vram_gb: float = 128.0 if sys.platform == "darwin" else 24.0
+        self._total_vram_gb = 0.0
+        if sys.platform == "darwin":
+            self._total_vram_gb = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / (1024 ** 3)
         self._models_ok_cache: bool = False
         self._models_cache_ts: float = 0.0
         self._backend_pid_cache: int | None = None
@@ -1570,9 +1579,9 @@ class ApexSwarmProxy:
                         "content": f"Context:\n{ctx_tail}\n\nCandidate A:\n{left}\n\nCandidate B:\n{right}\n\nWinner (A or B):",
                     },
                 ],
-                "max_tokens": 16,
+                "max_tokens": 128,
                 "temperature": 0.0,
-                "reasoning_effort": "low",
+                "reasoning_effort": "minimal",
                 "thinking_token_budget": 64,
             }
             out = await self._backend_chat(jp)
@@ -1582,7 +1591,7 @@ class ApexSwarmProxy:
             _judge_pair(_fmt_cand(msg_a), _fmt_cand(msg_b)),
             _judge_pair(_fmt_cand(msg_b), _fmt_cand(msg_a)),
         )
-        norm = [v.strip(" .`*\n").upper()[:1] for v in (v1, v2)]
+        norm = [v.strip(" .`*\n").upper() for v in (v1, v2)]
         if norm == ["B", "A"]:
             await on_progress("[ApexSwarm · Tier 1] Pairwise judge selected candidate B.\n")
             return msg_b, fin_b, _make_usage(ctok_b)
@@ -1678,19 +1687,22 @@ class ApexSwarmProxy:
                     },
                     {
                         "role": "user",
-                        "content": f"Problem:\n{prompt[-2500:]}\n\nEnd of reasoning scratchpad:\n{tail}\n\n"
+                        "content": f"Problem:\n{prompt[:2500]}\n\nEnd of reasoning scratchpad:\n{tail}\n\n"
                         "Commit the final answer now:",
                     },
                 ],
                 "max_tokens": 512,
                 "temperature": 0.0,
                 "reasoning_effort": "minimal",
+                "thinking_token_budget": 128,
             }
         )
         u = out.get("usage") or {}
-        for k in agg_usage:
-            agg_usage[k] += int(u.get(k) or 0)
-        return (((out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        _add_swarm_usage(agg_usage, u)
+        choice = (out.get("choices") or [{}])[0]
+        if choice.get("finish_reason") == "length":
+            return ""
+        return ((choice.get("message") or {}).get("content") or "").strip()
 
     async def _run_python_verifier_lanes(
         self,
@@ -1727,7 +1739,7 @@ class ApexSwarmProxy:
                 },
                 {
                     "role": "user",
-                    "content": f"{prompt[-3500:]}\n\nApproach: {verifier_angles[lane_idx % len(verifier_angles)]}",
+                    "content": f"{prompt[:3500]}\n\nApproach: {verifier_angles[lane_idx % len(verifier_angles)]}",
                 },
             ]
             lane_execs: list[tuple[str, str]] = []
@@ -1745,8 +1757,7 @@ class ApexSwarmProxy:
                     }
                 )
                 u = out.get("usage") or {}
-                for k in agg_usage:
-                    agg_usage[k] += int(u.get(k) or 0)
+                _add_swarm_usage(agg_usage, u)
                 ch0 = (out.get("choices") or [{}])[0]
                 msg0 = ch0.get("message") or {}
                 txt = (msg0.get("content") or "").strip()
@@ -1806,10 +1817,10 @@ class ApexSwarmProxy:
                     final_reply = txt
                 elif lane_execs:
                     # Had a verified sandbox stdout, recover concise final answer from reasoning/stdout
-                    r_txt = _extract_reasoning_text(msg0)
+                    r_txt = _extract_reasoning_text(ch0)
                     if r_txt:
                         final_reply = await self._recover_truncated_scratchpad(
-                            prompt + f"\n\nVerified Python stdout:\n{lane_execs[-1][1]}", r_txt, agg_usage
+                            prompt[:1500] + f"\n\nVerified Python stdout:\n{lane_execs[-1][1]}", r_txt, agg_usage
                         )
                 break
             return lane_execs, final_reply
@@ -1872,8 +1883,7 @@ class ApexSwarmProxy:
             if not isinstance(r, dict):
                 continue
             u = r.get("usage") or {}
-            for k in usage:
-                usage[k] += int(u.get(k) or 0)
+            _add_swarm_usage(usage, u)
             txt = (((r.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
             if txt:
                 plans.append(txt[:1800])
@@ -1905,8 +1915,7 @@ class ApexSwarmProxy:
             }
         )
         u = merged.get("usage") or {}
-        for k in usage:
-            usage[k] += int(u.get(k) or 0)
+        _add_swarm_usage(usage, u)
         bp = (((merged.get("choices") or [{}])[0].get("message") or {}).get("content") or plans[0]).strip()
         return bp, usage
 
@@ -1986,8 +1995,7 @@ class ApexSwarmProxy:
                 plan_lanes=cprof["plan_lanes"],
                 plan_effort=cprof["plan_effort"],
             )
-            for k in agg_usage:
-                agg_usage[k] += bp_usage.get(k, 0)
+            _add_swarm_usage(agg_usage, bp_usage)
 
             k_lanes = cprof["svg_lanes"]
             await on_progress(
@@ -2028,8 +2036,7 @@ class ApexSwarmProxy:
                 if not isinstance(o, dict):
                     continue
                 u = o.get("usage") or {}
-                for k in agg_usage:
-                    agg_usage[k] += int(u.get(k) or 0)
+                _add_swarm_usage(agg_usage, u)
                 txt = (((o.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
                 m_svg = re.search(r"(<svg\b[\s\S]*?</svg>)", txt, flags=re.I)
                 cand = m_svg.group(1).strip() if m_svg else txt
@@ -2088,8 +2095,7 @@ class ApexSwarmProxy:
                     }
                 )
                 u = j_out.get("usage") or {}
-                for k in agg_usage:
-                    agg_usage[k] += int(u.get(k) or 0)
+                _add_swarm_usage(agg_usage, u)
                 j_raw = (((j_out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
                 j_meta = extract_json_object(j_raw) if j_raw else None
                 win_idx = 0
@@ -2139,8 +2145,7 @@ class ApexSwarmProxy:
                         }
                     )
                     u = p_out.get("usage") or {}
-                    for k in agg_usage:
-                        agg_usage[k] += int(u.get(k) or 0)
+                    _add_swarm_usage(agg_usage, u)
                     p_txt = (((p_out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
                     m_p = re.search(r"(<svg\b[\s\S]*?</svg>)", p_txt, flags=re.I)
                     if m_p:
@@ -2167,16 +2172,16 @@ class ApexSwarmProxy:
                                                     ],
                                                 },
                                             ],
-                                            "max_tokens": 64,
+                                            "max_tokens": 192,
                                             "temperature": 0.0,
                                             "reasoning_effort": "minimal",
+                                            "thinking_token_budget": 64,
                                         }
                                     )
-                                    mv = (((m_out.get("choices") or [{}])[0].get("message") or {}).get("content") or "B").strip().upper()[:1]
+                                    _add_swarm_usage(agg_usage, m_out.get("usage") or {})
+                                    mv = (((m_out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip().upper()
                                     if mv == "B":
                                         best_svg = refined
-                                else:
-                                    best_svg = refined
                             else:
                                 best_svg = refined
 
@@ -2198,8 +2203,7 @@ class ApexSwarmProxy:
                     plan_lanes=cprof["plan_lanes"],
                     plan_effort=cprof["plan_effort"],
                 )
-                for k in agg_usage:
-                    agg_usage[k] += bp_u.get(k, 0)
+                _add_swarm_usage(agg_usage, bp_u)
                 if bp_web:
                     bp_hint = f"\n\nWinning Architecture & Physics/UI Blueprint (implement cleanly):\n{bp_web}"
 
@@ -2252,8 +2256,7 @@ class ApexSwarmProxy:
             scored: list[tuple[bool, bool, float, int, str]] = []
             for idx_o, o in enumerate(outs):
                 u = o.get("usage") or {}
-                for k in agg_usage:
-                    agg_usage[k] += int(u.get(k) or 0)
+                _add_swarm_usage(agg_usage, u)
                 ch0 = (o.get("choices") or [{}])[0]
                 txt = ((ch0.get("message") or {}).get("content") or "").strip()
                 fin = ch0.get("finish_reason") or "stop"
@@ -2296,8 +2299,7 @@ class ApexSwarmProxy:
                     }
                 )
                 u = cont.get("usage") or {}
-                for k in agg_usage:
-                    agg_usage[k] += int(u.get(k) or 0)
+                _add_swarm_usage(agg_usage, u)
                 tail = (((cont.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
                 tail = re.sub(r"^```(?:html|js|javascript)?\s*\n", "", tail.strip(), flags=re.I)
                 tail = re.sub(r"\n?```\s*$", "", tail)
@@ -2349,8 +2351,7 @@ class ApexSwarmProxy:
                     use_fast=False,
                 )
                 u = jo.get("usage") or {}
-                for k in agg_usage:
-                    agg_usage[k] += int(u.get(k) or 0)
+                _add_swarm_usage(agg_usage, u)
                 raw_v = (((jo.get("choices") or [{}])[0].get("message") or {}).get("content") or "A").strip().upper()
                 for pos, ch in enumerate(labels):
                     if raw_v.startswith(ch):
@@ -2386,7 +2387,7 @@ class ApexSwarmProxy:
                     sub_msgs[-1] = last
                 return sub_msgs
 
-            cands: list[str] = []
+            cands: list[tuple[str, str]] = []
             fallback_stage_a_reasons: list[str] = []
             stage_a_all_truncated = False
             use_stage_a = (cprof["level"] == "balanced" or cprof.get("eco")) and k_lanes >= 2
@@ -2434,15 +2435,14 @@ class ApexSwarmProxy:
                 a_finishes: list[str] = []
                 for o in a_outs:
                     u = o.get("usage") or {}
-                    for k in agg_usage:
-                        agg_usage[k] += int(u.get(k) or 0)
+                    _add_swarm_usage(agg_usage, u)
                     ch0 = (o.get("choices") or [{}])[0]
                     txt = ((ch0.get("message") or {}).get("content") or "").strip()
                     fin0 = str(ch0.get("finish_reason") or "stop")
                     a_finishes.append(fin0)
                     if txt:
                         a_texts.append(txt)
-                        cands.append(txt)
+                        cands.append((txt, fin0))
                     else:
                         r_txt = _extract_reasoning_text(ch0)
                         if r_txt:
@@ -2460,7 +2460,7 @@ class ApexSwarmProxy:
                     for rt in rec_outs:
                         if rt:
                             a_texts.append(rt)
-                            cands.append(rt)
+                            cands.append((rt, "stop"))
                 if len(a_texts) == 2 and all(f != "length" for f in a_finishes):
                     k0 = _extract_canonical_answer(a_texts[0])
                     k1 = _extract_canonical_answer(a_texts[1])
@@ -2481,13 +2481,14 @@ class ApexSwarmProxy:
                                 use_fast=False,
                             )
                             vu = v_out.get("usage") or {}
-                            for k in agg_usage:
-                                agg_usage[k] += int(vu.get(k) or 0)
-                            v_txt = (((v_out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                            _add_swarm_usage(agg_usage, vu)
+                            v_ch0 = (v_out.get("choices") or [{}])[0]
+                            v_finish = v_ch0.get("finish_reason") or "stop"
+                            v_txt = ((v_ch0.get("message") or {}).get("content") or "").strip()
                             if v_txt:
-                                cands.append(v_txt)
+                                cands.append((v_txt, v_finish))
                                 kv = _extract_canonical_answer(v_txt)
-                                if kv == k0:
+                                if v_finish != "length" and kv == k0:
                                     await on_progress(
                                         f"[ApexSwarm · Cross-Model Fast-Hit] Clover + Inkling agreed ({k0}) -> instant close!\n"
                                     )
@@ -2544,31 +2545,29 @@ class ApexSwarmProxy:
                                 f"[ApexSwarm · Python REPL Consensus] 2/2 sandbox-verified sessions agreed ({rk[0]}) -> cancelled 28K lane & closing!\n"
                             )
                             return {"role": "assistant", "content": repl_answers[0]}, "stop", agg_usage
-                    for ra in repl_answers:
-                        cands.append(ra)
+                    cands.extend((answer, "stop") for answer in repl_answers)
                 try:
                     p_out = await prose_task
                 except asyncio.CancelledError:
                     p_out = None
                 if isinstance(p_out, dict):
                     u = p_out.get("usage") or {}
-                    for k in agg_usage:
-                        agg_usage[k] += int(u.get(k) or 0)
+                    _add_swarm_usage(agg_usage, u)
                     ch0 = (p_out.get("choices") or [{}])[0]
                     txt = ((ch0.get("message") or {}).get("content") or "").strip()
                     if txt:
-                        cands.append(txt)
+                        cands.append((txt, ch0.get("finish_reason") or "stop"))
                     else:
                         r_txt = _extract_reasoning_text(ch0)
                         if r_txt:
                             await on_progress("[ApexSwarm · Scratchpad Recovery] Committing 28K trace...\n")
                             rec = await self._recover_truncated_scratchpad(prompt, r_txt, agg_usage)
                             if rec:
-                                cands.append(rec)
+                                cands.append((rec, "stop"))
                 if not cands and fallback_stage_a_reasons:
                     rec = await self._recover_truncated_scratchpad(prompt, fallback_stage_a_reasons[0], agg_usage)
                     if rec:
-                        cands.append(rec)
+                        cands.append((rec, "stop"))
                 stage_b_max = max(gen_max_tok, 12288)
             else:
                 blueprint = ""
@@ -2581,8 +2580,7 @@ class ApexSwarmProxy:
                         plan_lanes=cprof["plan_lanes"],
                         plan_effort=cprof["plan_effort"],
                     )
-                    for k in agg_usage:
-                        agg_usage[k] += bp_usage.get(k, 0)
+                    _add_swarm_usage(agg_usage, bp_usage)
 
                 start_idx = 2 if use_stage_a else 0
                 rem_lanes = max(1, k_lanes - start_idx)
@@ -2615,12 +2613,11 @@ class ApexSwarmProxy:
                     if not isinstance(o, dict):
                         continue
                     u = o.get("usage") or {}
-                    for k in agg_usage:
-                        agg_usage[k] += int(u.get(k) or 0)
+                    _add_swarm_usage(agg_usage, u)
                     ch0 = (o.get("choices") or [{}])[0]
                     txt = ((ch0.get("message") or {}).get("content") or "").strip()
                     if txt:
-                        cands.append(txt)
+                        cands.append((txt, ch0.get("finish_reason") or "stop"))
                     else:
                         r_txt = _extract_reasoning_text(ch0)
                         if r_txt:
@@ -2632,24 +2629,23 @@ class ApexSwarmProxy:
                     )
                     for rt in await asyncio.gather(*b_recover_jobs):
                         if rt:
-                            cands.append(rt)
+                            cands.append((rt, "stop"))
 
                 if py_verifier_task is not None:
                     try:
                         py_evidence, repl_answers = await py_verifier_task
                     except Exception:
                         py_evidence, repl_answers = [], []
-                    for ra in repl_answers:
-                        cands.append(ra)
+                    cands.extend((answer, "stop") for answer in repl_answers)
 
             # Quick majority-vote shortcut if >= 3 candidates agree on the exact same canonical answer (and no contradicting sandbox evidence)
             if len(cands) >= 3 and not py_evidence:
-                keys = [_extract_canonical_answer(c) for c in cands]
+                keys = [_extract_canonical_answer(c) if finish != "length" else None for c, finish in cands]
                 valid_keys = [k for k in keys if k is not None]
                 if valid_keys:
                     top_k, top_cnt = Counter(valid_keys).most_common(1)[0]
                     if top_cnt >= 3 and top_cnt > len(valid_keys) / 2:
-                        winner_txt = next(c for c, k in zip(cands, keys) if k == top_k)
+                        winner_txt = next(c for (c, _), k in zip(cands, keys) if k == top_k)
                         await on_progress(
                             f"[ApexSwarm · Consensus Fast-Hit] {top_cnt}/{len(valid_keys)} lanes agreed ({top_k}) -> skipping synthesizer!\n"
                         )
@@ -2658,7 +2654,8 @@ class ApexSwarmProxy:
             if not cands and not py_evidence:
                 return {"role": "assistant", "content": ""}, "stop", agg_usage
             if len(cands) == 1 and not py_evidence:
-                return {"role": "assistant", "content": cands[0]}, "stop", agg_usage
+                text, finish = cands[0]
+                return {"role": "assistant", "content": text}, finish, agg_usage
 
             py_block = ""
             if py_evidence:
@@ -2680,38 +2677,48 @@ class ApexSwarmProxy:
                         {
                             "role": "system",
                             "content": "Synthesize the single highest-quality, verified final answer from the candidate solutions "
-                            "and any verified Python sandbox executions. Independently check all arithmetic, algebra, edge cases, "
+                            "and any verified Python sandbox executions. Complete every requested item, including exact "
+                            "counts, numbering, and any required final line. Check arithmetic, algebra, edge cases, "
                             "and whether any Python script accurately models the problem statement; prefer verified exact computation "
                             "over unverified hand arithmetic when the script faithfully encodes the problem. Strictly preserve any exact "
                             "output format requested by the user (e.g., exact option letter, \\boxed{...}, JSON, or code).",
                         },
                         {
                             "role": "user",
-                            "content": f"Original request:\n{prompt[-4000:]}\n\n"
-                            + "\n\n".join(f"--- Candidate {i+1} ---\n{c[:10000]}" for i, c in enumerate(cands[: max(k_lanes, 4)]))
+                            "content": f"Original request:\n{prompt[:4000]}\n\n"
+                            + "\n\n".join(f"--- Candidate {i+1} ---\n{c[:10000]}" for i, (c, _) in enumerate(cands[: max(k_lanes, 4)]))
                             + py_block,
                         },
                     ],
                     "max_tokens": stage_b_max,
                     "temperature": 0.25,
-                    "reasoning_effort": cprof["synth_effort"],
+                    # Inkling on Splash opens its own reasoning, so its thinking budget may not take effect.
+                    "reasoning_effort": cprof["synth_effort"] if is_quant else "minimal",
+                    "thinking_token_budget": min(cprof["synth_thinking_budget"], stage_b_max // 4),
                 }
             )
             u = synth_out.get("usage") or {}
-            for k in agg_usage:
-                agg_usage[k] += int(u.get(k) or 0)
+            _add_swarm_usage(agg_usage, u)
             s_ch0 = (synth_out.get("choices") or [{}])[0]
+            finish = s_ch0.get("finish_reason") or "stop"
             final_txt = ((s_ch0.get("message") or {}).get("content") or "").strip()
+            if not final_txt and finish == "length":
+                completed_draft = next((c for c in cands if c[1] == "stop"), None)
+                if completed_draft:
+                    final_txt, finish = completed_draft
             if not final_txt:
                 s_reason = _extract_reasoning_text(s_ch0)
                 if s_reason:
                     final_txt = await self._recover_truncated_scratchpad(prompt, s_reason, agg_usage)
             if not final_txt:
-                final_txt = cands[0] if cands else (f"Final verified result from sandbox:\n{py_evidence[0][1]}" if py_evidence else "")
-            return {"role": "assistant", "content": final_txt}, "stop", agg_usage
+                if cands:
+                    final_txt, finish = next((c for c in cands if c[1] != "length"), cands[0])
+                elif py_evidence:
+                    final_txt = f"Final verified result from sandbox:\n{py_evidence[0][1]}"
+            return {"role": "assistant", "content": final_txt}, finish, agg_usage
 
         # Executable / structured problem (python / js / json / patch) -> full ApexSwarm with sandbox!
-        prob = apex_swarm.Problem(contract, prompt)
+        prob = apex_swarm.Problem(contract, prompt, kind_override=decision.problem_kind)
         swarm_lanes = int(cprof["swarm_lanes"])
         swarm = apex_swarm.Swarm(
             sess,
@@ -2729,9 +2736,7 @@ class ApexSwarmProxy:
         for row in swarm.trace:
             u = row.get("usage")
             if isinstance(u, dict):
-                agg_usage["prompt_tokens"] += int(u.get("prompt_tokens") or 0)
-                agg_usage["completion_tokens"] += int(u.get("completion_tokens") or 0)
-                agg_usage["total_tokens"] += int(u.get("total_tokens") or 0)
+                _add_swarm_usage(agg_usage, u)
         return {"role": "assistant", "content": answer}, "stop", agg_usage
 
 
@@ -2868,7 +2873,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                                     "model": h.get("model", proxy.backend_model),
                                     "drafter": "dflash2-5L-top16",
                                     "active_lanes": h.get("active_lanes", 0),
-                                    "max_lanes": h.get("max_lanes", 64),
+                                    "max_lanes": h.get("max_lanes", 0),
                                     "aggregate_tps": 0.0,
                                     "last_aggregate_tps": 0.0,
                                     "dflash2_avg_tok_per_step": 0.0,
@@ -2910,7 +2915,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 "active_memory_gb": mem.get("active_gb", 0.0),
                 "total_memory_gb": proxy._total_vram_gb,
                 "active_lanes": eng.get("active_lanes", 0),
-                "max_lanes": eng.get("max_lanes", 8 if proxy.resolved_engine in ("splash", "clover", "strata", "llamacpp") else 64),
+                "max_lanes": eng.get("max_lanes", 0),
                 "last_wall_sec": round(proxy.stats.last_wall_sec, 1),
                 "avg_wall_sec": avg_sec,
                 "last_verified_badge": proxy.stats.last_verified_badge,
@@ -3011,17 +3016,20 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             if interaction.get("hasCanvas") and interaction.get("clickedStart") and interaction.get("canvasChanged") is False:
                 hard_issues.append("El tablero/canvas no mostró ningún cambio visual tras pulsar inicio y teclas de movimiento.")
 
-        if not img_url.startswith("data:image/"):
-            dt = time.perf_counter() - t0
+        def visual_unavailable(reason: str):
             return JSONResponse(
                 {
-                    "ok": not hard_issues,
-                    "score": 3 if hard_issues else 8,
-                    "summary": hard_issues[0][:140] if hard_issues else "Sin captura disponible",
+                    "status": "deterministic_failure" if hard_issues else "unavailable",
+                    "ok": False if hard_issues else None,
+                    "score": 3 if hard_issues else None,
+                    "summary": hard_issues[0][:140] if hard_issues else reason,
                     "issues": hard_issues[:6],
-                    "seconds": round(dt, 2),
+                    "seconds": round(time.perf_counter() - t0, 2),
                 }
             )
+
+        if not img_url.startswith("data:image/"):
+            return visual_unavailable("Sin captura disponible")
 
         err_block = ""
         if hard_issues:
@@ -3057,56 +3065,47 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                             ],
                         },
                     ],
-                    "max_tokens": 384,
+                    "max_tokens": 768,
                     "temperature": 0.0,
                     "reasoning_effort": "minimal",
+                    "thinking_token_budget": 128,
                 }
             )
-            raw = (((out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-            meta = extract_json_object(raw) if raw else None
+            choice = (out.get("choices") or [{}])[0]
+            raw = ((choice.get("message") or {}).get("content") or "").strip()
+            meta = extract_json_object(raw) if raw and choice.get("finish_reason") != "length" else None
         except Exception as exc:
-            dt = time.perf_counter() - t0
-            return JSONResponse(
-                {
-                    "ok": not hard_issues,
-                    "score": 3 if hard_issues else 8,
-                    "summary": hard_issues[0][:140] if hard_issues else f"Auditoría visual omitida ({type(exc).__name__})",
-                    "issues": hard_issues[:6],
-                    "seconds": round(dt, 2),
-                }
-            )
+            return visual_unavailable(f"Auditoría visual no disponible ({type(exc).__name__})")
 
-        dt = time.perf_counter() - t0
-        score = 8
-        ok_flag = True
-        summary = "Vista renderizada correctamente."
+        if (
+            not isinstance(meta, dict)
+            or type(meta.get("ok")) is not bool
+            or type(meta.get("score")) is not int
+            or not 1 <= meta["score"] <= 10
+        ):
+            return visual_unavailable("El verificador visual no devolvió un resultado válido")
+
+        score = meta["score"]
+        ok_flag = meta["ok"] and score >= 8
+        summary = str(meta.get("summary") or "").strip()[:160]
         issues: list[str] = []
-        if isinstance(meta, dict):
-            try:
-                score = max(1, min(10, int(meta.get("score") or 8)))
-            except Exception:
-                score = 8
-            ok_flag = bool(meta.get("ok", score >= 8))
-            summary = str(meta.get("summary") or summary).strip()[:160]
-            raw_iss = meta.get("issues") or []
-            if isinstance(raw_iss, list):
-                issues = [str(x).strip()[:200] for x in raw_iss if str(x).strip()][:5]
+        raw_iss = meta.get("issues")
+        if isinstance(raw_iss, list):
+            issues = [str(x).strip()[:200] for x in raw_iss if str(x).strip()][:5]
 
         if hard_issues:
             ok_flag = False
             score = min(score, 4)
             issues = hard_issues + [x for x in issues if x not in hard_issues]
             summary = hard_issues[0][:150]
-        elif score < 8:
-            ok_flag = False
-
         return JSONResponse(
             {
+                "status": "verified",
                 "ok": ok_flag,
                 "score": score,
                 "summary": summary,
                 "issues": issues[:6],
-                "seconds": round(dt, 2),
+                "seconds": round(time.perf_counter() - t0, 2),
             }
         )
 

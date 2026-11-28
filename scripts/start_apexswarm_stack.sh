@@ -13,6 +13,122 @@ RUNTIME_ROOT="${0:A:h:h}"
 DATA_DIR="${APEX_DATA_DIR:-$HOME/Library/Application Support/ApexSwarm}"
 ENGINE="${APEX_ENGINE:-splash}"
 PROXY_PORT="${APEX_PROXY_PORT:-18940}"
+
+# Record only services launched by this script. A reused healthy service is
+# never adopted, and PID checks use the process start time to avoid PID reuse.
+STATE_DIR="$DATA_DIR/stack-processes"
+mkdir -p "$STATE_DIR"
+zmodload zsh/system
+touch "$STATE_DIR/lock"
+zsystem flock -t 90 "$STATE_DIR/lock" || {
+  print -u2 "[stack] Another stack operation is in progress."
+  exit 1
+}
+
+stack_owner="${APEX_STACK_OWNER:-cli}"
+launched_ports=()
+
+process_start_time() {
+  LC_ALL=C /bin/ps -p "$1" -o lstart= 2>/dev/null
+}
+
+record_worker() {
+  local port="$1" worker_pid="$2" started
+  if ! started="$(process_start_time "$worker_pid")" || [[ -z "$started" ]]; then
+    print -u2 "[stack] Failed to start worker for port $port."
+    return 1
+  fi
+  if ! (
+    umask 077
+    printf '%s\n' "$worker_pid" "$started" "$stack_owner" > "$STATE_DIR/$port.pid.new" &&
+      mv "$STATE_DIR/$port.pid.new" "$STATE_DIR/$port.pid"
+  ); then
+    if [[ "$(process_start_time "$worker_pid")" == "$started" ]]; then
+      kill -TERM "$worker_pid" 2>/dev/null || true
+    fi
+    print -u2 "[stack] Failed to save worker state for port $port."
+    return 1
+  fi
+  launched_ports+=("$port")
+}
+
+stop_worker() {
+  local port="$1" owner_filter="${2:-}" record="$STATE_DIR/$1.pid"
+  local worker_pid started owner
+  [[ -f "$record" ]] || return 0
+  {
+    IFS= read -r worker_pid
+    IFS= read -r started
+    IFS= read -r owner
+  } < "$record" || return 1
+  [[ -z "$owner_filter" || "$owner_filter" == "$owner" ]] || return 0
+  if [[ "$worker_pid" == <2-> && -n "$started" && "$(process_start_time "$worker_pid")" == "$started" ]]; then
+    kill -TERM "$worker_pid" 2>/dev/null || true
+    for _ in {1..25}; do
+      [[ "$(process_start_time "$worker_pid")" == "$started" ]] || break
+      sleep 0.2
+    done
+    if [[ "$(process_start_time "$worker_pid")" == "$started" ]]; then
+      print -u2 "[stack] Worker on :$port did not stop."
+      return 1
+    fi
+  fi
+  rm -f "$record"
+}
+
+stop_workers() {
+  local owner_filter="${1:-}" record failed=0
+  stop_worker "$PROXY_PORT" "$owner_filter" || failed=1
+  for record in "$STATE_DIR"/*.pid(N); do
+    local port="${${record:t}:r}"
+    [[ "$port" == "$PROXY_PORT" ]] || stop_worker "$port" "$owner_filter" || failed=1
+  done
+  return "$failed"
+}
+
+case "${1:-}" in
+  --stop)
+    stop_workers
+    if /usr/sbin/lsof -nP -t -iTCP:"$PROXY_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+      print -u2 "[stack] Port :$PROXY_PORT is still served by an external process."
+      exit 1
+    fi
+    exit 0
+    ;;
+  --stop-owned)
+    [[ -n "${APEX_STACK_OWNER:-}" ]] || exit 1
+    stop_workers "$stack_owner"
+    exit
+    ;;
+  --restart) stop_workers ;;
+  "") ;;
+  *) print -u2 "[stack] Unknown option: $1"; exit 2 ;;
+esac
+
+listener_on() {
+  /usr/sbin/lsof -nP -t -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+}
+
+prepare_port() {
+  local port="$1"
+  stop_worker "$port"
+  if listener_on "$port"; then
+    print -u2 "[stack] Port :$port is already in use by a service outside this stack."
+    return 1
+  fi
+}
+
+cleanup_failed_start() {
+  local status_code=$? port
+  if (( status_code != 0 )); then
+    for port in "${launched_ports[@]}"; do
+      stop_worker "$port" "$stack_owner" || true
+    done
+  fi
+  return "$status_code"
+}
+trap cleanup_failed_start EXIT
+
 RAM_GB="${APEX_MEM_GB:-$(sysctl -n hw.memsize 2>/dev/null | awk '{printf "%d", ($1/1073741824)+0.5}')}"
 # Auto-enable Eco Mode on 16-24 GB Macs unless user explicitly set APEX_ECO_MODE=0
 if [[ -z "${APEX_ECO_MODE:-}" ]]; then
@@ -138,15 +254,13 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
   OTHER_PORTS=(18936)
   [[ "$ENGINE" == "splash" ]] && OTHER_PORTS+=(18938)
   for p_other in "${OTHER_PORTS[@]}"; do
-    if lsof -ti :"$p_other" >/dev/null 2>&1; then
-      kill $(lsof -ti :"$p_other") 2>/dev/null || true
-      sleep 1
-    fi
+    stop_worker "$p_other"
   done
 
   if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini"; then
     print -r -- "[stack] Backend Splash $SPLASH_VER already healthy on :$BACKEND_PORT"
   else
+    prepare_port "$BACKEND_PORT"
     print -r -- "[stack] Starting Splash $SPLASH_VER (${RAM_GB} GB RAM · ${MAX_CONCURRENT}L · ctx=${MAX_CTX} · DFlash2 + Vision) on :$BACKEND_PORT..."
     DRAFT_ARGS=()
     if [[ -n "$DRAFT_DIR" && -f "$DRAFT_DIR/model.safetensors" ]]; then
@@ -157,16 +271,16 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
       MMPROJ_ARGS=(--mmproj "$MMPROJ_FILE")
     fi
     (
-      cd "$SPLASH_DIR" && nohup "$SPLASH_PY" -m install.launcher serve \
+      cd "$SPLASH_DIR" && exec nohup "$SPLASH_PY" -m install.launcher serve \
         --model "$BACKEND_MODEL" \
         --model-dir "$MODEL_DIR" \
         "${MMPROJ_ARGS[@]}" \
         "${DRAFT_ARGS[@]}" \
         --offline --host 127.0.0.1 --port "$BACKEND_PORT" \
         --max-context "$MAX_CTX" --max-concurrent-requests "$MAX_CONCURRENT" \
-        --verify-rows all --decode-share 1.0 --no-webui \
-        > "$LOG_DIR/splash-$BACKEND_PORT.log" 2>&1 &
-    )
+        --verify-rows all --decode-share 1.0 --no-webui
+    ) < /dev/null > "$LOG_DIR/splash-$BACKEND_PORT.log" 2>&1 &
+    record_worker "$BACKEND_PORT" "$!"
     for _ in {1..45}; do
       if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini"; then
         break
@@ -231,15 +345,13 @@ if [[ "$ENGINE" == "clover" || "$ENGINE" == "hybrid" ]]; then
   OTHER_CLOVER_PORTS=(18936)
   [[ "$ENGINE" == "clover" ]] && OTHER_CLOVER_PORTS+=(18888)
   for p_other in "${OTHER_CLOVER_PORTS[@]}"; do
-    if lsof -ti :"$p_other" >/dev/null 2>&1; then
-      kill $(lsof -ti :"$p_other") 2>/dev/null || true
-      sleep 1
-    fi
+    stop_worker "$p_other"
   done
 
   if curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" 2>/dev/null | grep -q "$CLOVER_MODEL"; then
     print -r -- "[stack] Backend Kapitsa Clover Multi-Canal already healthy on :$CLOVER_PORT"
   else
+    prepare_port "$CLOVER_PORT"
     print -r -- "[stack] Starting Kapitsa Clover Multi-Canal (${CLOVER_SLOTS}L · ctx=${CLOVER_CTX} · batch_rows=${CLOVER_BATCH_ROWS} · vcoreset=${CLOVER_VCORESET}) on :$CLOVER_PORT..."
     (
       export KAPITSA_HOME="$CLOVER_HOME"
@@ -250,14 +362,14 @@ if [[ "$ENGINE" == "clover" || "$ENGINE" == "hybrid" ]]; then
       export NI_BATCH="1"
       export NI_BATCH_MAX_ROWS="$CLOVER_BATCH_ROWS"
       export NI_KFLASH_WIDE_DEDUP="$CLOVER_WIDE_DEDUP"
-      nohup "$KAPITSA_BIN" serve \
+      exec nohup "$KAPITSA_BIN" serve \
         --model "$CLOVER_MODEL_DIR" \
         --model-id "$CLOVER_MODEL" \
         --private --local --host 127.0.0.1 --port "$CLOVER_PORT" \
         --context "$CLOVER_CTX" --slots "$CLOVER_SLOTS" --profile fast \
-        --dflash "$CLOVER_MODEL_DIR/dflash2" \
-        > "$LOG_DIR/clover-$CLOVER_PORT.log" 2>&1 &
-    )
+        --dflash "$CLOVER_MODEL_DIR/dflash2"
+    ) < /dev/null > "$LOG_DIR/clover-$CLOVER_PORT.log" 2>&1 &
+    record_worker "$CLOVER_PORT" "$!"
     for _ in {1..45}; do
       if curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" 2>/dev/null | grep -q "$CLOVER_MODEL"; then
         break
@@ -284,22 +396,21 @@ if [[ "$ENGINE" == "mlx" ]]; then
 
   # Free Splash / Clover backends if running so GPU RAM stays clean
   for p_other in 18888 18938; do
-    if lsof -ti :"$p_other" >/dev/null 2>&1; then
-      kill $(lsof -ti :"$p_other") 2>/dev/null || true
-      sleep 1
-    fi
+    stop_worker "$p_other"
   done
 
   if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/health" >/dev/null 2>&1; then
     print -r -- "[stack] Backend inkling_lab.server (MLX 0.32.5) already healthy on :$BACKEND_PORT"
   else
+    prepare_port "$BACKEND_PORT"
     print -r -- "[stack] Starting inkling_lab.server ($BACKEND_PY) on :$BACKEND_PORT..."
     nohup "$BACKEND_PY" -u -m inkling_lab.server \
       --host 127.0.0.1 --port "$BACKEND_PORT" \
       --model-name "$BACKEND_MODEL" \
       --drafter "${APEX_DRAFTER:-dflash2}" \
       --max-lanes 64 --kv-mode tiered --sliding-kv-mode k8v4 \
-      > "$LOG_DIR/backend-server.log" 2>&1 &
+      < /dev/null > "$LOG_DIR/backend-server.log" 2>&1 &
+    record_worker "$BACKEND_PORT" "$!"
     for _ in {1..45}; do
       if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/health" >/dev/null 2>&1; then
         break
@@ -317,10 +428,7 @@ fi
 if curl -fsS -m 2 "http://127.0.0.1:$PROXY_PORT/health" 2>/dev/null | grep -q "\"backend_engine\":\"$ENGINE\""; then
   print -r -- "[stack] ApexSwarm proxy already healthy on :$PROXY_PORT -> :$BACKEND_PORT ($ENGINE)"
 else
-  if lsof -ti :"$PROXY_PORT" >/dev/null 2>&1; then
-    kill $(lsof -ti :"$PROXY_PORT") 2>/dev/null || true
-    sleep 0.5
-  fi
+  prepare_port "$PROXY_PORT"
   print -r -- "[stack] Starting inkling_lab.apex_server on :$PROXY_PORT -> :$BACKEND_PORT ($ENGINE)..."
   nohup "$PROXY_PY" -u -m inkling_lab.apex_server \
     --host 127.0.0.1 --port "$PROXY_PORT" \
@@ -330,7 +438,8 @@ else
     "${FAST_BACKEND_ARGS[@]}" \
     --deep-lanes "$DEEP_LANES" --tool-lanes "$TOOL_LANES" \
     "${ECO_FLAG[@]}" \
-    > "$LOG_DIR/apex-proxy.log" 2>&1 &
+    < /dev/null > "$LOG_DIR/apex-proxy.log" 2>&1 &
+  record_worker "$PROXY_PORT" "$!"
   for _ in {1..15}; do
     if curl -fsS -m 2 "http://127.0.0.1:$PROXY_PORT/health" >/dev/null 2>&1; then
       break

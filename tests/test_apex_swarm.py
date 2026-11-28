@@ -35,6 +35,57 @@ def test_structured_prefers_executed_answer_over_repeated_guesses():
     assert json.loads(answer) == {"count": 7}
 
 
+def test_json_recovery_uses_the_diagnostic_from_the_executed_lane():
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("JSON", "Count."), 4)
+    requests = []
+
+    async def ask(stage, operation, *args):
+        requests.append((stage, operation))
+        return """print('{"count": 7}')"""
+
+    def execute(source, **kwargs):
+        return subprocess.CompletedProcess([], 0, '{"count": 7}', "")
+
+    executions = [
+        {
+            "candidate": "d4",
+            "source": "print(total)",
+            "error": "Traceback\nNameError: name 'total' is not defined",
+        }
+    ]
+    with patch.object(swarm, "ask", ask), patch.object(apex_swarm.apex_sandbox, "execute", execute):
+        answer = asyncio.run(apex_swarm.apex_review.recover_json(swarm, "", executions))
+
+    assert json.loads(answer) == {"count": 7}
+    assert any("NameError:" in operation and "print(total)" in operation for _, operation in requests)
+
+
+def test_contract_review_preserves_audited_test_that_all_candidates_fail():
+    swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("Python", "Write inc(x)."), 4)
+    candidate = "def inc(x): return x"
+    verified_test = "assert inc(5) == 6"
+    previous = {
+        "candidates": [candidate],
+        "vectors": [[True, False]],
+        "suites": [verified_test],
+        "rescued_suites": [verified_test],
+    }
+
+    async def ask(*args, **kwargs):
+        return ""
+
+    def execute(source, **kwargs):
+        if verified_test in source:
+            return subprocess.CompletedProcess([], 1, "", "AssertionError")
+        return subprocess.CompletedProcess([], 0, "APEX_COMPLETE\n", "")
+
+    with patch.object(swarm, "ask", ask), patch.object(apex_swarm.apex_sandbox, "execute", execute):
+        asyncio.run(apex_swarm.apex_review.review_code(swarm, candidate, previous))
+
+    assert swarm.matrix[-1]["rescued_suites"] == [verified_test]
+    assert swarm.matrix[-1]["vectors"] == [[True, False]]
+
+
 def test_code_rejects_syntax_error_and_zero_pass_blind_tests():
     swarm = apex_swarm.Swarm(None, "", "", apex_swarm.Problem("Python", "Write f(x)."), 6)
 
@@ -376,3 +427,111 @@ def test_radix_prefix_tree_incremental_extension_and_lru_reuse():
     eng._ensure_shared_prefix(w4)
     assert eng.active_prefix.length == 160
     assert eng.model.prefill_chunks == []
+
+
+def test_diff_probe_exposes_hidden_disagreement_when_all_pass_asserts():
+    """Two implementations both pass initial asserts (relative vs absolute path), but diff_probe exposes the divergence."""
+    swarm = apex_swarm.Swarm(
+        None,
+        "",
+        "",
+        apex_swarm.Problem("Python", "Write resolve_path(root, rel) returning an ABSOLUTE path."),
+        6,
+    )
+    rel_impl = "def resolve_path(root, rel):\n    return rel\n"
+    abs_impl = "def resolve_path(root, rel):\n    return root.rstrip('/') + '/' + rel.lstrip('/')\n"
+    probe_prompts = {}
+
+    async def ask(stage, operation="", *args, **kwargs):
+        if stage == "solver":
+            idx = ask.s_idx
+            ask.s_idx += 1
+            # Keep the deepest lane relative so the absolute implementation starts in slot B.
+            return abs_impl if idx == 2 else rel_impl
+        if stage == "blind_test":
+            # Weak assert that BOTH relative and absolute paths pass!
+            return "assert resolve_path('/srv', 'a/b.py').endswith('a/b.py')\n"
+        if stage == "diff_probe":
+            return "print(repr(resolve_path('/srv', 'a/b.py')))\n"
+        if stage == "diff_referee":
+            # Position-swapped referee: picks whichever side outputs '/srv/a/b.py'
+            parts = operation.split("Output B:")
+            out_a_blk = parts[0].split("Output A:")[-1] if "Output A:" in parts[0] else ""
+            return "A" if "/srv/a/b.py" in out_a_blk else "B"
+        if stage in ("discriminator", "repair", "repair_clean_room"):
+            probe_prompts[stage] = operation
+            return ""
+        return "A"
+
+    ask.s_idx = 0
+
+    with patch.object(swarm, "ask", ask), patch.object(apex_swarm, "_speed_tier", return_value=0):
+        winner = asyncio.run(swarm.code(["plan"]))
+    assert "root.rstrip" in winner
+    assert swarm.matrix[0]["diff_probe"]["referee"] == "B"
+    for stage in ("discriminator", "repair"):
+        note = probe_prompts[stage].split("Observed behavioral divergence", 1)[1]
+        assert "Candidate A output:\n'/srv/a/b.py'" in note
+        assert "Candidate B output:\n'a/b.py'" in note
+        assert "Referee verdict: A" in note
+
+
+def test_all_fail_test_audit_rescues_valid_shared_bug_and_rejects_broken_helper():
+    """Auditing 0%-pass tests rescues a valid shared-bug test (2/2 VALID) while rejecting a broken-helper test (1 INVALID)."""
+    swarm = apex_swarm.Swarm(
+        None,
+        "",
+        "",
+        apex_swarm.Problem("Python", "Write inc(x) returning x + 1."),
+        6,
+    )
+    buggy_a = "def inc(x):\n    # shared bug A\n    return x\n"
+    buggy_b = "def inc(x):\n    # shared bug B\n    return x + 0\n"
+    fixed_impl = "def inc(x):\n    return x + 1\n"
+    clean_room_ops = []
+
+    async def ask(stage, operation="", *args, **kwargs):
+        if stage == "solver":
+            idx = ask.s_idx
+            ask.s_idx += 1
+            return buggy_a if idx % 2 == 0 else buggy_b
+        if stage == "blind_test":
+            idx = ask.t_idx
+            ask.t_idx += 1
+            if idx == 0:
+                return "assert inc(5) == 6\n"
+            return "def _brute_ref(x):\n    return x + 999\nassert inc(5) == _brute_ref(5)\n"
+        if stage == "audit_test":
+            # Legitimate test gets 2/2 VALID; broken helper test gets INVALID!
+            return "INVALID" if "_brute_ref" in operation else "VALID"
+        if stage == "repair_clean_room":
+            clean_room_ops.append(operation)
+            return fixed_impl
+        if stage == "repair":
+            return buggy_a
+        return ""
+
+    ask.s_idx = 0
+    ask.t_idx = 0
+
+    with patch.object(swarm, "ask", ask):
+        winner = asyncio.run(swarm.code(["plan"]))
+
+    assert "return x + 1" in winner
+    # Valid 0%-pass test rescued; broken _brute_ref test dropped!
+    suites_kept = swarm.matrix[0]["suites"]
+    assert any("assert inc(5) == 6" in s for s in suites_kept)
+    assert all("_brute_ref" not in s for s in suites_kept)
+    # Clean-room repair received the rescued failing test WITHOUT the buggy leader's source code!
+    assert clean_room_ops and "assert inc(5) == 6" in clean_room_ops[0]
+    assert "shared bug A" not in clean_room_ops[0]
+
+
+def test_speed_tier_breaks_tie_for_faster_implementation():
+    """When two valid implementations pass identical tests, _speed_tier strictly prefers the faster one."""
+    assert apex_swarm._speed_tier(45.0) > apex_swarm._speed_tier(600.0) > apex_swarm._speed_tier(1800.0) > apex_swarm._speed_tier(4000.0)
+    assert apex_swarm._normalize_probe_output("Obj at 0x104f8a2b0  \n") == "Obj at 0xADDR"
+    assert apex_swarm._parse_valid_verdict("VALID") is True
+    assert apex_swarm._parse_valid_verdict("INVALID — helper is wrong") is False
+    assert apex_swarm._parse_referee_verdict("NEITHER") == "NEITHER"
+    assert apex_swarm._parse_referee_verdict("B") == "B"

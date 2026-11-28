@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 from aiohttp import web
 import httpx
@@ -26,6 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from inkling_lab import apex_server
 from inkling_lab.apex_server import (
     ApexSwarmProxy,
     MODEL_AUTO,
@@ -73,6 +77,89 @@ SAMPLE_TOOLS = [
 
 
 class TestApexHarness(unittest.TestCase):
+    def test_general_synthesis_reserves_output_and_preserves_finish_reason(self):
+        prompt = (
+            "For a local streaming test, write 80 short numbered statements about the water cycle. "
+            "Give each statement its own line. Finish with a final line containing exactly APEX-QA-2876."
+        )
+        body = {
+            "model": MODEL_AUTO,
+            "reasoning_effort": "medium",
+            "max_tokens": 8192,
+            "stream": True,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        route = classify_turn(body)
+        self.assertEqual((route.tier, route.problem_kind), ("apex_deep", "general"))
+
+        async def run(finish):
+            proxy = ApexSwarmProxy(
+                "http://backend.invalid", "inkling-test", backend_engine="hybrid",
+                fast_backend_url="http://draft.invalid", fast_backend_model="clover-test",
+            )
+            synthesis = []
+
+            async def backend(payload, **kwargs):
+                if payload["messages"][0]["role"] == "system":
+                    synthesis.append(payload)
+                    text = "The final answer." if finish == "stop" else "The partial answer"
+                    result = finish
+                else:
+                    text = (
+                        "Water evaporates from lakes and oceans. Moist air rises and cools.\n\n"
+                        "Water vapor condenses, forming cloud droplets that can fall as precipitation."
+                    )
+                    result = "stop"
+                return {"choices": [{"message": {"content": text}, "finish_reason": result}]}
+
+            try:
+                transport = httpx.ASGITransport(app=create_app(proxy))
+                with patch.object(proxy, "_backend_chat", backend):
+                    async with httpx.AsyncClient(transport=transport, base_url="http://apex-test") as client:
+                        response = await client.post("/v1/chat/completions", json=body)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(len(synthesis), 1)
+                self.assertEqual(synthesis[0]["max_tokens"], 10240)
+                self.assertEqual(synthesis[0]["thinking_token_budget"], 2048)
+                self.assertEqual(synthesis[0]["reasoning_effort"], "minimal")
+                events = [line[6:] for line in response.text.splitlines() if line.startswith("data: ")]
+                self.assertEqual(events[-1], "[DONE]")
+                choices = [c for event in events[:-1] for c in json.loads(event).get("choices", [])]
+                content = "".join((choice.get("delta") or {}).get("content", "") for choice in choices)
+                self.assertEqual(content, "The final answer." if finish == "stop" else "The partial answer")
+                self.assertEqual(choices[-1]["finish_reason"], finish)
+            finally:
+                await proxy.close()
+
+        for finish in ("stop", "length"):
+            with self.subTest(finish=finish):
+                asyncio.run(run(finish))
+
+    def test_deep_usage_counts_context_once_even_with_nested_plans(self):
+        usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        apex_server._add_swarm_usage(usage, {"prompt_tokens": 40, "completion_tokens": 5, "swarm_total_tokens": 85})
+        apex_server._add_swarm_usage(usage, {"prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50})
+        self.assertEqual(
+            usage,
+            {"prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50, "swarm_total_tokens": 135},
+        )
+
+    def test_web_smoke_requires_os_isolation(self):
+        script = "throw new TypeError('canvas initialization');"
+        response = subprocess.CompletedProcess([], 1, "", "TypeError: canvas initialization\n")
+        with (
+            patch.object(apex_server, "_NODE_BIN", "node"),
+            patch.object(apex_server.apex_sandbox, "supports_os_isolation", return_value=True) as isolation,
+            patch.object(apex_server.apex_sandbox, "execute", return_value=response) as execute,
+        ):
+            self.assertEqual(apex_server._node_web_runtime_smoke(script), "TypeError: canvas initialization")
+            self.assertIn(script, execute.call_args.args[0])
+            self.assertTrue(execute.call_args.kwargs["require_isolation"])
+            execute.reset_mock()
+            isolation.return_value = False
+            self.assertIsNone(apex_server._node_web_runtime_smoke(script))
+            execute.assert_not_called()
+
     def test_router_tiers(self):
         # 1. Explicit fast model -> Tier 0
         d = classify_turn({"model": MODEL_FAST, "messages": [{"role": "user", "content": "Implement Tarjan SCC in Python"}]})
@@ -434,7 +521,9 @@ class TestApexHarness(unittest.TestCase):
                 tel = r_tel.json()
                 self.assertIn("unified", tel)
                 self.assertIn("detail", tel)
-                self.assertEqual(tel["unified"]["total_memory_gb"], 128.0)
+                if sys.platform == "darwin":
+                    actual_gib = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / (1024 ** 3)
+                    self.assertEqual(tel["unified"]["total_memory_gb"], actual_gib)
 
                 r_sb = await client.post(
                     "/v1/apex/sandbox/run",
@@ -459,6 +548,9 @@ class TestApexHarness(unittest.TestCase):
                 self.assertFalse(va["ok"], va)
                 self.assertLessEqual(va["score"], 5)
                 self.assertTrue(any("TypeError" in x for x in va["issues"]))
+                r_va = await client.post("/v1/apex/visual_audit", json={})
+                self.assertEqual(r_va.json()["status"], "unavailable")
+                self.assertIsNone(r_va.json()["ok"])
 
             await proxy.close()
             await runner.cleanup()

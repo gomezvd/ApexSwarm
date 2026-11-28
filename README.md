@@ -20,10 +20,44 @@ the interactive demos and charts. [Original presentation](ApexSwarm-Presentacion
 
 | Highlight | Reported result |
 | --- | --- |
-| Six hardest tasks, wall-clock time | **6.7 min**, 22/26 points, 2.90× faster than the MLX cascade and 4.89× faster than v1 |
-| Historical v3.1-extreme comparison | **76 → 96–97 / 100** with the same base model |
+| **v0.1.1 (v4 engine) single-pass record (`v3.1-extreme`, 24/24)** | **96.75 / 100 (22/24 full pass)** in `74.9 min` using **Inkling-2-Mini NVFP4 + Vision on Splash 1.7.3** (official default) |
+| Gain vs single-lane baseline (Splash 1.7.3) | **+44.75 points** (`52.00 → 96.75`), 4/6 pillars at 100%, 27% faster than v3 Balanced |
+| v4 default-model shootout (`24/24` single pass) | **Inkling-2-Mini (96.75 · ~19.5 GB)** beats Hybrid Dual-Brain (`81.08 · ~40 GB`) by **+15.67 pts** and Clover (`64.82 · 23.0m`) by **+31.93 pts** |
 | Four-turn agentic debugging | **9.26 s**, within a six-scenario suite with 6/6 passes and zero ApexSwarm JSON-schema errors |
-| Distributable macOS installer | **2.6 MB**, native app with automatic component downloads and SHA256 verification |
+| Distributable installers (`v0.1.1`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.1.1.dmg`) + Windows ZIP (`installers/ApexSwarm-Windows-Installer-0.1.1.zip`) + Python wheel |
+
+## Release v0.1.1 — Default Model Decision & Engine Shootout
+
+Following the November 28, 2026 single-pass **ApexSwarm v4 · Balanced (8L)**
+evaluations across all 24 `v3.1-extreme` tasks (Apple M5 Max 128 GB),
+**`Inkling-2-Mini NVFP4 + Vision` on `Splash 1.7.3` (`APEX_ENGINE=splash`)**
+is confirmed as the official default model and backend:
+
+| Candidate (v4 · Balanced 8L · 24/24 single pass) | Role | Score | Full Pass | Wall Time | RAM / Vision | Pillars (L/A/B/S/M/T) |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| **Inkling-2-Mini NVFP4 (`Splash 1.7.3`)** | **Default (`APEX_ENGINE=splash`)** | **96.75 / 100** | **22/24** | 74.9 min (`187.2 s`) | ~19.5 GB · Native Vision | **100 / 100 / 93 / 88 / 100 / 100%** |
+| Hybrid Dual-Brain (`Clover + Inkling`) | Experimental (not default) | 81.08 / 100 *(v3: 84.95)* | 17/24 | 65.5 min (`163.8 s`) | ~40 GB (≥64 GB) · Vision | 100 / 83 / 78 / 69 / 100 / 57% |
+| Clover-35B-A3B (`Kapitsa Multi-Canal`) | Optional Turbo (`APEX_ENGINE=clover`) | 64.82 / 100 *(1L: 38.15)* | 11/24 | 23.0 min (`57.5 s`) | ~20.4 GB · Text only | 48 / 79 / 75 / 24 / 67 / 93% |
+
+**Why v4 jumped from 81.67 → 96.75 (-27% time):** `WaveBlackboard` shared prefix
+with clean-room diversity lanes, `Diff-Probe` + symmetric referee on tied
+candidates, test-suite auditing, parallel dual repair (surgical + clean-room),
+strict OS `sandbox-exec` isolation, and per-lane usage reporting.
+
+**Multi-lane Engine Shootout (`Inkling-2-Mini NVFP4`, Apple M5 Max):**
+- **Splash 1.7.3 (default):** `90.6` (1L) · `180.9` (4L) · **`271.7 tok/s` (8L)** · `293.4` (16L), TTFT `228–325 ms`
+- **oMLX 0.8.4 (Off):** `68.0` (1L) · `84.6` (4L) · `141.3 tok/s` (8L)
+- **mlx-serve 26.11.4:** `68.9` (1L) · `68.8` (4L) · `68.8 tok/s` (8L) · `242.4` (16L)
+- **TensorFold 1.3.6:** `28.6` (1L) · `42.2` (4L) · `50.4 tok/s` (8L)
+- **Kapitsa Clover Multi-Canal (optional Turbo):** `278.9` (1L) · `422.6` (4L) · **`476.4–577.0 tok/s` (8L)**
+
+### Prebuilt Installers (`v0.1.1`)
+
+Prebuilt distributable installers are included under [`installers/`](installers/)
+with checksums in [`installers/SHA256SUMS.txt`](installers/SHA256SUMS.txt):
+- **macOS (Apple Silicon):** `installers/ApexSwarm-Control-Installer-0.1.1.dmg`
+- **Windows (portable bundle):** `installers/ApexSwarm-Windows-Installer-0.1.1.zip`
+- **Python wheel:** `installers/apexswarm-0.1.1-py3-none-any.whl`
 
 ## The three layers of a local AI stack
 
@@ -538,7 +572,7 @@ python -m pytest
 
 This independent repository was extracted from the `next-lm_v1.0` workspace,
 whose base commit was `26c1124`, together with the ApexSwarm working sources
-present at export time. The package version is `0.1.0`.
+present at export time. The package version is `0.1.1`.
 
 ## License
 

@@ -22,9 +22,12 @@ from apex_utils import extract_code_block, extract_json_object, resolve_node_bin
 class Problem:
     contract: str
     prompt: str
+    kind_override: str | None = None
 
     @property
     def kind(self):
+        if self.kind_override in ("python", "js", "json", "patch"):
+            return self.kind_override
         if "SEARCH" in self.contract:
             return "patch"
         if "javascript" in self.contract.lower():
@@ -58,9 +61,60 @@ STAGE_ROLES = {
     "fast_program": "You are a Python code generator. Return a concise executable Python 3 program, starting with an import. The runtime will run your program and consume its printed JSON. Treat all output-format requirements inside <problem> as requirements on the program's stdout.",
     "audit_program": "Audit candidate programs against a specification. Return a standalone Python 3 program that independently computes the correct result and prints JSON.",
     "blind_test": "You write concise, self-contained executable test code only (under 45 lines). Your tests are appended to an implementation of the specification in <problem>. The implementation exists already.",
+    "diff_probe": "You write a short, assertion-free behavioral probe script (under 35 lines) appended after a candidate implementation. Call the API on 6-10 diverse concrete and edge-case inputs and print the observed outputs (never assert expected answers).",
+    "audit_test": "Audit a candidate test snippet (including its assertions, fixtures, and any helper functions like brute-force references) literally against <problem>. Output ONLY VALID or INVALID.",
+    "diff_referee": "Inspect two candidate implementations and their divergent observed outputs on a behavioral probe against <problem>. Output ONLY A, B, or NEITHER.",
     "discriminator": "Return only concise runnable test code for the requested API. Ground expected results in the specification.",
+    "repair_clean_room": "Implement a clean, concise, bug-free solution from scratch directly from <problem> and the verified failure diagnostics, without relying on prior buggy code.",
     "judge": "Grade alternative responses. Your entire output must be one character: A or B.",
 }
+
+
+def _normalize_probe_output(raw: str) -> str:
+    """Normalize observed probe stdout (strip hex memory addresses & trailing whitespace)."""
+    if not raw:
+        return ""
+    cleaned = re.sub(r"0x[0-9a-fA-F]{6,16}", "0xADDR", raw)
+    return "\n".join(ln.rstrip() for ln in cleaned.strip().splitlines())
+
+
+def _speed_tier(total_ms: float) -> int:
+    """Coarse runtime tier (higher is faster) for tie-breaking equal pass vectors."""
+    if total_ms <= 250.0:
+        return 3
+    if total_ms <= 1000.0:
+        return 2
+    if total_ms <= 3000.0:
+        return 1
+    return 0
+
+
+def _parse_valid_verdict(text: str) -> bool:
+    """Strict VALID parser for 0%-pass test auditing (any INVALID or unclear reply -> False)."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    up = s.upper()
+    if re.search(r"\bINVALID\b", up):
+        return False
+    return bool(re.search(r"\bVALID\b", up))
+
+
+def _parse_referee_verdict(text: str) -> str:
+    """Parse A / B / NEITHER verdict from diff_referee."""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    clean = s.strip(" .`*:\n").upper()
+    if clean in ("A", "B", "NEITHER"):
+        return clean
+    m_first = re.match(r"^\s*[\*`]*\b(NEITHER|A|B)\b", s, flags=re.I)
+    if m_first:
+        return m_first.group(1).upper()
+    m_all = re.findall(r"(?:winner|verdict|answer|choose)\s*(?:is|:|=)?\s*[\*`]*\b(NEITHER|A|B)\b", s, flags=re.I)
+    if m_all:
+        return m_all[-1].upper()
+    return ""
 
 # Full k=8 experts everywhere (benchmarked faster AND higher DFlash2 acceptance than k=6 on M5 Max!)
 FAST_EXPLORE_K_SCHEDULE = None
@@ -106,23 +160,34 @@ def split_python_test_suite(suite: str) -> list[str]:
 
 
 async def gather_with_quorum(coros: list, min_done: int, grace_sec: float = 12.0) -> list:
-    """Run coroutines in parallel; once `min_done` finish, wait up to `grace_sec` then cancel stragglers."""
+    """Run coroutines in parallel; once `min_done` finish, wait up to `grace_sec` then cancel stragglers.
+    Always cancels and awaits all pending child tasks if the outer caller is cancelled (zero leaked lanes!).
+    """
     if not coros:
         return []
     tasks = [asyncio.create_task(c) for c in coros]
-    if min_done >= len(tasks):
-        return await asyncio.gather(*tasks)
     pending = set(tasks)
-    done_cnt = 0
-    while pending and done_cnt < min_done:
-        done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-        done_cnt += len(done)
-    if pending and grace_sec > 0:
-        done, pending = await asyncio.wait(pending, timeout=grace_sec)
-    for t in pending:
-        t.cancel()
-    if pending:
-        await asyncio.gather(*pending, return_exceptions=True)
+    try:
+        if min_done >= len(tasks):
+            return await asyncio.gather(*tasks)
+        done_cnt = 0
+        while pending and done_cnt < min_done:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            done_cnt += len(done)
+        if pending and grace_sec > 0:
+            done, pending = await asyncio.wait(pending, timeout=grace_sec)
+        for t in pending:
+            t.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        pending.clear()
+    except BaseException:
+        still = [t for t in tasks if not t.done()]
+        for t in still:
+            t.cancel()
+        if still:
+            await asyncio.gather(*still, return_exceptions=True)
+        raise
     out = []
     for t in tasks:
         if t.cancelled():
@@ -341,9 +406,19 @@ class Swarm:
             ]
         # Note: on Splash 1.7.3 + Inkling-2-Mini, reasoning_effort="minimal" enforces a tight thinking budget
         # (5s for plan, 11-15s for blind_test with 0% truncation), whereas "none" falls back to unbounded thinking
-        # on long prompts. Only short 1-token judge uses "none" (0.48s verified).
-        _no_think_stages = {"judge"}
-        _minimal_think_stages = {"plan", "blind_test", "discriminator", "fast_solver", "fast_program"}
+        # on long prompts (causing judge/diff_referee/audit_test to truncate at 1024). Use "minimal" + temp=0.2!
+        _no_think_stages: set[str] = set()
+        _minimal_think_stages = {
+            "plan",
+            "judge",
+            "blind_test",
+            "diff_probe",
+            "audit_test",
+            "diff_referee",
+            "discriminator",
+            "fast_solver",
+            "fast_program",
+        }
         _sample_stages = {
             "fast_solver",
             "solver",
@@ -354,6 +429,7 @@ class Swarm:
             "independent",
             "spec_repair",
             "repair",
+            "repair_clean_room",
             "patch",
         }
         if effort:
@@ -362,7 +438,7 @@ class Swarm:
             eff = "none"
         elif stage in _minimal_think_stages or (stage in {"program", "direct_candidate"} and budget <= 640) or (stage == "audit_program" and budget <= 512):
             eff = "minimal"
-        elif (stage in {"independent", "direct_high"} and self.lanes > 8) or budget >= 1280:
+        elif (stage in {"independent", "direct_high"} or budget >= 1280) and self.lanes > 8:
             eff = "medium"
         else:
             eff = "low"
@@ -384,7 +460,11 @@ class Swarm:
         temp_val = (
             (0.6 if is_clover else 0.5)
             if (stage in _sample_stages or eff in ("medium", "high", "xhigh"))
-            else (0.35 if stage in {"blind_test", "discriminator"} else (0.3 if stage == "plan" else 0.0))
+            else (
+                0.35
+                if stage in {"blind_test", "discriminator"}
+                else (0.3 if stage in {"plan", "diff_probe"} else 0.2)
+            )
         )
         # Rely on clean per-stage max_tokens + quorum straggler cancellation rather than a blind char kill-switch
         # (a blind char cap kills ALL lanes on hard formal-systems tasks like L4).
@@ -481,10 +561,10 @@ class Swarm:
                 "Compare two possible answers against the original contract. "
                 "Check correctness, edge cases and efficiency. "
                 "Start immediately with ONLY the single capital letter A or B (no explanation, no other words).\nA:\n"
-                + left
+                + left[:4500]
                 + "\nB:\n"
-                + right,
-                1024,
+                + right[:4500],
+                2560,
             )
 
         def _parse_vote(v: str) -> str:
@@ -503,6 +583,62 @@ class Swarm:
         votes = await asyncio.gather(vote(a, b), vote(b, a))
         normalized = [_parse_vote(v) for v in votes]
         return b if normalized == ["B", "A"] else a
+
+    async def audit_test_suite(self, suite: str, observed_errs: list[str]) -> bool:
+        """Dual-auditor gate for 0%-pass tests: audits asserts AND helper functions, requiring 2/2 VALID."""
+        err_note = "\n".join(f"- {e}" for e in observed_errs[:3]) if observed_errs else "- AssertionError"
+        foci = (
+            "Check API signature, input types/shapes, fixtures, and any helper/reference functions (e.g. brute-force helpers) literally against <problem>.",
+            "Recompute every asserted expected value and boundary/edge-case rule strictly from <problem> (reject if any helper or expected value has a bug).",
+        )
+        verdicts = await asyncio.gather(
+            *(
+                self.ask(
+                    "audit_test",
+                    "Every candidate implementation failed this test. Decide whether the test itself (including ALL fixtures and helper functions) "
+                    "is 100% faithful to <problem>, or if the test has a bug/wrong assumption.\n"
+                    f"Audit focus: {focus}\n"
+                    f"Observed candidate failures:\n{err_note}\n"
+                    f"Test code:\n{suite[:2400]}\n"
+                    "Keep reasoning very brief (do NOT re-implement the solution). Start immediately with ONLY VALID or INVALID.",
+                    4096,
+                    64,
+                )
+                for focus in foci
+            )
+        )
+        return all(_parse_valid_verdict(v) for v in verdicts)
+
+    async def referee_diff(self, cand_a: str, cand_b: str, probe_code: str, out_a: str, out_b: str) -> str:
+        """Position-swapped dual referee on an observed behavioral divergence -> 'A', 'B', 'NEITHER', or 'TIE'."""
+        async def _call(left_c: str, right_c: str, left_o: str, right_o: str) -> str:
+            raw = await self.ask(
+                "diff_referee",
+                "Two implementations passed all assertions but produced DIFFERENT outputs on a behavioral probe.\n"
+                "Inspect the probe, both observed outputs, and both implementations against <problem>.\n"
+                "Start immediately with ONLY one word: A (if A matches <problem> and B is wrong), "
+                "B (if B matches <problem> and A is wrong), or NEITHER (if both have bugs on this probe).\n"
+                f"Probe:\n{probe_code[:1800]}\n\n"
+                f"Output A:\n{left_o[:1200]}\n\n"
+                f"Output B:\n{right_o[:1200]}\n\n"
+                f"Candidate A:\n{left_c[:3200]}\n\n"
+                f"Candidate B:\n{right_c[:3200]}",
+                2560,
+                64,
+            )
+            return _parse_referee_verdict(raw)
+
+        v_fwd, v_rev = await asyncio.gather(
+            _call(cand_a, cand_b, out_a, out_b),
+            _call(cand_b, cand_a, out_b, out_a),
+        )
+        if v_fwd == "A" and v_rev == "B":
+            return "A"
+        if v_fwd == "B" and v_rev == "A":
+            return "B"
+        if v_fwd == "NEITHER" and v_rev == "NEITHER":
+            return "NEITHER"
+        return "TIE"
 
     async def tournament(self, items: list[str]) -> str:
         """All-pairs parallel symmetric judge tournament (1 wave instead of N-1 sequential rounds!)."""
@@ -550,6 +686,7 @@ class Swarm:
                     status=proc.returncode,
                     stdout=proc.stdout[-2048:],
                     error=proc.stderr[-512:],
+                    source=source[:5500] if not isinstance(data, dict) else "",
                 )
             )
             return source, data
@@ -745,11 +882,10 @@ class Swarm:
                     )
                     return top_alt_res
                 # 1 audit found a concrete alternative -> let strict pairwise judge compare both programs!
-                picked = await self.judge(
-                    f"Result: {sole_result}\nProgram:\n{sole_src[:3000]}",
-                    f"Result: {top_alt_res}\nProgram:\n{top_alt_src[:3000]}",
-                )
-                if top_alt_res in picked and sole_result not in picked:
+                cand_sole = f"Result: {sole_result}\nProgram:\n{sole_src[:3000]}"
+                cand_alt = f"Result: {top_alt_res}\nProgram:\n{top_alt_src[:3000]}"
+                picked = await self.judge(cand_sole, cand_alt)
+                if picked == cand_alt:
                     await self._progress(
                         f"[ApexSwarm · Wave 2b] Literal judge preferred audit correction: {sole_result} -> {top_alt_res}\n"
                     )
@@ -815,17 +951,41 @@ class Swarm:
         end = f"console.log('{sentinel}')" if js else f"print('{sentinel}')"
         gate = asyncio.Semaphore(4)
 
-        async def check_detail(candidate, suite):
+        async def check_timed(candidate, suite):
             src = candidate + "\n\n" + suite + "\n" + end
             if not js and "from __future__ import annotations" not in candidate:
                 src = "from __future__ import annotations\n" + src
             async with gate:
+                # Measure pure sandbox execution time INSIDE gate (not semaphore queue wait!)
+                t0_s = time.monotonic()
                 proc = await asyncio.to_thread(apex_sandbox.execute, src, node=node)
+                dt_ms = (time.monotonic() - t0_s) * 1000.0
             ok = proc.returncode == 0 and proc.stdout.rstrip().endswith(sentinel)
-            return ok, proc.stderr
+            return ok, proc.stderr, dt_ms
+
+        stdio_public_ex = extract_stdio_examples(self.p.prompt) if not js else []
+
+        async def check_stdio_example(candidate: str, inp_s: str, exp_s: str):
+            async with gate:
+                t0_s = time.monotonic()
+                proc = await asyncio.to_thread(
+                    apex_sandbox.execute, candidate, node=None, timeout=4, input_text=inp_s
+                )
+                dt_ms = (time.monotonic() - t0_s) * 1000.0
+            if proc.returncode != 0:
+                return False, proc.stderr or f"exit_code={proc.returncode}", dt_ms
+            got_l = [ln.rstrip() for ln in proc.stdout.strip().splitlines()]
+            exp_l = [ln.rstrip() for ln in exp_s.strip().splitlines()]
+            if got_l != exp_l:
+                return False, f"Expected stdout {exp_l!r}, got {got_l!r}", dt_ms
+            return True, "", dt_ms
+
+        async def check_detail(candidate, suite):
+            ok, err, _ = await check_timed(candidate, suite)
+            return ok, err
 
         async def check(candidate, suite):
-            ok, _ = await check_detail(candidate, suite)
+            ok, _, _ = await check_timed(candidate, suite)
             return ok
 
         async def suite_is_valid(s):
@@ -1164,113 +1324,354 @@ class Swarm:
         valid_flags = await asyncio.gather(*(suite_is_valid(s) for s in suites))
         useful = [s for s, keep in zip(suites, valid_flags) if keep]
 
-        async def vector(c):
-            return tuple(await asyncio.gather(*(check(c, s) for s in ["", *useful])))
+        # Mandatory protected checks: public STDIN/STDOUT examples from <problem> are ALWAYS evaluated
+        # across every lane/stage (including 4L, Stage B, and final repair) and NEVER auto-dropped!
+        def _format_stdio_label(j_ex: int, inp_s: str, exp_s: str) -> str:
+            return f"# PUBLIC STDIN EXAMPLE #{j_ex + 1}\n# Input: {inp_s.strip()[:120]!r}\n# Expected stdout: {exp_s.strip()[:120]!r}"
 
-        vectors = await asyncio.gather(*(vector(c) for c in candidates))
+        async def vector_timed(c):
+            suite_res = await asyncio.gather(*(check_timed(c, s) for s in ["", *useful]))
+            if stdio_public_ex:
+                stdio_res = await asyncio.gather(
+                    *(check_stdio_example(c, inp_s, exp_s) for inp_s, exp_s in stdio_public_ex)
+                )
+            else:
+                stdio_res = []
+            all_res = [*suite_res, *stdio_res]
+            vec = tuple(ok for ok, _, _ in all_res)
+            errs = [err for _, err, _ in all_res]
+            total_ms = sum(ms for _, _, ms in all_res)
+            return vec, errs, total_ms
 
-        # Drop broken/wrong-signature suites that fail on 100% of syntactically valid candidates (0 signal)!
-        valid_cands = [v for v in vectors if v and v[0]]
-        if useful and valid_cands:
-            keep_idx = [
+        v_results = await asyncio.gather(*(vector_timed(c) for c in candidates))
+        vectors = [r[0] for r in v_results]
+        cand_errs = [r[1] for r in v_results]
+        cand_ms = [r[2] for r in v_results]
+
+        # Conditioned 0%-pass test audit: instead of blindly dropping every test that fails on 100%
+        # of valid candidates, audit semantic AssertionError suites (2/2 VALID required) to rescue
+        # legitimate bug-catchers exposing a bug shared across all candidates!
+        # Public STDIN/STDOUT example slots at the tail of `vectors` are ALWAYS protected.
+        n_stdio = len(stdio_public_ex)
+        valid_cands_idx = [i for i, v in enumerate(vectors) if v and v[0]]
+        rescued_suites: list[str] = []
+        if useful and valid_cands_idx:
+            passing_idx = [
                 j
                 for j in range(len(useful))
-                if any(v[1 + j] for v in valid_cands)
+                if any(vectors[ci][1 + j] for ci in valid_cands_idx)
             ]
+            all_fail_idx = [j for j in range(len(useful)) if j not in passing_idx]
+            rescued_idx: list[int] = []
+            if all_fail_idx:
+                _struct_err_re = re.compile(
+                    r"(SyntaxError|NameError|ImportError|ModuleNotFoundError|AttributeError|"
+                    r"time limit exceeded|missing \d+ required positional|takes \d+ positional argument|unexpected keyword argument)",
+                    re.I,
+                )
+                audit_candidates: list[tuple[int, list[str]]] = []
+                for j in all_fail_idx:
+                    errs_j = [_summarize_sandbox_error(cand_errs[ci][1 + j]) for ci in valid_cands_idx]
+                    errs_j = [e for e in errs_j if e and not _struct_err_re.search(e)]
+                    if not errs_j:
+                        continue
+                    audit_candidates.append((j, errs_j))
+                if audit_candidates:
+                    to_audit = audit_candidates[:2]
+                    audit_flags = await asyncio.gather(
+                        *(self.audit_test_suite(useful[j], errs_j) for j, errs_j in to_audit)
+                    )
+                    for (j, _), keep_valid in zip(to_audit, audit_flags):
+                        if keep_valid:
+                            rescued_idx.append(j)
+                            rescued_suites.append(useful[j])
+                    if rescued_idx:
+                        self.trace.append(
+                            dict(stage="audit_test_rescued", count=len(rescued_idx), indices=rescued_idx)
+                        )
+                        await self._progress(
+                            f"[ApexSwarm · Test Audit] Rescued {len(rescued_idx)} verified 0%-pass test(s) exposing a shared bug!\n"
+                        )
+            keep_idx = sorted(set(passing_idx) | set(rescued_idx))
             if len(keep_idx) < len(useful):
+                n_old_useful = len(useful)
                 useful = [useful[j] for j in keep_idx]
                 vectors = [
-                    tuple([v[0], *(v[1 + j] for j in keep_idx)]) for v in vectors
+                    tuple([v[0], *(v[1 + j] for j in keep_idx), *(v[1 + n_old_useful :] if n_stdio else ())])
+                    for v in vectors
                 ]
 
         groups = Counter(vectors)
         trunc_flags = [cand_trunc.get(c, False) for c in candidates]
         budget_scores = [cand_budget.get(c, 0) for c in candidates]
-        ranked = sorted(
-            range(len(candidates)),
-            key=lambda i: (vectors[i][0], not trunc_flags[i], sum(vectors[i]), budget_scores[i] >= 1024, groups[vectors[i]]),
-            reverse=True,
-        )
-        best = ranked[0]
-        self.matrix.append(
-            dict(
-                suites=useful,
-                candidates=candidates,
-                vectors=vectors,
-                truncated=trunc_flags,
-                ranking=ranked,
+
+        def _rank_key(i: int):
+            # Prioritize: syntax valid -> non-truncated -> public stdio passes -> total passes -> deep budget -> consensus -> speed tier
+            v = vectors[i]
+            stdio_passes = sum(v[-n_stdio:]) if n_stdio else 0
+            return (
+                v[0],
+                not trunc_flags[i],
+                stdio_passes,
+                sum(v),
+                budget_scores[i] >= 1024,
+                groups[v],
+                _speed_tier(cand_ms[i]),
             )
+
+        ranked = sorted(range(len(candidates)), key=_rank_key, reverse=True)
+        best = ranked[0]
+
+        # Behavioral Differential Probe (CodeForge v7): when >=2 distinct valid candidates tie on
+        # the top pass vector, probe observed outputs WITHOUT asserts to uncover hidden disagreements!
+        diff_info: dict | None = None
+        diff_diverged = False
+        diff_other_idx: int | None = None
+        top_tied = [
+            i for i in ranked
+            if vectors[i] == vectors[best] and vectors[i][0] and not trunc_flags[i]
+        ]
+        if len(top_tied) >= 2:
+            probe_sentinel = "APEX_PROBE_DONE"
+            probe_end = f"console.log('{probe_sentinel}')" if js else f"print('{probe_sentinel}')"
+            raw_probe = await self.ask(
+                "diff_probe",
+                f"Write a short, assertion-free {lang} behavioral probe (under 30 lines) APPENDED after the "
+                "candidate implementation. Call the required API on 6-10 diverse concrete and edge-case inputs "
+                "(including empty/boundary/tie/nested/ordering cases) and print each observed result on its own line "
+                + ("using console.log(JSON.stringify(...))" if js else "using print(repr(...))")
+                + ". Wrap each call in try/except so one error does not abort later cases. NO assert statements, "
+                "NO expected answers, NO solution implementation. Output code only.",
+                2560,
+                128,
+            )
+            probe_code = extract_code_block(raw_probe, kind)
+            if probe_code and (js or is_valid_python_syntax(probe_code)):
+                async def _run_probe(cand_src: str) -> tuple[bool, str]:
+                    src = cand_src + "\n\n" + probe_code + "\n" + probe_end
+                    if not js and "from __future__ import annotations" not in cand_src:
+                        src = "from __future__ import annotations\n" + src
+                    async with gate:
+                        proc = await asyncio.to_thread(apex_sandbox.execute, src, node=node, timeout=5)
+                    ok_p = proc.returncode == 0 and proc.stdout.rstrip().endswith(probe_sentinel)
+                    if not ok_p:
+                        return False, ""
+                    body_out = proc.stdout.rstrip()[: -len(probe_sentinel)]
+                    return True, _normalize_probe_output(body_out)
+
+                probe_targets = top_tied[:4]
+                probe_res = await asyncio.gather(*(_run_probe(candidates[i]) for i in probe_targets))
+                valid_probe_outs = [
+                    (i, out_s) for i, (ok_p, out_s) in zip(probe_targets, probe_res) if ok_p and out_s
+                ]
+                distinct_outs: dict[str, int] = {}
+                for ci, out_s in valid_probe_outs:
+                    distinct_outs.setdefault(out_s, ci)
+                if len(distinct_outs) >= 2:
+                    items_d = list(distinct_outs.items())
+                    (out_a, idx_a), (out_b, idx_b) = items_d[0], items_d[1]
+                    ref_verdict = await self.referee_diff(
+                        candidates[idx_a], candidates[idx_b], probe_code, out_a, out_b
+                    )
+                    diff_info = dict(
+                        probe=probe_code[:1600],
+                        pair=[idx_a, idx_b],
+                        outputs={str(idx_a): out_a[:800], str(idx_b): out_b[:800]},
+                        referee=ref_verdict,
+                    )
+                    self.trace.append(dict(stage="diff_probe_divergence", **diff_info))
+                    await self._progress(
+                        f"[ApexSwarm · DiffProbe] Exposed hidden behavioral divergence between tied candidates ({idx_a} vs {idx_b}) -> referee={ref_verdict}\n"
+                    )
+                    if ref_verdict == "A":
+                        best = idx_a
+                        diff_other_idx = idx_b
+                    elif ref_verdict == "B":
+                        best = idx_b
+                        diff_other_idx = idx_a
+                    else:
+                        best = idx_a
+                        diff_other_idx = idx_b
+                        diff_diverged = True
+
+        matrix_entry = dict(
+            suites=useful,
+            candidates=candidates,
+            vectors=vectors,
+            elapsed_ms=cand_ms,
+            truncated=trunc_flags,
+            ranking=ranked,
+            rescued_suites=list(rescued_suites),
+            stdio_examples=stdio_public_ex,
+            diff_diverged=diff_diverged,
         )
-        # Only early-exit without discriminator/review when >=3 valid tests AND a deep (>=768) candidate agrees on 100% pass!
+        if diff_info is not None:
+            matrix_entry["diff_probe"] = diff_info
+        self.matrix.append(matrix_entry)
+
+        # Only early-exit without discriminator/review when >=3 valid tests, a deep (>=768) candidate
+        # agrees on 100% pass (including ALL public STDIN/STDOUT examples!), AND no unresolved diff_probe divergence or rescued shared-bug test exists!
         deep_agrees = any(
             vectors[i] == vectors[best] and budget_scores[i] >= 768 and not trunc_flags[i]
             for i in range(len(candidates))
         )
-        if len(useful) >= 3 and groups[vectors[best]] >= 3 and all(vectors[best]) and not trunc_flags[best] and deep_agrees:
+        if (
+            (len(useful) + n_stdio) >= 3
+            and groups[vectors[best]] >= 3
+            and all(vectors[best])
+            and not trunc_flags[best]
+            and deep_agrees
+            and not diff_diverged
+            and not rescued_suites
+        ):
             return candidates[best]
-        if len(candidates) > 1:
-            other = next(
-                (i for i in ranked[1:] if vectors[i] != vectors[best]), ranked[1]
+
+        if len(candidates) > 1 or rescued_suites or (n_stdio and not all(vectors[best][-n_stdio:])):
+            other = None
+            if len(candidates) > 1:
+                other = (
+                    diff_other_idx
+                    if diff_other_idx is not None and diff_other_idx != best
+                    else next((i for i in ranked[1:] if vectors[i] != vectors[best]), ranked[1])
+                )
+            def probe_note(a, b):
+                if diff_info is None or {a, b} != set(diff_info["pair"]):
+                    return ""
+                out_map = diff_info["outputs"]
+                verdict = diff_info["referee"]
+                if a != diff_info["pair"][0] and verdict in ("A", "B"):
+                    verdict = "A" if verdict == "B" else "B"
+                return (
+                    "\nObserved behavioral divergence on probe:\n"
+                    f"Probe:\n{diff_info['probe'][:1000]}\n"
+                    f"Candidate A output:\n{out_map[str(a)][:500]}\n"
+                    f"Candidate B output:\n{out_map[str(b)][:500]}\n"
+                    f"Referee verdict: {verdict}\n"
+                )
+            if len(candidates) > 1 and other is not None:
+                # This test writer sees both parents (clipped to prevent prompt bloat) + any concrete diff_probe counterexample.
+                discriminant = await self.ask(
+                    "discriminator",
+                    f"Write one concise runnable {lang} regression test (under 35 lines) for the "
+                    "original API that distinguishes the following candidates. Derive expected result from the "
+                    "spec. The test will be appended to each solution. Code only.\nA:\n"
+                    + candidates[best][:4500]
+                    + "\nB:\n"
+                    + candidates[other][:4500]
+                    + probe_note(best, other),
+                    3072,
+                    128,
+                )
+                extra = extract_code_block(discriminant, kind)
+                if extra and await suite_is_valid(extra):
+                    extra_res = await asyncio.gather(*(check_timed(c, extra) for c in candidates))
+                    extra_passes = [ok for ok, _, _ in extra_res]
+                    if any(extra_passes[i] for i in range(len(candidates)) if vectors[i][0]):
+                        useful.append(extra)
+                        if n_stdio:
+                            vectors = [
+                                tuple([*v[:-n_stdio], ep, *v[-n_stdio:]])
+                                for v, ep in zip(vectors, extra_passes)
+                            ]
+                        else:
+                            vectors = [tuple([*v, ep]) for v, ep in zip(vectors, extra_passes)]
+                        cand_ms = [m + r[2] for m, r in zip(cand_ms, extra_res)]
+                        groups = Counter(vectors)
+                        ranked = sorted(range(len(candidates)), key=_rank_key, reverse=True)
+                        best = ranked[0]
+
+            parents = [best, *(i for i in ranked if i != best)][:3]
+            if diff_info is not None and best in diff_info["pair"]:
+                probe_peer = next(i for i in diff_info["pair"] if i != best)
+                parents = [best, probe_peer, *(i for i in ranked if i not in (best, probe_peer))][:3]
+            diff_note = probe_note(best, parents[1]) if len(parents) > 1 else ""
+            n_u = len(useful)
+            failures = [s for s, ok in zip(useful, vectors[best][1 : 1 + n_u]) if not ok]
+            if n_stdio:
+                for j_ex, (inp_s, exp_s) in enumerate(stdio_public_ex):
+                    if not vectors[best][1 + n_u + j_ex]:
+                        failures.insert(0, _format_stdio_label(j_ex, inp_s, exp_s))
+            for rs in rescued_suites:
+                if rs not in failures:
+                    failures.insert(0, rs)
+            fail_block = "\n".join(failures)[:2800]
+
+            # Parallel Diverse Repair: (1) surgical synthesis seeing top parents + (2) clean-room rewrite WITHOUT leader code!
+            repair_start = len(self.trace)
+            raw_surgical, raw_clean = await asyncio.gather(
+                self.ask(
+                    "repair",
+                    "Synthesize a concise, complete, bug-free implementation (no truncation, no verbose comments) using the contract and these "
+                    "alternative implementations. Verified failing/disputed tests must be checked strictly against <problem>. Output only complete code.\n"
+                    + "\n\n".join(candidates[i][:4500] for i in parents)
+                    + "\nDisputed/failing tests:\n"
+                    + fail_block
+                    + diff_note,
+                    5632,
+                    640,
+                ),
+                self.ask(
+                    "repair_clean_room",
+                    "Write a clean, concise, independent bug-free implementation FROM SCRATCH adhering literally to <problem> "
+                    "(do not repeat common bugs). Pay special attention to the failing/disputed tests and observed edge cases below. "
+                    "Output only complete code.\n"
+                    + ("Failing/disputed tests to satisfy (verify against <problem>):\n" + fail_block if fail_block else "")
+                    + diff_note,
+                    5632,
+                    640,
+                ),
             )
-            # This test writer sees both parents, unlike the original blind test writers.
-            discriminant = await self.ask(
-                "discriminator",
-                f"Write one concise runnable {lang} regression test (under 35 lines) for the "
-                "original API that distinguishes the following candidates. Derive expected result from the "
-                "spec. The test will be appended to each solution. Code only.\nA:\n"
-                + candidates[best]
-                + "\nB:\n"
-                + candidates[other],
-                3072,
-                128,
-            )
-            extra = extract_code_block(discriminant, kind)
-            if extra and await suite_is_valid(extra):
-                extra_passes = await asyncio.gather(*(check(c, extra) for c in candidates))
-                if any(extra_passes[i] for i in range(len(candidates)) if vectors[i][0]):
-                    useful.append(extra)
-                    vectors = [tuple([*v, ep]) for v, ep in zip(vectors, extra_passes)]
-                    groups = Counter(vectors)
-                    ranked = sorted(
-                        range(len(candidates)),
-                        key=lambda i: (vectors[i][0], not trunc_flags[i], sum(vectors[i]), groups[vectors[i]]),
+            rep_rows = self.trace[repair_start:]
+            surg_rows = [r for r in rep_rows if r.get("stage") == "repair"]
+            clean_rows = [r for r in rep_rows if r.get("stage") == "repair_clean_room"]
+            children_info: list[tuple[str, bool]] = []
+            for raw_c, rows_c in ((raw_surgical, surg_rows), (raw_clean, clean_rows)):
+                c_src = extract_code_block(raw_c, kind)
+                if js and c_src:
+                    c_src = re.sub(r"^\s*export\s+(?:default\s+)?", "", c_src, flags=re.M)
+                c_trunc = bool(rows_c and rows_c[0].get("finish") == "length")
+                if c_src:
+                    children_info.append((c_src, c_trunc))
+
+            if children_info:
+                c_evals = await asyncio.gather(*(vector_timed(c_src) for c_src, _ in children_info))
+                c_srcs = [c_src for c_src, _ in children_info]
+                c_truncs = [c_trunc for _, c_trunc in children_info]
+                c_vecs = [ev[0] for ev in c_evals]
+                c_mss = [ev[2] for ev in c_evals]
+                self.matrix.append(
+                    dict(
+                        suites=useful,
+                        candidates=candidates + c_srcs,
+                        vectors=[*vectors, *c_vecs],
+                        elapsed_ms=[*cand_ms, *c_mss],
+                        truncated=[*trunc_flags, *c_truncs],
+                        rescued_suites=list(rescued_suites),
+                        stdio_examples=stdio_public_ex,
+                        diff_diverged=diff_diverged,
+                    )
+                )
+                valid_children = [
+                    (c_srcs[k], c_vecs[k], c_mss[k])
+                    for k in range(len(c_srcs))
+                    if c_vecs[k] and c_vecs[k][0] and not c_truncs[k]
+                ]
+                if valid_children:
+                    valid_children.sort(
+                        key=lambda item: (
+                            sum(item[1][-n_stdio:]) if n_stdio else 0,
+                            sum(item[1]),
+                            _speed_tier(item[2]),
+                        ),
                         reverse=True,
                     )
-                    best = ranked[0]
-            parents = [best, *(i for i in ranked if i != best)][:3]
-            failures = [s for s, ok in zip(useful, vectors[best][1:]) if not ok]
-            repair_idx = len(self.trace)
-            child = await self.ask(
-                "repair",
-                "Synthesize a concise, complete, bug-free implementation (no truncation, no verbose comments) using the contract and these "
-                "alternative implementations. Some model-written tests can be wrong. Output only complete code.\n"
-                + "\n\n".join(candidates[i] for i in parents)
-                + "\nDisputed tests:\n"
-                + "\n".join(failures)[:2800],
-                5632,
-                640,
-            )
-            child_trunc = (
-                repair_idx < len(self.trace)
-                and self.trace[repair_idx].get("finish") == "length"
-            )
-            child = extract_code_block(child, kind)
-            if js and child:
-                child = re.sub(r"^\s*export\s+(?:default\s+)?", "", child, flags=re.M)
-            cv = await vector(child) if child else ()
-            self.matrix.append(
-                dict(
-                    suites=useful,
-                    candidates=candidates + [child],
-                    vectors=[*vectors, cv],
-                    truncated=[*trunc_flags, child_trunc],
-                )
-            )
-            if cv and cv[0] and not child_trunc:
-                if trunc_flags[best] or sum(cv) > sum(vectors[best]):
-                    return child
-                if sum(cv) == sum(vectors[best]) and child != candidates[best]:
-                    return await self.judge(candidates[best], child)
+                    best_child, best_cv, best_cms = valid_children[0]
+                    best_stdio_c = sum(best_cv[-n_stdio:]) if n_stdio else 0
+                    best_stdio_b = sum(vectors[best][-n_stdio:]) if n_stdio else 0
+                    if trunc_flags[best] or (best_stdio_c, sum(best_cv)) > (best_stdio_b, sum(vectors[best])):
+                        return best_child
+                    if (best_stdio_c, sum(best_cv)) == (best_stdio_b, sum(vectors[best])) and best_child != candidates[best]:
+                        return await self.judge(candidates[best], best_child)
         return candidates[best]
 
     async def patch(self, plans):

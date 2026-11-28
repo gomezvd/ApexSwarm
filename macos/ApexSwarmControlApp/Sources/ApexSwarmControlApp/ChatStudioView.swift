@@ -54,29 +54,7 @@ struct ChatStudioView: View {
             .disabled(controller.isGenerating)
             .help("Iniciar nueva conversación sin contexto anterior")
 
-            StatusPill(
-                text: controller.unifiedStatusLabel,
-                dotColor: controller.isOnline ? (controller.isGenerating ? ApexTheme.accent : ApexTheme.ok) : ApexTheme.err
-            )
-
-            if let u = controller.telemetry?.unified {
-                HStack(spacing: 16) {
-                    let tpsVal = u.aggregate_tps > 0 ? u.aggregate_tps : u.last_aggregate_tps
-                    ribbonMetric(
-                        label: "RENDIMIENTO",
-                        value: tpsVal > 0 ? String(format: "%.0f tok/s", tpsVal) : "En reposo",
-                        emphasized: u.aggregate_tps > 0
-                    )
-                    ribbonMetric(
-                        label: "MEMORIA",
-                        value: String(format: "%.1f / %.0f GB", u.active_memory_gb, u.total_memory_gb),
-                        emphasized: false
-                    )
-                    if u.active_lanes > 0 {
-                        ribbonMetric(label: "PROCESOS", value: "\(u.active_lanes) activos", emphasized: true)
-                    }
-                }
-            }
+            ChatTelemetryRibbon(telemetry: controller.telemetry, isGenerating: controller.isGenerating)
 
             Spacer()
 
@@ -112,17 +90,6 @@ struct ChatStudioView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(ApexTheme.surface1)
-    }
-
-    private func ribbonMetric(label: String, value: String, emphasized: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(label)
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundColor(ApexTheme.textMuted)
-            Text(value)
-                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                .foregroundColor(emphasized ? ApexTheme.accentBright : ApexTheme.textPrimary)
-        }
     }
 
     // MARK: - Chat Pane
@@ -423,10 +390,57 @@ struct ChatStudioView: View {
 
 // MARK: - Chat Message Card
 
+private struct ChatTelemetryRibbon: View {
+    @ObservedObject var telemetry: ApexTelemetryFeed
+    let isGenerating: Bool
+
+    var body: some View {
+        let values = telemetry.snapshot?.unified
+        HStack(spacing: 12) {
+            StatusPill(
+                text: values?.status ?? (isGenerating ? "Razonando..." : "Sin conexión"),
+                dotColor: telemetry.snapshot?.backend_ok == true ? (isGenerating ? ApexTheme.accent : ApexTheme.ok) : ApexTheme.err
+            )
+
+            if let u = values {
+                HStack(spacing: 16) {
+                    let tpsVal = u.aggregate_tps > 0 ? u.aggregate_tps : u.last_aggregate_tps
+                    ribbonMetric(
+                        label: "RENDIMIENTO",
+                        value: tpsVal > 0 ? String(format: "%.0f tok/s", tpsVal) : "En reposo",
+                        emphasized: u.aggregate_tps > 0
+                    )
+                    ribbonMetric(
+                        label: "MEMORIA",
+                        value: String(format: "%.1f / %.0f GB", u.active_memory_gb, u.total_memory_gb),
+                        emphasized: false
+                    )
+                    if u.active_lanes > 0 {
+                        ribbonMetric(label: "PROCESOS", value: "\(u.active_lanes) activos", emphasized: true)
+                    }
+                }
+            }
+
+        }
+    }
+
+    private func ribbonMetric(label: String, value: String, emphasized: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(ApexTheme.textMuted)
+            Text(value)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundColor(emphasized ? ApexTheme.accentBright : ApexTheme.textPrimary)
+        }
+    }
+}
+
 private struct ChatMessageCard: View {
     let msg: ChatMessage
     @ObservedObject var controller: StackController
     @State private var showDelib: Bool = false
+    @State private var showReasoning: Bool = false
 
     var body: some View {
         VStack(alignment: msg.role == "user" ? .trailing : .leading, spacing: 7) {
@@ -453,6 +467,12 @@ private struct ChatMessageCard: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(ApexTheme.textMuted)
                 }
+            }
+
+            if msg.role == "assistant" && msg.finishReason == "length" {
+                Label("Respuesta incompleta · límite de tokens", systemImage: "exclamationmark.circle")
+                    .font(.system(size: 11))
+                    .foregroundColor(ApexTheme.warn)
             }
 
             if msg.role == "assistant" && !msg.deliberation.isEmpty {
@@ -542,11 +562,24 @@ private struct ChatMessageCard: View {
                 }
             }
 
+            if msg.role == "assistant" && !msg.reasoning.isEmpty {
+                DisclosureGroup("Razonamiento del modelo", isExpanded: $showReasoning) {
+                    if showReasoning {
+                        Text(msg.reasoning)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(ApexTheme.textSecondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 5)
+                    }
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(ApexTheme.textMuted)
+            }
+
             if !msg.content.isEmpty {
-                let display = (msg.artifactId != nil && msg.content.count > 1200)
-                    ? String(msg.content.prefix(700)) + "\n\n… *(código completo abierto en el panel de Vista Previa)*"
-                    : msg.content
-                Text(display)
+                ChatMarkdown(source: displayedContent)
+                    .equatable()
                     .font(.system(size: 12.5))
                     .foregroundColor(ApexTheme.textPrimary)
                     .textSelection(.enabled)
@@ -568,6 +601,77 @@ private struct ChatMessageCard: View {
                         .foregroundColor(ApexTheme.textSecondary)
                 }
                 .padding(10)
+            }
+        }
+    }
+
+    private var displayedContent: String {
+        guard msg.artifactId != nil, msg.content.count > 1200 else { return msg.content }
+        let preview = String(msg.content.prefix(700))
+        let note = "*Código completo en Vista Previa*"
+        if let fence = preview.range(of: "```") {
+            return preview[..<fence.lowerBound] + "\n\n" + note
+        }
+        if preview.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") { return note }
+        return preview + "\n\n…\n\n" + note
+    }
+}
+
+private struct ChatMarkdown: View, Equatable {
+    let source: String
+
+    private struct Block: Identifiable {
+        let id: Int
+        let kinds: [PresentationIntent.Kind]
+        var text: AttributedString
+    }
+
+    private var blocks: [Block] {
+        guard let markdown = try? AttributedString(markdown: source) else {
+            return [Block(id: 0, kinds: [], text: AttributedString(source))]
+        }
+        var parsed: [Block] = []
+        for run in markdown.runs {
+            let components = run.presentationIntent?.components ?? []
+            let id = components.first?.identity ?? 0
+            let text = AttributedString(markdown[run.range])
+            if let last = parsed.indices.last, parsed[last].id == id {
+                parsed[last].text += text
+            } else {
+                parsed.append(Block(id: id, kinds: components.map(\.kind), text: text))
+            }
+        }
+        return parsed.isEmpty ? [Block(id: 0, kinds: [], text: AttributedString(source))] : parsed
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                switch block.kinds.first {
+                case .header(let level):
+                    Text(block.text).font(.system(size: level <= 2 ? 16 : 13, weight: .semibold))
+                case .codeBlock:
+                    Text(block.text)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .padding(7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ApexTheme.surface0, in: RoundedRectangle(cornerRadius: 5))
+                case .thematicBreak:
+                    Divider()
+                default:
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if let item = block.kinds.first(where: { if case .listItem = $0 { return true }; return false }),
+                           case .listItem(let ordinal) = item {
+                            Text(block.kinds.contains(.orderedList) ? "\(ordinal)." : "•")
+                                .foregroundColor(ApexTheme.textSecondary)
+                        }
+                        if block.kinds.contains(.blockQuote) {
+                            Text(block.text).italic().foregroundColor(ApexTheme.textSecondary)
+                        } else {
+                            Text(block.text)
+                        }
+                    }
+                }
             }
         }
     }

@@ -1,19 +1,21 @@
-"""Bounded, offline cross-platform worker for generated programs and the catalog harnesses.
+"""Bounded cross-platform worker for generated programs and catalog harnesses.
 
 - macOS (`darwin`): Apple Seatbelt (`sandbox-exec`) + `resource.setrlimit` + RSS guard.
 - Windows (`win32`): isolated temp directory, minimal env, Python network/subprocess
   import guard (`-I -B -S`), `CREATE_NO_WINDOW`, and hard wall-clock timeout.
-- Linux (`linux`): isolated temp directory, `resource.setrlimit` (CPU/FSIZE/CORE/AS),
+- Linux (`linux`): isolated temp directory, Python resource limits (CPU/FSIZE/CORE/AS/NPROC),
   Python network/subprocess import guard (`-I -B -S`), and hard wall-clock timeout.
 """
 
 import json
 import math
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -45,6 +47,45 @@ def _is_node_binary(binary: Path) -> bool:
     return binary.name.lower() in ("node", "node.exe")
 
 
+def supports_os_isolation():
+    return sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").is_file()
+
+
+@lru_cache(maxsize=4)
+def _node_libraries(binary: Path) -> tuple[Path, ...]:
+    """Allow only the actual non-system dylibs used by this Node installation."""
+    libraries: set[Path] = set()
+    pending = [binary]
+    while pending:
+        image = pending.pop()
+        try:
+            listing = subprocess.run(
+                ["/usr/bin/otool", "-L", str(image)], capture_output=True, text=True, timeout=2
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            break
+        for line in listing.stdout.splitlines()[1:]:
+            path = line.strip().split(" (compatibility version", 1)[0]
+            if not path.startswith("/") or path.startswith(("/System/Library/", "/usr/lib/")):
+                continue
+            dependency = Path(path).resolve()
+            if dependency != binary and dependency not in libraries and dependency.is_file():
+                libraries.add(dependency)
+                pending.append(dependency)
+    return tuple(sorted(libraries))
+
+
+def _terminate_worker(proc):
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
 def _run_portable(command, *, binary: Path, source: Path, python: Path, is_python: bool, timeout, input_text=None):
     """Cross-platform bounded runner for Windows (`win32`) and Linux."""
     cpu = max(1, math.ceil(timeout))
@@ -55,8 +96,15 @@ def _run_portable(command, *, binary: Path, source: Path, python: Path, is_pytho
                 f"resource.setrlimit(resource.RLIMIT_CPU, ({cpu}, {cpu + 1}))\n"
                 "resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536))\n"
                 "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n"
-                + _BLOCKED_NET_HOOK
             )
+            if sys.platform.startswith("linux"):
+                setup += (
+                    "for kind, cap in ((resource.RLIMIT_AS, 536870912), (resource.RLIMIT_NPROC, 64)):\n"
+                    "    soft, hard = resource.getrlimit(kind)\n"
+                    "    bound = min(x for x in (soft, hard, cap) if x != resource.RLIM_INFINITY)\n"
+                    "    resource.setrlimit(kind, (bound, bound))\n"
+                )
+            setup += _BLOCKED_NET_HOOK
         else:
             setup = _BLOCKED_NET_HOOK
         argv = [str(binary), "-I", "-B", "-S", "-c", setup, str(source)]
@@ -91,12 +139,12 @@ def _run_portable(command, *, binary: Path, source: Path, python: Path, is_pytho
                 stdout=stdout,
                 stderr=stderr,
                 creationflags=creationflags,
+                start_new_session=os.name == "posix",
             ) as proc:
                 try:
                     proc.wait(timeout=timeout + 1)
                 except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+                    _terminate_worker(proc)
                     raise subprocess.TimeoutExpired(command, timeout)
             stdout.seek(0)
             stderr.seek(0)
@@ -108,7 +156,7 @@ def _run_portable(command, *, binary: Path, source: Path, python: Path, is_pytho
             )
 
 
-def run(command, *, timeout, input_text=None, **unused):
+def run(command, *, timeout, input_text=None, require_isolation=False, **unused):
     """subprocess.run-compatible adapter for a Python or Node source file."""
     binary = Path(command[0]).resolve()
     source = Path(command[-1]).resolve()
@@ -117,7 +165,9 @@ def run(command, *, timeout, input_text=None, **unused):
     if not is_python and not _is_node_binary(binary):
         raise ValueError(f"Unsupported interpreter: {binary}")
 
-    if sys.platform != "darwin" or not Path("/usr/bin/sandbox-exec").is_file():
+    if not supports_os_isolation():
+        if require_isolation:
+            raise RuntimeError("OS isolation is unavailable for this worker")
         return _run_portable(
             command,
             binary=binary,
@@ -132,17 +182,23 @@ def run(command, *, timeout, input_text=None, **unused):
         return json.dumps(str(path))
 
     base = Path(sys.base_prefix).resolve()
-    stdlib = base / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}"
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    stdlib = base / "lib" / f"python{version}"
+    libraries = (
+        base / "lib" / f"libpython{version}.dylib",
+        *(() if is_python else _node_libraries(binary)),
+    )
+    library_rules = " ".join(f"(literal {quote(path)})" for path in libraries)
     profile = f"""(version 1)
     (deny default)
     (import "dyld-support.sb")
     (allow sysctl-read)
     (allow file-read-metadata)
     (allow file-map-executable (subpath "/System/Library") (subpath "/usr/lib")
-      (subpath {quote(stdlib)}) (literal {quote(binary)}) (literal {quote(python)}))
+      (subpath {quote(stdlib)}) {library_rules} (literal {quote(binary)}) (literal {quote(python)}))
     (allow file-read* (subpath "/System/Library") (subpath "/usr/lib")
       (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random")
-      (subpath {quote(stdlib)}) (literal {quote(base / "lib" / "libpython3.12.dylib")})
+      (subpath {quote(stdlib)}) {library_rules}
       (literal {quote(source)}) (literal {quote(binary)}) (literal {quote(python)}))
     (allow process-exec (literal {quote(binary)}) (literal {quote(python)}))
     (allow signal (target self))"""
@@ -189,6 +245,7 @@ def run(command, *, timeout, input_text=None, **unused):
             stdin=stdin_arg,
             stdout=stdout,
             stderr=stderr,
+            start_new_session=True,
         ) as proc:
             deadline = time.monotonic() + timeout + 1
             while proc.poll() is None:
@@ -203,8 +260,7 @@ def run(command, *, timeout, input_text=None, **unused):
                         time.monotonic() >= deadline
                         or int(rss.stdout.strip() or 0) > 512 * 1024
                     ):
-                        proc.kill()
-                        proc.wait()
+                        _terminate_worker(proc)
                         raise subprocess.TimeoutExpired(command, timeout)
         stdout.seek(0)
         stderr.seek(0)
@@ -216,7 +272,7 @@ def run(command, *, timeout, input_text=None, **unused):
         )
 
 
-def execute(source, *, node=None, timeout=4, input_text=None):
+def execute(source, *, node=None, timeout=4, input_text=None, require_isolation=False):
     suffix = ".cjs" if node else ".py"
     fd, tmp_name = tempfile.mkstemp(suffix=suffix, prefix="apex_exec_")
     try:
@@ -225,7 +281,10 @@ def execute(source, *, node=None, timeout=4, input_text=None):
             script.flush()
         binary = node or sys.executable
         try:
-            return run([binary, tmp_name], timeout=timeout, input_text=input_text)
+            return run(
+                [binary, tmp_name], timeout=timeout, input_text=input_text,
+                require_isolation=require_isolation,
+            )
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess([binary], 124, "", "time limit exceeded")
     finally:
