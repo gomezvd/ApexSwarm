@@ -163,12 +163,35 @@ if ($WithClover -or $gpuVendor -ne "nvidia") {
     }
 }
 
-# 6. Download Inkling-2-Mini weights + DSpark + Vision + Tokenizer (+ optional Clover MXFP4)
+# 6. Download Inkling-2-Mini weights automatically adapted to detected GPU VRAM (mirroring macOS RAM tiers)
+#   - >= 22 GB VRAM : unsloth/Inkling-2-Mini-GGUF (UD-Q4_K_M ~16.5 GB, 8L, 65K ctx)
+#   - 14..21 GB VRAM: ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF (IQ3_S 11.43 GB · 99.2% recovery, Eco 4L, 32K ctx)
+#   - < 14 GB VRAM  : ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF (Q2_K_XL 9.79 GB · 98.0% recovery, Eco 2L, 16K ctx)
 if (-not $SkipModelDownload) {
-    Write-Host "`n[5/6] Descargando pesos Inkling-2-Mini (GGUF UD-Q4_K_M + DSpark + Visión)..." -ForegroundColor Yellow
-    Download-File "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-UD-Q4_K_M.gguf" "$InstallDir\models\inkling-2-mini\Inkling-2-Mini-UD-Q4_K_M.gguf"
-    Download-File "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/main/Old_Support/dspark-Inkling-2-Mini-Q8_0.gguf_file" "$InstallDir\models\inkling-2-mini\dspark-Inkling-2-Mini-Q8_0.gguf"
-    Download-File "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/main/Old_Support/mmproj-F16.gguf_file" "$InstallDir\models\inkling-2-mini\mmproj-F16.gguf"
+    if ($vramGB -ge 22) {
+        $ggufName = "Inkling-2-Mini-UD-Q4_K_M.gguf"
+        $ggufUrl = "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/main/$ggufName"
+        $mmprojName = "mmproj-F16.gguf"
+        $mmprojUrl = "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/main/Old_Support/mmproj-F16.gguf_file"
+        $vramTier = ">=22 GB VRAM (UD-Q4_K_M · ~16.5 GB)"
+    } elseif ($vramGB -ge 14) {
+        $ggufName = "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"
+        $ggufUrl = "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/main/$ggufName"
+        $mmprojName = "mmproj-Inkling-2-Mini-BF16.gguf"
+        $mmprojUrl = "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/main/$mmprojName"
+        $vramTier = "14-21 GB VRAM (GSQ-RCO IQ3_S · 11.43 GB · 99.2%)"
+    } else {
+        $ggufName = "Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf"
+        $ggufUrl = "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/main/$ggufName"
+        $mmprojName = "mmproj-Inkling-2-Mini-BF16.gguf"
+        $mmprojUrl = "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/main/$mmprojName"
+        $vramTier = "<14 GB VRAM / Eco (GSQ-RCO Q2_K_XL · 9.79 GB · 98.0%)"
+    }
+    $installedGgufPath = "$InstallDir\models\inkling-2-mini\$ggufName"
+    Write-Host "`n[5/6] Descargando Inkling-2-Mini adaptado a tu GPU: $vramTier..." -ForegroundColor Yellow
+    Download-File $ggufUrl $installedGgufPath
+    Download-File "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/main/dspark-Inkling-2-Mini-Q8_0.gguf" "$InstallDir\models\inkling-2-mini\dspark-Inkling-2-Mini-Q8_0.gguf"
+    Download-File $mmprojUrl "$InstallDir\models\inkling-2-mini\$mmprojName"
 
     # Export tokenizer pack using strata-inkling.exe --export-tokenizer (or HF JSONs)
     $hfTokDir = "$InstallDir\models\inkling-hf-tok"
@@ -182,7 +205,7 @@ if (-not $SkipModelDownload) {
     }
     $strataBin = Get-ChildItem -Path "$InstallDir\engines\strata-inkling" -Filter "strata-inkling.exe" -Recurse | Select-Object -First 1
     if ($strataBin) {
-        & $strataBin.FullName --export-tokenizer "$InstallDir\models\inkling-2-mini\Inkling-2-Mini-UD-Q4_K_M.gguf" "$InstallDir\models\inkling-tok-pack" 2>$null
+        & $strataBin.FullName --export-tokenizer $installedGgufPath "$InstallDir\models\inkling-tok-pack" 2>$null
     }
 
     if ($WithClover) {

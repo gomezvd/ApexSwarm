@@ -90,3 +90,22 @@ def test_strata_and_llamacpp_drivers_and_web_ui():
     d = r_sbx.json()
     assert d["ok"] is True
     assert d["stdout"].strip() == "42"
+
+
+def test_windows_scripts_vram_tiers_and_pr1_startup_fixes():
+    """Verify PR #1 Windows startup fixes (--vision, no strata-vision config block, HasExited fail-fast)
+    and automatic VRAM-tier GGUF/context/parallel adaptation for low-VRAM Windows GPUs."""
+    start_ps = (ROOT / "windows/start_apexswarm_windows.ps1").read_text(encoding="utf-8")
+    install_ps = (ROOT / "windows/install_apexswarm_windows.ps1").read_text(encoding="utf-8")
+
+    # PR #1 fixes
+    assert '"--vision", $mmprojPath' in start_ps
+    assert '"--mmproj"' not in start_ps
+    assert "$cfgObj.vision" not in start_ps
+    assert "$Process.HasExited" in start_ps
+
+    # VRAM-tier auto-selection for Windows (matching macOS GSQ-RCO tiers)
+    assert "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf" in install_ps
+    assert "Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf" in install_ps
+    assert "Resolve-InklingGguf" in start_ps
+    assert "--kv-offload" in start_ps

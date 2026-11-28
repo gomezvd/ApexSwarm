@@ -11,8 +11,8 @@ param(
     [int]$ProxyPort = 18940,
     [int]$BackendPort = 18888,
     [int]$CloverPort = 18938,
-    [int]$MaxContext = 65536,
-    [int]$Parallel = 8,
+    [int]$MaxContext = 0,
+    [int]$Parallel = 0,
     [switch]$EcoMode,
     [switch]$OpenUI
 )
@@ -32,8 +32,9 @@ $env:PYTHONPATH = "$appDir;$appDir\scripts"
 $env:PYTHONUTF8 = "1"
 
 function Wait-HttpJson {
-    param([string]$Url, [int]$TimeoutSec = 90)
+    param([string]$Url, [int]$TimeoutSec = 90, [System.Diagnostics.Process]$Process = $null)
     for ($i = 0; $i -lt $TimeoutSec; $i++) {
+        if ($Process -and $Process.HasExited) { return $false }
         try {
             $r = Invoke-WebRequest -Uri $Url -TimeoutSec 2 -UseBasicParsing
             if ($r.StatusCode -eq 200) { return $true }
@@ -41,6 +42,62 @@ function Wait-HttpJson {
         Start-Sleep -Seconds 1
     }
     return $false
+}
+
+# Auto-detect primary GPU VRAM to size Parallel / MaxContext / KV offload safely on low-VRAM Windows machines
+$vramGB = 0.0
+try {
+    $nvMem = & nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null
+    if ($LASTEXITCODE -eq 0 -and $nvMem) {
+        $firstMiB = ($nvMem -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 1).Trim()
+        $vramGB = [math]::Round(([double]$firstMiB) / 1024.0, 1)
+    }
+} catch {}
+
+$kvOffload = "auto"
+if ($vramGB -gt 0 -and $vramGB -lt 14) {
+    if ($Parallel -le 0) { $Parallel = 2 }
+    if ($MaxContext -le 0) { $MaxContext = 16384 }
+    $EcoMode = $true
+    $kvOffload = "on"
+} elseif ($vramGB -gt 0 -and $vramGB -lt 22) {
+    if ($Parallel -le 0) { $Parallel = 4 }
+    if ($MaxContext -le 0) { $MaxContext = 32768 }
+    $EcoMode = $true
+    $kvOffload = "auto"
+} else {
+    if ($Parallel -le 0) { $Parallel = $(if ($EcoMode) { 4 } else { 8 }) }
+    if ($MaxContext -le 0) { $MaxContext = $(if ($EcoMode) { 32768 } else { 65536 }) }
+}
+
+function Resolve-InklingGguf {
+    param([string]$Dir)
+    $preferred = @(
+        "Inkling-2-Mini-UD-Q4_K_M.gguf",
+        "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+        "Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf"
+    )
+    if ($vramGB -gt 0 -and $vramGB -lt 14) {
+        $preferred = @("Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf", "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf", "Inkling-2-Mini-UD-Q4_K_M.gguf")
+    } elseif ($vramGB -gt 0 -and $vramGB -lt 22) {
+        $preferred = @("Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf", "Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf", "Inkling-2-Mini-UD-Q4_K_M.gguf")
+    }
+    foreach ($fn in $preferred) {
+        $p = Join-Path $Dir $fn
+        if (Test-Path $p) { return $p }
+    }
+    $anyGguf = Get-ChildItem -Path $Dir -Filter "Inkling-2-Mini-*.gguf" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($anyGguf) { return $anyGguf.FullName }
+    return (Join-Path $Dir "Inkling-2-Mini-UD-Q4_K_M.gguf")
+}
+
+function Resolve-InklingMmproj {
+    param([string]$Dir)
+    foreach ($fn in @("mmproj-Inkling-2-Mini-BF16.gguf", "mmproj-F16.gguf")) {
+        $p = Join-Path $Dir $fn
+        if (Test-Path $p) { return $p }
+    }
+    return ""
 }
 
 $backendModel = "inkling-2-mini"
@@ -54,14 +111,17 @@ if ($Engine -eq "strata" -or $Engine -eq "hybrid") {
         if (-not $strataBin -or -not $controlDir) {
             throw "Strata-Inkling no instalado en $InstallDir\engines\strata-inkling."
         }
-        $modelPath = "$InstallDir\models\inkling-2-mini\Inkling-2-Mini-UD-Q4_K_M.gguf"
-        $dsparkPath = "$InstallDir\models\inkling-2-mini\dspark-Inkling-2-Mini-Q8_0.gguf"
-        $mmprojPath = "$InstallDir\models\inkling-2-mini\mmproj-F16.gguf"
+        $inklingDir = "$InstallDir\models\inkling-2-mini"
+        $modelPath = Resolve-InklingGguf $inklingDir
+        $dsparkPath = "$inklingDir\dspark-Inkling-2-Mini-Q8_0.gguf"
+        $mmprojPath = Resolve-InklingMmproj $inklingDir
         $tokPack = "$InstallDir\models\inkling-tok-pack"
 
-        $sArgs = @("--native", $modelPath, "--max-context", "$MaxContext", "--parallel", "$Parallel", "--kv", "k8v4")
+        $sArgs = @("--native", $modelPath, "--max-context", "$MaxContext", "--parallel", "$Parallel", "--kv", "k8v4", "--kv-offload", $kvOffload)
         if (Test-Path $dsparkPath) { $sArgs += @("--dspark", $dsparkPath) }
-        if (Test-Path $mmprojPath) { $sArgs += @("--mmproj", $mmprojPath) }
+        # In-engine vision: strata-inkling takes the projector via --vision. A "vision" block in the
+        # config would instead make strata-control spawn a separate strata-vision.exe reader (not shipped).
+        if ($mmprojPath -and (Test-Path $mmprojPath)) { $sArgs += @("--vision", $mmprojPath) }
 
         $cfgObj = @{
             arch = "inkling2_loop"
@@ -74,19 +134,17 @@ if ($Engine -eq "strata" -or $Engine -eq "hybrid") {
             port = $BackendPort
             gpu = 0
         }
-        if (Test-Path $mmprojPath) {
-            $cfgObj.vision = @{ in_engine = $true; max_tokens = 1024 }
-        }
         $cfgPath = "$InstallDir\strata-inkling.json"
         $cfgObj | ConvertTo-Json -Depth 5 | Set-Content -Path $cfgPath -Encoding UTF8
 
-        Write-Host "[stack] Iniciando Strata-Inkling 0.1.70 (CUDA/HIP · ${Parallel}L · ctx=$MaxContext) en :$BackendPort..." -ForegroundColor Cyan
+        Write-Host "[stack] Iniciando Strata-Inkling 0.1.70 (CUDA/HIP · ${vramGB} GB VRAM · ${Parallel}L · ctx=$MaxContext · kv-offload=$kvOffload) en :$BackendPort..." -ForegroundColor Cyan
         $pStrata = Start-Process -FilePath $venvPy -ArgumentList @("-m", "serve.server", "--engine", "strata", "--config", $cfgPath, "--port", "$BackendPort") `
             -WorkingDirectory $controlDir -RedirectStandardOutput "$logDir\strata-server.log" -RedirectStandardError "$logDir\strata-server.err.log" `
             -WindowStyle Hidden -PassThru
         $pStrata.Id | Set-Content "$pidDir\strata.pid"
 
-        if (-not (Wait-HttpJson "http://127.0.0.1:$BackendPort/v1/models" 240)) {
+        if (-not (Wait-HttpJson "http://127.0.0.1:$BackendPort/v1/models" 240 $pStrata)) {
+            if ($pStrata.HasExited) { Get-Content "$logDir\strata-server.err.log" -Tail 15 -ErrorAction SilentlyContinue | Write-Host -ForegroundColor Red }
             throw "Strata-Inkling no respondió en :$BackendPort. Revisa $logDir\strata-server.err.log"
         }
     } else {
@@ -105,7 +163,7 @@ if ($Engine -eq "llamacpp" -or $Engine -eq "clover" -or $Engine -eq "hybrid") {
     $ggufPath = if ($isCloverModel) {
         "$InstallDir\models\clover-35b\Qwen3.6-35B-A3B-MXFP4_MOE.gguf"
     } else {
-        "$InstallDir\models\inkling-2-mini\Inkling-2-Mini-UD-Q4_K_M.gguf"
+        Resolve-InklingGguf "$InstallDir\models\inkling-2-mini"
     }
     if (-not (Test-Path $ggufPath)) { throw "Modelo GGUF no encontrado: $ggufPath" }
 
@@ -140,7 +198,8 @@ if ($Engine -eq "llamacpp" -or $Engine -eq "clover" -or $Engine -eq "hybrid") {
             -WindowStyle Hidden -PassThru
         $pLlama.Id | Set-Content "$pidDir\llamacpp-$targetPort.pid"
 
-        if (-not (Wait-HttpJson "http://127.0.0.1:$targetPort/v1/models" 90)) {
+        if (-not (Wait-HttpJson "http://127.0.0.1:$targetPort/v1/models" 90 $pLlama)) {
+            if ($pLlama.HasExited) { Get-Content "$logDir\llamacpp-$targetPort.err.log" -Tail 15 -ErrorAction SilentlyContinue | Write-Host -ForegroundColor Red }
             throw "llama-server.exe no respondió en :$targetPort. Revisa $logDir\llamacpp-$targetPort.err.log"
         }
     }
@@ -166,7 +225,8 @@ if (-not (Wait-HttpJson "http://127.0.0.1:$ProxyPort/health" 2)) {
         -WindowStyle Hidden -PassThru
     $pProxy.Id | Set-Content "$pidDir\proxy.pid"
 
-    if (-not (Wait-HttpJson "http://127.0.0.1:$ProxyPort/health" 30)) {
+    if (-not (Wait-HttpJson "http://127.0.0.1:$ProxyPort/health" 30 $pProxy)) {
+        if ($pProxy.HasExited) { Get-Content "$logDir\apex-proxy.err.log" -Tail 15 -ErrorAction SilentlyContinue | Write-Host -ForegroundColor Red }
         throw "ApexSwarm Proxy no arrancó. Revisa $logDir\apex-proxy.err.log"
     }
 }
