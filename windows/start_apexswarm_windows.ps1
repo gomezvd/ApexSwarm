@@ -32,8 +32,9 @@ $env:PYTHONPATH = "$appDir;$appDir\scripts"
 $env:PYTHONUTF8 = "1"
 
 function Wait-HttpJson {
-    param([string]$Url, [int]$TimeoutSec = 90)
+    param([string]$Url, [int]$TimeoutSec = 90, [System.Diagnostics.Process]$Process = $null)
     for ($i = 0; $i -lt $TimeoutSec; $i++) {
+        if ($Process -and $Process.HasExited) { return $false }
         try {
             $r = Invoke-WebRequest -Uri $Url -TimeoutSec 2 -UseBasicParsing
             if ($r.StatusCode -eq 200) { return $true }
@@ -61,7 +62,9 @@ if ($Engine -eq "strata" -or $Engine -eq "hybrid") {
 
         $sArgs = @("--native", $modelPath, "--max-context", "$MaxContext", "--parallel", "$Parallel", "--kv", "k8v4")
         if (Test-Path $dsparkPath) { $sArgs += @("--dspark", $dsparkPath) }
-        if (Test-Path $mmprojPath) { $sArgs += @("--mmproj", $mmprojPath) }
+        # In-engine vision: strata-inkling takes the projector via --vision. A "vision" block in the
+        # config would instead make strata-control spawn a separate strata-vision.exe reader (not shipped).
+        if (Test-Path $mmprojPath) { $sArgs += @("--vision", $mmprojPath) }
 
         $cfgObj = @{
             arch = "inkling2_loop"
@@ -74,9 +77,6 @@ if ($Engine -eq "strata" -or $Engine -eq "hybrid") {
             port = $BackendPort
             gpu = 0
         }
-        if (Test-Path $mmprojPath) {
-            $cfgObj.vision = @{ in_engine = $true; max_tokens = 1024 }
-        }
         $cfgPath = "$InstallDir\strata-inkling.json"
         $cfgObj | ConvertTo-Json -Depth 5 | Set-Content -Path $cfgPath -Encoding UTF8
 
@@ -86,7 +86,8 @@ if ($Engine -eq "strata" -or $Engine -eq "hybrid") {
             -WindowStyle Hidden -PassThru
         $pStrata.Id | Set-Content "$pidDir\strata.pid"
 
-        if (-not (Wait-HttpJson "http://127.0.0.1:$BackendPort/v1/models" 240)) {
+        if (-not (Wait-HttpJson "http://127.0.0.1:$BackendPort/v1/models" 240 $pStrata)) {
+            if ($pStrata.HasExited) { Get-Content "$logDir\strata-server.err.log" -Tail 15 -ErrorAction SilentlyContinue | Write-Host -ForegroundColor Red }
             throw "Strata-Inkling no respondió en :$BackendPort. Revisa $logDir\strata-server.err.log"
         }
     } else {
@@ -140,7 +141,8 @@ if ($Engine -eq "llamacpp" -or $Engine -eq "clover" -or $Engine -eq "hybrid") {
             -WindowStyle Hidden -PassThru
         $pLlama.Id | Set-Content "$pidDir\llamacpp-$targetPort.pid"
 
-        if (-not (Wait-HttpJson "http://127.0.0.1:$targetPort/v1/models" 90)) {
+        if (-not (Wait-HttpJson "http://127.0.0.1:$targetPort/v1/models" 90 $pLlama)) {
+            if ($pLlama.HasExited) { Get-Content "$logDir\llamacpp-$targetPort.err.log" -Tail 15 -ErrorAction SilentlyContinue | Write-Host -ForegroundColor Red }
             throw "llama-server.exe no respondió en :$targetPort. Revisa $logDir\llamacpp-$targetPort.err.log"
         }
     }
@@ -166,7 +168,8 @@ if (-not (Wait-HttpJson "http://127.0.0.1:$ProxyPort/health" 2)) {
         -WindowStyle Hidden -PassThru
     $pProxy.Id | Set-Content "$pidDir\proxy.pid"
 
-    if (-not (Wait-HttpJson "http://127.0.0.1:$ProxyPort/health" 30)) {
+    if (-not (Wait-HttpJson "http://127.0.0.1:$ProxyPort/health" 30 $pProxy)) {
+        if ($pProxy.HasExited) { Get-Content "$logDir\apex-proxy.err.log" -Tail 15 -ErrorAction SilentlyContinue | Write-Host -ForegroundColor Red }
         throw "ApexSwarm Proxy no arrancó. Revisa $logDir\apex-proxy.err.log"
     }
 }
