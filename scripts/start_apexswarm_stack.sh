@@ -4,6 +4,7 @@
 #
 #   1. Backend Engine (`APEX_ENGINE=splash` default: Splash 1.7.3 8L Metal + DFlash2 + Vision on :18888;
 #                      `APEX_ENGINE=clover`: Kapitsa Clover 35B-A3B Multi-Canal Wide Verify + VCORESET on :18938;
+#                      `APEX_ENGINE=llamacpp`: llama-server GGUF on :18888 (optional APEX_LLAMA_LORA for pi / effort=none);
 #                      `APEX_ENGINE=mlx`: inkling_lab.server MLX 0.32.5 64L on :18936)
 #   2. ApexSwarm OpenAI proxy (`inkling_lab.apex_server` on :18940)
 
@@ -263,6 +264,10 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
     stop_worker "$p_other"
   done
 
+  if [[ -n "${APEX_LLAMA_LORA:-}" ]]; then
+    print -u2 "[stack] Notice: Splash ${SPLASH_VER} serve-native does not yet support runtime --lora adapters (skipping APEX_LLAMA_LORA=${APEX_LLAMA_LORA}). Use APEX_ENGINE=llamacpp with llama-server to load a LoRA adapter (e.g. Inkling-2-Mini-pi-lora-F16.gguf for pi / reasoning_effort=none)."
+  fi
+
   if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini"; then
     print -r -- "[stack] Backend Splash $SPLASH_VER already healthy on :$BACKEND_PORT"
   else
@@ -464,6 +469,106 @@ if [[ "$ENGINE" == "mlx" ]]; then
     done
     curl -fsS -m 3 "http://127.0.0.1:$BACKEND_PORT/health" >/dev/null || {
       print -u2 "[stack] Backend MLX failed to start. See $LOG_DIR/backend-server.log"
+      exit 1
+    }
+  fi
+fi
+
+if [[ "$ENGINE" == "llamacpp" ]]; then
+  BACKEND_PORT="${APEX_BACKEND_PORT:-18888}"
+  BACKEND_MODEL="${APEX_BACKEND_MODEL:-inkling-2-mini}"
+
+  LLAMA_BIN="${APEX_LLAMA_BIN:-}"
+  if [[ -z "$LLAMA_BIN" ]]; then
+    for cand in \
+      "$(command -v llama-server 2>/dev/null || true)" \
+      "/opt/homebrew/bin/llama-server" \
+      "/usr/local/bin/llama-server" \
+      "$RUNTIME_ROOT/runtime/llamacpp/llama-server" \
+      "$DATA_DIR/runtime/llamacpp/llama-server"; do
+      if [[ -n "$cand" && -x "$cand" ]]; then
+        LLAMA_BIN="$cand"
+        break
+      fi
+    done
+  fi
+  if [[ -z "$LLAMA_BIN" || ! -x "$LLAMA_BIN" ]]; then
+    print -u2 "[stack] llama-server binary not found. Install llama.cpp or set APEX_LLAMA_BIN=/path/to/llama-server."
+    exit 1
+  fi
+
+  LLAMA_MODEL="${APEX_LLAMA_MODEL:-}"
+  LLAMA_MMPROJ=""
+  if [[ -z "$LLAMA_MODEL" ]]; then
+    for cand_dir in \
+      "$DATA_DIR/models/inkling-2-mini-gguf_gsq_iq3s" \
+      "$DATA_DIR/models/inkling-2-mini-gguf_gsq_q2" \
+      "$DATA_DIR/models/inkling-2-mini-gguf_iq3" \
+      "$DATA_DIR/models/inkling-2-mini-gguf_q2" \
+      "$DATA_DIR/models/inkling-2-mini"; do
+      gfile="$(ls "$cand_dir"/Inkling-2-Mini-*.gguf 2>/dev/null | head -n 1 || true)"
+      if [[ -n "$gfile" && -f "$gfile" ]]; then
+        LLAMA_MODEL="$gfile"
+        if [[ -f "$cand_dir/mmproj-Inkling-2-Mini-BF16.gguf" ]]; then
+          LLAMA_MMPROJ="$cand_dir/mmproj-Inkling-2-Mini-BF16.gguf"
+        elif [[ -f "$cand_dir/mmproj-F16.gguf" ]]; then
+          LLAMA_MMPROJ="$cand_dir/mmproj-F16.gguf"
+        fi
+        break
+      fi
+    done
+  fi
+  if [[ -z "$LLAMA_MODEL" || ! -f "$LLAMA_MODEL" ]]; then
+    print -u2 "[stack] GGUF model not found for llamacpp backend. Set APEX_LLAMA_MODEL=/path/to/Inkling-2-Mini.gguf."
+    exit 1
+  fi
+
+  LLAMA_LORA_ARGS=()
+  if [[ -n "${APEX_LLAMA_LORA:-}" ]]; then
+    if [[ -f "$APEX_LLAMA_LORA" ]]; then
+      LLAMA_LORA_ARGS=(--lora "$APEX_LLAMA_LORA")
+      print -r -- "[stack] LoRA adapter enabled (--lora $APEX_LLAMA_LORA) — intended for pi / reasoning_effort=none workflows (e.g. harness-hub/Inkling-2-Mini-pi-adapted-preview-GGUF)."
+    else
+      print -u2 "[stack] Warning: APEX_LLAMA_LORA file not found at '$APEX_LLAMA_LORA'; continuing without --lora."
+    fi
+  fi
+
+  LLAMA_MMPROJ_ARGS=()
+  if [[ -n "$LLAMA_MMPROJ" && -f "$LLAMA_MMPROJ" ]]; then
+    LLAMA_MMPROJ_ARGS=(--mmproj "$LLAMA_MMPROJ")
+  fi
+
+  # Free MLX / Clover backends so unified RAM stays clean
+  for p_other in 18936 18938; do
+    stop_worker "$p_other"
+  done
+
+  if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" >/dev/null 2>&1; then
+    print -r -- "[stack] Backend llama-server already healthy on :$BACKEND_PORT"
+  else
+    prepare_port "$BACKEND_PORT"
+    print -r -- "[stack] Starting llama-server (${MAX_CONCURRENT}L · ctx=${MAX_CTX}) on :$BACKEND_PORT..."
+    nohup "$LLAMA_BIN" \
+      -m "$LLAMA_MODEL" \
+      -ngl 99 \
+      -c "$MAX_CTX" \
+      -np "$MAX_CONCURRENT" \
+      --flash-attn on \
+      -ctk q8_0 -ctv q8_0 \
+      --alias "$BACKEND_MODEL" \
+      "${LLAMA_MMPROJ_ARGS[@]}" \
+      "${LLAMA_LORA_ARGS[@]}" \
+      --host 127.0.0.1 --port "$BACKEND_PORT" \
+      < /dev/null > "$LOG_DIR/llamacpp-$BACKEND_PORT.log" 2>&1 &
+    record_worker "$BACKEND_PORT" "$!"
+    for _ in {1..60}; do
+      if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" >/dev/null 2>&1; then
+        break
+      fi
+      sleep 1
+    done
+    curl -fsS -m 3 "http://127.0.0.1:$BACKEND_PORT/v1/models" >/dev/null || {
+      print -u2 "[stack] Backend llama-server failed to start. See $LOG_DIR/llamacpp-$BACKEND_PORT.log"
       exit 1
     }
   fi

@@ -1,0 +1,372 @@
+"""Tier 1 parallel Tool-Swarm and multi-turn Python REPL verifier lanes.
+
+Extracted from `inkling_lab.apex_server` as part of Phase 3 modularization.
+Shares 100% of conversation + tools prefix via Zero-Copy KV and selects verified
+actions through schema/syntax gating, early consensus, and position-swapped SPCT judging.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import sys
+from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_SCRIPTS_DIR = _REPO_ROOT / "scripts"
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+import apex_sandbox  # noqa: E402
+import apex_swarm  # noqa: E402
+from apex_utils import extract_code_block  # noqa: E402
+from inkling_lab import tool_opt  # noqa: E402
+from inkling_lab.routing import (  # noqa: E402
+    _RUN_PYTHON_TOOL,
+    _add_swarm_usage,
+    _candidate_signature,
+    _extract_reasoning_text,
+    _inject_death_spiral_backtrack,
+    _last_user_text,
+    _text_of,
+    detect_death_spiral,
+    validate_tool_calls,
+)
+
+
+async def run_tool_swarm(
+    proxy: Any,
+    body: dict[str, Any],
+    lanes: int,
+    on_progress,
+    route_reason: str = "",
+) -> tuple[dict[str, Any], str, dict[str, int]]:
+    """Tier 1: Parallel Tool-Swarm sharing 100% of conversation + tools prefix via Zero-Copy KV."""
+    messages = body.get("messages") or []
+    tools = body.get("tools") or []
+    max_tokens = int(body.get("max_tokens") or body.get("max_completion_tokens") or 4096)
+
+    is_spiral, err_streak, err_excerpt = detect_death_spiral(messages)
+    rescue_body = _inject_death_spiral_backtrack(body, err_streak, err_excerpt) if is_spiral else body
+    n_clean_rescue = max(1, lanes // 3) if (is_spiral and lanes >= 3) else 0
+    if is_spiral:
+        proxy.stats.death_spiral_rescues += 1
+        await on_progress(
+            f"[ApexSwarm · Death-Spiral Rescue (B={lanes})] Detected {err_streak} consecutive tool failures -> "
+            f"launching {lanes - n_clean_rescue} clean-context backtrack + {n_clean_rescue} unanchored lanes...\n"
+        )
+    else:
+        await on_progress(
+            f"[ApexSwarm · Tier 1 Tool-Swarm] Launching {lanes} parallel lanes over Zero-Copy shared prefix...\n"
+        )
+
+    # On Splash 1.7.3 use light sampling + low/medium efforts to avoid Inkling-2-Mini's greedy <think> loop,
+    # and quorum cancellation so 1 slow straggler never blocks a harness tool turn!
+    efforts = ["medium", "high", "medium", "high", "medium", "high"] if is_spiral else ["low", "medium", "low", "medium", "low", "medium", "low", "medium"]
+    budgets = [512, 768, 384, 768, 512, 640] if is_spiral else [256, 512, 192, 640, 384, 512, 256, 768]
+    is_splash = proxy.resolved_engine == "splash"
+    is_clover = proxy.resolved_engine == "clover"
+    temps = (0.4, 0.55, 0.65, 0.5, 0.6, 0.7) if is_clover else ((0.2, 0.35, 0.5, 0.25, 0.4, 0.55) if is_splash else (0.0,))
+
+    async def _one_lane(idx: int):
+        use_rescue = is_spiral and idx < (lanes - n_clean_rescue)
+        sub = dict(rescue_body if use_rescue else body)
+        sub["model"] = proxy.backend_model
+        sub["stream"] = False
+        sub["max_tokens"] = min(max_tokens, 24576)
+        sub["temperature"] = temps[idx % len(temps)]
+        sub["reasoning_effort"] = efforts[idx % len(efforts)]
+        sub["thinking_token_budget"] = budgets[idx % len(budgets)]
+        try:
+            return await proxy._backend_chat(sub)
+        except Exception as exc:
+            return {"_error": str(exc)}
+
+    min_quorum = max(2, lanes - 1) if lanes >= 3 else lanes
+    if os.environ.get("APEX_TOOL_EARLY_CONSENSUS", "1").strip().lower() not in ("0", "false", "no") and lanes >= 3:
+        def _extract_tool_sig(res: Any) -> tuple[bool, str | None]:
+            if not isinstance(res, dict) or "_error" in res:
+                return False, None
+            ch = (res.get("choices") or [{}])[0]
+            if (ch.get("finish_reason") or "stop") == "length":
+                return False, None
+            msg = ch.get("message") or {}
+            tcs = msg.get("tool_calls") or []
+            ok_s, _errs_s, _b = validate_tool_calls(tcs, tools)
+            if not ok_s or (not tcs and not (msg.get("content") or "").strip()):
+                return False, None
+            return True, _candidate_signature(msg)
+
+        raw_outs = await tool_opt.gather_tool_consensus(
+            [_one_lane(i) for i in range(lanes)],
+            extract_sig=_extract_tool_sig,
+            consensus_k=2,
+            min_done=min_quorum,
+            grace_sec=10.0,
+        )
+    else:
+        raw_outs = await apex_swarm.gather_with_quorum([_one_lane(i) for i in range(lanes)], min_done=min_quorum, grace_sec=12.0)
+
+    # IMPORTANT: OpenAI `usage.prompt_tokens` MUST reflect 1-lane conversation context size (NOT N× summed across
+    # parallel lanes!), otherwise coding harnesses (OMP, Pi, OpenCode) think the context window is full and trigger
+    # infinite compaction loops! Keep total parallel compute in `swarm_total_tokens`.
+    lane_prompt_tokens = 0
+    swarm_total_tokens = 0
+    valid_candidates: list[tuple[dict[str, Any], str, float, str, int]] = []  # (msg, finish, bonus, sig, comp_tok)
+    invalid_count = 0
+
+    for res in raw_outs:
+        if not isinstance(res, dict) or "_error" in res:
+            continue
+        u = res.get("usage") or {}
+        p_tok = int(u.get("prompt_tokens") or 0)
+        c_tok = int(u.get("completion_tokens") or 0)
+        t_tok = int(u.get("total_tokens") or (p_tok + c_tok))
+        lane_prompt_tokens = max(lane_prompt_tokens, p_tok)
+        swarm_total_tokens += t_tok
+        ch = (res.get("choices") or [{}])[0]
+        msg = ch.get("message") or {}
+        fin = ch.get("finish_reason") or "stop"
+        if fin == "length":
+            invalid_count += 1
+            proxy.stats.invalid_tool_calls_rejected += 1
+            continue
+        tcs = msg.get("tool_calls") or []
+        ok, errs, bonus = validate_tool_calls(tcs, tools)
+        if not ok:
+            invalid_count += 1
+            proxy.stats.invalid_tool_calls_rejected += 1
+            continue
+        if not tcs and not (msg.get("content") or "").strip():
+            invalid_count += 1
+            continue
+        valid_candidates.append((msg, fin, bonus, _candidate_signature(msg), c_tok))
+
+    def _make_usage(comp_tok: int) -> dict[str, int]:
+        return {
+            "prompt_tokens": lane_prompt_tokens,
+            "completion_tokens": comp_tok,
+            "total_tokens": lane_prompt_tokens + comp_tok,
+            "swarm_total_tokens": swarm_total_tokens,
+        }
+
+    if not valid_candidates:
+        # Fallback to first raw non-error response if every lane tripped a strict check
+        first_ok = next((r for r in raw_outs if isinstance(r, dict) and "_error" not in r), None)
+        if first_ok is None:
+            raise RuntimeError("All Tool-Swarm lanes failed on backend")
+        ch0 = (first_ok.get("choices") or [{}])[0]
+        c0 = int((first_ok.get("usage") or {}).get("completion_tokens") or 0)
+        return ch0.get("message") or {"role": "assistant", "content": ""}, ch0.get("finish_reason") or "stop", _make_usage(c0)
+
+    sig_counts = Counter(sig for _, _, _, sig, _ in valid_candidates)
+    await on_progress(
+        f"[ApexSwarm · Tier 1] {len(valid_candidates)}/{lanes} valid candidates "
+        f"(rejected {invalid_count} invalid schema/syntax) -> {len(sig_counts)} distinct action cluster(s).\n"
+    )
+
+    # Rank unique clusters by (vote_count + syntax_bonus)
+    best_by_sig: dict[str, tuple[dict[str, Any], str, float, int]] = {}
+    for msg, fin, bonus, sig, c_tok in valid_candidates:
+        if sig not in best_by_sig or bonus > best_by_sig[sig][2]:
+            best_by_sig[sig] = (msg, fin, bonus, c_tok)
+
+    ranked_sigs = sorted(
+        best_by_sig.keys(),
+        key=lambda s: (sig_counts[s] + best_by_sig[s][2], sig_counts[s]),
+        reverse=True,
+    )
+    top_sig = ranked_sigs[0]
+    if len(ranked_sigs) == 1 or sig_counts[top_sig] >= sig_counts[ranked_sigs[1]] + 2:
+        win_msg, win_fin, _, win_ctok = best_by_sig[top_sig]
+        await on_progress(
+            f"[ApexSwarm · Tier 1] Clear consensus ({sig_counts[top_sig]}/{len(valid_candidates)} votes); emitting verified action.\n"
+        )
+        return win_msg, win_fin, _make_usage(win_ctok)
+
+    # Close race between top-2 distinct actions -> position-swapped pairwise SPCT judge!
+    sig_a, sig_b = ranked_sigs[0], ranked_sigs[1]
+    msg_a, fin_a, _, ctok_a = best_by_sig[sig_a]
+    msg_b, fin_b, _, ctok_b = best_by_sig[sig_b]
+    await on_progress(
+        f"[ApexSwarm · Tier 1] Close race ({sig_counts[sig_a]} vs {sig_counts[sig_b]}) -> running position-swapped SPCT judge...\n"
+    )
+
+    def _fmt_cand(m: dict[str, Any]) -> str:
+        if m.get("tool_calls"):
+            return json.dumps(m["tool_calls"], ensure_ascii=False)[:2400]
+        return str(m.get("content") or "")[:2400]
+
+    ctx_tail = _last_user_text(messages)[-1800:]
+    if messages and messages[-1].get("role") == "tool":
+        ctx_tail += "\n\nLatest tool output:\n" + _text_of(messages[-1].get("content"))[-1200:]
+
+    async def _judge_pair(left: str, right: str) -> str:
+        jp = {
+            "model": proxy.backend_model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "You are a strict coding agent verifier. Compare candidate action A vs B "
+                    "for correctness, safety, exact tool schema compliance, and progress toward the user's goal. "
+                    "Reply with ONE single character: A or B.",
+                },
+                {
+                    "role": "user",
+                    "content": f"Context:\n{ctx_tail}\n\nCandidate A:\n{left}\n\nCandidate B:\n{right}\n\nWinner (A or B):",
+                },
+            ],
+            "max_tokens": 128,
+            "temperature": 0.0,
+            "reasoning_effort": "minimal",
+            "thinking_token_budget": 64,
+        }
+        out = await proxy._backend_chat(jp)
+        return ((out.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+
+    v1, v2 = await asyncio.gather(
+        _judge_pair(_fmt_cand(msg_a), _fmt_cand(msg_b)),
+        _judge_pair(_fmt_cand(msg_b), _fmt_cand(msg_a)),
+    )
+    norm = [v.strip(" .`*\n").upper() for v in (v1, v2)]
+    if norm == ["B", "A"]:
+        await on_progress("[ApexSwarm · Tier 1] Pairwise judge selected candidate B.\n")
+        return msg_b, fin_b, _make_usage(ctok_b)
+    await on_progress("[ApexSwarm · Tier 1] Pairwise judge selected candidate A.\n")
+    return msg_a, fin_a, _make_usage(ctok_a)
+
+
+async def run_python_verifier_lanes(
+    proxy: Any,
+    prompt: str,
+    on_progress,
+    agg_usage: dict[str, int],
+    n_lanes: int = 2,
+    max_turns: int = 3,
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Run independent multi-turn Python REPL sessions via tool-calling `run_python` in apex_sandbox.
+
+    Tool calls cleanly terminate overlong <think> chains on Inkling-2-Mini and allow 1-2 repair rounds
+    when a script hits a runtime error or CPU timeout (rc=-24 / 124).
+    Returns (verified_executions[(code, stdout)], verified_final_answers[str]).
+    """
+    await on_progress(
+        f"[ApexSwarm · Python REPL] Running {n_lanes} parallel multi-turn `run_python` sessions in apex_sandbox...\n"
+    )
+    verifier_angles = (
+        "Use `run_python` to write a fast, exact Python 3 stdlib script (avoid huge brute-force or unbounded Fraction loops; "
+        "use modular arithmetic, small-case pattern checking, or numerical/symbolic checks). Verify your result, then give the final formatted answer.",
+        "Use `run_python` with an independent mathematical formulation (e.g., coordinate/complex-number geometry, direct simulation, "
+        "or recurrence/polynomial root check) to cross-verify the exact answer, then present the final formatted answer.",
+    )
+
+    async def _one_repl(lane_idx: int) -> tuple[list[tuple[str, str]], str]:
+        msgs: list[dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": "You are an expert mathematical problem solver with access to `run_python` (Python 3 stdlib, 8s CPU timeout). "
+                "Call `run_python` promptly to test ideas, compute exact values, and verify edge cases rather than doing error-prone hand arithmetic. "
+                "If a script times out or errors, simplify/optimize the algorithm and call `run_python` again. "
+                "Once verified by `run_python`, reply with the concise final answer preserving the user's exact requested format (e.g. \\boxed{...}).",
+            },
+            {
+                "role": "user",
+                "content": f"{prompt[:3500]}\n\nApproach: {verifier_angles[lane_idx % len(verifier_angles)]}",
+            },
+        ]
+        lane_execs: list[tuple[str, str]] = []
+        final_reply = ""
+        for turn in range(max_turns):
+            out = await proxy._backend_chat(
+                {
+                    "model": proxy.backend_model,
+                    "messages": msgs,
+                    "tools": [_RUN_PYTHON_TOOL],
+                    "tool_choice": "auto",
+                    "max_tokens": 8192,
+                    "temperature": 0.35 if lane_idx == 0 else 0.6,
+                    "reasoning_effort": "low" if turn == 0 else "medium",
+                }
+            )
+            u = out.get("usage") or {}
+            _add_swarm_usage(agg_usage, u)
+            ch0 = (out.get("choices") or [{}])[0]
+            msg0 = ch0.get("message") or {}
+            txt = (msg0.get("content") or "").strip()
+            tcs = msg0.get("tool_calls") or []
+
+            if tcs:
+                msgs.append({"role": "assistant", "content": txt or None, "tool_calls": tcs})
+                for tc in tcs[:2]:
+                    tc_id = tc.get("id") or f"call_py_{lane_idx}_{turn}"
+                    fn = tc.get("function") or {}
+                    raw_args = fn.get("arguments") or "{}"
+                    code = ""
+                    try:
+                        parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                        if isinstance(parsed, dict):
+                            code = str(parsed.get("code") or "").strip()
+                    except Exception:
+                        code = extract_code_block(str(raw_args), "python")
+                    if not code:
+                        tool_resp = "Error: empty `code` argument. Pass executable Python 3 stdlib code."
+                    else:
+                        proc = await asyncio.to_thread(apex_sandbox.execute, code, node=None, timeout=8)
+                        stdout_s = (proc.stdout or "").strip()
+                        stderr_s = (proc.stderr or "").strip()
+                        if proc.returncode == 0 and stdout_s:
+                            lane_execs.append((code[:3000], stdout_s[:1200]))
+                            tool_resp = f"exit_code=0\nstdout:\n{stdout_s[:2000]}"
+                        elif proc.returncode in (-24, 124):
+                            tool_resp = (
+                                f"exit_code={proc.returncode} (CPU TIME LIMIT >8s). "
+                                "Your algorithm was too slow or blew up integer/Fraction bit-size. "
+                                "Switch to cycle/period detection, modular arithmetic, closed-form reduction, or float/root-finding and retry!"
+                            )
+                        else:
+                            tool_resp = f"exit_code={proc.returncode}\nstdout:\n{stdout_s[:600]}\nstderr:\n{stderr_s[-1200:]}"
+                    msgs.append({"role": "tool", "tool_call_id": tc_id, "name": "run_python", "content": tool_resp})
+                continue
+
+            # No tool_call emitted: check if model emitted a fenced Python block directly on Turn 0
+            if not lane_execs and turn < max_turns - 1 and txt:
+                fenced = extract_code_block(txt, "python")
+                if fenced and len(fenced) >= 20 and ("print(" in fenced or "def " in fenced):
+                    proc = await asyncio.to_thread(apex_sandbox.execute, fenced, node=None, timeout=8)
+                    stdout_s = (proc.stdout or "").strip()
+                    stderr_s = (proc.stderr or "").strip()
+                    if proc.returncode == 0 and stdout_s:
+                        lane_execs.append((fenced[:3000], stdout_s[:1200]))
+                        msgs.append({"role": "assistant", "content": txt})
+                        msgs.append(
+                            {
+                                "role": "user",
+                                "content": f"Sandbox execution result (exit_code=0):\n{stdout_s[:1500]}\n\nNow state the final verified answer cleanly.",
+                            }
+                        )
+                        continue
+            if txt:
+                final_reply = txt
+            elif lane_execs:
+                # Had a verified sandbox stdout, recover concise final answer from reasoning/stdout
+                r_txt = _extract_reasoning_text(ch0)
+                if r_txt:
+                    final_reply = await proxy._recover_truncated_scratchpad(
+                        prompt[:1500] + f"\n\nVerified Python stdout:\n{lane_execs[-1][1]}", r_txt, agg_usage
+                    )
+            break
+        return lane_execs, final_reply
+
+    results = await asyncio.gather(*(_one_repl(i) for i in range(n_lanes)), return_exceptions=True)
+    verified_execs: list[tuple[str, str]] = []
+    verified_answers: list[str] = []
+    for r in results:
+        if isinstance(r, tuple):
+            lex, freply = r
+            verified_execs.extend(lex)
+            if lex and freply:
+                verified_answers.append(freply)
+    return verified_execs, verified_answers

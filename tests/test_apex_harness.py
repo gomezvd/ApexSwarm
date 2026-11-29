@@ -119,7 +119,7 @@ class TestApexHarness(unittest.TestCase):
                         response = await client.post("/v1/chat/completions", json=body)
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(len(synthesis), 1)
-                self.assertEqual(synthesis[0]["max_tokens"], 10240)
+                self.assertEqual(synthesis[0]["max_tokens"], 16384)
                 self.assertEqual(synthesis[0]["thinking_token_budget"], 2048)
                 self.assertEqual(synthesis[0]["reasoning_effort"], "minimal")
                 events = [line[6:] for line in response.text.splitlines() if line.startswith("data: ")]

@@ -9,7 +9,10 @@ __pycache__/
 build/
 dist/
 .build/
+.tmp/
 .swiftpm/
+macos/ApexSwarmControlApp/.build/
+macos/ApexSwarmControlApp/dist/
 node_modules/
 
 # Local settings and credentials
@@ -40,7 +43,6 @@ node_modules/
 /output/
 /outputs/
 /sessions/
-/.tmp/
 *.safetensors
 *.gguf
 *.pt

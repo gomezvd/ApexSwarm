@@ -15,6 +15,9 @@ mkdir -p "$STAGE/ApexSwarm-Windows/inkling_lab" "$STAGE/ApexSwarm-Windows/script
 # Generate Windows .ico from macOS 1024px icon if Pillow is available
 if [[ -f "$ICON_PNG" ]]; then
   PY_BIN="$ROOT/.venv/bin/python"
+  if [[ ! -x "$PY_BIN" && -x "$ROOT/../.venv/bin/python" ]]; then
+    PY_BIN="$ROOT/../.venv/bin/python"
+  fi
   [[ -x "$PY_BIN" ]] || PY_BIN="python3"
   "$PY_BIN" -c "
 from PIL import Image
@@ -24,21 +27,30 @@ print('[build] Generated windows/ApexSwarmControl.ico')
 " 2>/dev/null || echo "[build] Pillow not available; skipping .ico generation"
 fi
 
-# Copy latest Layer 3 runtime + unified Web UI + Windows installer
-cp "$ROOT/inkling_lab/apex_server.py" "$STAGE/ApexSwarm-Windows/inkling_lab/"
-cp "$ROOT/inkling_lab/jev_router.py" "$STAGE/ApexSwarm-Windows/inkling_lab/"
-cp "$ROOT/inkling_lab/web_ui.html" "$STAGE/ApexSwarm-Windows/inkling_lab/"
-touch "$STAGE/ApexSwarm-Windows/inkling_lab/__init__.py"
-for f in apex_swarm.py apex_sandbox.py apex_review.py apex_utils.py; do
-  cp "$ROOT/scripts/$f" "$STAGE/ApexSwarm-Windows/scripts/"
+# Copy latest Layer 3 runtime (auto-discover all inkling_lab/*.py except legacy server.py)
+# plus unified Web UI, scripts/apex_*.py, scripts/swarm_code_utils.py, and Windows installer.
+for pyf in "$ROOT/inkling_lab"/*.py(N); do
+  base="${pyf:t}"
+  [[ "$base" == "server.py" ]] && continue
+  cp "$pyf" "$STAGE/ApexSwarm-Windows/inkling_lab/$base"
 done
+if [[ -f "$ROOT/inkling_lab/web_ui.html" ]]; then
+  cp "$ROOT/inkling_lab/web_ui.html" "$STAGE/ApexSwarm-Windows/inkling_lab/"
+fi
+[[ -f "$STAGE/ApexSwarm-Windows/inkling_lab/__init__.py" ]] || touch "$STAGE/ApexSwarm-Windows/inkling_lab/__init__.py"
+for sf in "$ROOT/scripts"/apex_*.py(N); do
+  cp "$sf" "$STAGE/ApexSwarm-Windows/scripts/${sf:t}"
+done
+if [[ -f "$ROOT/scripts/swarm_code_utils.py" ]]; then
+  cp "$ROOT/scripts/swarm_code_utils.py" "$STAGE/ApexSwarm-Windows/scripts/swarm_code_utils.py"
+fi
 cp -R "$ROOT/windows/"* "$STAGE/ApexSwarm-Windows/windows/"
 
 # Convenience root launcher inside the zip
-cat > "$STAGE/ApexSwarm-Windows/Instalar-ApexSwarm.bat" <<'EOF'
+cat > "$STAGE/ApexSwarm-Windows/Instalar-ApexSwarm.bat" <<'BATEOF'
 @echo off
 call "%~dp0windows\Instalar-ApexSwarm.bat"
-EOF
+BATEOF
 
 rm -f "$OUT_ZIP"
 (cd "$STAGE" && zip -qr "$OUT_ZIP" "ApexSwarm-Windows")

@@ -20,12 +20,41 @@ the interactive demos and charts. [Original presentation](ApexSwarm-Presentacion
 
 | Highlight | Reported result |
 | --- | --- |
+| **v0.1.4 (`v5.1 Hybrid-Jev Unified`) full benchmark suite (`24.2 GB RAM`)** | **`v3.1-extreme`: 96.0/100 (`23/24` full pass, 5/6 pillars 100%)** · **LiveCodeBench: `37/40` (`92.5%`)** · **AIME 2025: `26/30` (`86.7%` single-pass)** · **MMLU-Pro STEM: `90/100` (`90.0%` @ `55.8 s`, `1.79×` faster)** · **Real Tool-Calling: `6/6` (`100%`, `0` schema errors)** |
 | **v0.1.3 (v5 Hybrid-Jev Unified) LiveCodeBench record (`40/40`)** | **37/40 (92.5% ± 4.16%)** at `158.0 s/prob` (`+2.5 pts`, `1.27×` faster vs v4 Balanced `36/40 = 90.0%`), with **`24.2–24.7 GB` total RAM** (`Inkling-2-Mini` + unified `Qwen3.5-4B` Jev/Tier-0) and **`0.20–0.60 s`** everyday replies |
 | **v0.1.2 (v4.1 engine) single-pass record (`v3.1-extreme`, 24/24)** | **96.75 / 100 (22/24 full pass)** in `74.9 min` using **Inkling-2-Mini NVFP4 + Vision on Splash 1.7.3** (default ≥32 GB) + **GSQ-RCO IQ3_S (11.43 GB)** for 16–24 GB Macs |
 | Gain vs single-lane baseline (Splash 1.7.3) | **+44.75 points** (`52.00 → 96.75`), 4/6 pillars at 100%, 27% faster than v3 Balanced |
 | v4 default-model shootout (`24/24` single pass) | **Inkling-2-Mini (96.75 · ~19.5 GB)** beats Hybrid Dual-Brain (`81.08 · ~40 GB`) by **+15.67 pts** and Clover (`64.82 · 23.0m`) by **+31.93 pts** |
 | Four-turn agentic debugging | **9.26 s**, within a six-scenario suite with 6/6 passes and zero ApexSwarm JSON-schema errors |
-| Distributable installers (`v0.1.3`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.1.3.dmg`) + Windows ZIP (`installers/ApexSwarm-Windows-Installer-0.1.3.zip`) + Python wheel |
+| Distributable installers (`v0.1.4`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.1.4.dmg`) + Windows ZIP (`installers/ApexSwarm-Windows-Installer-0.1.4.zip`) + Python wheel |
+
+## Release v0.1.4 — ApexSwarm v5.1 Hybrid-Jev Hardening, Modular Runtime & Full Validation
+
+`v0.1.4` hardens the unified `v5.1 Hybrid-Jev` architecture (`24.2 GB` RAM on Apple Silicon, plus Windows/Linux NVIDIA CUDA via Strata-Inkling 0.1.71 + DFlash 2), refactors `inkling_lab/` into clean composable modules (`routing.py`, `tool_opt.py`, `tool_swarm.py`, `visual_judge.py`, `web_svg_pipeline.py`) with SSOT drift verification (`scripts/sync_and_verify.py`), unlocks truncation caps for full Three.js 3D PBR demos, and ships the interactive Architecture Guide (`ApexSwarm-Arquitectura.html`).
+
+- **Engine Hardening (`v5.1`):**
+  - **Code Headroom Escalation (`16K` uncapped) + Fast Transcriber (`fast_harvest`):** eliminates `HTTP 500: All solver responses were empty` when hard coding tasks exhaust `8K` thinking tokens, falling back directly to `Qwen3.5-4B` (`reasoning_effort=none`, ~344 tok/s) without redundant double-16K retries.
+  - **Anytime Soft-Deadline (`APEX_SOFT_DEADLINE_S=540s`) + Heavy Stage-B Admission Semaphore + REPL+Stage-A Early-Stop:** prevents concurrent `28K + 2× REPL` escalations from thrashing Splash slots into ~99 s TTFT queues and harvests the best verified answer cleanly instead of timing out empty.
+  - **Strict Tool-Calling & Low-Effort Guards:** keeps tool-calling Tier-0 turns (`tools` present) and non-trivial `reasoning_effort=none` coding turns on **Inkling** (`6/6 = 100%`, `0` schema errors) instead of degrading to compact `<=4B` models.
+  - **Scratchpad Recovery Guard:** removes literal `\boxed{...}` placeholders from recovery prompts and rejects non-concrete placeholder outputs.
+- **Complete Verified `v5.1` Scoreboard (`Apple M5 Max`, `24.2 GB` active RAM, `0` Jev fallbacks, `112/112` unit/integration tests passing):**
+
+| Benchmark Suite | Baseline 1L | ApexSwarm v4 | **★ ApexSwarm v5.1 (`v0.1.4`)** | Highlight |
+| --- | :---: | :---: | :---: | --- |
+| **`v3.1-extreme` (`24/24`, 100 pts)** | `52.0 / 100` | `96.75` (`22/24`) | **`96.0 / 100` (`23/24` full pass)** | **5/6 pillars 100%** (Logic, Algo, Debug, SWE, Math) |
+| **Real Multi-Turn Tool-Calling (`6/6`)** | `6/6` (`0` err) | `6/6` (`0` err) | **`6/6 (100.0%) · 0 schema err`** | `9.29 s/case`; `T3` `1.60×` faster than 1L |
+| **LiveCodeBench (`40/40`: 20M + 20H)** | `31/40 (77.5%)` | `36/40 (90.0%)` | **🏆 `37/40 (92.5% ± 4.16%)`** | `+2.5 pts` record (`20/20` Med, `17/20` Hard) |
+| **AIME 2025 (`30/30` single-pass)** | `23/30 (76.7%)` | `24/30 (80.0%)` | **🏆 `26/30 (86.7% ± 6.21%)`** | `+6.7 pts` vs v4 single-pass (`+10.0 pts` vs 1L) |
+| **MMLU-Pro STEM (`100/100`)** | `87/100 (87.0%)` | `91/100 (91.0%)` | **`90/100 (90.0% ± 3.0%)`** | **`55.8 s/prob` (`1.79×` faster** than v4 `99.7 s`) |
+| **A/B Daily + Engineering (`12` tasks)** | — | `95.95%` (`22.8m`) | **🏆 `12/12 (100.0%)` (`12.6m`)** | `1.80×` faster; daily `FAST_DIRECT` in `0.2–0.6 s` |
+
+### Prebuilt Installers (`v0.1.4`)
+
+Prebuilt distributable installers are included under [`installers/`](installers/)
+with checksums in [`installers/SHA256SUMS.txt`](installers/SHA256SUMS.txt):
+- **macOS (Apple Silicon):** `installers/ApexSwarm-Control-Installer-0.1.4.dmg`
+- **Windows (portable bundle):** `installers/ApexSwarm-Windows-Installer-0.1.4.zip`
+- **Python wheel:** `installers/apexswarm-0.1.4-py3-none-any.whl`
 
 ## Release v0.1.3 — Unified Hybrid-Jev System-1 Architecture
 
@@ -603,7 +632,7 @@ python -m pytest
 
 This independent repository was extracted from the `next-lm_v1.0` workspace,
 whose base commit was `26c1124`, together with the ApexSwarm working sources
-present at export time. The package version is `0.1.3`.
+present at export time. The package version is `0.1.4`.
 
 ## License
 

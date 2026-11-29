@@ -27,26 +27,21 @@ Zero-Timeout Live SSE:
 from __future__ import annotations
 
 import argparse
-import ast
 import asyncio
-import base64
-import os
-import platform
 from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
+import platform
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from typing import Any
 from urllib.parse import urlparse
 import uuid
-import xml.etree.ElementTree as ET
 
 import aiohttp
 from fastapi import FastAPI, Request
@@ -61,932 +56,60 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 import apex_sandbox  # noqa: E402
 import apex_swarm  # noqa: E402
-from inkling_lab import jev_router  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
-
-
-MODEL_AUTO = "apex-swarm-auto"
-MODEL_MAX = "apex-swarm-max"
-MODEL_FAST = "apex-swarm-fast"
-
-_READ_ONLY_TOOL_HINTS = (
-    "read",
-    "view",
-    "list",
-    "ls",
-    "glob",
-    "find",
-    "grep",
-    "search",
-    "stat",
-    "cat",
-    "head",
-    "tail",
-    "outline",
+from inkling_lab import jev_router, tool_opt, tool_swarm, visual_judge, web_svg_pipeline  # noqa: E402
+from inkling_lab.routing import (  # noqa: E402
+    MODEL_AUTO,
+    MODEL_FAST,
+    MODEL_MAX,
+    RouteDecision,
+    _BASH_WRITE_OR_EXEC_RE,
+    _DEVNULL_REDIR_RE,
+    _ERROR_RE,
+    _HARD_PROMPT_RE,
+    _NODE_BIN,
+    _NON_ENGLISH_HINT_RE,
+    _QLMANAGE_BIN,
+    _QUANT_REASONING_RE,
+    _READ_ONLY_BASH_PREFIX_RE,
+    _READ_ONLY_TOOL_HINTS,
+    _RUN_PYTHON_TOOL,
+    _SVG_RE,
+    _TITLE_PROMPT_RE,
+    _WEB_APP_RE,
+    _WRITE_TOOL_HINTS,
+    _add_swarm_usage,
+    _candidate_signature,
+    _extract_canonical_answer,
+    _extract_reasoning_text,
+    _image_parts_of,
+    _inject_death_spiral_backtrack,
+    _is_read_only_bash,
+    _last_tool_command,
+    _last_tool_name,
+    _last_user_image_parts,
+    _last_user_text,
+    _looks_quantitative_reasoning,
+    _maybe_inject_antiloop_nudge,
+    _messages_have_images,
+    _node_syntax_check,
+    _node_web_runtime_smoke,
+    _replace_text_preserving_images,
+    _text_of,
+    classify_turn,
+    detect_death_spiral,
+    looks_non_english,
+    rasterize_svg_to_png_data_url,
+    resolve_compute_profile,
+    validate_svg_artifact,
+    validate_tool_calls,
+    validate_web_artifact,
 )
-_WRITE_TOOL_HINTS = ("edit", "write", "patch", "replace", "create", "apply", "bash", "exec", "run", "shell", "cmd")
-_ERROR_RE = re.compile(
-    r"(Traceback \(most recent call last\)|AssertionError|SyntaxError|TypeError|ValueError|"
-    r"NameError|ReferenceError|FAILED\b|exit code [1-9]|command failed|error:|exception:)",
-    re.I,
+from inkling_lab.web_svg_pipeline import (  # noqa: E402
+    _PLAN_ANGLES,
+    _SVG_ANGLES,
+    _WEB_APP_ANGLES,
 )
-_HARD_PROMPT_RE = re.compile(
-    r"(implement|algorithm|debug|fix\s+the\s+bug|refactor|architect|design|prove|compute|count\s+all|"
-    r"combinator|dynamic programming|segment tree|graph|tarjan|regex|parser|rfc|sql|mvcc|deadlock|"
-    r"concurrency|search/replace|<<<<<<<\s*search|return\s+only\s+.*json|python\s+3|javascript|"
-    r"create\s+(?:a|an)\s+(?:interactive\s+)?(?:web|html|app|application|game|dashboard|tool|simulator|visualizer|editor|animation)|"
-    r"build\s+(?:a|an)\s+(?:interactive\s+)?(?:web|html|app|application|game|dashboard|tool|simulator|visualizer|editor|animation))",
-    re.I,
-)
-_WEB_APP_RE = re.compile(
-    r"(\bhtml5?\b|\bcanvas\b|\bwebgl\b|\bweb\s+app\b|\bsingle[- ]file\s+html\b|\binteractive\s+(?:app|page|ui|dashboard|visualization|simulator|game|tool|editor)\b|"
-    r"\b(?:create|build|make|design)\s+(?:a|an|the)\s+(?:[\w-]+\s+){0,5}(?:game|clone|app|application|dashboard|webpage|website|widget|simulator|visualizer|calculator|editor|ui)\b|"
-    r"\b(?:clon|clone|juego|game)\b[^\n]{0,40}\b(?:pac-?man|tetris|snake|pong|breakout|arkanoid|space\s+invaders|flappy|asteroids|minesweeper|2048|sudoku|chess|ajedrez)\b|"
-    r"\b(?:construy[eé](?:me|nos)?|cr[eé]a(?:me|nos)?|haz(?:me|nos)?|diseñ[aá](?:me)?)\b[^\n]{0,50}\b(?:clon|juego|p[aá]gina|web|html|aplicaci[oó]n|simulador|pac-?man|tetris|snake|pong)\b)",
-    re.I,
-)
-_SVG_RE = re.compile(
-    r"(\bsvg\b|\bvector\s+(?:illustration|graphic|icon|logo|diagram|drawing|art)\b)",
-    re.I,
-)
-_PLAN_ANGLES = (
-    "Structural & anchor precision: define exact components, spatial coordinates/interfaces, explicit connections between every linked part (zero floating/unconnected pieces), and core invariants.",
-    "Design system & visual/logical hierarchy: commit to a disciplined tonal palette (neutral elevation scale + 1 signature accent unless user explicitly requests multicolor), crisp typographic hierarchy, generous negative space, WCAG>=4.5 contrast, and zero overlap.",
-    "Completeness & failure-mode audit: list every user requirement and identify the top 3 subtle structural or UX defects that typically make one-shot outputs feel generic or broken, specifying concrete rules to prevent them.",
-    "Craftsmanship & ergonomics: optimize 2-second comprehension, optical alignment, tactile micro-interactions, clean module boundaries, and graceful edge-case handling.",
-)
-_NON_ENGLISH_HINT_RE = re.compile(
-    r"([áéíóúüñ¿¡çàèìòùâêîôûäöß]|"
-    r"\b(?:crea(?:me|nos|r)?|haz(?:me|nos|cer)?|construy(?:e|eme|enos|a)|diseñ(?:a|ame|ar)|implementa(?:me|r)?|"
-    r"arregla(?:me|r)?|corrige(?:me)?|explica(?:me|r)?|escribe(?:me)?|quiero|necesito|puedes|"
-    r"juego|clon|cuento|historia|aplicaci[oó]n|p[aá]gina|con\s+un|para\s+que|como\s+un|en\s+el\s+fondo|"
-    r"cr[eé]e|construis|erstelle|crie)\b)",
-    re.I,
-)
-_WEB_APP_ANGLES = (
-    "Focus A — Faithful Theme & Visual Polish: honor the user's explicitly requested theme, palette, and aesthetics literally (e.g., vibrant neon/space/arcade colors when requested); crisp typography, high contrast, and rich rendered canvas graphics.",
-    "Focus B — Tactile Gameplay & Audio/FX Feel: precision controls, smooth 60fps requestAnimationFrame loop with dt clamping, responsive keyboard/click handling, crisp Web Audio feedback, and lively particle effects.",
-    "Focus C — Atmospheric Depth & Clear HUD: layered background depth matching the requested theme, clean non-overlapping HUD panels, tabular numerals, and effortless 2-second visual clarity.",
-    "Focus D — Bulletproof State Machine & Overlays: clean start/play/pause/game-over state transitions, explicit `.hidden { display: none !important; }` rule so overlays never stay stuck, and zero runtime/DOM edge-case bugs.",
-)
-_NODE_BIN = resolve_node_bin()
-_QLMANAGE_BIN = shutil.which("qlmanage") or ("/usr/bin/qlmanage" if Path("/usr/bin/qlmanage").is_file() else None)
-
-
-def validate_svg_artifact(text: str) -> tuple[bool, list[str], float]:
-    """Fast deterministic XML & structural gate for any standalone SVG artifact (<2ms)."""
-    if not text or not text.strip():
-        return False, ["empty SVG artifact"], 0.0
-    m = re.search(r"(<svg\b[\s\S]*?</svg>)", text, flags=re.I)
-    if not m:
-        return False, ["missing complete <svg>...</svg> block"], 0.0
-    svg_raw = m.group(1).strip()
-    try:
-        root = ET.fromstring(svg_raw)
-    except ET.ParseError as exc:
-        return False, [f"invalid SVG XML: {exc}"], 0.0
-    tag = root.tag.split("}")[-1].lower()
-    if tag != "svg":
-        return False, [f"unexpected root tag <{tag}>"], 0.0
-    n_elems = sum(1 for _ in root.iter()) - 1
-    if n_elems < 5:
-        return False, [f"SVG too sparse ({n_elems} elements)"], 0.0
-    bonus = 0.4
-    if root.attrib.get("viewBox") or (root.attrib.get("width") and root.attrib.get("height")):
-        bonus += 0.3
-    if n_elems >= 20:
-        bonus += 0.3
-    return True, [], bonus
-
-
-def rasterize_svg_to_png_data_url(svg_text: str, size: int = 512) -> str | None:
-    """Rasterize an SVG to a compact base64 PNG data URL using native macOS qlmanage (~120ms, 0 external deps)."""
-    if not _QLMANAGE_BIN:
-        return None
-    m = re.search(r"(<svg\b[\s\S]*?</svg>)", svg_text, flags=re.I)
-    if not m:
-        return None
-    try:
-        with tempfile.TemporaryDirectory(prefix="apex_svg_") as td:
-            in_svg = Path(td) / "cand.svg"
-            in_svg.write_text(m.group(1), encoding="utf-8")
-            proc = subprocess.run(
-                [_QLMANAGE_BIN, "-t", "-s", str(size), "-o", td, str(in_svg)],
-                capture_output=True,
-                timeout=4,
-            )
-            out_png = Path(td) / "cand.svg.png"
-            if proc.returncode == 0 and out_png.is_file() and out_png.stat().st_size > 200:
-                b64 = base64.b64encode(out_png.read_bytes()).decode("ascii")
-                return f"data:image/png;base64,{b64}"
-    except Exception:
-        return None
-    return None
-
-
-def looks_non_english(text: str) -> bool:
-    return bool(text and _NON_ENGLISH_HINT_RE.search(text))
-
-
-def _node_syntax_check(js_code: str) -> str | None:
-    """Run `node --check` on a JS snippet; returns error string or None if valid."""
-    if not _NODE_BIN or not js_code.strip():
-        return None
-    try:
-        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=True) as tf:
-            tf.write(js_code)
-            tf.flush()
-            proc = subprocess.run(
-                [_NODE_BIN, "--check", tf.name],
-                capture_output=True,
-                text=True,
-                timeout=4,
-            )
-            if proc.returncode != 0:
-                err = (proc.stderr or proc.stdout or "JavaScript syntax error").strip().splitlines()
-                return " | ".join(err[:3])[:260]
-    except Exception:
-        return None
-    return None
-
-
-def _node_web_runtime_smoke(js_code: str) -> str | None:
-    """Run inline HTML/Canvas JS for 35 simulated animation frames inside a minimal Node DOM/Canvas stub.
-
-    Catches real runtime crashes that `node --check` misses (e.g. `TypeError: Assignment to constant variable`
-    on first wall collision, `ReferenceError`, `Cannot read properties of null`, or broken physics loops).
-    """
-    if not _NODE_BIN or not js_code.strip() or not apex_sandbox.supports_os_isolation():
-        return None
-    harness = r"""
-const noop = () => {};
-const makeCtx = () => new Proxy({
-  canvas: { width: 800, height: 600 },
-  createRadialGradient: () => ({ addColorStop: noop }),
-  createLinearGradient: () => ({ addColorStop: noop }),
-  measureText: () => ({ width: 40 }),
-  getImageData: () => ({ data: new Uint8ClampedArray(16) }),
-}, {
-  get(t, k) { return (k in t) ? t[k] : noop; },
-  set(t, k, v) { t[k] = v; return true; }
-});
-const makeEl = () => {
-  const cls = new Set();
-  const el = {
-    width: 800, height: 600, value: "600", textContent: "", innerHTML: "",
-    style: new Proxy({}, { get: () => "", set: () => true }),
-    classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), toggle: (c) => cls.has(c) ? (cls.delete(c), false) : (cls.add(c), true), contains: (c) => cls.has(c) },
-    dataset: {},
-    getContext: () => makeCtx(),
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600 }),
-    addEventListener: noop, removeEventListener: noop, appendChild: (c) => c, setAttribute: noop, focus: noop,
-    querySelector: () => makeEl(), querySelectorAll: () => [],
-  };
-  return el;
-};
-const elCache = new Map();
-const getEl = (id) => { if (!elCache.has(id)) elCache.set(id, makeEl()); return elCache.get(id); };
-const rafQueue = [];
-globalThis.innerWidth = 800;
-globalThis.innerHeight = 600;
-globalThis.devicePixelRatio = 1;
-globalThis.window = globalThis;
-globalThis.self = globalThis;
-globalThis.addEventListener = noop;
-globalThis.removeEventListener = noop;
-globalThis.performance = { now: () => __now };
-globalThis.localStorage = { getItem: () => null, setItem: noop, removeItem: noop };
-globalThis.document = {
-  getElementById: getEl,
-  querySelector: getEl,
-  querySelectorAll: () => [],
-  createElement: () => makeEl(),
-  body: makeEl(),
-  documentElement: makeEl(),
-  addEventListener: noop,
-  removeEventListener: noop,
-};
-globalThis.AudioContext = class { createOscillator(){ return { connect:noop, start:noop, stop:noop, frequency:{ setValueAtTime:noop, exponentialRampToValueAtTime:noop, value:440 } }; } createGain(){ return { connect:noop, gain:{ setValueAtTime:noop, exponentialRampToValueAtTime:noop, value:0.1 } }; } get currentTime(){ return 0; } get destination(){ return {}; } resume(){ return Promise.resolve(); } };
-globalThis.webkitAudioContext = globalThis.AudioContext;
-let __now = 0;
-globalThis.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.length; };
-globalThis.cancelAnimationFrame = noop;
-globalThis.setInterval = noop;
-globalThis.setTimeout = noop;
-const vm = require('vm');
-vm.runInThisContext(code, { filename: 'inline_script.js', timeout: 1500 });
-for (let frame = 0; frame < 40 && rafQueue.length > 0; frame++) {
-  __now += 16.67;
-  const batch = rafQueue.splice(0, rafQueue.length);
-  for (const fn of batch) fn(__now);
-}
-"""
-    try:
-        proc = apex_sandbox.execute(
-            f"const code = {json.dumps(js_code)};\n" + harness,
-            node=_NODE_BIN, timeout=3, require_isolation=True,
-        )
-        if proc.returncode:
-            raw = (proc.stderr or proc.stdout or "").strip()
-            diagnostic = re.search(
-                r"^(?:TypeError|ReferenceError|RangeError|SyntaxError): .+", raw, re.M
-            )
-            if diagnostic:
-                return diagnostic[0][:260]
-    except (OSError, RuntimeError):
-        return None
-    return None
-
-
-def validate_web_artifact(text: str, path_hint: str = "") -> tuple[bool, list[str], float]:
-    """Generic deterministic syntax & completeness gate for ANY HTML/JS/CSS web app artifact."""
-    if not text or not text.strip():
-        return False, ["empty web artifact"], 0.0
-    low_path = path_hint.lower()
-    low = text.lower()
-    is_html = low_path.endswith((".html", ".htm")) or ("<html" in low) or ("<!doctype html" in low)
-    is_js = low_path.endswith((".js", ".mjs", ".cjs")) and not is_html
-
-    errors: list[str] = []
-    bonus = 0.0
-
-    if is_js:
-        err = _node_syntax_check(text)
-        if err:
-            errors.append(f"JS syntax error: {err}")
-        else:
-            bonus += 0.5
-        return len(errors) == 0, errors, bonus
-
-    if is_html:
-        if ("<html" in low or "<!doctype html" in low) and "</html>" not in low:
-            errors.append("HTML truncated: missing closing </html> tag")
-        n_sc_open = len(re.findall(r"<script\b", low))
-        n_sc_close = len(re.findall(r"</script\s*>", low))
-        if n_sc_open != n_sc_close:
-            errors.append(f"unbalanced <script> tags ({n_sc_open} open vs {n_sc_close} close)")
-        n_st_open = len(re.findall(r"<style\b", low))
-        n_st_close = len(re.findall(r"</style\s*>", low))
-        if n_st_open != n_st_close:
-            errors.append(f"unbalanced <style> tags ({n_st_open} open vs {n_st_close} close)")
-
-        scripts = re.findall(r"<script\b([^>]*)>(.*?)</script\s*>", text, flags=re.I | re.S)
-        checked_js = 0
-        for attrs, body in scripts:
-            attrs_l = attrs.lower()
-            if "src=" in attrs_l:
-                continue
-            if "type=" in attrs_l and not any(t in attrs_l for t in ("javascript", "ecmascript", "module")):
-                continue
-            if body.strip():
-                err = _node_syntax_check(body)
-                if err:
-                    errors.append(f"inline <script> JS syntax error: {err}")
-                else:
-                    rt_err = _node_web_runtime_smoke(body)
-                    if rt_err:
-                        errors.append(f"inline <script> JS runtime error: {rt_err}")
-                    else:
-                        checked_js += 1
-        if checked_js > 0 and not errors:
-            bonus += 0.75
-        if "<style" in low and "</style>" in low:
-            bonus += 0.25
-            styles_blob = "\n".join(re.findall(r"<style\b[^>]*>(.*?)</style\s*>", text, flags=re.I | re.S))
-            has_global_hidden = bool(re.search(r"(?:^|[\s,}])\.hidden\s*\{", styles_blob))
-            if not has_global_hidden:
-                for m_el in re.finditer(r"<[a-z0-9]+\b([^>]*\bclass\s*=\s*[\"']([^\"']*\bhidden\b[^\"']*)[\"'][^>]*)>", text, flags=re.I):
-                    attrs_s, cls_s = m_el.group(1), m_el.group(2)
-                    cls_tokens = [c for c in cls_s.split() if c and c != "hidden"]
-                    m_id = re.search(r"\bid\s*=\s*[\"']([^\"']+)[\"']", attrs_s, flags=re.I)
-                    el_id = m_id.group(1) if m_id else ""
-                    matched_rule = False
-                    if el_id and re.search(rf"#{re.escape(el_id)}\.hidden\b", styles_blob):
-                        matched_rule = True
-                    for ct in cls_tokens:
-                        if re.search(rf"\.{re.escape(ct)}\.hidden\b", styles_blob):
-                            matched_rule = True
-                    if not matched_rule:
-                        tag_lbl = f"#{el_id}" if el_id else f".{cls_tokens[0]}" if cls_tokens else "element"
-                        errors.append(
-                            f"CSS bug: {tag_lbl} uses class 'hidden' without a matching .hidden CSS rule (overlay stays stuck visible)"
-                        )
-                        break
-        if re.search(r"//\s*TODO\b|/\*\s*TODO\b", text, flags=re.I):
-            bonus -= 0.3
-
-    return len(errors) == 0, errors, bonus
-_TITLE_PROMPT_RE = re.compile(
-    r"(generate a (short |concise )?title|summarize this conversation|title for this chat|4 words or fewer)",
-    re.I,
-)
-
-
-def _text_of(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = []
-        for p in content:
-            if isinstance(p, str):
-                parts.append(p)
-            elif isinstance(p, dict) and isinstance(p.get("text"), str):
-                parts.append(p["text"])
-        return "\n".join(parts)
-    return ""
-
-
-def _image_parts_of(content: Any) -> list[dict[str, Any]]:
-    if not isinstance(content, list):
-        return []
-    out: list[dict[str, Any]] = []
-    for p in content:
-        if isinstance(p, dict) and p.get("type") in ("image_url", "input_image", "image"):
-            out.append(dict(p))
-    return out
-
-
-def _messages_have_images(messages: list[dict[str, Any]]) -> bool:
-    return any(_image_parts_of(m.get("content")) for m in messages)
-
-
-def _last_user_image_parts(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    for msg in reversed(messages):
-        if msg.get("role") == "user":
-            return _image_parts_of(msg.get("content"))
-    return []
-
-
-def _replace_text_preserving_images(content: Any, new_text: str) -> Any:
-    imgs = _image_parts_of(content)
-    if not imgs:
-        return new_text
-    return [{"type": "text", "text": new_text}, *imgs]
-
-
-def _last_user_text(messages: list[dict[str, Any]]) -> str:
-    for msg in reversed(messages):
-        if msg.get("role") == "user":
-            return _text_of(msg.get("content"))
-    return ""
-
-
-def _last_tool_name(messages: list[dict[str, Any]]) -> str:
-    for i in range(len(messages) - 1, -1, -1):
-        msg = messages[i]
-        if msg.get("role") == "tool":
-            if msg.get("name"):
-                return str(msg["name"])
-            tc_id = msg.get("tool_call_id")
-            if tc_id:
-                for prev in reversed(messages[:i]):
-                    if prev.get("role") == "assistant" and prev.get("tool_calls"):
-                        for tc in prev["tool_calls"]:
-                            if tc.get("id") == tc_id:
-                                return str((tc.get("function") or {}).get("name") or "")
-            return ""
-        if msg.get("role") == "user":
-            break
-    return ""
-
-
-_READ_ONLY_BASH_PREFIX_RE = re.compile(
-    r"^\s*(?:cd|ls|cat|head|tail|sed\s+-n|grep|egrep|fgrep|rg|find|wc|pwd|tree|stat|file|which|echo|git\s+(?:status|diff|log|show|branch))\b",
-    re.I,
-)
-_BASH_WRITE_OR_EXEC_RE = re.compile(
-    r"(>>?|<<|\b(?:tee|rm|mv|cp|chmod|chown|mkdir|touch|python3?|node|pytest|npm|npx|pnpm|yarn|cargo|swiftc|make|gcc|clang|curl|wget|git\s+(?:add|commit|push|reset|checkout|rebase))\b|sed\s+-i)",
-    re.I,
-)
-_DEVNULL_REDIR_RE = re.compile(r"\b[12]?>\s*/dev/null\b")
-
-
-def _last_tool_command(messages: list[dict[str, Any]]) -> str:
-    """Return the shell command string from the assistant tool_call matching the latest tool result."""
-    for i in range(len(messages) - 1, -1, -1):
-        msg = messages[i]
-        if msg.get("role") == "tool":
-            tc_id = msg.get("tool_call_id")
-            for prev in reversed(messages[:i]):
-                if prev.get("role") == "assistant" and prev.get("tool_calls"):
-                    tcs = prev["tool_calls"]
-                    target = next((tc for tc in tcs if tc_id and tc.get("id") == tc_id), tcs[-1] if tcs else None)
-                    if isinstance(target, dict):
-                        raw_args = (target.get("function") or {}).get("arguments") or ""
-                        try:
-                            parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                            if isinstance(parsed, dict):
-                                return str(parsed.get("command") or parsed.get("cmd") or "").strip()
-                        except Exception:
-                            return str(raw_args)
-                    break
-            return ""
-        if msg.get("role") == "user":
-            break
-    return ""
-
-
-def _is_read_only_bash(cmd: str) -> bool:
-    cleaned = _DEVNULL_REDIR_RE.sub("", cmd or "").strip()
-    if not cleaned or _BASH_WRITE_OR_EXEC_RE.search(cleaned):
-        return False
-    # Check each chained sub-command separated by &&, ;, or |
-    parts = [p.strip() for p in re.split(r"&&|;|\|", cleaned) if p.strip()]
-    return bool(parts) and all(_READ_ONLY_BASH_PREFIX_RE.search(p) for p in parts)
-
-
-@dataclass(frozen=True)
-class RouteDecision:
-    tier: str  # "fast" | "tool_swarm" | "apex_deep"
-    lanes: int
-    reason: str
-    problem_kind: str = "general"  # "python" | "js" | "json" | "patch" | "general"
-    route_mode: str = ""  # "" | "fast_direct" | "hybrid_cascade" | "strong_direct"
-    use_fast_wave1a: bool | None = None  # None=default hybrid; False=skip fast draft Wave 1A
-
-
-_QUANT_REASONING_RE = re.compile(
-    r"(\\boxed|\\frac|\\sum|\\prod|\b(integer|remainder|modulo|divisible|probability|expected value|"
-    r"polynomial|triangle|circle|prime|combinator|permut|sum of all|find the value|compute|calculate|"
-    r"how many|equation|derivative|integral|matrix|eigenvalue|determinant|real numbers|positive integers)\b)",
-    re.I,
-)
-
-
-_RUN_PYTHON_TOOL: dict[str, Any] = {
-    "type": "function",
-    "function": {
-        "name": "run_python",
-        "description": "Execute a self-contained Python 3 standard-library script (math, fractions, itertools, decimal, cmath, etc.) inside an isolated 8-second CPU sandbox and inspect stdout/stderr.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "code": {
-                    "type": "string",
-                    "description": "Complete executable Python 3 standard-library code that prints computed values.",
-                }
-            },
-            "required": ["code"],
-        },
-    },
-}
-
-
-def _looks_quantitative_reasoning(prompt: str) -> bool:
-    """Detect quantitative math/logic/exact-calculation prompts where a Python stdlib sandbox check adds ground truth."""
-    return bool(_QUANT_REASONING_RE.search(prompt or ""))
-
-
-def _extract_reasoning_text(choice: dict[str, Any]) -> str:
-    msg = (choice or {}).get("message") or {}
-    return str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
-
-
-def _add_swarm_usage(aggregate: dict[str, int], sample: dict[str, int]) -> None:
-    """Expose one lane's context size and track collective compute separately."""
-    prompt = int(sample.get("prompt_tokens") or 0)
-    completion = int(sample.get("completion_tokens") or 0)
-    aggregate["prompt_tokens"] = max(aggregate["prompt_tokens"], prompt)
-    aggregate["completion_tokens"] = max(aggregate["completion_tokens"], completion)
-    aggregate["total_tokens"] = aggregate["prompt_tokens"] + aggregate["completion_tokens"]
-    aggregate["swarm_total_tokens"] = aggregate.get("swarm_total_tokens", 0) + int(
-        sample.get("swarm_total_tokens") or sample.get("total_tokens") or (prompt + completion)
-    )
-
-
-def _extract_canonical_answer(text: str) -> str | None:
-    """Extract a canonical short final answer for lossless Stage-A consensus checks (math, MCQ, exact values)."""
-    clean = (text or "").strip()
-    if not clean:
-        return None
-    for close in ("</ifm|think>", "</think>"):
-        if close in clean:
-            clean = clean.rsplit(close, 1)[1].strip()
-    # 1. Last \boxed{...}
-    idx = clean.rfind(r"\boxed{")
-    if idx >= 0:
-        i = idx + len(r"\boxed{")
-        depth = 1
-        buf = []
-        while i < len(clean) and depth > 0:
-            ch = clean[i]
-            if ch == "{":
-                depth += 1
-                buf.append(ch)
-            elif ch == "}":
-                depth -= 1
-                if depth > 0:
-                    buf.append(ch)
-            else:
-                buf.append(ch)
-            i += 1
-        val = re.sub(r"\s+", "", "".join(buf)).strip().lower()
-        if val:
-            return f"boxed:{val}"
-    # 2. Explicit `Answer: (X)` / `Final Answer: ...`
-    m = re.findall(r"(?:final\s+)?answer\s*(?:is|:)\s*\**\(?([A-Ja-j0-9._/-]{1,24})\)?\**", clean, re.I)
-    if m:
-        return f"ans:{m[-1].strip().lower()}"
-    # 3. Very short direct factual reply (not long prose/code)
-    if len(clean) <= 100 and "```" not in clean and "\n\n" not in clean:
-        return "short:" + re.sub(r"\s+", " ", clean).strip().lower()
-    return None
-
-
-def resolve_compute_profile(body: dict[str, Any], *, eco_mode: bool = False) -> dict[str, Any]:
-    """Universal Test-Time Compute profile driven by `model`, `reasoning_effort`, `apex_compute`, or `eco_mode`.
-
-    Scales PlanSearch depth, parallel lane count, per-lane reasoning effort, token caps, and monotonic polish
-    uniformly across SVG, Web-App, General, and Code modes without any task-specific logic.
-    """
-    req_model = str(body.get("model") or MODEL_AUTO).strip().rsplit("/", 1)[-1]
-    effort = str(body.get("reasoning_effort") or "").strip().lower()
-    explicit = str(body.get("apex_compute") or "").strip().lower()
-    eco = bool(eco_mode or body.get("apex_eco"))
-
-    if explicit in ("balanced", "deep", "ultra"):
-        level = explicit
-    elif effort in ("xhigh", "max"):
-        level = "ultra"
-    elif effort == "high" or req_model == MODEL_MAX:
-        level = "deep"
-    else:
-        level = "balanced"
-
-    if level == "ultra":
-        prof = {
-            "level": "ultra",
-            "eco": eco,
-            "plan_lanes": 4,
-            "plan_effort": "medium",
-            "plan_web_app": True,
-            "svg_lanes": 4,
-            "svg_efforts": ("minimal", "low", "minimal", "low"),
-            "web_lanes": 4,
-            "web_efforts": ("minimal", "minimal", "minimal", "low"),
-            "polish_threshold": 9,
-            "monotonic_visual_check": True,
-            "general_lanes": 6,
-            "general_efforts": ("high", "high", "xhigh", "high", "xhigh", "high"),
-            "general_fast_max_tok": 10240,
-            "synth_effort": "xhigh",
-            "synth_thinking_budget": 4096,
-            "swarm_lanes": 20,
-            "swarm_max_tok_cap": 12288,
-            "max_tok_exec": 12288,
-        }
-    elif level == "deep":
-        prof = {
-            "level": "deep",
-            "eco": eco,
-            "plan_lanes": 3,
-            "plan_effort": "low",
-            "plan_web_app": True,
-            "svg_lanes": 4,
-            "svg_efforts": ("none", "minimal", "minimal", "low"),
-            "web_lanes": 4,
-            "web_efforts": ("minimal", "minimal", "minimal", "low"),
-            "polish_threshold": 9,
-            "monotonic_visual_check": True,
-            "general_lanes": 5,
-            "general_efforts": ("medium", "high", "high", "medium", "high"),
-            "general_fast_max_tok": 8192,
-            "synth_effort": "high",
-            "synth_thinking_budget": 3072,
-            "swarm_lanes": 12,
-            "swarm_max_tok_cap": 12288,
-            "max_tok_exec": 12288,
-        }
-    else:
-        prof = {
-            "level": "balanced",
-            "eco": eco,
-            "plan_lanes": 3,
-            "plan_effort": "minimal",
-            "plan_web_app": False,
-            "svg_lanes": 3,
-            "svg_efforts": ("none", "minimal", "minimal"),
-            "web_lanes": 3,
-            "web_efforts": ("minimal", "minimal", "minimal"),
-            "polish_threshold": 8,
-            "monotonic_visual_check": False,
-            "general_lanes": 4,
-            "general_efforts": ("medium", "medium", "high", "medium"),
-            "general_fast_max_tok": 6144,
-            "synth_effort": "high",
-            "synth_thinking_budget": 2048,
-            "swarm_lanes": 8,
-            "swarm_max_tok_cap": 10240,
-            "max_tok_exec": 10240,
-        }
-
-    if eco:
-        prof["plan_lanes"] = min(prof["plan_lanes"], 2)
-        prof["general_lanes"] = min(prof["general_lanes"], 3)
-        prof["general_fast_max_tok"] = min(prof["general_fast_max_tok"], 5120)
-        prof["swarm_lanes"] = min(prof["swarm_lanes"], 6)
-        prof["swarm_max_tok_cap"] = min(prof["swarm_max_tok_cap"], 6144)
-        prof["max_tok_exec"] = min(prof["max_tok_exec"], 6144)
-    return prof
-
-
-def _maybe_inject_antiloop_nudge(body: dict[str, Any]) -> dict[str, Any]:
-    """Detect repetitive read-only inspection loops in coding harnesses (OMP/Pi/OpenCode) and nudge cleanly."""
-    tools = body.get("tools") or []
-    messages = body.get("messages") or []
-    if not tools or not messages or messages[-1].get("role") != "tool":
-        return body
-    # Gather recent assistant tool calls since the last user message
-    recent_calls: list[tuple[str, str]] = []
-    for m in reversed(messages[:-1]):
-        role = m.get("role")
-        if role == "user":
-            break
-        if role == "assistant" and m.get("tool_calls"):
-            for tc in m["tool_calls"]:
-                fn = (tc.get("function") or {}) if isinstance(tc, dict) else {}
-                nm = str(fn.get("name") or "").lower()
-                args = str(fn.get("arguments") or "")
-                recent_calls.append((nm, args))
-    if len(recent_calls) < 6:
-        return body
-    window = recent_calls[:8]
-    # Abort if any recent call was a write/edit/patch (agent is making forward progress)
-    for nm, args in window:
-        if any(w in nm for w in ("write", "edit", "patch", "replace", "create")):
-            return body
-        if nm in ("bash", "shell", "exec") and not _is_read_only_bash(args) and not any(
-            k in args.lower() for k in ("sed -n", "grep ", "cat ", "head ", "tail ", "ls ")
-        ):
-            return body
-    sigs = [f"{nm}:{re.sub(r'\\s+', ' ', args).strip()[:160]}" for nm, args in window]
-    has_dup = len(set(sigs)) < len(sigs)
-    if not has_dup and len(recent_calls) < 10:
-        return body
-    new_body = dict(body)
-    new_msgs = [dict(m) for m in messages]
-    last_m = dict(new_msgs[-1])
-    nudge = (
-        "\n\n[Efficiency note: You have run multiple consecutive read-only inspections without modifying files. "
-        "Do NOT re-read the same lines again — either apply your concrete edit now, or if the work is already complete "
-        "and verified, finish and present your concise final summary to the user.]"
-    )
-    last_c = last_m.get("content")
-    if isinstance(last_c, str) and "[Efficiency note:" not in last_c:
-        last_m["content"] = last_c + nudge
-        new_msgs[-1] = last_m
-        new_body["messages"] = new_msgs
-        return new_body
-    return body
-
-
-def detect_death_spiral(messages: list[dict[str, Any]]) -> tuple[bool, int, str]:
-    """Detect consecutive failing tool results (>=2) within the current user turn (Death-Spiral).
-
-    Returns (is_spiral, consecutive_error_streak, last_error_excerpt).
-    """
-    if not messages or messages[-1].get("role") != "tool":
-        return False, 0, ""
-    streak = 0
-    last_excerpt = ""
-    for m in reversed(messages):
-        role = m.get("role")
-        if role == "user":
-            break
-        if role != "tool":
-            continue
-        txt = _text_of(m.get("content"))
-        if _ERROR_RE.search(txt):
-            streak += 1
-            if not last_excerpt:
-                err_lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-                last_excerpt = " | ".join(err_lines[-3:])[:260]
-        else:
-            break
-    return streak >= 2, streak, last_excerpt
-
-
-def _inject_death_spiral_backtrack(body: dict[str, Any], streak: int, excerpt: str) -> dict[str, Any]:
-    """Return a shallow-copied request body with a clean-context backtracking directive appended."""
-    msgs = list(body.get("messages") or [])
-    if not msgs:
-        return body
-    directive = (
-        f"[ApexSwarm Death-Spiral Rescue · {streak} consecutive tool failures detected]\n"
-        "STOP repeating the previous failing edit or command. Step back, re-read the exact error from first principles, "
-        "verify your root-cause hypothesis, and choose a fundamentally different fix or targeted inspection."
-    )
-    if excerpt:
-        directive += f"\nLatest failure: {excerpt}"
-    msgs.append({"role": "user", "content": directive})
-    out = dict(body)
-    out["messages"] = msgs
-    return out
-
-
-def classify_turn(
-    body: dict[str, Any],
-    *,
-    default_deep_lanes: int = 20,
-    default_tool_lanes: int = 6,
-) -> RouteDecision:
-    """Compute-optimal turn router (Snell et al.) for coding harnesses (OpenCode, Pi, omp)."""
-    req_model = str(body.get("model") or MODEL_AUTO).strip()
-    if "/" in req_model:
-        req_model = req_model.rsplit("/", 1)[-1]
-    messages = body.get("messages") or []
-    tools = body.get("tools") or []
-    max_tokens = int(body.get("max_tokens") or body.get("max_completion_tokens") or 4096)
-    last_user = _last_user_text(messages).strip()
-    sys_text = "\n".join(_text_of(m.get("content")) for m in messages if m.get("role") in ("system", "developer"))
-    effort = str(body.get("reasoning_effort") or "").strip().lower()
-
-    # Detect problem kind for Tier 2 ApexSwarm
-    combined_contract = sys_text + "\n" + last_user
-    has_images = _messages_have_images(messages)
-    if "<<<<<<< SEARCH" in combined_contract or "SEARCH/REPLACE" in combined_contract:
-        p_kind = "patch"
-    elif _SVG_RE.search(last_user) and not _WEB_APP_RE.search(last_user):
-        p_kind = "svg"
-    elif (
-        _WEB_APP_RE.search(last_user)
-        or ("[Active Studio Artifact" in last_user and ("HTML5" in last_user or "SVG" in last_user or "```html" in last_user.lower()))
-    ) and not re.search(r"\bpython\b", last_user, re.I):
-        p_kind = "web_app"
-    elif re.search(r"\b(javascript|node\.js|typescript)\b", combined_contract, re.I) and re.search(
-        r"(return only|implement|function|module|code)", combined_contract, re.I
-    ):
-        p_kind = "js"
-    elif re.search(r"\bpython\b", combined_contract, re.I) and re.search(
-        r"(return only|implement|def |class |algorithm|code)", combined_contract, re.I
-    ):
-        p_kind = "python"
-    elif re.search(r"(return only .*json|give\s*\{|return\s*\{|json object)", combined_contract, re.I):
-        p_kind = "json"
-    else:
-        p_kind = "general"
-
-    # Explicit model or user slash-tag overrides
-    if req_model == MODEL_FAST or last_user.lower().startswith("/fast "):
-        return RouteDecision("fast", 1, "explicit_fast_model_or_tag", p_kind)
-    if last_user.lower().startswith(("/apex ", "/swarm ")) or req_model == MODEL_MAX:
-        if tools:
-            return RouteDecision("tool_swarm", min(12, max(6, default_tool_lanes + 2)), "explicit_max_with_tools", p_kind)
-        return RouteDecision("apex_deep", default_deep_lanes, "explicit_max_deep", p_kind)
-
-    # Utility / title / micro turns -> always fast 1-lane!
-    if max_tokens <= 256 or _TITLE_PROMPT_RE.search(last_user) or _TITLE_PROMPT_RE.search(sys_text[:600]):
-        return RouteDecision("fast", 1, "utility_or_micro_turn", p_kind)
-    if effort in ("none", "off", "minimal"):
-        return RouteDecision("fast", 1, "low_effort_passthrough", p_kind)
-
-    # Tool-using agentic turns (OpenCode 2, Pi, omp)
-    if tools:
-        last_role = messages[-1].get("role") if messages else ""
-        if last_role == "tool":
-            tool_out = _text_of(messages[-1].get("content"))
-            tool_name = _last_tool_name(messages).lower()
-            is_spiral, err_streak, _ = detect_death_spiral(messages)
-            if is_spiral:
-                rescue_lanes = max(3, min(default_tool_lanes, 6))
-                return RouteDecision(
-                    "tool_swarm",
-                    rescue_lanes,
-                    f"death_spiral_rescue:{tool_name or 'tool'}:x{err_streak}",
-                    p_kind,
-                )
-            has_err = bool(_ERROR_RE.search(tool_out))
-            if has_err:
-                return RouteDecision("tool_swarm", default_tool_lanes, f"tool_error_recovery:{tool_name}", p_kind)
-            # Clean non-error tool continuations fly at Tier 0 fast (1L) so long multi-turn harness sessions stay
-            # crisp (~2-5s/turn instead of 30-80s/turn). Reserve Tier 1 Tool-Swarm for initial task planning,
-            # error/traceback recovery, and explicit `apex-swarm-max`!
-            return RouteDecision("fast", 1, f"clean_tool_continuation:{tool_name or 'tool'}", p_kind)
-
-        # User turn with tools: trivial short greeting/command -> fast; substantive task -> tool_swarm!
-        if len(last_user) < 60 and not _HARD_PROMPT_RE.search(last_user):
-            return RouteDecision("fast", 1, "short_user_turn_with_tools", p_kind)
-        return RouteDecision("tool_swarm", default_tool_lanes, "substantive_tool_turn", p_kind)
-
-    # Non-tool turns: visual Q&A without web_app -> fast by default, or deep parallel synthesis on high/max/ultra;
-    # coding/web_app/svg -> full ApexSwarm!
-    explicit_compute = str(body.get("apex_compute") or "").strip().lower()
-    if has_images and p_kind not in ("web_app", "svg"):
-        if req_model == MODEL_MAX or effort in ("high", "xhigh", "max") or explicit_compute in ("deep", "ultra"):
-            return RouteDecision("apex_deep", min(default_deep_lanes, 6), "multimodal_deep_synthesis", "general")
-        return RouteDecision("fast", 1, "multimodal_vision_turn", p_kind)
-    if p_kind in ("python", "js", "json", "patch", "web_app", "svg"):
-        lanes_pick = min(default_deep_lanes, 6 if p_kind == "svg" else 8) if p_kind in ("web_app", "svg") else default_deep_lanes
-        return RouteDecision("apex_deep", lanes_pick, f"executable_or_structured:{p_kind}", p_kind)
-    if len(last_user) >= 160 or _HARD_PROMPT_RE.search(last_user):
-        return RouteDecision("apex_deep", min(default_deep_lanes, 12), "complex_reasoning_turn", p_kind)
-    return RouteDecision("fast", 1, "simple_conversational_turn", p_kind)
-
-
-def validate_tool_calls(
-    tool_calls: list[dict[str, Any]],
-    tools_spec: list[dict[str, Any]],
-) -> tuple[bool, list[str], float]:
-    """Deterministic schema + syntax gate for candidate tool_calls from parallel swarm lanes.
-
-    Returns (all_valid, diagnostics, quality_bonus).
-    """
-    spec_map: dict[str, dict[str, Any]] = {}
-    for t in tools_spec:
-        fn = t.get("function") if isinstance(t, dict) and isinstance(t.get("function"), dict) else t
-        if isinstance(fn, dict) and isinstance(fn.get("name"), str):
-            spec_map[fn["name"]] = fn
-
-    if not tool_calls:
-        return True, [], 0.0
-
-    errors: list[str] = []
-    bonus = 0.0
-    for idx, tc in enumerate(tool_calls):
-        fn = tc.get("function") if isinstance(tc, dict) else None
-        if not isinstance(fn, dict) or not isinstance(fn.get("name"), str):
-            errors.append(f"tc[{idx}]: missing function.name")
-            continue
-        name = fn["name"]
-        if spec_map and name not in spec_map:
-            errors.append(f"tc[{idx}]: unknown tool '{name}'")
-            continue
-        raw_args = fn.get("arguments", "{}")
-        if isinstance(raw_args, str):
-            try:
-                args = json.loads(raw_args) if raw_args.strip() else {}
-            except json.JSONDecodeError as exc:
-                errors.append(f"tc[{idx}] ({name}): invalid JSON arguments ({exc.msg})")
-                continue
-        elif isinstance(raw_args, dict):
-            args = raw_args
-        else:
-            errors.append(f"tc[{idx}] ({name}): arguments not object/string")
-            continue
-        if not isinstance(args, dict):
-            errors.append(f"tc[{idx}] ({name}): parsed arguments is not a JSON object")
-            continue
-
-        params = (spec_map.get(name) or {}).get("parameters") or {}
-        req_fields = params.get("required") or []
-        for rf in req_fields:
-            if rf not in args or args[rf] is None:
-                errors.append(f"tc[{idx}] ({name}): missing required field '{rf}'")
-        props = params.get("properties") or {}
-        for k, v in args.items():
-            pdef = props.get(k)
-            if isinstance(pdef, dict):
-                expected_t = pdef.get("type")
-                if expected_t == "string" and not isinstance(v, str):
-                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected string")
-                elif expected_t == "integer" and (not isinstance(v, int) or isinstance(v, bool)):
-                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected integer")
-                elif expected_t == "boolean" and not isinstance(v, bool):
-                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected boolean")
-                elif expected_t == "array" and not isinstance(v, list):
-                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected array")
-                elif expected_t == "object" and not isinstance(v, dict):
-                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected object")
-
-        # Bonus deterministic syntax check when a tool writes Python, HTML, or JS files!
-        path_val = str(args.get("path") or args.get("file_path") or args.get("filePath") or "")
-        content_val = args.get("content")
-        if isinstance(content_val, str) and content_val.strip():
-            if path_val.endswith(".py"):
-                try:
-                    ast.parse(content_val)
-                    bonus += 0.5
-                except SyntaxError as exc:
-                    errors.append(f"tc[{idx}] ({name}): Python syntax error in '{path_val}' line {exc.lineno}: {exc.msg}")
-            elif path_val.lower().endswith((".html", ".htm", ".js", ".mjs", ".cjs")):
-                web_ok, web_errs, web_bonus = validate_web_artifact(content_val, path_hint=path_val)
-                if not web_ok:
-                    for we in web_errs:
-                        errors.append(f"tc[{idx}] ({name}): {we} in '{path_val}'")
-                else:
-                    bonus += web_bonus
-
-    return len(errors) == 0, errors, bonus
-
-
-def _candidate_signature(msg: dict[str, Any]) -> str:
-    """Canonical behavioral signature for clustering parallel tool/text candidates."""
-    tcs = msg.get("tool_calls") or []
-    if tcs:
-        sig_items = []
-        for tc in tcs:
-            fn = tc.get("function") or {}
-            name = fn.get("name", "")
-            raw_args = fn.get("arguments", "{}")
-            try:
-                args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                canon_args = json.dumps(args, sort_keys=True, ensure_ascii=False)
-            except Exception:
-                canon_args = str(raw_args)
-            sig_items.append(f"{name}({canon_args})")
-        return "TOOLS:" + "|".join(sig_items)
-    txt = (msg.get("content") or "").strip()
-    return "TEXT:" + re.sub(r"\s+", " ", txt)[:240]
 
 
 @dataclass
@@ -1088,6 +211,19 @@ class ApexSwarmProxy:
         self._backend_mem_cache_gb: float = 0.0
         self._backend_rss_cache_gb: float = 0.0
         self._backend_mem_ts: float = 0.0
+        self._heavy_stage_b_sems: dict[int, asyncio.Semaphore] = {}
+        try:
+            self.soft_deadline_s: float = max(120.0, float(os.environ.get("APEX_SOFT_DEADLINE_S", "540") or "540"))
+        except Exception:
+            self.soft_deadline_s = 540.0
+
+    def _get_heavy_stage_b_sem(self) -> asyncio.Semaphore:
+        loop_id = id(asyncio.get_running_loop())
+        sem = self._heavy_stage_b_sems.get(loop_id)
+        if sem is None:
+            sem = asyncio.Semaphore(1)
+            self._heavy_stage_b_sems[loop_id] = sem
+        return sem
 
     @property
     def resolved_engine(self) -> str:
@@ -1490,6 +626,9 @@ class ApexSwarmProxy:
                     else:
                         clean_msgs.append(m)
                 p["messages"] = clean_msgs
+        _max_ctx = int(os.environ.get("APEX_MAX_CONTEXT", "65536") or 65536)
+        if _max_ctx > 0 and isinstance(p.get("messages"), list):
+            p, _ctx_meta = tool_opt.fit_request_to_context(p, max_context=_max_ctx, min_completion=1024, safety_margin=512)
         return p
 
     async def _backend_chat(self, payload: dict[str, Any], *, use_fast: bool = False) -> dict[str, Any]:
@@ -1524,178 +663,10 @@ class ApexSwarmProxy:
         body: dict[str, Any],
         lanes: int,
         on_progress,
+        route_reason: str = "",
     ) -> tuple[dict[str, Any], str, dict[str, int]]:
         """Tier 1: Parallel Tool-Swarm sharing 100% of conversation + tools prefix via Zero-Copy KV."""
-        messages = body.get("messages") or []
-        tools = body.get("tools") or []
-        max_tokens = int(body.get("max_tokens") or body.get("max_completion_tokens") or 4096)
-
-        is_spiral, err_streak, err_excerpt = detect_death_spiral(messages)
-        rescue_body = _inject_death_spiral_backtrack(body, err_streak, err_excerpt) if is_spiral else body
-        n_clean_rescue = max(1, lanes // 3) if (is_spiral and lanes >= 3) else 0
-        if is_spiral:
-            self.stats.death_spiral_rescues += 1
-            await on_progress(
-                f"[ApexSwarm · Death-Spiral Rescue (B={lanes})] Detected {err_streak} consecutive tool failures -> "
-                f"launching {lanes - n_clean_rescue} clean-context backtrack + {n_clean_rescue} unanchored lanes...\n"
-            )
-        else:
-            await on_progress(
-                f"[ApexSwarm · Tier 1 Tool-Swarm] Launching {lanes} parallel lanes over Zero-Copy shared prefix...\n"
-            )
-
-        # On Splash 1.7.3 use light sampling + low/medium efforts to avoid Inkling-2-Mini's greedy <think> loop,
-        # and quorum cancellation so 1 slow straggler never blocks a harness tool turn!
-        efforts = ["medium", "high", "medium", "high", "medium", "high"] if is_spiral else ["low", "medium", "low", "medium", "low", "medium", "low", "medium"]
-        budgets = [512, 768, 384, 768, 512, 640] if is_spiral else [256, 512, 192, 640, 384, 512, 256, 768]
-        is_splash = self.resolved_engine == "splash"
-        is_clover = self.resolved_engine == "clover"
-        temps = (0.4, 0.55, 0.65, 0.5, 0.6, 0.7) if is_clover else ((0.2, 0.35, 0.5, 0.25, 0.4, 0.55) if is_splash else (0.0,))
-
-        async def _one_lane(idx: int):
-            use_rescue = is_spiral and idx < (lanes - n_clean_rescue)
-            sub = dict(rescue_body if use_rescue else body)
-            sub["model"] = self.backend_model
-            sub["stream"] = False
-            sub["max_tokens"] = min(max_tokens, 12288)
-            sub["temperature"] = temps[idx % len(temps)]
-            sub["reasoning_effort"] = efforts[idx % len(efforts)]
-            sub["thinking_token_budget"] = budgets[idx % len(budgets)]
-            try:
-                return await self._backend_chat(sub)
-            except Exception as exc:
-                return {"_error": str(exc)}
-
-        min_quorum = max(2, lanes - 1) if lanes >= 3 else lanes
-        raw_outs = await apex_swarm.gather_with_quorum([_one_lane(i) for i in range(lanes)], min_done=min_quorum, grace_sec=3.0)
-
-        # IMPORTANT: OpenAI `usage.prompt_tokens` MUST reflect 1-lane conversation context size (NOT N× summed across
-        # parallel lanes!), otherwise coding harnesses (OMP, Pi, OpenCode) think the context window is full and trigger
-        # infinite compaction loops! Keep total parallel compute in `swarm_total_tokens`.
-        lane_prompt_tokens = 0
-        swarm_total_tokens = 0
-        valid_candidates: list[tuple[dict[str, Any], str, float, str, int]] = []  # (msg, finish, bonus, sig, comp_tok)
-        invalid_count = 0
-
-        for res in raw_outs:
-            if not isinstance(res, dict) or "_error" in res:
-                continue
-            u = res.get("usage") or {}
-            p_tok = int(u.get("prompt_tokens") or 0)
-            c_tok = int(u.get("completion_tokens") or 0)
-            t_tok = int(u.get("total_tokens") or (p_tok + c_tok))
-            lane_prompt_tokens = max(lane_prompt_tokens, p_tok)
-            swarm_total_tokens += t_tok
-            ch = (res.get("choices") or [{}])[0]
-            msg = ch.get("message") or {}
-            fin = ch.get("finish_reason") or "stop"
-            if fin == "length":
-                invalid_count += 1
-                self.stats.invalid_tool_calls_rejected += 1
-                continue
-            tcs = msg.get("tool_calls") or []
-            ok, errs, bonus = validate_tool_calls(tcs, tools)
-            if not ok:
-                invalid_count += 1
-                self.stats.invalid_tool_calls_rejected += 1
-                continue
-            if not tcs and not (msg.get("content") or "").strip():
-                invalid_count += 1
-                continue
-            valid_candidates.append((msg, fin, bonus, _candidate_signature(msg), c_tok))
-
-        def _make_usage(comp_tok: int) -> dict[str, int]:
-            return {
-                "prompt_tokens": lane_prompt_tokens,
-                "completion_tokens": comp_tok,
-                "total_tokens": lane_prompt_tokens + comp_tok,
-                "swarm_total_tokens": swarm_total_tokens,
-            }
-
-        if not valid_candidates:
-            # Fallback to first raw non-error response if every lane tripped a strict check
-            first_ok = next((r for r in raw_outs if isinstance(r, dict) and "_error" not in r), None)
-            if first_ok is None:
-                raise RuntimeError("All Tool-Swarm lanes failed on backend")
-            ch0 = (first_ok.get("choices") or [{}])[0]
-            c0 = int((first_ok.get("usage") or {}).get("completion_tokens") or 0)
-            return ch0.get("message") or {"role": "assistant", "content": ""}, ch0.get("finish_reason") or "stop", _make_usage(c0)
-
-        sig_counts = Counter(sig for _, _, _, sig, _ in valid_candidates)
-        await on_progress(
-            f"[ApexSwarm · Tier 1] {len(valid_candidates)}/{lanes} valid candidates "
-            f"(rejected {invalid_count} invalid schema/syntax) -> {len(sig_counts)} distinct action cluster(s).\n"
-        )
-
-        # Rank unique clusters by (vote_count + syntax_bonus)
-        best_by_sig: dict[str, tuple[dict[str, Any], str, float, int]] = {}
-        for msg, fin, bonus, sig, c_tok in valid_candidates:
-            if sig not in best_by_sig or bonus > best_by_sig[sig][2]:
-                best_by_sig[sig] = (msg, fin, bonus, c_tok)
-
-        ranked_sigs = sorted(
-            best_by_sig.keys(),
-            key=lambda s: (sig_counts[s] + best_by_sig[s][2], sig_counts[s]),
-            reverse=True,
-        )
-        top_sig = ranked_sigs[0]
-        if len(ranked_sigs) == 1 or sig_counts[top_sig] >= sig_counts[ranked_sigs[1]] + 2:
-            win_msg, win_fin, _, win_ctok = best_by_sig[top_sig]
-            await on_progress(
-                f"[ApexSwarm · Tier 1] Clear consensus ({sig_counts[top_sig]}/{len(valid_candidates)} votes); emitting verified action.\n"
-            )
-            return win_msg, win_fin, _make_usage(win_ctok)
-
-        # Close race between top-2 distinct actions -> position-swapped pairwise SPCT judge!
-        sig_a, sig_b = ranked_sigs[0], ranked_sigs[1]
-        msg_a, fin_a, _, ctok_a = best_by_sig[sig_a]
-        msg_b, fin_b, _, ctok_b = best_by_sig[sig_b]
-        await on_progress(
-            f"[ApexSwarm · Tier 1] Close race ({sig_counts[sig_a]} vs {sig_counts[sig_b]}) -> running position-swapped SPCT judge...\n"
-        )
-
-        def _fmt_cand(m: dict[str, Any]) -> str:
-            if m.get("tool_calls"):
-                return json.dumps(m["tool_calls"], ensure_ascii=False)[:2400]
-            return str(m.get("content") or "")[:2400]
-
-        ctx_tail = _last_user_text(messages)[-1800:]
-        if messages and messages[-1].get("role") == "tool":
-            ctx_tail += "\n\nLatest tool output:\n" + _text_of(messages[-1].get("content"))[-1200:]
-
-        async def _judge_pair(left: str, right: str) -> str:
-            jp = {
-                "model": self.backend_model,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": "You are a strict coding agent verifier. Compare candidate action A vs B "
-                        "for correctness, safety, exact tool schema compliance, and progress toward the user's goal. "
-                        "Reply with ONE single character: A or B.",
-                    },
-                    {
-                        "role": "user",
-                        "content": f"Context:\n{ctx_tail}\n\nCandidate A:\n{left}\n\nCandidate B:\n{right}\n\nWinner (A or B):",
-                    },
-                ],
-                "max_tokens": 128,
-                "temperature": 0.0,
-                "reasoning_effort": "minimal",
-                "thinking_token_budget": 64,
-            }
-            out = await self._backend_chat(jp)
-            return ((out.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-
-        v1, v2 = await asyncio.gather(
-            _judge_pair(_fmt_cand(msg_a), _fmt_cand(msg_b)),
-            _judge_pair(_fmt_cand(msg_b), _fmt_cand(msg_a)),
-        )
-        norm = [v.strip(" .`*\n").upper() for v in (v1, v2)]
-        if norm == ["B", "A"]:
-            await on_progress("[ApexSwarm · Tier 1] Pairwise judge selected candidate B.\n")
-            return msg_b, fin_b, _make_usage(ctok_b)
-        await on_progress("[ApexSwarm · Tier 1] Pairwise judge selected candidate A.\n")
-        return msg_a, fin_a, _make_usage(ctok_a)
+        return await tool_swarm.run_tool_swarm(self, body, lanes, on_progress, route_reason=route_reason)
 
     async def maybe_pivot_to_english(self, body: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """Language-agnostic English pivot (~0.4s with DFlash2, 0ms for English prompts).
@@ -1715,7 +686,7 @@ class ApexSwarmProxy:
         last_user = _text_of(messages[-1].get("content")).strip()
         user_head, art_sep, art_tail = last_user.partition("\n\n[Active Studio Artifact")
         user_head = user_head.strip()
-        if not user_head or len(user_head) > 6000 or not looks_non_english(user_head):
+        if not user_head or len(user_head) > 16000 or not looks_non_english(user_head):
             return body, None
         # Never expand trivial greetings/short conversational turns ("hola", "ok", "gracias") before routing!
         if len(user_head) < 24 and not _WEB_APP_RE.search(user_head) and not _SVG_RE.search(user_head):
@@ -1736,10 +707,11 @@ class ApexSwarmProxy:
                         },
                         {"role": "user", "content": user_head},
                     ],
-                    "max_tokens": 384,
+                    "max_tokens": min(4096, max(1024, len(user_head) // 2)),
                     "temperature": 0.0,
                     "reasoning_effort": "none",
-                }
+                },
+                use_fast=bool(self.is_hybrid),
             )
             raw = (((res.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
             meta = extract_json_object(raw)
@@ -1780,20 +752,21 @@ class ApexSwarmProxy:
                     {
                         "role": "system",
                         "content": "A reasoning trace was cut off before emitting the final formatted answer. "
-                        "Read the problem and the end of the scratchpad carefully, complete the final step concisely "
-                        "without restarting from scratch, and output the final answer in the exact requested format "
-                        "(e.g. \\boxed{...}, Answer: (X), or concise final result).",
+                        "Read the problem and the end of the scratchpad carefully, finish the final step concisely "
+                        "without restarting from scratch, and output the concrete computed answer in the exact format "
+                        "requested by the problem (using the actual number, expression, or option letter — NEVER output "
+                        "literal placeholder tokens such as ellipses, question marks, TBD, or N/A).",
                     },
                     {
                         "role": "user",
                         "content": f"Problem:\n{prompt[:2500]}\n\nEnd of reasoning scratchpad:\n{tail}\n\n"
-                        "Commit the final answer now:",
+                        "Commit the concrete final answer now:",
                     },
                 ],
-                "max_tokens": 512,
+                "max_tokens": 1024,
                 "temperature": 0.0,
                 "reasoning_effort": "minimal",
-                "thinking_token_budget": 128,
+                "thinking_token_budget": 256,
             }
         )
         u = out.get("usage") or {}
@@ -1801,7 +774,14 @@ class ApexSwarmProxy:
         choice = (out.get("choices") or [{}])[0]
         if choice.get("finish_reason") == "length":
             return ""
-        return ((choice.get("message") or {}).get("content") or "").strip()
+        ans = ((choice.get("message") or {}).get("content") or "").strip()
+        if not ans:
+            return ""
+        # Reject placeholder-only boxed outputs like \boxed{...} or \boxed{?}
+        bm = re.search(r"\\boxed\{([^{}]*)\}", ans)
+        if bm and bm.group(1).strip().lower() in ("", "...", "…", "?", "tbd", "n/a", "none", "x"):
+            return ""
+        return ans
 
     async def _run_python_verifier_lanes(
         self,
@@ -1811,129 +791,10 @@ class ApexSwarmProxy:
         n_lanes: int = 2,
         max_turns: int = 3,
     ) -> tuple[list[tuple[str, str]], list[str]]:
-        """Run independent multi-turn Python REPL sessions via tool-calling `run_python` in apex_sandbox.
-
-        Tool calls cleanly terminate overlong <think> chains on Inkling-2-Mini and allow 1-2 repair rounds
-        when a script hits a runtime error or CPU timeout (rc=-24 / 124).
-        Returns (verified_executions[(code, stdout)], verified_final_answers[str]).
-        """
-        await on_progress(
-            f"[ApexSwarm · Python REPL] Running {n_lanes} parallel multi-turn `run_python` sessions in apex_sandbox...\n"
+        """Run independent multi-turn Python REPL sessions via tool-calling `run_python` in apex_sandbox."""
+        return await tool_swarm.run_python_verifier_lanes(
+            self, prompt, on_progress, agg_usage, n_lanes=n_lanes, max_turns=max_turns
         )
-        verifier_angles = (
-            "Use `run_python` to write a fast, exact Python 3 stdlib script (avoid huge brute-force or unbounded Fraction loops; "
-            "use modular arithmetic, small-case pattern checking, or numerical/symbolic checks). Verify your result, then give the final formatted answer.",
-            "Use `run_python` with an independent mathematical formulation (e.g., coordinate/complex-number geometry, direct simulation, "
-            "or recurrence/polynomial root check) to cross-verify the exact answer, then present the final formatted answer.",
-        )
-
-        async def _one_repl(lane_idx: int) -> tuple[list[tuple[str, str]], str]:
-            msgs: list[dict[str, Any]] = [
-                {
-                    "role": "system",
-                    "content": "You are an expert mathematical problem solver with access to `run_python` (Python 3 stdlib, 8s CPU timeout). "
-                    "Call `run_python` promptly to test ideas, compute exact values, and verify edge cases rather than doing error-prone hand arithmetic. "
-                    "If a script times out or errors, simplify/optimize the algorithm and call `run_python` again. "
-                    "Once verified by `run_python`, reply with the concise final answer preserving the user's exact requested format (e.g. \\boxed{...}).",
-                },
-                {
-                    "role": "user",
-                    "content": f"{prompt[:3500]}\n\nApproach: {verifier_angles[lane_idx % len(verifier_angles)]}",
-                },
-            ]
-            lane_execs: list[tuple[str, str]] = []
-            final_reply = ""
-            for turn in range(max_turns):
-                out = await self._backend_chat(
-                    {
-                        "model": self.backend_model,
-                        "messages": msgs,
-                        "tools": [_RUN_PYTHON_TOOL],
-                        "tool_choice": "auto",
-                        "max_tokens": 8192,
-                        "temperature": 0.35 if lane_idx == 0 else 0.6,
-                        "reasoning_effort": "low" if turn == 0 else "medium",
-                    }
-                )
-                u = out.get("usage") or {}
-                _add_swarm_usage(agg_usage, u)
-                ch0 = (out.get("choices") or [{}])[0]
-                msg0 = ch0.get("message") or {}
-                txt = (msg0.get("content") or "").strip()
-                tcs = msg0.get("tool_calls") or []
-
-                if tcs:
-                    msgs.append({"role": "assistant", "content": txt or None, "tool_calls": tcs})
-                    for tc in tcs[:2]:
-                        tc_id = tc.get("id") or f"call_py_{lane_idx}_{turn}"
-                        fn = tc.get("function") or {}
-                        raw_args = fn.get("arguments") or "{}"
-                        code = ""
-                        try:
-                            parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                            if isinstance(parsed, dict):
-                                code = str(parsed.get("code") or "").strip()
-                        except Exception:
-                            code = extract_code_block(str(raw_args), "python")
-                        if not code:
-                            tool_resp = "Error: empty `code` argument. Pass executable Python 3 stdlib code."
-                        else:
-                            proc = await asyncio.to_thread(apex_sandbox.execute, code, node=None, timeout=8)
-                            stdout_s = (proc.stdout or "").strip()
-                            stderr_s = (proc.stderr or "").strip()
-                            if proc.returncode == 0 and stdout_s:
-                                lane_execs.append((code[:3000], stdout_s[:1200]))
-                                tool_resp = f"exit_code=0\nstdout:\n{stdout_s[:2000]}"
-                            elif proc.returncode in (-24, 124):
-                                tool_resp = (
-                                    f"exit_code={proc.returncode} (CPU TIME LIMIT >8s). "
-                                    "Your algorithm was too slow or blew up integer/Fraction bit-size. "
-                                    "Switch to cycle/period detection, modular arithmetic, closed-form reduction, or float/root-finding and retry!"
-                                )
-                            else:
-                                tool_resp = f"exit_code={proc.returncode}\nstdout:\n{stdout_s[:600]}\nstderr:\n{stderr_s[-1200:]}"
-                        msgs.append({"role": "tool", "tool_call_id": tc_id, "name": "run_python", "content": tool_resp})
-                    continue
-
-                # No tool_call emitted: check if model emitted a fenced Python block directly on Turn 0
-                if not lane_execs and turn < max_turns - 1 and txt:
-                    fenced = extract_code_block(txt, "python")
-                    if fenced and len(fenced) >= 20 and ("print(" in fenced or "def " in fenced):
-                        proc = await asyncio.to_thread(apex_sandbox.execute, fenced, node=None, timeout=8)
-                        stdout_s = (proc.stdout or "").strip()
-                        stderr_s = (proc.stderr or "").strip()
-                        if proc.returncode == 0 and stdout_s:
-                            lane_execs.append((fenced[:3000], stdout_s[:1200]))
-                            msgs.append({"role": "assistant", "content": txt})
-                            msgs.append(
-                                {
-                                    "role": "user",
-                                    "content": f"Sandbox execution result (exit_code=0):\n{stdout_s[:1500]}\n\nNow state the final verified answer cleanly.",
-                                }
-                            )
-                            continue
-                if txt:
-                    final_reply = txt
-                elif lane_execs:
-                    # Had a verified sandbox stdout, recover concise final answer from reasoning/stdout
-                    r_txt = _extract_reasoning_text(ch0)
-                    if r_txt:
-                        final_reply = await self._recover_truncated_scratchpad(
-                            prompt[:1500] + f"\n\nVerified Python stdout:\n{lane_execs[-1][1]}", r_txt, agg_usage
-                        )
-                break
-            return lane_execs, final_reply
-
-        results = await asyncio.gather(*(_one_repl(i) for i in range(n_lanes)), return_exceptions=True)
-        verified_execs: list[tuple[str, str]] = []
-        verified_answers: list[str] = []
-        for r in results:
-            if isinstance(r, tuple):
-                lex, freply = r
-                verified_execs.extend(lex)
-                if lex and freply:
-                    verified_answers.append(freply)
-        return verified_execs, verified_answers
 
     async def _parallel_plan_search(
         self,
@@ -1946,77 +807,9 @@ class ApexSwarmProxy:
         plan_effort: str = "minimal",
     ) -> tuple[str, dict[str, int]]:
         """Domain-agnostic Parallel PlanSearch: k orthogonal compact plans -> 1 winning merged blueprint."""
-        k_plans = max(2, min(4, int(plan_lanes)))
-        await on_progress(f"[ApexSwarm · PlanSearch] Generating {k_plans} parallel execution plans ({kind} · effort={plan_effort})...\n")
-        plan_jobs = []
-        max_plan_tok = 768 if plan_effort == "minimal" else (1280 if plan_effort == "low" else 1792)
-        for idx in range(k_plans):
-            angle = _PLAN_ANGLES[idx % len(_PLAN_ANGLES)]
-            plan_jobs.append(
-                self._backend_chat(
-                    {
-                        "model": self.backend_model,
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": "You are a principal designer and systems architect. Produce a compact, concrete execution blueprint "
-                                "(under 200 words, bullet points) specifying: (1) exact structure, coordinates/interfaces, and explicit part connections, "
-                                "(2) disciplined Design Tokens (restrained tonal palette + 1 signature accent unless multicolor is requested, typography hierarchy, spacing & non-overlapping zones), "
-                                "and (3) edge-case safeguards. Avoid generic AI clichés. Output ONLY the plan, no final code/artifact.",
-                            },
-                            {
-                                "role": "user",
-                                "content": f"Task ({kind}):\n{prompt[:2800]}\n\nPlanning axis: {angle}",
-                            },
-                        ],
-                        "max_tokens": max_plan_tok,
-                        "temperature": 0.0,
-                        "reasoning_effort": plan_effort,
-                    }
-                )
-            )
-        raw_plans = await asyncio.gather(*plan_jobs, return_exceptions=True)
-        usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-        plans: list[str] = []
-        for r in raw_plans:
-            if not isinstance(r, dict):
-                continue
-            u = r.get("usage") or {}
-            _add_swarm_usage(usage, u)
-            txt = (((r.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-            if txt:
-                plans.append(txt[:1800])
-        if not plans:
-            return "", usage
-        if len(plans) == 1:
-            return plans[0], usage
-
-        await on_progress(f"[ApexSwarm · PlanSearch] Merging best blueprint from {len(plans)} plans...\n")
-        merged = await self._backend_chat(
-            {
-                "model": self.backend_model,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": "Select and synthesize the single strongest, most concrete execution blueprint from the candidate plans. "
-                        "Keep exact coordinates, explicit part connections, invariants, and visual/structural rules in under 220 words. "
-                        "Output ONLY the final unified blueprint.",
-                    },
-                    {
-                        "role": "user",
-                        "content": f"Task:\n{prompt[:2200]}\n\n"
-                        + "\n\n".join(f"--- Plan {i+1} ---\n{p}" for i, p in enumerate(plans)),
-                    },
-                ],
-                "max_tokens": 1024 if plan_effort == "minimal" else 1536,
-                "temperature": 0.0,
-                "reasoning_effort": "minimal" if plan_effort == "minimal" else "low",
-            }
+        return await web_svg_pipeline.plan_search_blueprint(
+            self, prompt, contract, kind, on_progress, plan_lanes=plan_lanes, plan_effort=plan_effort
         )
-        u = merged.get("usage") or {}
-        _add_swarm_usage(usage, u)
-        bp = (((merged.get("choices") or [{}])[0].get("message") or {}).get("content") or plans[0]).strip()
-        return bp, usage
 
     async def run_apex_deep(
         self,
@@ -2083,388 +876,12 @@ class ApexSwarmProxy:
         cprof = resolve_compute_profile(body, eco_mode=self.eco_mode)
 
         if decision.problem_kind == "svg":
-            # Generic Vector / SVG Mode: Parallel PlanSearch -> parallel SVG candidates -> XML Gate (<2ms) ->
-            # Native Visual Judge (Splash 1.7.3 Vision on rasterized PNGs) -> monotonic visual polish when below threshold!
-            agg_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-            blueprint, bp_usage = await self._parallel_plan_search(
-                prompt,
-                contract,
-                "svg",
-                on_progress,
-                plan_lanes=cprof["plan_lanes"],
-                plan_effort=cprof["plan_effort"],
-            )
-            _add_swarm_usage(agg_usage, bp_usage)
-
-            k_lanes = cprof["svg_lanes"]
-            await on_progress(
-                f"[ApexSwarm · Tier 2 SVG · {cprof['level']}] Executing winning blueprint across {k_lanes} parallel SVG lanes...\n"
-            )
-            svg_styles = (
-                "Direction A — Swiss Vector Precision: exact anatomical/mechanical geometry where every connected part physically joins (zero floating gaps), disciplined color palette, and crisp balanced line weights.",
-                "Direction B — Editorial Illustration Craft: cohesive tonal harmony, subtle layered gradients, grounded cast shadows, clean figure-ground contrast, and expressive composition filling the viewBox naturally.",
-                "Direction C — Iconic Minimalist Silhouette: bold immediately recognizable forms, uncluttered focal hierarchy, refined negative space, and zero overlapping or clipped elements.",
-                "Direction D — Atmospheric Depth & Micro-Craft: layered atmospheric perspective, tasteful lighting highlights, delicate foreground/background framing, and authentic physical proportions.",
-            )
-            bp_block = f"\n\nWinning Execution Blueprint (follow every geometric connection & rule):\n{blueprint}" if blueprint else ""
-            sub_jobs = []
-            efforts_svg = cprof["svg_efforts"]
-            for i in range(k_lanes):
-                lane_payload: dict[str, Any] = {
-                    "model": self.backend_model,
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": (contract or "You are an expert vector illustrator and SVG engineer.")
-                            + "\nOutput ONLY one complete, valid, self-contained <svg xmlns=\"http://www.w3.org/2000/svg\" ...>...</svg> "
-                            "(compact ~70-150 lines so it completes cleanly through </svg>). No prose outside the SVG.",
-                        },
-                        {
-                            "role": "user",
-                            "content": prompt + bp_block + f"\n\nExecution focus: {svg_styles[i % len(svg_styles)]}",
-                        },
-                    ],
-                    "max_tokens": cprof["max_tok_exec"],
-                    "temperature": (0.35, 0.5, 0.65, 0.45)[i % 4],
-                    "reasoning_effort": efforts_svg[i % len(efforts_svg)],
-                }
-                sub_jobs.append(self._backend_chat(lane_payload))
-            outs = await asyncio.gather(*sub_jobs, return_exceptions=True)
-            valid_svgs: list[tuple[float, int, str]] = []
-            for o in outs:
-                if not isinstance(o, dict):
-                    continue
-                u = o.get("usage") or {}
-                _add_swarm_usage(agg_usage, u)
-                txt = (((o.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-                m_svg = re.search(r"(<svg\b[\s\S]*?</svg>)", txt, flags=re.I)
-                cand = m_svg.group(1).strip() if m_svg else txt
-                ok_s, _errs_s, bonus_s = validate_svg_artifact(cand)
-                if ok_s:
-                    valid_svgs.append((bonus_s, len(cand), cand))
-
-            if not valid_svgs:
-                first_txt = next(
-                    (
-                        (((o.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-                        for o in outs
-                        if isinstance(o, dict)
-                    ),
-                    "",
-                )
-                return {"role": "assistant", "content": first_txt}, "stop", agg_usage
-
-            valid_svgs.sort(key=lambda x: (x[0], x[1]), reverse=True)
-            cands = list(dict.fromkeys(x[2] for x in valid_svgs))[:3]
-            best_svg = cands[0]
-
-            # Visual Judge via native rasterization + Splash Vision (falls back cleanly if unavailable)
-            pngs: list[str | None] = []
-            if self.resolved_engine == "splash" and _QLMANAGE_BIN:
-                pngs = await asyncio.gather(*(asyncio.to_thread(rasterize_svg_to_png_data_url, c) for c in cands))
-
-            if pngs and all(isinstance(p, str) for p in pngs):
-                await on_progress(
-                    f"[ApexSwarm · Tier 2 SVG] Visual Judge inspecting {len(cands)} rendered PNG candidates via Splash Vision...\n"
-                )
-                labels = ["A", "B", "C"][: len(cands)]
-                judge_parts: list[dict[str, Any]] = [
-                    {
-                        "type": "text",
-                        "text": f"Original prompt:\n{prompt[:1500]}\n\nCompare the rendered SVG candidates ({', '.join(labels)}) "
-                        "as a senior art director & geometry critic. Judge: (1) visual fidelity and instant recognizability, "
-                        "(2) exact physical connections (strictly penalize floating/detached limbs, broken frames, or clipped edges), "
-                        "(3) disciplined color harmony, optical balance, and craftsmanship (penalize muddy clutter or generic AI clichés). "
-                        'Return ONLY compact JSON: {"winner":"A|B|C","score":1-10,"flaws":"concise concrete visual flaws in the winner, or empty string if score>=9"}.',
-                    }
-                ]
-                for lbl, png_url in zip(labels, pngs):
-                    judge_parts.append({"type": "text", "text": f"Candidate {lbl}:"})
-                    judge_parts.append({"type": "image_url", "image_url": {"url": png_url}})
-                j_out = await self._backend_chat(
-                    {
-                        "model": self.backend_model,
-                        "messages": [
-                            {"role": "system", "content": "You are a strict visual art & geometry critic. Output ONLY valid JSON."},
-                            {"role": "user", "content": judge_parts},
-                        ],
-                        "max_tokens": 512,
-                        "temperature": 0.0,
-                        "reasoning_effort": "minimal",
-                    }
-                )
-                u = j_out.get("usage") or {}
-                _add_swarm_usage(agg_usage, u)
-                j_raw = (((j_out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-                j_meta = extract_json_object(j_raw) if j_raw else None
-                win_idx = 0
-                v_score = 8
-                v_flaws = ""
-                if isinstance(j_meta, dict):
-                    w_ch = str(j_meta.get("winner") or "A").strip().upper()[:1]
-                    if w_ch in labels:
-                        win_idx = labels.index(w_ch)
-                    try:
-                        v_score = int(j_meta.get("score") or 8)
-                    except Exception:
-                        v_score = 8
-                    v_flaws = str(j_meta.get("flaws") or "").strip()
-                best_svg = cands[win_idx]
-                best_png = pngs[win_idx]
-
-                # Targeted visual polish when Visual Judge spots defects (threshold scales with compute level: 8 balanced / 9 deep+ultra)
-                if v_score < cprof["polish_threshold"] and v_flaws and best_png:
-                    await on_progress(
-                        f"[ApexSwarm · Tier 2 SVG] Visual polish pass (score={v_score}/10) fixing: {v_flaws[:100]}...\n"
-                    )
-                    p_out = await self._backend_chat(
-                        {
-                            "model": self.backend_model,
-                            "messages": [
-                                {
-                                    "role": "system",
-                                    "content": "You are refining an SVG based on a visual inspection of its rendered PNG. "
-                                    "Fix every visual/geometric flaw while preserving all good details. "
-                                    "Output ONLY the complete corrected <svg ...>...</svg>.",
-                                },
-                                {
-                                    "role": "user",
-                                    "content": [
-                                        {
-                                            "type": "text",
-                                            "text": f"Original request:\n{prompt[:1200]}\n\nVisual flaws detected in the rendered image:\n{v_flaws}\n\nCurrent SVG code:\n{best_svg[:10000]}\n\nReturn the improved complete <svg>...</svg>:",
-                                        },
-                                        {"type": "image_url", "image_url": {"url": best_png}},
-                                    ],
-                                },
-                            ],
-                            "max_tokens": cprof["max_tok_exec"],
-                            "temperature": 0.0,
-                            "reasoning_effort": "minimal" if cprof["level"] == "balanced" else "low",
-                        }
-                    )
-                    u = p_out.get("usage") or {}
-                    _add_swarm_usage(agg_usage, u)
-                    p_txt = (((p_out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-                    m_p = re.search(r"(<svg\b[\s\S]*?</svg>)", p_txt, flags=re.I)
-                    if m_p:
-                        refined = m_p.group(1).strip()
-                        ok_r, _, _ = validate_svg_artifact(refined)
-                        if ok_r:
-                            if cprof["monotonic_visual_check"]:
-                                ref_png = await asyncio.to_thread(rasterize_svg_to_png_data_url, refined)
-                                if ref_png:
-                                    # Monotonic check: only accept polish if Vision Judge confirms B (polished) beats A (original)!
-                                    m_out = await self._backend_chat(
-                                        {
-                                            "model": self.backend_model,
-                                            "messages": [
-                                                {"role": "system", "content": "Compare rendered image A vs B against the prompt. Reply with ONE letter: A or B."},
-                                                {
-                                                    "role": "user",
-                                                    "content": [
-                                                        {"type": "text", "text": f"Prompt: {prompt[:800]}\nImage A (original):"},
-                                                        {"type": "image_url", "image_url": {"url": best_png}},
-                                                        {"type": "text", "text": "Image B (refined):"},
-                                                        {"type": "image_url", "image_url": {"url": ref_png}},
-                                                        {"type": "text", "text": "Which is visually better and more accurate? Reply ONLY A or B:"},
-                                                    ],
-                                                },
-                                            ],
-                                            "max_tokens": 192,
-                                            "temperature": 0.0,
-                                            "reasoning_effort": "minimal",
-                                            "thinking_token_budget": 64,
-                                        }
-                                    )
-                                    _add_swarm_usage(agg_usage, m_out.get("usage") or {})
-                                    mv = (((m_out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip().upper()
-                                    if mv == "B":
-                                        best_svg = refined
-                            else:
-                                best_svg = refined
-
-            return {"role": "assistant", "content": best_svg}, "stop", agg_usage
+            return await web_svg_pipeline.run_svg_pipeline(self, prompt, contract, cprof, on_progress)
 
         if decision.problem_kind == "web_app":
-            # Generic Interactive HTML/CSS/JS Web App mode (dashboards, tools, visualizations, games, UIs):
-            # Optional PlanSearch (deep/ultra) -> Parallel orthogonal drafts (preserving screenshots for Splash Vision!) ->
-            # deterministic `node --check` + 40-frame runtime smoke gate -> 2-call symmetric judge!
-            agg_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-            user_imgs = _last_user_image_parts(messages)
-            bp_hint = ""
-            if cprof["plan_web_app"] and not user_imgs:
-                bp_web, bp_u = await self._parallel_plan_search(
-                    prompt,
-                    contract,
-                    "web_app",
-                    on_progress,
-                    plan_lanes=cprof["plan_lanes"],
-                    plan_effort=cprof["plan_effort"],
-                )
-                _add_swarm_usage(agg_usage, bp_u)
-                if bp_web:
-                    bp_hint = f"\n\nWinning Architecture & Physics/UI Blueprint (implement cleanly):\n{bp_web}"
-
-            k_lanes = 2 if user_imgs else cprof["web_lanes"]
-            vis_tag = " (con inspección visual)" if user_imgs else ""
-            await on_progress(
-                f"[ApexSwarm · Tier 2 Web-App · {cprof['level']}] Generating {k_lanes} self-contained HTML5/CSS3/JS candidates in parallel{vis_tag}...\n"
+            return await web_svg_pipeline.run_web_app_pipeline(
+                self, body, messages, prompt, contract, cprof, on_progress
             )
-            max_tok = max(cprof["max_tok_exec"], int(body.get("max_tokens") or cprof["max_tok_exec"]))
-            base_sys = contract or "You are an expert front-end software engineer."
-            web_efforts = cprof["web_efforts"]
-            sub_jobs = []
-            for i in range(k_lanes):
-                angle = _WEB_APP_ANGLES[i % len(_WEB_APP_ANGLES)]
-                user_text = prompt + bp_hint + f"\n\nEngineering focus: {angle}"
-                user_content: Any = [{"type": "text", "text": user_text}, *user_imgs] if user_imgs else user_text
-                sub_msgs = [
-                    {
-                        "role": "system",
-                        "content": base_sys
-                        + "\nDeliver ONE complete, self-contained, production-quality HTML5 file (with inline <style> and <script>). "
-                        "Default Design System (apply ONLY when the user prompt does not specify another theme, aesthetic, or palette): "
-                        "commit to a disciplined tonal palette (neutral elevation scale + 1 signature accent color), crisp typographic hierarchy with tabular numerals, generous negative space, WCAG>=4.5 contrast, and zero overlapping UI. "
-                        "If the user explicitly requests a specific theme, style, or multicolor palette (e.g., neon, space, arcade, retro, pastel), honor the user's request literally. "
-                        "Write crisp, compact, zero-bloat CSS and JS (~240-380 lines total) so the ENTIRE file completes cleanly through </html> without ever truncating. "
-                        "Always define an explicit `.hidden { display: none !important; }` CSS rule for every modal/overlay (start, pause, game-over) so hidden overlays never block gameplay. "
-                        "Zero placeholders, zero TODOs, zero broken external links. Output raw HTML (or one ```html block).",
-                    },
-                    {
-                        "role": "user",
-                        "content": user_content,
-                    },
-                ]
-                sub_jobs.append(
-                    self._backend_chat(
-                        {
-                            "model": self.backend_model,
-                            "messages": sub_msgs,
-                            "max_tokens": max_tok,
-                            "temperature": (0.35, 0.5, 0.65, 0.45)[i % 4],
-                            "reasoning_effort": web_efforts[i % len(web_efforts)],
-                            "thinking_token_budget": (128, 256, 384, 512)[i % 4],
-                        },
-                        # Always use the primary reasoning model (Inkling) for web_app codegen:
-                        # unlike sandbox-verified code/JSON, interactive web apps have no gameplay/logic oracle
-                        # to catch silent non-thinking logic bugs (e.g. broken state updates or DOM bindings).
-                        use_fast=False,
-                    )
-                )
-            quorum_k = max(2, k_lanes - 1) if k_lanes >= 4 else (2 if k_lanes >= 3 else k_lanes)
-            raw_outs = await apex_swarm.gather_with_quorum(sub_jobs, min_done=quorum_k, grace_sec=15.0)
-            outs = [o for o in raw_outs if isinstance(o, dict)]
-            scored: list[tuple[bool, bool, float, int, str]] = []
-            for idx_o, o in enumerate(outs):
-                u = o.get("usage") or {}
-                _add_swarm_usage(agg_usage, u)
-                ch0 = (o.get("choices") or [{}])[0]
-                txt = ((ch0.get("message") or {}).get("content") or "").strip()
-                fin = ch0.get("finish_reason") or "stop"
-                if not txt:
-                    continue
-                m_html = re.search(r"```(?:html)?\s*\n(.*?)```", txt, flags=re.I | re.S)
-                artifact = m_html.group(1) if m_html else re.sub(r"^```(?:html)?\s*\n", "", txt, flags=re.I)
-                ok, _errs, bonus = await asyncio.to_thread(validate_web_artifact, artifact, "index.html")
-                complete = fin == "stop" and ("</html>" in artifact.lower())
-                scored.append((ok, complete, bonus, len(artifact), artifact))
-
-            if not scored:
-                return {"role": "assistant", "content": ""}, "stop", agg_usage
-            valid_pool = [s for s in scored if s[0] and s[1]]
-            n_valid = len(valid_pool)
-            # If every candidate truncated before </html>, auto-complete the strongest partial artifact in 1 fast DFlash2 pass!
-            if not valid_pool:
-                await on_progress(
-                    f"[ApexSwarm · Tier 2 Web-App] 0/{len(scored)} candidates finished cleanly; running fast 1-lane auto-completion + JS syntax gate...\n"
-                )
-                scored.sort(key=lambda s: (s[0], s[2], s[3]), reverse=True)
-                partial = scored[0][4].rstrip()
-                cont = await self._backend_chat(
-                    {
-                        "model": self.backend_model,
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": "You are completing a truncated self-contained HTML5 file. "
-                                "Output ONLY the exact remaining lines to append directly after the last line so the JavaScript is 100% valid, complete, bug-free, and closes cleanly with </script></body></html>. Do not repeat earlier code or add markdown fences.",
-                            },
-                            {
-                                "role": "user",
-                                "content": f"Original request:\n{prompt[:2000]}\n\nTruncated HTML file so far (continue seamlessly from the exact last line):\n{partial[-12000:]}",
-                            },
-                        ],
-                        "max_tokens": 6144,
-                        "temperature": 0.25,
-                        "reasoning_effort": "none",
-                    }
-                )
-                u = cont.get("usage") or {}
-                _add_swarm_usage(agg_usage, u)
-                tail = (((cont.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
-                tail = re.sub(r"^```(?:html|js|javascript)?\s*\n", "", tail.strip(), flags=re.I)
-                tail = re.sub(r"\n?```\s*$", "", tail)
-                merged = partial + "\n" + tail
-                ok_m, _errs_m, bonus_m = await asyncio.to_thread(validate_web_artifact, merged, "index.html")
-                if ok_m:
-                    await on_progress("[ApexSwarm · Tier 2 Web-App] Auto-completion succeeded and passed `node --check` HTML/JS gate!\n")
-                    return {"role": "assistant", "content": f"```html\n{merged}\n```"}, "stop", agg_usage
-                valid_pool = scored
-
-            valid_pool.sort(key=lambda s: (s[0], s[1], s[2], s[3]), reverse=True)
-            top_cands = list(dict.fromkeys(s[4] for s in valid_pool))[:3]
-            await on_progress(
-                f"[ApexSwarm · Tier 2 Web-App] {n_valid}/{len(scored)} candidates passed HTML/JS syntax gate; selecting winner via symmetric rubric judge...\n"
-            )
-            if len(top_cands) == 1:
-                return {"role": "assistant", "content": f"```html\n{top_cands[0]}\n```"}, "stop", agg_usage
-
-            labels = ["A", "B", "C"][: len(top_cands)]
-
-            async def _judge_order(order_idx: list[int]) -> int:
-                blocks = "\n\n".join(
-                    f"=== Candidate {labels[pos]} ===\n{top_cands[ci][:10000]}"
-                    for pos, ci in enumerate(order_idx)
-                )
-                jo = await self._backend_chat(
-                    {
-                        "model": self.backend_model,
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": "Compare the self-contained web application candidates as a principal product designer and front-end engineer. "
-                                "Judge strictly: (1) complete fulfillment of every requirement & bug-free math/physics/DOM (reject any candidate with unit/timescale errors, broken overlays/missing `.hidden` CSS, or inverted collision logic), "
-                                "(2) faithful execution of the user's explicitly requested visual theme and palette (never strip requested neon/space/colorful visuals into plain monochrome; reward crisp rendering, clean spacing, and typographic hierarchy), "
-                                "(3) zero overlap between HUD/controls and primary canvas/content, "
-                                "(4) responsive micro-interactions and 2-second ergonomic clarity. "
-                                f"Start immediately with ONLY one capital letter ({', '.join(labels)}).",
-                            },
-                            {
-                                "role": "user",
-                                "content": f"Specification:\n{prompt[:3000]}\n\n{blocks}",
-                            },
-                        ],
-                        "max_tokens": 1536,
-                        "temperature": 0.0,
-                        "reasoning_effort": "minimal",
-                        "thinking_token_budget": 128,
-                    },
-                    use_fast=False,
-                )
-                u = jo.get("usage") or {}
-                _add_swarm_usage(agg_usage, u)
-                raw_v = (((jo.get("choices") or [{}])[0].get("message") or {}).get("content") or "A").strip().upper()
-                for pos, ch in enumerate(labels):
-                    if raw_v.startswith(ch):
-                        return order_idx[pos]
-                return order_idx[0]
-
-            fwd_order = list(range(len(top_cands)))
-            rev_order = list(reversed(fwd_order))
-            pick1, pick2 = await asyncio.gather(_judge_order(fwd_order), _judge_order(rev_order))
-            best_i = pick1 if pick1 == pick2 else fwd_order[0]
-            return {"role": "assistant", "content": f"```html\n{top_cands[best_i]}\n```"}, "stop", agg_usage
 
         if decision.problem_kind == "general":
             # Generic Deep Reasoning / Math / Knowledge / Design:
@@ -2616,44 +1033,78 @@ class ApexSwarmProxy:
                     f"[ApexSwarm · Headroom Escalation] Stage A hit token ceiling -> launching 1 deep {deep_headroom}-tok lane"
                     + (" + 2 `run_python` REPL lanes...\n" if is_quant else "...\n")
                 )
-                prose_task = asyncio.create_task(
-                    self._backend_chat(
-                        {
-                            "model": self.backend_model,
-                            "messages": _make_general_msgs(angles[0]),
-                            "max_tokens": deep_headroom,
-                            "temperature": 0.55,
-                            "reasoning_effort": "high",
-                        }
+                async with self._get_heavy_stage_b_sem():
+                    t_stage_b0 = time.monotonic()
+                    stage_a_canon = {
+                        ck for ck in (_extract_canonical_answer(c[0]) for c in cands) if ck is not None
+                    }
+                    prose_task = asyncio.create_task(
+                        self._backend_chat(
+                            {
+                                "model": self.backend_model,
+                                "messages": _make_general_msgs(angles[0]),
+                                "max_tokens": deep_headroom,
+                                "temperature": 0.55,
+                                "reasoning_effort": "high",
+                            }
+                        )
                     )
-                )
-                py_verifier_task = (
-                    asyncio.create_task(self._run_python_verifier_lanes(prompt, on_progress, agg_usage, n_lanes=2, max_turns=3))
-                    if is_quant
-                    else None
-                )
-                if py_verifier_task is not None:
-                    try:
-                        py_evidence, repl_answers = await py_verifier_task
-                    except Exception:
-                        py_evidence, repl_answers = [], []
-                    # If 2 independent verified `run_python` REPL sessions agree on the exact same canonical answer ->
-                    # cancel the long 28K prose lane immediately to save GPU time & heat!
-                    if len(repl_answers) >= 2:
-                        rk = [_extract_canonical_answer(a) for a in repl_answers]
-                        if rk[0] is not None and rk[0] == rk[1]:
-                            if not prose_task.done():
-                                prose_task.cancel()
-                                await asyncio.gather(prose_task, return_exceptions=True)
-                            await on_progress(
-                                f"[ApexSwarm · Python REPL Consensus] 2/2 sandbox-verified sessions agreed ({rk[0]}) -> cancelled 28K lane & closing!\n"
+                    py_verifier_task = (
+                        asyncio.create_task(self._run_python_verifier_lanes(prompt, on_progress, agg_usage, n_lanes=2, max_turns=3))
+                        if is_quant
+                        else None
+                    )
+                    if py_verifier_task is not None:
+                        try:
+                            py_evidence, repl_answers = await asyncio.wait_for(
+                                py_verifier_task,
+                                timeout=max(90.0, self.soft_deadline_s * 0.55),
                             )
-                            return {"role": "assistant", "content": repl_answers[0]}, "stop", agg_usage
-                    cands.extend((answer, "stop") for answer in repl_answers)
-                try:
-                    p_out = await prose_task
-                except asyncio.CancelledError:
-                    p_out = None
+                        except asyncio.TimeoutError:
+                            py_verifier_task.cancel()
+                            await asyncio.gather(py_verifier_task, return_exceptions=True)
+                            await on_progress(
+                                "[ApexSwarm · Anytime Deadline] Python REPL verifier hit soft budget -> continuing with prose/Stage-A synthesis...\n"
+                            )
+                            py_evidence, repl_answers = [], []
+                        except Exception:
+                            py_evidence, repl_answers = [], []
+                        # Early-stop #1: 2 independent verified `run_python` REPL sessions agree -> cancel 28K prose lane!
+                        if len(repl_answers) >= 2:
+                            rk = [_extract_canonical_answer(a) for a in repl_answers]
+                            if rk[0] is not None and rk[0] == rk[1]:
+                                if not prose_task.done():
+                                    prose_task.cancel()
+                                    await asyncio.gather(prose_task, return_exceptions=True)
+                                await on_progress(
+                                    f"[ApexSwarm · Python REPL Consensus] 2/2 sandbox-verified sessions agreed ({rk[0]}) -> cancelled 28K lane & closing!\n"
+                                )
+                                return {"role": "assistant", "content": repl_answers[0]}, "stop", agg_usage
+                        # Early-stop #2: 1+ verified `run_python` REPL session agrees with an analytical Stage-A candidate!
+                        if repl_answers and stage_a_canon:
+                            for ra in repl_answers:
+                                rck = _extract_canonical_answer(ra)
+                                if rck is not None and rck in stage_a_canon:
+                                    if not prose_task.done():
+                                        prose_task.cancel()
+                                        await asyncio.gather(prose_task, return_exceptions=True)
+                                    await on_progress(
+                                        f"[ApexSwarm · REPL+StageA Consensus] Verified Python REPL matched Stage-A answer ({rck}) -> cancelled 28K lane & closing!\n"
+                                    )
+                                    return {"role": "assistant", "content": ra}, "stop", agg_usage
+                        cands.extend((answer, "stop") for answer in repl_answers)
+                    rem_prose_s = max(60.0, self.soft_deadline_s - (time.monotonic() - t_stage_b0))
+                    try:
+                        p_out = await asyncio.wait_for(prose_task, timeout=rem_prose_s)
+                    except asyncio.TimeoutError:
+                        prose_task.cancel()
+                        await asyncio.gather(prose_task, return_exceptions=True)
+                        await on_progress(
+                            f"[ApexSwarm · Anytime Deadline] 28K lane reached soft deadline ({int(self.soft_deadline_s)}s) -> harvesting best available REPL/Stage-A answer!\n"
+                        )
+                        p_out = None
+                    except asyncio.CancelledError:
+                        p_out = None
                 if isinstance(p_out, dict):
                     u = p_out.get("usage") or {}
                     _add_swarm_usage(agg_usage, u)
@@ -2711,7 +1162,8 @@ class ApexSwarmProxy:
                     if is_quant
                     else None
                 )
-                b_outs = await apex_swarm.gather_with_quorum(b_coros, min_done=min_b, grace_sec=5.0)
+                b_grace = 90.0 if cprof["level"] == "ultra" else (45.0 if cprof["level"] == "deep" else 15.0)
+                b_outs = await apex_swarm.gather_with_quorum(b_coros, min_done=min_b, grace_sec=b_grace)
                 b_recover_jobs = []
                 for o in b_outs:
                     if not isinstance(o, dict):
@@ -2737,7 +1189,14 @@ class ApexSwarmProxy:
 
                 if py_verifier_task is not None:
                     try:
-                        py_evidence, repl_answers = await py_verifier_task
+                        py_evidence, repl_answers = await asyncio.wait_for(
+                            py_verifier_task,
+                            timeout=max(90.0, self.soft_deadline_s * 0.50),
+                        )
+                    except asyncio.TimeoutError:
+                        py_verifier_task.cancel()
+                        await asyncio.gather(py_verifier_task, return_exceptions=True)
+                        py_evidence, repl_answers = [], []
                     except Exception:
                         py_evidence, repl_answers = [], []
                     cands.extend((answer, "stop") for answer in repl_answers)
@@ -2789,16 +1248,16 @@ class ApexSwarmProxy:
                         },
                         {
                             "role": "user",
-                            "content": f"Original request:\n{prompt[:4000]}\n\n"
-                            + "\n\n".join(f"--- Candidate {i+1} ---\n{c[:10000]}" for i, (c, _) in enumerate(cands[: max(k_lanes, 4)]))
+                            "content": f"Original request:\n{prompt[:16000]}\n\n"
+                            + "\n\n".join(f"--- Candidate {i+1} ---\n{c[:20000]}" for i, (c, _) in enumerate(cands[: max(k_lanes, 4)]))
                             + py_block,
                         },
                     ],
                     "max_tokens": stage_b_max,
                     "temperature": 0.25,
                     # Inkling on Splash opens its own reasoning, so its thinking budget may not take effect.
-                    "reasoning_effort": cprof["synth_effort"] if is_quant else "minimal",
-                    "thinking_token_budget": min(cprof["synth_thinking_budget"], stage_b_max // 4),
+                    "reasoning_effort": cprof["synth_effort"] if (is_quant or cprof["level"] in ("deep", "ultra")) else "minimal",
+                    "thinking_token_budget": min(cprof["synth_thinking_budget"], stage_b_max // 3),
                 }
             )
             u = synth_out.get("usage") or {}
@@ -2839,6 +1298,14 @@ class ApexSwarmProxy:
             max_tokens_cap=int(cprof["swarm_max_tok_cap"]),
             fast_endpoint=self.fast_backend_url if allow_fast_swarm else None,
             fast_model=self.fast_backend_model if allow_fast_swarm else None,
+            strict_fast_hit=(decision.route_mode in ("strong_direct", "hybrid_cascade")),
+            fast_cascade_exit=(
+                decision.route_mode == "hybrid_cascade"
+                and decision.use_fast_wave1a is False
+                and os.environ.get("APEX_AGGRESSIVE_CASCADE_EXIT", "").strip().lower() in ("1", "true", "yes")
+            ),
+            fast_transcribe_endpoint=self.fast_backend_url if self.is_hybrid else None,
+            fast_transcribe_model=self.fast_backend_model if self.is_hybrid else None,
         )
         with apex_sandbox.sandbox_scope():
             answer = await swarm.solve()
@@ -3106,130 +1573,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
     async def apex_visual_audit(request: Request):
         """Fast 1-lane Vision QA + deterministic HTML/JS gate + interactive start check (~1.6s on Splash 1.7.3)."""
         body = await request.json()
-        img_url = str(body.get("image_data_url") or "").strip()
-        user_prompt = str(body.get("prompt") or "").strip()[:1500]
-        code_str = str(body.get("code") or "")
-        raw_errs = body.get("console_errors") or []
-        console_errors = [str(e).strip()[:240] for e in raw_errs if str(e).strip()][:6]
-        interaction = body.get("interaction") if isinstance(body.get("interaction"), dict) else {}
-
-        t0 = time.perf_counter()
-        hard_issues: list[str] = []
-
-        # 1. Deterministic HTML/JS structural & 40-frame runtime smoke gate (catches truncated <script>/</html>!)
-        if code_str.strip() and ("<html" in code_str.lower() or "<!doctype html" in code_str.lower() or "<script" in code_str.lower()):
-            ok_code, code_errs, _ = await asyncio.to_thread(validate_web_artifact, code_str, "index.html")
-            if not ok_code:
-                for ce in code_errs[:4]:
-                    hard_issues.append(f"Código HTML/JS inválido o truncado: {ce}")
-
-        # 2. Live WKWebView console errors
-        for ce in console_errors[:3]:
-            hard_issues.append(f"Error JS en consola: {ce}")
-
-        # 3. Live WKWebView interactive click-to-start probe results
-        if interaction:
-            if interaction.get("clickedStart") and interaction.get("overlayStillVisible"):
-                hard_issues.append(
-                    "Al pulsar el botón de inicio, la pantalla/overlay inicial no desapareció (el juego no arrancó al hacer clic)."
-                )
-            if interaction.get("hasCanvas") and interaction.get("canvasBlank"):
-                hard_issues.append("El lienzo <canvas> aparece completamente vacío o negro tras iniciar.")
-            if interaction.get("hasCanvas") and interaction.get("clickedStart") and interaction.get("canvasChanged") is False:
-                hard_issues.append("El tablero/canvas no mostró ningún cambio visual tras pulsar inicio y teclas de movimiento.")
-
-        def visual_unavailable(reason: str):
-            return JSONResponse(
-                {
-                    "status": "deterministic_failure" if hard_issues else "unavailable",
-                    "ok": False if hard_issues else None,
-                    "score": 3 if hard_issues else None,
-                    "summary": hard_issues[0][:140] if hard_issues else reason,
-                    "issues": hard_issues[:6],
-                    "seconds": round(time.perf_counter() - t0, 2),
-                }
-            )
-
-        if not img_url.startswith("data:image/"):
-            return visual_unavailable("Sin captura disponible")
-
-        err_block = ""
-        if hard_issues:
-            err_block = "\nHard runtime/interactive failures already detected:\n" + "\n".join(f"- {e}" for e in hard_issues)
-        inter_note = ""
-        if interaction.get("clickedStart"):
-            inter_note = (
-                "\nNOTE: The test harness ALREADY clicked the Start/Play button and sent movement keys before taking this screenshot. "
-                "If the screenshot STILL shows an unstarted start-menu overlay blocking the game, you MUST mark ok=false and score<=4."
-            )
-
-        try:
-            out = await proxy._backend_chat(
-                {
-                    "model": proxy.backend_model,
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": "You are a strict visual QA & game/UI inspector reviewing a live rendered screenshot of an HTML5/CSS3/JS game or web app. "
-                            "Detect concrete, real visual defects: blank or black screen, unrendered canvas, game stuck on start overlay after clicking Start, "
-                            "severely clipped or overflowing board/playfield, overlapping text/HUD/controls, invisible player/sprites, or unreadable contrast. "
-                            "Be pragmatic: an actively playable game board with legible HUD and no overlap scores 8-10 and ok=true. "
-                            'Return ONLY compact JSON: {"ok": true|false, "score": 1-10, "summary": "<short Spanish summary <=120 chars>", "issues": ["<concrete defect in Spanish>", ...]}.',
-                        },
-                        {
-                            "role": "user",
-                            "content": [
-                                {
-                                    "type": "text",
-                                    "text": f"Original user request:\n{user_prompt or 'HTML5 interactive web app / game'}{inter_note}{err_block}\n\nInspect the live screenshot and return ONLY JSON:",
-                                },
-                                {"type": "image_url", "image_url": {"url": img_url}},
-                            ],
-                        },
-                    ],
-                    "max_tokens": 768,
-                    "temperature": 0.0,
-                    "reasoning_effort": "minimal",
-                    "thinking_token_budget": 128,
-                }
-            )
-            choice = (out.get("choices") or [{}])[0]
-            raw = ((choice.get("message") or {}).get("content") or "").strip()
-            meta = extract_json_object(raw) if raw and choice.get("finish_reason") != "length" else None
-        except Exception as exc:
-            return visual_unavailable(f"Auditoría visual no disponible ({type(exc).__name__})")
-
-        if (
-            not isinstance(meta, dict)
-            or type(meta.get("ok")) is not bool
-            or type(meta.get("score")) is not int
-            or not 1 <= meta["score"] <= 10
-        ):
-            return visual_unavailable("El verificador visual no devolvió un resultado válido")
-
-        score = meta["score"]
-        ok_flag = meta["ok"] and score >= 8
-        summary = str(meta.get("summary") or "").strip()[:160]
-        issues: list[str] = []
-        raw_iss = meta.get("issues")
-        if isinstance(raw_iss, list):
-            issues = [str(x).strip()[:200] for x in raw_iss if str(x).strip()][:5]
-
-        if hard_issues:
-            ok_flag = False
-            score = min(score, 4)
-            issues = hard_issues + [x for x in issues if x not in hard_issues]
-            summary = hard_issues[0][:150]
-        return JSONResponse(
-            {
-                "status": "verified",
-                "ok": ok_flag,
-                "score": score,
-                "summary": summary,
-                "issues": issues[:6],
-                "seconds": round(time.perf_counter() - t0, 2),
-            }
-        )
+        return JSONResponse(await web_svg_pipeline.run_visual_audit(proxy, body))
 
     @app.get("/v1/models")
     async def list_models():
@@ -3247,7 +1591,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 "loaded": True,
                 "active": True,
                 "context_length": ctx_len,
-                "max_output_tokens": 16384,
+                "max_output_tokens": 32768,
                 "input_modalities": modalities,
                 "reasoning_efforts": ["none", "low", "medium", "high", "xhigh"],
             }
@@ -3336,9 +1680,29 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         # ---- TIER 0: DIRECT 1-LANE PASSTHROUGH (ZERO LATENCY OVERHEAD!) ----
         if decision.tier == "fast":
             proxy.stats.tier0_fast += 1
-            use_fast_t0 = bool(proxy.is_hybrid and not _messages_have_images(body.get("messages") or []))
+            _last_u_txt = _text_of((body.get("messages") or [{}])[-1].get("content")) if body.get("messages") else ""
+            _has_tools = bool(body.get("tools") or [])
+            _small_fast_blocked = jev_router.is_small_fast_model(proxy.fast_backend_model) and (
+                _has_tools
+                or (
+                    decision.reason == "low_effort_passthrough"
+                    and decision.route_mode != "fast_direct"
+                    and (decision.problem_kind != "general" or len(_last_u_txt) > 260)
+                )
+            )
+            use_fast_t0 = bool(
+                proxy.is_hybrid
+                and not _messages_have_images(body.get("messages") or [])
+                and not _small_fast_blocked
+            )
             t0_url = proxy.fast_backend_url if use_fast_t0 else proxy.backend_url
-            fwd = proxy._prepare_backend_payload(body, use_fast=use_fast_t0)
+            t0_body = dict(body)
+            _concise_ov = tool_opt.concise_continuation_overrides(
+                decision.reason, str(body.get("reasoning_effort") or "")
+            )
+            if _concise_ov:
+                t0_body.update(_concise_ov)
+            fwd = proxy._prepare_backend_payload(t0_body, use_fast=use_fast_t0)
             sess = await proxy.session()
             if stream:
                 async def _passthrough_sse():
@@ -3393,7 +1757,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
 
             t0 = time.perf_counter()
             if decision.tier == "tool_swarm":
-                msg_out, fin, usage = await proxy.run_tool_swarm(body, decision.lanes, _collect_prog)
+                msg_out, fin, usage = await proxy.run_tool_swarm(body, decision.lanes, _collect_prog, route_reason=decision.reason)
             else:
                 msg_out, fin, usage = await proxy.run_apex_deep(body, decision, _collect_prog)
             msg_copy = dict(msg_out)
@@ -3447,7 +1811,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                         )
                     )
                     if decision.tier == "tool_swarm":
-                        msg_out, fin, usage = await proxy.run_tool_swarm(body, decision.lanes, _emit_prog)
+                        msg_out, fin, usage = await proxy.run_tool_swarm(body, decision.lanes, _emit_prog, route_reason=decision.reason)
                     else:
                         msg_out, fin, usage = await proxy.run_apex_deep(body, decision, _emit_prog)
                     elapsed = time.perf_counter() - t0

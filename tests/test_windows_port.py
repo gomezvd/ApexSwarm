@@ -105,7 +105,10 @@ def test_windows_scripts_vram_tiers_and_pr1_startup_fixes():
     assert "$Process.HasExited" in start_ps
 
     # VRAM-tier auto-selection for Windows (matching macOS GSQ-RCO tiers)
-    assert "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf" in install_ps
+    assert "strata-inkling-0.1.71" in install_ps
+    assert "Inkling-2-Mini-SQv2-20.strata" in install_ps
+    assert "Inkling-2-Mini-SQ-10.strata" in install_ps
+    assert "dflash2.safetensors" in install_ps
     assert "Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf" in install_ps
     assert "Resolve-InklingGguf" in start_ps
     assert "--kv-offload" in start_ps

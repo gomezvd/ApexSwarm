@@ -1,9 +1,9 @@
 ﻿<#
 .SYNOPSIS
-    ApexSwarm Windows 10/11 x64 Installer (Strata-Inkling 0.1.70 + Optional Clover llama.cpp b12816).
+    ApexSwarm Windows 10/11 x64 Installer (Strata-Inkling 0.1.71 + Optional Clover llama.cpp b12816).
 .DESCRIPTION
     Auto-detects NVIDIA GPU (CUDA 12 / CUDA 13) or AMD Radeon (HIP), installs the latest
-    ApexSwarm Control runtime + Strata-Inkling 0.1.70 (Inkling-2-Mini + DSpark + Vision),
+    ApexSwarm Control runtime + Strata-Inkling 0.1.71 (Inkling-2-Mini + DSpark + Vision),
     optionally adds Clover (Qwen3.6-35B-A3B MXFP4 via llama.cpp b12816) for Dual-Brain Hybrid mode,
     and creates a native Desktop shortcut opening Edge WebView2 (--app mode).
 .EXAMPLE
@@ -133,14 +133,14 @@ function Download-File {
     if ($LASTEXITCODE -ne 0) { throw "Falló la descarga: $Url" }
 }
 
-# 5. Download prebuilt Windows CUDA engines (Strata-Inkling 0.1.70 + optional llama.cpp b12816)
+# 5. Download prebuilt Windows CUDA engines (Strata-Inkling 0.1.71 + optional llama.cpp b12816)
 Write-Host "`n[4/6] Descargando motor GPU precompilado..." -ForegroundColor Yellow
 if ($gpuVendor -eq "nvidia") {
     $strataFlavor = if ($useCuda13) { "cuda-cuda13" } else { "cuda-cuda12" }
-    $strataTgz = "$InstallDir\engines\strata-inkling-0.1.70-windows-x86_64-$strataFlavor.tar.gz"
+    $strataTgz = "$InstallDir\engines\strata-inkling-0.1.71-windows-x86_64-$strataFlavor.tar.gz"
     $controlZip = "$InstallDir\engines\strata-control-0.1.70-windows-x86_64.zip"
 
-    Download-File "https://github.com/Niko1221/Strata/releases/download/v0.2.23/strata-inkling-0.1.70-windows-x86_64-$strataFlavor.tar.gz" $strataTgz
+    Download-File "https://github.com/Niko1221/Strata/releases/download/v0.2.23/strata-inkling-0.1.71-windows-x86_64-$strataFlavor.tar.gz" $strataTgz
     Download-File "https://github.com/Niko1221/Strata/releases/download/v0.2.23/strata-control-0.1.70-windows-x86_64.zip" $controlZip
 
     & tar.exe -xzf $strataTgz -C "$InstallDir\engines\strata-inkling"
@@ -163,34 +163,35 @@ if ($WithClover -or $gpuVendor -ne "nvidia") {
     }
 }
 
-# 6. Download Inkling-2-Mini weights automatically adapted to detected GPU VRAM (mirroring macOS RAM tiers)
-#   - >= 22 GB VRAM : unsloth/Inkling-2-Mini-GGUF (UD-Q4_K_M ~16.5 GB, 8L, 65K ctx)
-#   - 14..21 GB VRAM: ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF (IQ3_S 11.43 GB · 99.2% recovery, Eco 4L, 32K ctx)
-#   - < 14 GB VRAM  : ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF (Q2_K_XL 9.79 GB · 98.0% recovery, Eco 2L, 16K ctx)
+# 6. Download Inkling-2-Mini weights automatically adapted to detected GPU VRAM (Strata 0.1.71 + DFlash 2)
+#   - >= 22 GB VRAM : strata-engine/Inkling-2-Mini-Strata (SQv2-20.strata 19.37 GB lossless SF4+MX8, 8-16L, 803 tok/s 16L)
+#   - 12..21 GB VRAM: strata-engine/Inkling-2-Mini-Strata (SQ-10.strata 10.47 GB native compact, 100% GPU on 12-16 GB, 689 tok/s 16L)
+#   - < 12 GB VRAM  : ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF (Q2_K_XL 9.79 GB, Eco 2L, kv-offload on)
 if (-not $SkipModelDownload) {
+    $strataPackBase = "https://huggingface.co/strata-engine/Inkling-2-Mini-Strata/resolve/5623ceb47d7a01db827460ce1c23e7818a75661b"
     if ($vramGB -ge 22) {
-        $ggufName = "Inkling-2-Mini-UD-Q4_K_M.gguf"
-        $ggufUrl = "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/main/$ggufName"
-        $mmprojName = "mmproj-F16.gguf"
-        $mmprojUrl = "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/main/Old_Support/mmproj-F16.gguf_file"
-        $vramTier = ">=22 GB VRAM (UD-Q4_K_M · ~16.5 GB)"
-    } elseif ($vramGB -ge 14) {
-        $ggufName = "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"
-        $ggufUrl = "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/main/$ggufName"
-        $mmprojName = "mmproj-Inkling-2-Mini-BF16.gguf"
-        $mmprojUrl = "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/main/$mmprojName"
-        $vramTier = "14-21 GB VRAM (GSQ-RCO IQ3_S · 11.43 GB · 99.2%)"
+        $ggufName = "Inkling-2-Mini-SQv2-20.strata"
+        $ggufUrl = "$strataPackBase/$ggufName"
+        $mmprojName = "Inkling-2-Mini-Vision-v2.strata"
+        $mmprojUrl = "$strataPackBase/$mmprojName"
+        $vramTier = ">=22 GB VRAM (Strata SQv2-20 lossless · 19.37 GB · 803 tok/s)"
+    } elseif ($vramGB -ge 12) {
+        $ggufName = "Inkling-2-Mini-SQ-10.strata"
+        $ggufUrl = "$strataPackBase/$ggufName"
+        $mmprojName = "Inkling-2-Mini-Vision-v2.strata"
+        $mmprojUrl = "$strataPackBase/$mmprojName"
+        $vramTier = "12-21 GB VRAM (Strata SQ-10 nativo · 10.47 GB · 689 tok/s)"
     } else {
         $ggufName = "Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf"
         $ggufUrl = "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/main/$ggufName"
         $mmprojName = "mmproj-Inkling-2-Mini-BF16.gguf"
         $mmprojUrl = "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/main/$mmprojName"
-        $vramTier = "<14 GB VRAM / Eco (GSQ-RCO Q2_K_XL · 9.79 GB · 98.0%)"
+        $vramTier = "<12 GB VRAM / Eco (GSQ-RCO Q2_K_XL · 9.79 GB)"
     }
     $installedGgufPath = "$InstallDir\models\inkling-2-mini\$ggufName"
     Write-Host "`n[5/6] Descargando Inkling-2-Mini adaptado a tu GPU: $vramTier..." -ForegroundColor Yellow
     Download-File $ggufUrl $installedGgufPath
-    Download-File "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/main/dspark-Inkling-2-Mini-Q8_0.gguf" "$InstallDir\models\inkling-2-mini\dspark-Inkling-2-Mini-Q8_0.gguf"
+    Download-File "https://huggingface.co/strata-engine/Inkling-2-Mini-DFlash2/resolve/04ecd36faef74e696f0a7b6b3c119264442a6234/Inkling-2-Mini-DFlash2-mix.safetensors" "$InstallDir\models\inkling-2-mini\dflash2.safetensors"
     Download-File $mmprojUrl "$InstallDir\models\inkling-2-mini\$mmprojName"
 
     # Export tokenizer pack using strata-inkling.exe --export-tokenizer (or HF JSONs)

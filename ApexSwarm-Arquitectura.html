@@ -1,0 +1,1074 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ApexSwarm v5 — Arquitectura Técnica Interactiva / Technical Architecture</title>
+<style>
+  :root {
+    --bg: #080a0f;
+    --bg2: #0d1119;
+    --card: #121723;
+    --card2: #171e2e;
+    --border: rgba(148, 163, 184, 0.16);
+    --border-hi: rgba(56, 189, 248, 0.45);
+    --t1: #f1f5f9;
+    --t2: #94a3b8;
+    --t3: #64748b;
+    --blue: #38bdf8;
+    --violet: #a78bfa;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --rose: #fb7185;
+    --cyan: #22d3ee;
+    --radius: 14px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Inter, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    background:
+      radial-gradient(1200px 600px at 15% -10%, rgba(56, 189, 248, 0.10), transparent 60%),
+      radial-gradient(900px 520px at 85% 5%, rgba(167, 139, 250, 0.10), transparent 55%),
+      var(--bg);
+    color: var(--t1);
+    font-family: var(--sans);
+    line-height: 1.62;
+    min-height: 100vh;
+  }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    font-family: var(--mono);
+    font-size: 0.86em;
+    background: rgba(56, 189, 248, 0.10);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    color: #bae6fd;
+    padding: 1px 6px;
+    border-radius: 6px;
+  }
+
+  /* Header / Nav */
+  .topbar {
+    position: sticky; top: 0; z-index: 60;
+    backdrop-filter: blur(16px);
+    background: rgba(8, 10, 15, 0.84);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1240px; margin: 0 auto; padding: 12px 22px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; letter-spacing: -0.01em;
+  }
+  .brand-dot {
+    width: 11px; height: 11px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--blue), var(--violet));
+    box-shadow: 0 0 14px rgba(56, 189, 248, 0.7);
+  }
+  .brand-pill {
+    font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+    background: rgba(167, 139, 250, 0.15); border: 1px solid rgba(167, 139, 250, 0.35); color: #ddd6fe;
+  }
+  .nav-links {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 13px;
+  }
+  .nav-links a { color: var(--t2); font-weight: 500; transition: color .15s; }
+  .nav-links a:hover { color: var(--t1); text-decoration: none; }
+  .nav-right { display: flex; align-items: center; gap: 10px; }
+  .btn-link {
+    font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 9px;
+    border: 1px solid var(--border); background: var(--card); color: var(--t1);
+    transition: border-color .15s, background .15s;
+  }
+  .btn-link:hover { border-color: var(--border-hi); background: var(--card2); text-decoration: none; }
+  .lang-switch {
+    display: inline-flex; padding: 3px; border-radius: 10px;
+    background: var(--card); border: 1px solid var(--border); gap: 2px;
+  }
+  .lang-switch button {
+    border: 0; background: transparent; color: var(--t2); font-size: 12px; font-weight: 700;
+    padding: 4px 10px; border-radius: 7px; cursor: pointer; transition: all .15s;
+  }
+  .lang-switch button.active {
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(167, 139, 250, 0.25));
+    color: var(--t1); box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.45);
+  }
+
+  /* Layout */
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 32px 22px 84px; }
+  section { margin-top: 56px; scroll-margin-top: 76px; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--blue); margin-bottom: 10px;
+  }
+  h1 {
+    font-size: clamp(28px, 4.2vw, 46px); line-height: 1.12; letter-spacing: -0.025em;
+    font-weight: 800; max-width: 960px;
+  }
+  .grad {
+    background: linear-gradient(100deg, #38bdf8 0%, #a78bfa 52%, #34d399 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .lead {
+    margin-top: 14px; font-size: 16.5px; color: var(--t2); max-width: 860px;
+  }
+  h2 {
+    font-size: clamp(21px, 2.5vw, 29px); letter-spacing: -0.02em; font-weight: 760; margin-bottom: 10px;
+  }
+  h3 { font-size: 16px; font-weight: 700; margin-bottom: 6px; color: var(--t1); }
+  .sec-sub { color: var(--t2); font-size: 14.5px; max-width: 840px; margin-bottom: 20px; }
+
+  /* KPI Strip */
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 14px; margin-top: 26px;
+  }
+  .kpi {
+    background: linear-gradient(180deg, rgba(23, 30, 46, 0.85), rgba(14, 18, 28, 0.92));
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px;
+  }
+  .kpi-val { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+  .kpi-lbl { font-size: 12px; color: var(--t2); margin-top: 4px; }
+
+  /* Cards & Grids */
+  .panel {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 20px 22px; overflow: hidden;
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .card {
+    background: linear-gradient(180deg, rgba(20, 26, 40, 0.92), rgba(13, 17, 26, 0.96));
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px;
+    transition: border-color .18s, transform .18s;
+  }
+  .card:hover { border-color: rgba(148, 163, 184, 0.34); }
+
+  /* Tags */
+  .tag {
+    display: inline-block; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--t2); background: rgba(148, 163, 184, 0.08);
+  }
+  .tag-blue { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.12); }
+  .tag-violet { color: #ddd6fe; border-color: rgba(167, 139, 250, 0.38); background: rgba(167, 139, 250, 0.14); }
+  .tag-ok { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.38); background: rgba(52, 211, 153, 0.12); }
+  .tag-amber { color: #fde68a; border-color: rgba(251, 191, 36, 0.38); background: rgba(251, 191, 36, 0.12); }
+  .tag-rose { color: #fda4af; border-color: rgba(251, 113, 133, 0.38); background: rgba(251, 113, 133, 0.12); }
+
+  /* Interactive SVG Architecture Diagrams */
+  .diagram-box {
+    background: radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.07), rgba(9, 12, 18, 0.98) 70%);
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 18px;
+    overflow-x: auto;
+  }
+  .diagram-box svg { width: 100%; min-width: 780px; height: auto; display: block; }
+  .svg-node { cursor: pointer; transition: filter .15s, opacity .15s; }
+  .svg-node:hover { filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.55)); }
+  .svg-node.active rect.node-bg { stroke-width: 2.6; filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.5)); }
+  .inspector {
+    margin-top: 16px; padding: 16px 20px; border-radius: 12px;
+    background: rgba(18, 25, 39, 0.92); border: 1px solid rgba(56, 189, 248, 0.30);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .inspector-title { font-size: 15.5px; font-weight: 750; color: #e0f2fe; }
+  .inspector-body { font-size: 13.8px; color: var(--t2); }
+  .inspector-meta { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+
+  /* Hardware Tier Tabs */
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .tab-btn {
+    border: 1px solid var(--border); background: var(--card); color: var(--t2);
+    padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 650; cursor: pointer;
+    transition: all .15s;
+  }
+  .tab-btn:hover { border-color: var(--border-hi); color: var(--t1); }
+  .tab-btn.active {
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(167, 139, 250, 0.22));
+    border-color: var(--blue); color: var(--t1);
+  }
+
+  /* Tables */
+  .tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { padding: 11px 14px; text-align: left; border-bottom: 1px solid rgba(148, 163, 184, 0.11); }
+  th { background: rgba(15, 23, 42, 0.7); color: var(--t2); font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  tr:last-child td { border-bottom: 0; }
+  tr.hl td { background: rgba(52, 211, 153, 0.07); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); }
+
+  /* Pipeline Swimlane */
+  .stage-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 14px; }
+  .stage {
+    position: relative; background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 14px 16px;
+  }
+  .stage-num {
+    font-family: var(--mono); font-size: 11px; font-weight: 800; color: var(--blue);
+    margin-bottom: 4px; letter-spacing: 0.06em;
+  }
+  .stage p { font-size: 13px; color: var(--t2); margin-top: 6px; }
+
+  .footer {
+    margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+    font-size: 12.5px; color: var(--t3);
+  }
+  @media (max-width: 720px) {
+    .nav-links { display: none; }
+    .wrap { padding: 20px 14px 60px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>ApexSwarm v5</span>
+      <span class="brand-pill" data-i18n="pill">Arquitectura Técnica</span>
+    </div>
+    <nav class="nav-links">
+      <a href="#stack" data-i18n="nav_stack">3 Capas</a>
+      <a href="#jev" data-i18n="nav_jev">Router Jev System-1</a>
+      <a href="#pipeline" data-i18n="nav_pipe">Enjambre v4.1/v5</a>
+      <a href="#sandbox" data-i18n="nav_sandbox">Sandbox Dual</a>
+      <a href="#hardware" data-i18n="nav_hw">Hardware &amp; Motores</a>
+      <a href="#modules" data-i18n="nav_mod">Módulos</a>
+    </nav>
+    <div class="nav-right">
+      <a class="btn-link" href="ApexSwarm-Presentacion.html" data-i18n="back_showcase">← Demos &amp; Benchmarks</a>
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button id="btn-es" class="active" onclick="setLang('es')">ES</button>
+        <button id="btn-en" onclick="setLang('en')">EN</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- HERO -->
+  <section style="margin-top: 10px;">
+    <div class="eyebrow" data-i18n="hero_eyebrow">Diseño de Sistemas · Cómputo Local en Tiempo de Test (v5.1 / v0.1.4)</div>
+    <h1><span data-i18n="hero_h1a">Arquitectura Interna de</span> <span class="grad">ApexSwarm v5</span>: <span data-i18n="hero_h1b">De modelos locales compactos a rendimiento frontera verificado</span></h1>
+    <p class="lead" data-i18n="hero_lead">
+      ApexSwarm no es otro peso ni otro motor de inferencia: es la <strong>Capa 3 de orquestación cognitiva</strong> que combina un clasificador System-1 de 1 token (<code>Jev Router</code>), paralelismo multi-carril con verificación ejecutable (<code>SpecVerify</code>), auto-reparación sin anclaje (<code>TIR</code>) y sandboxing estricto del sistema operativo sobre motores Metal y CUDA.
+    </p>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-val" style="color:var(--emerald)">96.75 / 100</div>
+        <div class="kpi-lbl" data-i18n="kpi1">v3.1-extreme (24 tareas · Inkling-2-Mini local)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val" style="color:var(--blue)">92.5% (37/40)</div>
+        <div class="kpi-lbl" data-i18n="kpi2">LiveCodeBench oficial (v5 Unified Hybrid-Jev)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val" style="color:var(--violet)">61 ms · 100%</div>
+        <div class="kpi-lbl" data-i18n="kpi3">Router Jev System-1 (1 token · 20/20 · 0 under-routing)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val" style="color:var(--amber)">803.4 tok/s</div>
+        <div class="kpi-lbl" data-i18n="kpi4">RTX 5090 · Strata 0.1.71 SQv2-20 + DFlash 2 (16L HTTP)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val" style="color:var(--cyan)">24.7 GB</div>
+        <div class="kpi-lbl" data-i18n="kpi5">RAM total unificada (Qwen3.5-4B + Inkling-2-Mini)</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 1: INTERACTIVE 3-LAYER ARCHITECTURE DIAGRAM -->
+  <section id="stack">
+    <div class="eyebrow" data-i18n="s1_eye">Diagrama Interactivo 01</div>
+    <h2 data-i18n="s1_title">Arquitectura Completa de 3 Capas y Flujo de Peticiones</h2>
+    <p class="sec-sub" data-i18n="s1_sub">
+      Haz clic en cualquier bloque del diagrama para inspeccionar su protocolo, latencia, invariantes de diseño y ficheros responsables.
+    </p>
+
+    <div class="diagram-box">
+      <svg viewBox="0 0 1120 500" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ApexSwarm 3-Layer Architecture">
+        <defs>
+          <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+          </marker>
+          <marker id="arr-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa" />
+          </marker>
+          <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+          </marker>
+          <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+          </marker>
+        </defs>
+
+        <!-- Layer bands -->
+        <rect x="14" y="14" width="1092" height="86" rx="12" fill="rgba(56,189,248,0.04)" stroke="rgba(56,189,248,0.22)" stroke-dasharray="5 5"/>
+        <text x="28" y="34" fill="#7dd3fc" font-size="11" font-weight="700" font-family="ui-monospace,monospace" data-svg-i18n="svg_band_clients">CLIENTES &amp; HARNESSES (OpenAI /v1 · Anthropic /v1/messages)</text>
+
+        <rect x="14" y="116" width="1092" height="232" rx="12" fill="rgba(167,139,250,0.05)" stroke="rgba(167,139,250,0.28)" stroke-dasharray="5 5"/>
+        <text x="28" y="136" fill="#ddd6fe" font-size="11" font-weight="700" font-family="ui-monospace,monospace" data-svg-i18n="svg_band_l3">CAPA 3 · APEXSWARM v5 PROXY &amp; ORQUESTADOR (:18940)</text>
+
+        <rect x="14" y="364" width="1092" height="122" rx="12" fill="rgba(52,211,153,0.04)" stroke="rgba(52,211,153,0.24)" stroke-dasharray="5 5"/>
+        <text x="28" y="384" fill="#6ee7b7" font-size="11" font-weight="700" font-family="ui-monospace,monospace" data-svg-i18n="svg_band_l2">CAPA 2 &amp; CAPA 1 · MOTORES LOCALES + PESOS ABIERTOS (Metal / NVIDIA CUDA 12·13)</text>
+
+        <!-- Clients -->
+        <g class="svg-node" data-node="clients" onclick="selectNode('clients')">
+          <rect class="node-bg" x="34" y="46" width="1052" height="42" rx="9" fill="#111827" stroke="#38bdf8" stroke-width="1.4"/>
+          <text x="560" y="72" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="700" data-svg-i18n="svg_clients_txt">OpenCode 2  ·  Oh My Pi (OMP)  ·  Pi Agent  ·  ApexSwarm Control App (macOS / Edge WebView2)  ·  SDKs OpenAI/Anthropic</text>
+        </g>
+
+        <!-- Arrows Clients -> Proxy -->
+        <line x1="250" y1="88" x2="250" y2="152" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr-b)"/>
+
+        <!-- Node: Jev Router -->
+        <g class="svg-node active" data-node="jev" onclick="selectNode('jev')">
+          <rect class="node-bg" x="34" y="152" width="300" height="84" rx="10" fill="#151b2c" stroke="#a78bfa" stroke-width="1.8"/>
+          <text x="50" y="176" fill="#ddd6fe" font-size="13.5" font-weight="700">1. System-1 Jev Router</text>
+          <text x="50" y="196" fill="#94a3b8" font-size="11.5" font-family="ui-monospace,monospace">openai_1tok (max_tokens=1 · 61 ms)</text>
+          <text x="50" y="216" fill="#cbd5e1" font-size="11.5" data-svg-i18n="svg_jev_sub">Clasifica A/B/C antes de English-Pivot · Fail-open</text>
+        </g>
+
+        <!-- Node: Tier 0 -->
+        <g class="svg-node" data-node="tier0" onclick="selectNode('tier0')">
+          <rect class="node-bg" x="380" y="152" width="215" height="84" rx="10" fill="#111d26" stroke="#34d399" stroke-width="1.6"/>
+          <text x="396" y="176" fill="#6ee7b7" font-size="13" font-weight="700">A · Tier 0 Fast Direct</text>
+          <text x="396" y="196" fill="#94a3b8" font-size="11.2" font-family="ui-monospace,monospace">Qwen3.5-4B · 32 ms TTFT</text>
+          <text x="396" y="216" fill="#cbd5e1" font-size="11.2" data-svg-i18n="svg_t0_sub">Chat, JSON, títulos · 0.2–0.6 s</text>
+        </g>
+
+        <!-- Node: Tier 1 Tool-Swarm -->
+        <g class="svg-node" data-node="tier1" onclick="selectNode('tier1')">
+          <rect class="node-bg" x="620" y="152" width="215" height="84" rx="10" fill="#141c2c" stroke="#38bdf8" stroke-width="1.6"/>
+          <text x="636" y="176" fill="#7dd3fc" font-size="13" font-weight="700">B · Cascade / Tool-Swarm</text>
+          <text x="636" y="196" fill="#94a3b8" font-size="11.2" font-family="ui-monospace,monospace">6–8L · Wave 1A + SpecVerify</text>
+          <text x="636" y="216" fill="#cbd5e1" font-size="11.2" data-svg-i18n="svg_t1_sub">Código medio, herramientas, UI</text>
+        </g>
+
+        <!-- Node: Tier 2 Apex-Deep -->
+        <g class="svg-node" data-node="tier2" onclick="selectNode('tier2')">
+          <rect class="node-bg" x="860" y="152" width="226" height="84" rx="10" fill="#1e172c" stroke="#fbbf24" stroke-width="1.6"/>
+          <text x="876" y="176" fill="#fde68a" font-size="13" font-weight="700">C · Tier 2 Apex-Deep</text>
+          <text x="876" y="196" fill="#94a3b8" font-size="11.2" font-family="ui-monospace,monospace">12L · PlanSearch + CodeT</text>
+          <text x="876" y="216" fill="#cbd5e1" font-size="11.2" data-svg-i18n="svg_t2_sub">Frontera, pruebas, 3D, diseño</text>
+        </g>
+
+        <!-- Node: Guardrails + Sandbox -->
+        <g class="svg-node" data-node="sandbox" onclick="selectNode('sandbox')">
+          <rect class="node-bg" x="380" y="256" width="706" height="74" rx="10" fill="#181523" stroke="#fb7185" stroke-width="1.5"/>
+          <text x="400" y="280" fill="#fda4af" font-size="13" font-weight="700" data-svg-i18n="svg_sb_title">Verificación Ejecutable + Resiliencia v4.1 (apex_swarm.py + apex_sandbox.py)</text>
+          <text x="400" y="301" fill="#cbd5e1" font-size="11.5" font-family="ui-monospace,monospace">Streaming Early-Abort (FIRST_COMPLETED) · Zero-Anchoring TIR Repair · 1-Call Exec Arbiter · Death-Spiral Rescue</text>
+          <text x="400" y="319" fill="#94a3b8" font-size="11.2" data-svg-i18n="svg_sb_sub">Seatbelt sandbox-exec (macOS) / Python -I -B -S aislado (Windows/Linux) + sandbox_scope() SIGKILL + node --check</text>
+        </g>
+
+        <!-- Node: Policy / Overrides -->
+        <g class="svg-node" data-node="overrides" onclick="selectNode('overrides')">
+          <rect class="node-bg" x="34" y="256" width="300" height="74" rx="10" fill="#121826" stroke="#64748b" stroke-width="1.4"/>
+          <text x="50" y="280" fill="#e2e8f0" font-size="12.8" font-weight="700" data-svg-i18n="svg_ov_title">Invariantes &amp; Overrides Deterministas</text>
+          <text x="50" y="300" fill="#94a3b8" font-size="11.2" font-family="ui-monospace,monospace">/fast · /apex · /swarm · reasoning_effort</text>
+          <text x="50" y="318" fill="#94a3b8" font-size="11.2" data-svg-i18n="svg_ov_sub">Visión multimodal · English-Pivot · Death-Spiral</text>
+        </g>
+
+        <!-- Layer 2/1 Engine Boxes -->
+        <g class="svg-node" data-node="fast_eng" onclick="selectNode('fast_eng')">
+          <rect class="node-bg" x="34" y="400" width="320" height="72" rx="10" fill="#0f1f1d" stroke="#34d399" stroke-width="1.5"/>
+          <text x="50" y="424" fill="#6ee7b7" font-size="13" font-weight="700">Fast Backend (:18938) · ~4.5 GB</text>
+          <text x="50" y="444" fill="#cbd5e1" font-size="11.3" font-family="ui-monospace,monospace">Qwen3.5-4B (Kapitsa MLX / llama.cpp CUDA)</text>
+          <text x="50" y="461" fill="#94a3b8" font-size="11.1" data-svg-i18n="svg_fe_sub">Sirve a la vez el Router Jev 1-tok + Tier 0 (540 tok/s)</text>
+        </g>
+
+        <g class="svg-node" data-node="mac_eng" onclick="selectNode('mac_eng')">
+          <rect class="node-bg" x="380" y="400" width="335" height="72" rx="10" fill="#101b2a" stroke="#38bdf8" stroke-width="1.5"/>
+          <text x="396" y="424" fill="#7dd3fc" font-size="13" font-weight="700">macOS Metal · Splash 1.7.3 (:18888)</text>
+          <text x="396" y="444" fill="#cbd5e1" font-size="11.3" font-family="ui-monospace,monospace">Inkling-2-Mini NVFP4 (18 GB) / IQ3_S (11.4 GB)</text>
+          <text x="396" y="461" fill="#94a3b8" font-size="11.1">DFlash 2 + Visión · 260–347 tok/s (8L–16L)</text>
+        </g>
+
+        <g class="svg-node" data-node="win_eng" onclick="selectNode('win_eng')">
+          <rect class="node-bg" x="740" y="400" width="346" height="72" rx="10" fill="#1c1928" stroke="#fbbf24" stroke-width="1.5"/>
+          <text x="756" y="424" fill="#fde68a" font-size="13" font-weight="700">Windows / Linux CUDA · Strata 0.1.71 (:18888)</text>
+          <text x="756" y="444" fill="#cbd5e1" font-size="11.3" font-family="ui-monospace,monospace">SQv2-20.strata (19.4G) / SQ-10.strata (10.5G)</text>
+          <text x="756" y="461" fill="#94a3b8" font-size="11.1">DFlash 2 + Auto KV Spill · 568–803 tok/s (RTX 5090)</text>
+        </g>
+
+        <!-- Connectors -->
+        <line x1="334" y1="194" x2="378" y2="194" stroke="#34d399" stroke-width="2" marker-end="url(#arr-g)"/>
+        <path d="M 334 178 C 360 178, 360 144, 620 144 L 725 144 L 725 150" fill="none" stroke="#38bdf8" stroke-width="1.7" marker-end="url(#arr-b)"/>
+        <path d="M 334 168 C 360 168, 360 138, 972 138 L 972 150" fill="none" stroke="#fbbf24" stroke-width="1.7" marker-end="url(#arr-a)"/>
+
+        <line x1="727" y1="236" x2="727" y2="254" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arr-b)"/>
+        <line x1="973" y1="236" x2="973" y2="254" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arr-a)"/>
+        <line x1="184" y1="256" x2="184" y2="238" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="3 3" marker-end="url(#arr-v)"/>
+
+        <line x1="190" y1="330" x2="190" y2="398" stroke="#34d399" stroke-width="1.8" marker-end="url(#arr-g)"/>
+        <line x1="487" y1="236" x2="290" y2="398" stroke="#34d399" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-g)"/>
+        <line x1="560" y1="330" x2="560" y2="398" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr-b)"/>
+        <line x1="910" y1="330" x2="910" y2="398" stroke="#fbbf24" stroke-width="2" marker-end="url(#arr-a)"/>
+      </svg>
+    </div>
+
+    <div class="inspector" id="nodeInspector">
+      <div class="inspector-head">
+        <div class="inspector-title" id="inspTitle"></div>
+        <div class="inspector-meta" id="inspTags"></div>
+      </div>
+      <div class="inspector-body" id="inspBody"></div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: JEV SYSTEM-1 ROUTER -->
+  <section id="jev">
+    <div class="eyebrow" data-i18n="s2_eye">Diagrama 02 · Novedad v5.1 (v0.1.4)</div>
+    <h2 data-i18n="s2_title">Router System-1 Jev Unificado (3 Vías en 1 Token · 0 GB Extra)</h2>
+    <p class="sec-sub" data-i18n="s2_sub">
+      En lugar de malgastar 12 carriles en preguntas triviales o levantar un segundo proceso Python, un único modelo compacto (<code>Qwen3.5-4B</code>) realiza ambas tareas: clasifica en <strong>~61 ms</strong> con un solo token (<code>A / B / C</code>) y responde directamente los turnos <code>FAST_DIRECT</code> a <strong>540 tok/s</strong>.
+    </p>
+
+    <div class="diagram-box" style="margin-bottom:18px;">
+      <svg viewBox="0 0 1120 270" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Jev System-1 3-Way Cascade">
+        <rect x="20" y="88" width="215" height="94" rx="10" fill="#121826" stroke="#38bdf8" stroke-width="1.6"/>
+        <text x="36" y="114" fill="#7dd3fc" font-size="13" font-weight="700" data-svg-i18n="j_in_t">Estado Acotado O(1)</text>
+        <text x="36" y="135" fill="#cbd5e1" font-size="11.2" font-family="ui-monospace,monospace">head + tail &lt;= 2200 chars</text>
+        <text x="36" y="153" fill="#94a3b8" font-size="11.2" font-family="ui-monospace,monospace">+ "\n---END---" sentinel</text>
+        <text x="36" y="171" fill="#94a3b8" font-size="11" data-svg-i18n="j_in_s">Evita fusiones BPE en bordes</text>
+
+        <line x1="235" y1="135" x2="275" y2="135" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr-b)"/>
+
+        <rect x="277" y="72" width="265" height="126" rx="12" fill="#19162b" stroke="#a78bfa" stroke-width="2"/>
+        <text x="295" y="100" fill="#ddd6fe" font-size="13.5" font-weight="800">Qwen3.5-4B · openai_1tok</text>
+        <text x="295" y="121" fill="#cbd5e1" font-size="11.3" font-family="ui-monospace,monospace">max_tokens=1, temp=0.0</text>
+        <text x="295" y="139" fill="#cbd5e1" font-size="11.3" font-family="ui-monospace,monospace">reasoning_effort="none"</text>
+        <text x="295" y="160" fill="#34d399" font-size="11.5" font-weight="700" data-svg-i18n="j_mid_m">61 ms p50 · 20/20 (100%) precisión</text>
+        <text x="295" y="180" fill="#94a3b8" font-size="11" data-svg-i18n="j_mid_s">Pre-English-Pivot · Fallback fail-open</text>
+
+        <!-- 3 branches -->
+        <path d="M 542 104 C 585 104, 585 48, 635 48" fill="none" stroke="#34d399" stroke-width="2.2" marker-end="url(#arr-g)"/>
+        <path d="M 542 135 L 635 135" fill="none" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arr-b)"/>
+        <path d="M 542 166 C 585 166, 585 222, 635 222" fill="none" stroke="#fbbf24" stroke-width="2.2" marker-end="url(#arr-a)"/>
+
+        <rect x="638" y="16" width="460" height="66" rx="10" fill="#0f201d" stroke="#34d399" stroke-width="1.6"/>
+        <text x="656" y="40" fill="#6ee7b7" font-size="13" font-weight="700">A · FAST_DIRECT → Qwen3.5-4B Tier 0</text>
+        <text x="656" y="62" fill="#cbd5e1" font-size="11.5" data-svg-i18n="j_b1">0.2–0.6 s totales (41× más rápido) · Chat diario, títulos, JSON, resúmenes</text>
+
+        <rect x="638" y="102" width="460" height="66" rx="10" fill="#101c2c" stroke="#38bdf8" stroke-width="1.6"/>
+        <text x="656" y="126" fill="#7dd3fc" font-size="13" font-weight="700">B · HYBRID_CASCADE → Inkling 8L + SpecVerify</text>
+        <text x="656" y="148" fill="#cbd5e1" font-size="11.5" data-svg-i18n="j_b2">Tareas verificables medias · Early-Abort en cuanto un carril pasa tests</text>
+
+        <rect x="638" y="188" width="460" height="66" rx="10" fill="#211a12" stroke="#fbbf24" stroke-width="1.6"/>
+        <text x="656" y="212" fill="#fde68a" font-size="13" font-weight="700">C · STRONG_DIRECT → Inkling 12L Profundo</text>
+        <text x="656" y="234" fill="#cbd5e1" font-size="11.5" data-svg-i18n="j_b3">0/24 under-routing en v3.1-extreme · 0/65 en LCB/AIME25/MMLU-Pro</text>
+      </svg>
+    </div>
+
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-i18n="t_stack">Configuración (A/B/C Live · 12 tareas · M5 Max)</th>
+            <th class="num" data-i18n="t_score">Nota (12 tareas)</th>
+            <th class="num" data-i18n="t_wall">Tiempo Total</th>
+            <th class="num" data-i18n="t_daily">Diarias (4)</th>
+            <th class="num" data-i18n="t_med">Medias (4)</th>
+            <th class="num" data-i18n="t_front">Frontera (4)</th>
+            <th class="num" data-i18n="t_ram">RAM Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Control: <code>Inkling-2-Mini</code> solo (heurístico)</td>
+            <td class="num">95.95% (11/12)</td>
+            <td class="num">22.8 min (1,369 s)</td>
+            <td class="num">52.9 s (75%)</td>
+            <td class="num">656 s (100%)</td>
+            <td class="num">592 s (100%)</td>
+            <td class="num">~20.2 GB</td>
+          </tr>
+          <tr class="hl">
+            <td><strong>★ Perfil A Universal: <code>Inkling</code> + <code>Qwen3.5-4B</code> + Jev</strong></td>
+            <td class="num" style="color:var(--emerald);font-weight:800">100.0% (12/12)</td>
+            <td class="num" style="color:var(--emerald);font-weight:800">12.6 min (1.80×)</td>
+            <td class="num" style="color:var(--emerald);font-weight:800">1.3 s (41×)</td>
+            <td class="num">424 s (100%)</td>
+            <td class="num">252 s (100%)</td>
+            <td class="num"><strong>~24.7 GB</strong></td>
+          </tr>
+          <tr>
+            <td>Perfil B Power: <code>Inkling</code> + <code>Qwen3.6-35B-A3B</code> + Jev</td>
+            <td class="num">100.0% (12/12)</td>
+            <td class="num">15.7 min (1.45×)</td>
+            <td class="num">1.5 s (35×)</td>
+            <td class="num">595 s (100%)</td>
+            <td class="num">257 s (100%)</td>
+            <td class="num">~45.2 GB</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 3: MULTI-LANE ENGINE PIPELINE -->
+  <section id="pipeline">
+    <div class="eyebrow" data-i18n="s3_eye">Diagrama 03 · Motor de Enjambre v4.1 / v5</div>
+    <h2 data-i18n="s3_title">Pipeline Multi-Carril: PlanSearch, Streaming Early-Abort, TIR y Death-Spiral Rescue</h2>
+    <p class="sec-sub" data-i18n="s3_sub">
+      Cuando una tarea llega a Tier 1 o Tier 2, ApexSwarm convierte el ancho de banda ocioso de la GPU (batching continuo de 6–16 carriles) en exploración paralela, verificación ejecutable y rescate automático de fallos.
+    </p>
+
+    <div class="stage-list">
+      <div class="stage">
+        <div class="stage-num">STEP 01 · ENGLISH-PIVOT</div>
+        <h3 data-i18n="p1_t">Pivote Transparente</h3>
+        <p data-i18n="p1_d">Si el prompt es complejo y está en español u otro idioma, traduce la especificación a inglés (~1.2 s), razona al máximo nivel y devuelve la interfaz final en el idioma original. Nunca se ejecuta en turnos <code>FAST_DIRECT</code>.</p>
+      </div>
+      <div class="stage">
+        <div class="stage-num">STEP 02 · PLANSEARCH</div>
+        <h3 data-i18n="p2_t">3 Planos → 1 Blueprint</h3>
+        <p data-i18n="p2_d">Genera 3 estrategias arquitectónicas independientes en paralelo (algoritmos, casos límite, invariantes, diseño visual) y las fusiona en un plano ganador antes de escribir código.</p>
+      </div>
+      <div class="stage">
+        <div class="stage-num">STEP 03 · STREAMING EARLY-ABORT</div>
+        <h3 data-i18n="p3_t">Cancelación Anticipada</h3>
+        <p data-i18n="p3_d">Usa <code>asyncio.FIRST_COMPLETED</code>: conforme cada carril termina, lo ejecuta contra los tests/STDIN reales (con ranking <code>_speed_tier</code>). Si alcanza mayoría verificada, cancela los carriles rezagados ahorrando hasta un 50% de latencia.</p>
+      </div>
+      <div class="stage">
+        <div class="stage-num">STEP 04 · SPECVERIFY BYPASS</div>
+        <h3 data-i18n="p4_t">Descarte Limpio de Borradores</h3>
+        <p data-i18n="p4_d">En cascada híbrida, si un borrador rápido falla verificación o arroja JSON vacío/cero sospechoso (<code>Empty-Zero Sentinel</code>), se descarta antes de Etapa B para evitar anclaje contaminado.</p>
+      </div>
+      <div class="stage">
+        <div class="stage-num">STEP 05 · ZERO-ANCHORING TIR</div>
+        <h3 data-i18n="p5_t">Auto-Reparación sin Anclaje</h3>
+        <p data-i18n="p5_d"><code>tir_repair</code> inyecta el traceback y los tests fallidos en un contexto limpio para re-sintetizar desde primeros principios, seguido de un árbitro de 1 llamada (<code>exec_arbiter</code>) y juez simétrico sin sesgo de posición.</p>
+      </div>
+      <div class="stage">
+        <div class="stage-num">STEP 06 · DEATH-SPIRAL RESCUE</div>
+        <h3 data-i18n="p6_t">Rescate de Bucles Degenerados</h3>
+        <p data-i18n="p6_d"><code>detect_death_spiral()</code> detecta repeticiones de n-gramas en streaming y ejecuta un <em>backtrack</em> limpio inyectando un pivote de salida para recuperar sesiones largas sin desperdiciar tokens.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: DUAL OS SANDBOX -->
+  <section id="sandbox">
+    <div class="eyebrow" data-i18n="s4_eye">Diagrama 04 · Seguridad y Contención</div>
+    <h2 data-i18n="s4_title">Doble Sandbox Nativo (<code>scripts/apex_sandbox.py</code>) + Limpieza <code>sandbox_scope()</code></h2>
+    <p class="sec-sub" data-i18n="s4_sub">
+      Todo código generado por los carriles (Python, tests CodeT, HTML/JS <code>node --check</code>) se ejecuta aislado del sistema anfitrión, con eliminación garantizada de grupos de procesos huérfanos si el cliente cancela la petición.
+    </p>
+    <div class="grid-2">
+      <div class="card">
+        <span class="tag tag-blue">macOS · Apple Silicon</span>
+        <h3 style="margin-top:10px;" data-i18n="sb_mac_t">Seatbelt Kernel Sandbox (<code>sandbox-exec</code>)</h3>
+        <p style="font-size:13.5px;color:var(--t2);margin-top:6px;" data-i18n="sb_mac_d">
+          Perfil <code>deny default</code> aplicado a nivel de kernel Darwin: bloquea cualquier socket de red saliente/entrante, restringe escrituras estrictamente al directorio temporal efímero del worker, limita memoria y tiempo de CPU, y ejecuta cada hijo en su propio <code>PGID</code>.
+        </p>
+      </div>
+      <div class="card">
+        <span class="tag tag-amber">Windows x64 &amp; Linux CUDA</span>
+        <h3 style="margin-top:10px;" data-i18n="sb_win_t">Aislamiento Portable <code>python -I -B -S</code> + <code>sandbox_scope()</code></h3>
+        <p style="font-size:13.5px;color:var(--t2);margin-top:6px;" data-i18n="sb_win_d">
+          Subproceso aislado sin <code>site-packages</code> de usuario, jail en directorio temporal limpio, bloqueo en runtime de módulos de red/subproceso, timeout duro y gestor de contexto <code>sandbox_scope()</code> (<code>ContextVar</code> + <code>SIGKILL</code> / terminación de árbol) que elimina 100% de procesos zombis al abortar.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5: HARDWARE & ENGINE MATRIX -->
+  <section id="hardware">
+    <div class="eyebrow" data-i18n="s5_eye">Diagrama 05 · Matriz Hardware &amp; Motores</div>
+    <h2 data-i18n="s5_title">Despliegue Multiplataforma: macOS (Splash 1.7.3) vs Windows/Linux CUDA (Strata 0.1.71)</h2>
+    <p class="sec-sub" data-i18n="s5_sub">
+      Selecciona tu nivel de memoria/VRAM para ver la combinación exacta recomendada y verificada en benchmarks reales.
+    </p>
+
+    <div class="tabs" id="hwTabs">
+      <button class="tab-btn active" data-hw="gpu16" data-i18n="hw_t1">NVIDIA 12–16 GB VRAM</button>
+      <button class="tab-btn" data-hw="gpu24" data-i18n="hw_t2">NVIDIA 24–32 GB (RTX 4090 / 5090)</button>
+      <button class="tab-btn" data-hw="mac16" data-i18n="hw_t3">Mac Apple Silicon 16–24 GB</button>
+      <button class="tab-btn" data-hw="mac32" data-i18n="hw_t4">Mac Apple Silicon 32–128 GB</button>
+    </div>
+    <div class="panel" id="hwDetail" style="margin-bottom:22px;"></div>
+
+    <h3 style="margin:22px 0 10px;" data-i18n="cuda_tbl_t">Comparativa Real Medida en RTX 5090 (32 GB · CUDA 13.5 · HTTP OpenAI · 64K ctx · <code>k8v4</code>)</h3>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-i18n="c_eng">Motor + Modelo</th>
+            <th data-i18n="c_fmt">Formato</th>
+            <th class="num">1L HTTP</th>
+            <th class="num">4L HTTP</th>
+            <th class="num">8L HTTP</th>
+            <th class="num">16L HTTP</th>
+            <th class="num">p95 TTFT (1L / 4L)</th>
+            <th class="num">VRAM (16L)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="hl">
+            <td><strong>★ <code>strata-inkling 0.1.71</code> + <code>SQv2-20</code> + DFlash 2</strong></td>
+            <td><code>.strata</code> lossless</td>
+            <td class="num" style="color:var(--emerald);font-weight:800">218.0 tok/s</td>
+            <td class="num"><strong>357.4</strong></td>
+            <td class="num" style="color:var(--emerald);font-weight:800">568.0</td>
+            <td class="num" style="color:var(--emerald);font-weight:800">803.4 tok/s</td>
+            <td class="num">79 ms / 364 ms</td>
+            <td class="num">28.6 GB</td>
+          </tr>
+          <tr class="hl">
+            <td><strong>★ <code>strata-inkling 0.1.71</code> + <code>SQ-10</code> + DFlash 2</strong> <em>(12–16 GB GPU)</em></td>
+            <td><code>.strata</code> compacto</td>
+            <td class="num"><strong>211.0 tok/s</strong></td>
+            <td class="num"><strong>356.4</strong></td>
+            <td class="num"><strong>493.4</strong></td>
+            <td class="num" style="color:var(--blue);font-weight:800">689.3 tok/s</td>
+            <td class="num">81 ms / 390 ms</td>
+            <td class="num"><strong>16.3 GB</strong></td>
+          </tr>
+          <tr>
+            <td><code>strata-inkling 0.1.71</code> + <code>UD-Q4_K_M</code> + DFlash 2</td>
+            <td><code>.gguf</code> Unsloth</td>
+            <td class="num">178.5 tok/s</td>
+            <td class="num">315.9</td>
+            <td class="num">485.0</td>
+            <td class="num">638.0 tok/s</td>
+            <td class="num">117 ms / 536 ms</td>
+            <td class="num">28.3 GB</td>
+          </tr>
+          <tr>
+            <td><code>strata-inkling 0.1.71</code> + <code>GSQ-RCO IQ3_S</code> + DFlash 2</td>
+            <td><code>.gguf</code> 3.5-bit</td>
+            <td class="num">192.0 tok/s</td>
+            <td class="num">222.1</td>
+            <td class="num">262.4</td>
+            <td class="num">271.2 tok/s</td>
+            <td class="num">133 ms / 1.75 s</td>
+            <td class="num">16.7 GB</td>
+          </tr>
+          <tr>
+            <td style="color:var(--t2)">Baseline anterior: <code>strata-inkling 0.1.70</code> + <code>UD-Q4_K_M</code> + DSpark</td>
+            <td style="color:var(--t2)"><code>.gguf</code> Unsloth</td>
+            <td class="num" style="color:var(--t2)">201.1 tok/s</td>
+            <td class="num" style="color:var(--t2)">360.9</td>
+            <td class="num" style="color:var(--t2)">511.6</td>
+            <td class="num" style="color:var(--t2)">482.0 tok/s</td>
+            <td class="num" style="color:var(--t2)">9 ms / 50 ms</td>
+            <td class="num" style="color:var(--t2)">22.2–29.1 GB</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 6: MODULE MAP -->
+  <section id="modules">
+    <div class="eyebrow" data-i18n="s6_eye">Mapa del Código Fuente</div>
+    <h2 data-i18n="s6_title">Módulos Clave del Repositorio <code>ApexSwarm</code></h2>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-i18n="m_file">Módulo / Script</th>
+            <th data-i18n="m_layer">Capa</th>
+            <th data-i18n="m_role">Responsabilidad Arquitectónica</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>inkling_lab/apex_server.py</code></td>
+            <td><span class="tag tag-violet">Capa 3 · Proxy</span></td>
+            <td data-i18n="m_1">Servidor FastAPI OpenAI/Anthropic (<code>:18940</code>), enrutador Tier 0/1/2, integración Jev, Death-Spiral Rescue, Web UI y telemetría de slots/VRAM.</td>
+          </tr>
+          <tr>
+            <td><code>inkling_lab/jev_router.py</code></td>
+            <td><span class="tag tag-ok">Capa 3 · System-1</span></td>
+            <td data-i18n="m_2">Clasificador de 3 vías (<code>openai_1tok</code> y <code>semif</code>), estado acotado O(1) con centinela BPE, caché LRU y fallback estricto fail-open.</td>
+          </tr>
+          <tr>
+            <td><code>scripts/apex_swarm.py</code></td>
+            <td><span class="tag tag-blue">Capa 3 · Enjambre</span></td>
+            <td data-i18n="m_3">PlanSearch paralelo, Streaming Sample-First Early-Abort, Wave 1A/1B + SpecVerify clean-bypass, Zero-Anchoring TIR Self-Repair y árbitro 1-call.</td>
+          </tr>
+          <tr>
+            <td><code>scripts/apex_sandbox.py</code></td>
+            <td><span class="tag tag-rose">Capa 3 · Seguridad</span></td>
+            <td data-i18n="m_4">Aislamiento dual (<code>sandbox-exec</code> Seatbelt en macOS, subproceso <code>-I -B -S</code> en Windows/Linux) y gestor <code>sandbox_scope()</code> anti-zombis.</td>
+          </tr>
+          <tr>
+            <td><code>scripts/start_apexswarm_stack.sh</code></td>
+            <td><span class="tag tag-blue">macOS Runtime</span></td>
+            <td data-i18n="m_5">Orquestador macOS: levanta Splash 1.7.3 (NVFP4 o GSQ-RCO IQ3_S según RAM), Kapitsa <code>Qwen3.5-4B</code> (perfil Hybrid-Jev) y ApexSwarm v5.</td>
+          </tr>
+          <tr>
+            <td><code>windows/install_apexswarm_windows.ps1</code><br/><code>windows/start_apexswarm_windows.ps1</code></td>
+            <td><span class="tag tag-amber">Windows Runtime</span></td>
+            <td data-i18n="m_6">Auto-detección de GPU/VRAM, descarga verificada de <code>strata-inkling 0.1.71</code> + packs nativos <code>SQv2-20</code> / <code>SQ-10</code> + <code>dflash2.safetensors</code> + launcher Edge WebView2.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div><strong>ApexSwarm v5.1 (v0.1.4)</strong> · <span data-i18n="foot_l">Documentación de arquitectura 100% autocontenida y offline</span></div>
+    <div><a href="ApexSwarm-Presentacion.html" data-i18n="foot_r">Ir a Presentación Interactiva y Demos 3D →</a></div>
+  </footer>
+</main>
+
+<script>
+const I18N = {
+  es: {
+    pill: "Arquitectura Técnica",
+    nav_stack: "3 Capas",
+    nav_jev: "Router Jev System-1",
+    nav_pipe: "Enjambre v4.1/v5",
+    nav_sandbox: "Sandbox Dual",
+    nav_hw: "Hardware & Motores",
+    nav_mod: "Módulos",
+    back_showcase: "← Demos & Benchmarks",
+    hero_eyebrow: "Diseño de Sistemas · Cómputo Local en Tiempo de Test (v5.1 / v0.1.4)",
+    hero_h1a: "Arquitectura Interna de",
+    hero_h1b: "De modelos locales compactos a rendimiento frontera verificado",
+    hero_lead: "ApexSwarm no es otro peso ni otro motor de inferencia: es la <strong>Capa 3 de orquestación cognitiva</strong> que combina un clasificador System-1 de 1 token (<code>Jev Router</code>), paralelismo multi-carril con verificación ejecutable (<code>SpecVerify</code>), auto-reparación sin anclaje (<code>TIR</code>) y sandboxing estricto del sistema operativo sobre motores Metal y CUDA.",
+    kpi1: "v3.1-extreme (24 tareas · Inkling-2-Mini local)",
+    kpi2: "LiveCodeBench oficial (v5 Unified Hybrid-Jev)",
+    kpi3: "Router Jev System-1 (1 token · 20/20 · 0 under-routing)",
+    kpi4: "RTX 5090 · Strata 0.1.71 SQv2-20 + DFlash 2 (16L HTTP)",
+    kpi5: "RAM total unificada (Qwen3.5-4B + Inkling-2-Mini)",
+    s1_eye: "Diagrama Interactivo 01",
+    s1_title: "Arquitectura Completa de 3 Capas y Flujo de Peticiones",
+    s1_sub: "Haz clic en cualquier bloque del diagrama para inspeccionar su protocolo, latencia, invariantes de diseño y ficheros responsables.",
+    s2_eye: "Diagrama 02 · Novedad v5.1 (v0.1.4)",
+    s2_title: "Router System-1 Jev Unificado (3 Vías en 1 Token · 0 GB Extra)",
+    s2_sub: "En lugar de malgastar 12 carriles en preguntas triviales o levantar un segundo proceso Python, un único modelo compacto (<code>Qwen3.5-4B</code>) realiza ambas tareas: clasifica en <strong>~61 ms</strong> con un solo token (<code>A / B / C</code>) y responde directamente los turnos <code>FAST_DIRECT</code> a <strong>540 tok/s</strong>.",
+    t_stack: "Configuración (A/B/C Live · 12 tareas · M5 Max)",
+    t_score: "Nota (12 tareas)",
+    t_wall: "Tiempo Total",
+    t_daily: "Diarias (4)",
+    t_med: "Medias (4)",
+    t_front: "Frontera (4)",
+    t_ram: "RAM Total",
+    s3_eye: "Diagrama 03 · Motor de Enjambre v4.1 / v5",
+    s3_title: "Pipeline Multi-Carril: PlanSearch, Streaming Early-Abort, TIR y Death-Spiral Rescue",
+    s3_sub: "Cuando una tarea llega a Tier 1 o Tier 2, ApexSwarm convierte el ancho de banda ocioso de la GPU (batching continuo de 6–16 carriles) en exploración paralela, verificación ejecutable y rescate automático de fallos.",
+    p1_t: "Pivote Transparente",
+    p1_d: "Si el prompt es complejo y está en español u otro idioma, traduce la especificación a inglés (~1.2 s), razona al máximo nivel y devuelve la interfaz final en el idioma original. Nunca se ejecuta en turnos <code>FAST_DIRECT</code>.",
+    p2_t: "3 Planos → 1 Blueprint",
+    p2_d: "Genera 3 estrategias arquitectónicas independientes en paralelo (algoritmos, casos límite, invariantes, diseño visual) y las fusiona en un plano ganador antes de escribir código.",
+    p3_t: "Cancelación Anticipada",
+    p3_d: "Usa <code>asyncio.FIRST_COMPLETED</code>: conforme cada carril termina, lo ejecuta contra los tests/STDIN reales (con ranking <code>_speed_tier</code>). Si alcanza mayoría verificada, cancela los carriles rezagados ahorrando hasta un 50% de latencia.",
+    p4_t: "Descarte Limpio de Borradores",
+    p4_d: "En cascada híbrida, si un borrador rápido falla verificación o arroja JSON vacío/cero sospechoso (<code>Empty-Zero Sentinel</code>), se descarta antes de Etapa B para evitar anclaje contaminado.",
+    p5_t: "Auto-Reparación sin Anclaje",
+    p5_d: "<code>tir_repair</code> inyecta el traceback y los tests fallidos en un contexto limpio para re-sintetizar desde primeros principios, seguido de un árbitro de 1 llamada (<code>exec_arbiter</code>) y juez simétrico sin sesgo de posición.",
+    p6_t: "Rescate de Bucles Degenerados",
+    p6_d: "<code>detect_death_spiral()</code> detecta repeticiones de n-gramas en streaming y ejecuta un <em>backtrack</em> limpio inyectando un pivote de salida para recuperar sesiones largas sin desperdiciar tokens.",
+    s4_eye: "Diagrama 04 · Seguridad y Contención",
+    s4_title: "Doble Sandbox Nativo (<code>scripts/apex_sandbox.py</code>) + Limpieza <code>sandbox_scope()</code>",
+    s4_sub: "Todo código generado por los carriles (Python, tests CodeT, HTML/JS <code>node --check</code>) se ejecuta aislado del sistema anfitrión, con eliminación garantizada de grupos de procesos huérfanos si el cliente cancela la petición.",
+    sb_mac_t: "Seatbelt Kernel Sandbox (<code>sandbox-exec</code>)",
+    sb_mac_d: "Perfil <code>deny default</code> aplicado a nivel de kernel Darwin: bloquea cualquier socket de red saliente/entrante, restringe escrituras estrictamente al directorio temporal efímero del worker, limita memoria y tiempo de CPU, y ejecuta cada hijo en su propio <code>PGID</code>.",
+    sb_win_t: "Aislamiento Portable <code>python -I -B -S</code> + <code>sandbox_scope()</code>",
+    sb_win_d: "Subproceso aislado sin <code>site-packages</code> de usuario, jail en directorio temporal limpio, bloqueo en runtime de módulos de red/subproceso, timeout duro y gestor de contexto <code>sandbox_scope()</code> (<code>ContextVar</code> + <code>SIGKILL</code> / terminación de árbol) que elimina 100% de procesos zombis al abortar.",
+    s5_eye: "Diagrama 05 · Matriz Hardware & Motores",
+    s5_title: "Despliegue Multiplataforma: macOS (Splash 1.7.3) vs Windows/Linux CUDA (Strata 0.1.71)",
+    s5_sub: "Selecciona tu nivel de memoria/VRAM para ver la combinación exacta recomendada y verificada en benchmarks reales.",
+    hw_t1: "NVIDIA 12–16 GB VRAM",
+    hw_t2: "NVIDIA 24–32 GB (RTX 4090 / 5090)",
+    hw_t3: "Mac Apple Silicon 16–24 GB",
+    hw_t4: "Mac Apple Silicon 32–128 GB",
+    cuda_tbl_t: "Comparativa Real Medida en RTX 5090 (32 GB · CUDA 13.5 · HTTP OpenAI · 64K ctx · <code>k8v4</code>)",
+    c_eng: "Motor + Modelo",
+    c_fmt: "Formato",
+    s6_eye: "Mapa del Código Fuente",
+    s6_title: "Módulos Clave del Repositorio <code>ApexSwarm</code>",
+    m_file: "Módulo / Script",
+    m_layer: "Capa",
+    m_role: "Responsabilidad Arquitectónica",
+    m_1: "Servidor FastAPI OpenAI/Anthropic (<code>:18940</code>), enrutador Tier 0/1/2, integración Jev, Death-Spiral Rescue, Web UI y telemetría de slots/VRAM.",
+    m_2: "Clasificador de 3 vías (<code>openai_1tok</code> y <code>semif</code>), estado acotado O(1) con centinela BPE, caché LRU y fallback estricto fail-open.",
+    m_3: "PlanSearch paralelo, Streaming Sample-First Early-Abort, Wave 1A/1B + SpecVerify clean-bypass, Zero-Anchoring TIR Self-Repair y árbitro 1-call.",
+    m_4: "Aislamiento dual (<code>sandbox-exec</code> Seatbelt en macOS, subproceso <code>-I -B -S</code> en Windows/Linux) y gestor <code>sandbox_scope()</code> anti-zombis.",
+    m_5: "Orquestador macOS: levanta Splash 1.7.3 (NVFP4 o GSQ-RCO IQ3_S según RAM), Kapitsa <code>Qwen3.5-4B</code> (perfil Hybrid-Jev) y ApexSwarm v5.",
+    m_6: "Auto-detección de GPU/VRAM, descarga verificada de <code>strata-inkling 0.1.71</code> + packs nativos <code>SQv2-20</code> / <code>SQ-10</code> + <code>dflash2.safetensors</code> + launcher Edge WebView2.",
+    foot_l: "Documentación de arquitectura 100% autocontenida y offline",
+    foot_r: "Ir a Presentación Interactiva y Demos 3D →",
+    svg_band_clients: "CLIENTES & HARNESSES (OpenAI /v1 · Anthropic /v1/messages)",
+    svg_band_l3: "CAPA 3 · APEXSWARM v5 PROXY & ORQUESTADOR (:18940)",
+    svg_band_l2: "CAPA 2 & CAPA 1 · MOTORES LOCALES + PESOS ABIERTOS (Metal / NVIDIA CUDA 12·13)",
+    svg_clients_txt: "OpenCode 2  ·  Oh My Pi (OMP)  ·  Pi Agent  ·  ApexSwarm Control App (macOS / Edge WebView2)  ·  SDKs OpenAI/Anthropic",
+    svg_jev_sub: "Clasifica A/B/C antes de English-Pivot · Fail-open",
+    svg_t0_sub: "Chat, JSON, títulos · 0.2–0.6 s",
+    svg_t1_sub: "Código medio, herramientas, UI",
+    svg_t2_sub: "Frontera, pruebas, 3D, diseño",
+    svg_sb_title: "Verificación Ejecutable + Resiliencia v4.1 (apex_swarm.py + apex_sandbox.py)",
+    svg_sb_sub: "Seatbelt sandbox-exec (macOS) / Python -I -B -S aislado (Windows/Linux) + sandbox_scope() SIGKILL + node --check",
+    svg_ov_title: "Invariantes & Overrides Deterministas",
+    svg_ov_sub: "Visión multimodal · English-Pivot · Death-Spiral",
+    svg_fe_sub: "Sirve a la vez el Router Jev 1-tok + Tier 0 (540 tok/s)",
+    j_in_t: "Estado Acotado O(1)",
+    j_in_s: "Evita fusiones BPE en bordes",
+    j_mid_m: "61 ms p50 · 20/20 (100%) precisión",
+    j_mid_s: "Pre-English-Pivot · Fallback fail-open",
+    j_b1: "0.2–0.6 s totales (41× más rápido) · Chat diario, títulos, JSON, resúmenes",
+    j_b2: "Tareas verificables medias · Early-Abort en cuanto un carril pasa tests",
+    j_b3: "0/24 under-routing en v3.1-extreme · 0/65 en LCB/AIME25/MMLU-Pro",
+  },
+  en: {
+    pill: "Technical Architecture",
+    nav_stack: "3 Layers",
+    nav_jev: "System-1 Jev Router",
+    nav_pipe: "v4.1/v5 Swarm",
+    nav_sandbox: "Dual Sandbox",
+    nav_hw: "Hardware & Engines",
+    nav_mod: "Modules",
+    back_showcase: "← Demos & Benchmarks",
+    hero_eyebrow: "Systems Design · Local Test-Time Compute (v5.1 / v0.1.4)",
+    hero_h1a: "Internal Architecture of",
+    hero_h1b: "Turning compact local models into verified frontier performance",
+    hero_lead: "ApexSwarm is neither another model weight nor another inference engine: it is the <strong>Layer-3 cognitive orchestrator</strong> combining a 1-token System-1 classifier (<code>Jev Router</code>), multi-lane parallelism with executable verification (<code>SpecVerify</code>), zero-anchoring self-repair (<code>TIR</code>), and strict OS sandboxing on top of Metal and CUDA engines.",
+    kpi1: "v3.1-extreme (24 tasks · local Inkling-2-Mini)",
+    kpi2: "Official LiveCodeBench (v5 Unified Hybrid-Jev)",
+    kpi3: "System-1 Jev Router (1 token · 20/20 · 0 under-routing)",
+    kpi4: "RTX 5090 · Strata 0.1.71 SQv2-20 + DFlash 2 (16L HTTP)",
+    kpi5: "Total unified RAM (Qwen3.5-4B + Inkling-2-Mini)",
+    s1_eye: "Interactive Diagram 01",
+    s1_title: "Complete 3-Layer Stack & Request Dataflow",
+    s1_sub: "Click any component in the diagram to inspect its protocol, latency, design invariants, and responsible source files.",
+    s2_eye: "Diagram 02 · New in v5.1 (v0.1.4)",
+    s2_title: "Unified System-1 Jev Router (3-Way in 1 Token · 0 Extra GB)",
+    s2_sub: "Instead of wasting 12 lanes on trivial questions or running a second Python sidecar, one compact model (<code>Qwen3.5-4B</code>) performs both jobs: classifying in <strong>~61 ms</strong> via a single token (<code>A / B / C</code>) and serving <code>FAST_DIRECT</code> turns at <strong>540 tok/s</strong>.",
+    t_stack: "Configuration (Live A/B/C · 12 tasks · M5 Max)",
+    t_score: "Score (12 tasks)",
+    t_wall: "Total Wall Time",
+    t_daily: "Daily (4)",
+    t_med: "Medium (4)",
+    t_front: "Frontier (4)",
+    t_ram: "Total RAM",
+    s3_eye: "Diagram 03 · v4.1 / v5 Swarm Engine",
+    s3_title: "Multi-Lane Pipeline: PlanSearch, Streaming Early-Abort, TIR & Death-Spiral Rescue",
+    s3_sub: "When a request enters Tier 1 or Tier 2, ApexSwarm converts idle GPU batching capacity (6–16 concurrent lanes) into parallel search, executable verification, and automatic failure recovery.",
+    p1_t: "Transparent English-Pivot",
+    p1_d: "For complex non-English prompts, translates the spec to English (~1.2 s), reasons at peak accuracy, and renders the final UI/response in the user's original language. Bypassed completely on <code>FAST_DIRECT</code> turns.",
+    p2_t: "3 Plans → 1 Blueprint",
+    p2_d: "Generates 3 independent architectural plans in parallel (algorithms, edge cases, invariants, visual layout) and merges them into one winning blueprint before coding begins.",
+    p3_t: "Streaming Sample-First Early-Abort",
+    p3_d: "Uses <code>asyncio.FIRST_COMPLETED</code>: as each lane completes, it runs against real tests/STDIN (ranked by <code>_speed_tier</code>). Once verified consensus is reached, slower lanes are cancelled immediately, cutting latency up to 50%.",
+    p4_t: "SpecVerify Clean-Bypass",
+    p4_d: "In hybrid cascades, any fast draft that fails verification or triggers the <code>Empty-Zero Sentinel</code> is cleanly discarded before Stage B so frontier lanes never anchor on a broken draft.",
+    p5_t: "Zero-Anchoring TIR Self-Repair",
+    p5_d: "<code>tir_repair</code> feeds tracebacks and failed tests into a clean context to re-synthesize from first principles, followed by a 1-call <code>exec_arbiter</code> and symmetric position-unbiased judge.",
+    p6_t: "Death-Spiral Rescue",
+    p6_d: "<code>detect_death_spiral()</code> catches streaming n-gram repetition loops in real time and injects a clean backtrack pivot to recover long reasoning turns without burning the token budget.",
+    s4_eye: "Diagram 04 · Security & Containment",
+    s4_title: "Dual Native OS Sandbox (<code>scripts/apex_sandbox.py</code>) + <code>sandbox_scope()</code> Cleanup",
+    s4_sub: "Every lane-generated snippet (Python, CodeT suites, HTML/JS <code>node --check</code>) runs isolated from the host OS, with guaranteed process-group cleanup if a client aborts mid-stream.",
+    sb_mac_t: "Seatbelt Kernel Sandbox (<code>sandbox-exec</code>)",
+    sb_mac_d: "Darwin kernel <code>deny default</code> profile: blocks all inbound/outbound network sockets, confines writes strictly to the ephemeral worker temp directory, caps CPU/RAM, and isolates each child in its own <code>PGID</code>.",
+    sb_win_t: "Portable <code>python -I -B -S</code> Isolation + <code>sandbox_scope()</code>",
+    sb_win_d: "Isolated interpreter without user <code>site-packages</code>, clean temp jail, runtime block on network/subprocess imports, hard timeout, and <code>sandbox_scope()</code> (<code>ContextVar</code> + <code>SIGKILL</code> / process-tree kill) ensuring zero zombie workers on abort.",
+    s5_eye: "Diagram 05 · Hardware & Engine Matrix",
+    s5_title: "Cross-Platform Deployment: macOS (Splash 1.7.3) vs Windows/Linux CUDA (Strata 0.1.71)",
+    s5_sub: "Select your memory/VRAM tier to inspect the exact benchmark-verified engine, quantization, and Hybrid-Jev configuration.",
+    hw_t1: "NVIDIA 12–16 GB VRAM",
+    hw_t2: "NVIDIA 24–32 GB (RTX 4090 / 5090)",
+    hw_t3: "Mac Apple Silicon 16–24 GB",
+    hw_t4: "Mac Apple Silicon 32–128 GB",
+    cuda_tbl_t: "Live Measured RTX 5090 Comparison (32 GB · CUDA 13.5 · OpenAI HTTP · 64K ctx · <code>k8v4</code>)",
+    c_eng: "Engine + Model",
+    c_fmt: "Format",
+    s6_eye: "Source Code Map",
+    s6_title: "Core Modules in the <code>ApexSwarm</code> Repository",
+    m_file: "Module / Script",
+    m_layer: "Layer",
+    m_role: "Architectural Responsibility",
+    m_1: "OpenAI/Anthropic FastAPI proxy (<code>:18940</code>), Tier 0/1/2 router, Jev integration, Death-Spiral Rescue, Web UI, and live slot/VRAM telemetry.",
+    m_2: "3-way System-1 classifier (<code>openai_1tok</code> &amp; <code>semif</code>), O(1) bounded state with BPE sentinel, LRU cache, and strict fail-open fallback.",
+    m_3: "Parallel PlanSearch, Streaming Sample-First Early-Abort, Wave 1A/1B + SpecVerify clean-bypass, Zero-Anchoring TIR Self-Repair, and 1-call exec arbiter.",
+    m_4: "Dual OS isolation (macOS Seatbelt <code>sandbox-exec</code>, Windows/Linux <code>-I -B -S</code> jail) and zombie-free <code>sandbox_scope()</code> context manager.",
+    m_5: "macOS stack orchestrator: launches Splash 1.7.3 (NVFP4 or GSQ-RCO IQ3_S by RAM tier), Kapitsa <code>Qwen3.5-4B</code> (Hybrid-Jev), and ApexSwarm v5.",
+    m_6: "Auto GPU/VRAM detection, verified downloads of <code>strata-inkling 0.1.71</code> + native <code>SQv2-20</code> / <code>SQ-10</code> + <code>dflash2.safetensors</code> + Edge WebView2 launcher.",
+    foot_l: "100% self-contained offline architecture documentation",
+    foot_r: "Go to Interactive Showcase & 3D Demos →",
+    svg_band_clients: "CLIENTS & HARNESSES (OpenAI /v1 · Anthropic /v1/messages)",
+    svg_band_l3: "LAYER 3 · APEXSWARM v5 PROXY & ORCHESTRATOR (:18940)",
+    svg_band_l2: "LAYER 2 & LAYER 1 · LOCAL ENGINES + OPEN WEIGHTS (Metal / NVIDIA CUDA 12·13)",
+    svg_clients_txt: "OpenCode 2  ·  Oh My Pi (OMP)  ·  Pi Agent  ·  ApexSwarm Control App (macOS / Edge WebView2)  ·  OpenAI/Anthropic SDKs",
+    svg_jev_sub: "Classifies A/B/C pre-English-Pivot · Fail-open",
+    svg_t0_sub: "Chat, JSON, titles · 0.2–0.6 s",
+    svg_t1_sub: "Medium code, tools, web UI",
+    svg_t2_sub: "Frontier, proofs, 3D, design",
+    svg_sb_title: "Executable Verification + v4.1 Resilience (apex_swarm.py + apex_sandbox.py)",
+    svg_sb_sub: "Seatbelt sandbox-exec (macOS) / isolated Python -I -B -S (Windows/Linux) + sandbox_scope() SIGKILL + node --check",
+    svg_ov_title: "Deterministic Invariants & Overrides",
+    svg_ov_sub: "Multimodal vision · English-Pivot · Death-Spiral",
+    svg_fe_sub: "Serves both 1-tok Jev Router + Tier 0 worker (540 tok/s)",
+    j_in_t: "O(1) Bounded State",
+    j_in_s: "Prevents BPE boundary merges",
+    j_mid_m: "61 ms p50 · 20/20 (100%) accuracy",
+    j_mid_s: "Pre-English-Pivot · Strict fail-open",
+    j_b1: "0.2–0.6 s wall time (41× faster) · Daily chat, titles, JSON, summaries",
+    j_b2: "Verifiable medium tasks · Early-Abort as soon as a lane passes tests",
+    j_b3: "0/24 under-routing on v3.1-extreme · 0/65 on LCB/AIME25/MMLU-Pro",
+  }
+};
+
+const NODE_INFO = {
+  clients: {
+    es: { title: "Clientes & Harnesses Compatibles", tags: ["OpenAI /v1", "Anthropic /v1/messages", "SSE Streaming"], body: "Cualquier cliente estándar apunta a <code>http://127.0.0.1:18940/v1</code> eligiendo <code>apex-swarm-auto</code> (recomendado), <code>apex-swarm-fast</code> o <code>apex-swarm-max</code>. Compatible plug-and-play con OpenCode 2, Oh My Pi, Pi Agent, SDKs de Python/TS y la app nativa macOS/Windows." },
+    en: { title: "Compatible Clients & Agent Harnesses", tags: ["OpenAI /v1", "Anthropic /v1/messages", "SSE Streaming"], body: "Any standard client points to <code>http://127.0.0.1:18940/v1</code> using <code>apex-swarm-auto</code> (recommended), <code>apex-swarm-fast</code>, or <code>apex-swarm-max</code>. Plug-and-play with OpenCode 2, Oh My Pi, Pi Agent, Python/TS SDKs, and the native macOS/Windows Control App." }
+  },
+  jev: {
+    es: { title: "1. System-1 Jev 3-Way Cascade Router (jev_router.py)", tags: ["~61 ms p50", "1 token (A/B/C)", "0 GB RAM extra"], body: "Envía una llamada de 1 token (<code>max_tokens=1, temperature=0, reasoning_effort=none</code>) al modelo compacto residente (<code>Qwen3.5-4B</code>) con estado O(1) acotado (&le;2200 chars + centinela <code>\\n---END---</code>). Logra 20/20 (100%) en tareas reales y 0% de infra-enrutamiento en v3.1-extreme, LiveCodeBench, AIME 2025 y MMLU-Pro." },
+    en: { title: "1. System-1 Jev 3-Way Cascade Router (jev_router.py)", tags: ["~61 ms p50", "1 token (A/B/C)", "0 extra GB RAM"], body: "Sends a single-token classification call (<code>max_tokens=1, temperature=0, reasoning_effort=none</code>) to the resident compact worker (<code>Qwen3.5-4B</code>) using O(1) bounded state (&le;2200 chars + <code>\\n---END---</code> sentinel). Achieves 20/20 (100%) real-world accuracy and 0% under-routing across v3.1-extreme, LiveCodeBench, AIME 2025, and MMLU-Pro." }
+  },
+  tier0: {
+    es: { title: "A · Tier 0 Fast Direct (Qwen3.5-4B)", tags: ["32 ms TTFT", "540 tok/s", "0.2–0.6 s"], body: "Resuelve al instante preguntas diarias, títulos, extracción JSON, resúmenes de logs y scripts breves sin despertar carriles profundos ni pasar por English-Pivot. Hasta 41× más rápido que el flujo base." },
+    en: { title: "A · Tier 0 Fast Direct (Qwen3.5-4B)", tags: ["32 ms TTFT", "540 tok/s", "0.2–0.6 s"], body: "Instantly resolves everyday chat, titles, JSON extraction, log summaries, and short helpers without waking deep lanes or running English-Pivot. Up to 41× faster than single-model heuristic routing." }
+  },
+  tier1: {
+    es: { title: "B · Hybrid Cascade / Tool-Swarm (6–8 Lanes)", tags: ["6–8L paralelo", "SpecVerify", "0 errores JSON"], body: "Para código verificable de dificultad media y turnos con herramientas (<code>read_file</code>, <code>write_file</code>, <code>run_tests</code>). Ejecuta borradores paralelos con streaming early-abort y valida cada llamada de herramienta antes de responder." },
+    en: { title: "B · Hybrid Cascade / Tool-Swarm (6–8 Lanes)", tags: ["6–8L parallel", "SpecVerify", "0 JSON errors"], body: "Handles medium verifiable coding and tool-calling turns (<code>read_file</code>, <code>write_file</code>, <code>run_tests</code>). Runs parallel lanes with streaming early-abort and schema-validates every tool invocation." }
+  },
+  tier2: {
+    es: { title: "C · Tier 2 Apex-Deep (8–12 Lanes + PlanSearch)", tags: ["12L profundo", "PlanSearch", "CodeT + Juez"], body: "Reservado para problemas frontera (LiveCodeBench Hard, AIME, demostraciones, juegos HTML5, dioramas 3D). Ejecuta PlanSearch (3 planos → 1 blueprint), generación multi-carril, validación ejecutable/visual y juez simétrico." },
+    en: { title: "C · Tier 2 Apex-Deep (8–12 Lanes + PlanSearch)", tags: ["12L deep", "PlanSearch", "CodeT + Judge"], body: "Reserved for frontier problems (LiveCodeBench Hard, AIME, mathematical proofs, HTML5 games, 3D dioramas). Runs PlanSearch (3 plans → 1 blueprint), multi-lane synthesis, executable/visual gates, and symmetric judging." }
+  },
+  sandbox: {
+    es: { title: "Verificación Ejecutable, Resiliencia v4.1 y Sandbox OS", tags: ["Early-Abort", "TIR Repair", "Seatbelt / Win32"], body: "Integra <code>Streaming Early-Abort</code>, <code>Zero-Anchoring TIR Self-Repair</code>, <code>Empty-Zero Sentinel</code>, <code>1-call exec_arbiter</code>, <code>Death-Spiral Rescue</code> y <code>sandbox_scope()</code> con aislamiento Seatbelt (macOS) o Python <code>-I -B -S</code> (Windows/Linux) + <code>node --check</code>." },
+    en: { title: "Executable Verification, v4.1 Resilience & OS Sandbox", tags: ["Early-Abort", "TIR Repair", "Seatbelt / Win32"], body: "Combines <code>Streaming Early-Abort</code>, <code>Zero-Anchoring TIR Self-Repair</code>, <code>Empty-Zero Sentinel</code>, <code>1-call exec_arbiter</code>, <code>Death-Spiral Rescue</code>, and <code>sandbox_scope()</code> with macOS Seatbelt or Windows/Linux <code>-I -B -S</code> isolation + <code>node --check</code>." }
+  },
+  overrides: {
+    es: { title: "Invariantes y Overrides Deterministas", tags: ["Siempre prevalecen", "Fail-open", "Multimodal"], body: "Las directivas explícitas del usuario (<code>/fast</code>, <code>/apex</code>, <code>/swarm</code>, <code>reasoning_effort</code>), las entradas con imágenes (Visión), la recuperación tras errores de herramientas y el rescate Death-Spiral siempre prevalecen sobre el router System-1." },
+    en: { title: "Deterministic Invariants & User Overrides", tags: ["Always win", "Fail-open", "Multimodal"], body: "Explicit user controls (<code>/fast</code>, <code>/apex</code>, <code>/swarm</code>, <code>reasoning_effort</code>), multimodal image turns, tool-error recovery, and Death-Spiral rescue always override System-1 routing." }
+  },
+  fast_eng: {
+    es: { title: "Fast Backend (:18938) — Qwen3.5-4B", tags: ["~2.7–4.6 GB", "Kapitsa / llama.cpp", "540 tok/s"], body: "En macOS corre sobre Kapitsa (MLX 4-bit + DFlash 2, ~4.6 GB); en Windows/Linux CUDA corre sobre <code>llama-server</code> (<code>Qwen3.5-4B-Q4_K_M.gguf</code>, ~2.7 GB VRAM con <code>--reasoning-budget 0</code>). Atiende a la vez las llamadas Jev de 1 token y Tier 0." },
+    en: { title: "Fast Backend (:18938) — Qwen3.5-4B", tags: ["~2.7–4.6 GB", "Kapitsa / llama.cpp", "540 tok/s"], body: "On macOS runs on Kapitsa (MLX 4-bit + DFlash 2, ~4.6 GB); on Windows/Linux CUDA runs on <code>llama-server</code> (<code>Qwen3.5-4B-Q4_K_M.gguf</code>, ~2.7 GB VRAM with <code>--reasoning-budget 0</code>). Serves both 1-token Jev classification and Tier-0 responses." }
+  },
+  mac_eng: {
+    es: { title: "Motor macOS Apple Silicon — Splash 1.7.3 (:18888)", tags: ["Metal Nativo", "NVFP4 / IQ3_S", "DFlash 2 + Visión"], body: "Motor principal en Apple Silicon. En Macs de 32+ GB carga <code>Inkling-2-Mini NVFP4 + Visión</code> (~18 GB, 260 tok/s 8L); en Macs de 16–24 GB selecciona automáticamente <code>GSQ-RCO IQ3_S</code> (11.43 GB, 293–347 tok/s 8L–16L)." },
+    en: { title: "macOS Apple Silicon Engine — Splash 1.7.3 (:18888)", tags: ["Native Metal", "NVFP4 / IQ3_S", "DFlash 2 + Vision"], body: "Primary Apple Silicon engine. On 32+ GB Macs loads <code>Inkling-2-Mini NVFP4 + Vision</code> (~18 GB, 260 tok/s 8L); on 16–24 GB Macs auto-selects <code>GSQ-RCO IQ3_S</code> (11.43 GB, 293–347 tok/s 8L–16L)." }
+  },
+  win_eng: {
+    es: { title: "Motor Windows / Linux CUDA — Strata-Inkling 0.1.71 (:18888)", tags: ["CUDA 12/13", "SQv2-20 / SQ-10", "803.4 tok/s 16L", "v3.1: 84.35/100 (33.3m · 2.25× Mac)"], body: "Motor nativo con kernels <code>sm_120</code> Blackwell/Ada, <code>DFlash 2</code> (0.55 GB) y spill automático de KV a RAM del sistema. Con <code>SQv2-20.strata</code> alcanza 803.4 tok/s en 16L (RTX 5090); con <code>SQ-10.strata</code> (10.5 GB) alcanza 689.3 tok/s cabiendo 100% en GPUs de 12–16 GB." },
+    en: { title: "Windows / Linux CUDA Engine — Strata-Inkling 0.1.71 (:18888)", tags: ["CUDA 12/13", "SQv2-20 / SQ-10", "803.4 tok/s 16L", "v3.1: 84.35/100 (33.3m · 2.25× Mac)"], body: "Native engine with Blackwell/Ada <code>sm_120</code> kernels, <code>DFlash 2</code> (0.55 GB), and automatic KV spill to system RAM. Reaches 803.4 tok/s at 16L on RTX 5090 with <code>SQv2-20.strata</code>; <code>SQ-10.strata</code> (10.5 GB) hits 689.3 tok/s while fitting 100% inside 12–16 GB GPUs." }
+  }
+};
+
+const HW_TIERS = {
+  gpu16: {
+    es: {
+      title: "NVIDIA 12–16 GB VRAM (RTX 4060 Ti 16G · 4080 · 5060 Ti 16G · 5070 Ti)",
+      tags: ["Strata-Inkling 0.1.71", "SQ-10.strata (10.5 GB)", "DFlash 2 (0.55 GB)", "Auto KV Spill"],
+      body: "<strong>Configuración estrella para 16 GB:</strong> <code>Inkling-2-Mini-SQ-10.strata</code> (10.47 GB nativo) + <code>dflash2.safetensors</code> (0.55 GB) + <code>--kv k8v4 --kv-offload auto</code>. Ocupa <strong>~13.5–14.5 GB VRAM</strong> en 4–8 carriles (100% GPU), entrega <strong>211 tok/s en 1L</strong> y hasta <strong>689 tok/s en 16L</strong> (2.54× más rápido en multi-lane que GGUF IQ3_S). Alternativa GGUF: <code>GSQ-RCO IQ3_S</code> (11.43 GB, 99.2% calidad base, prefill 2.13× más rápido en 0.1.71)."
+    },
+    en: {
+      title: "NVIDIA 12–16 GB VRAM (RTX 4060 Ti 16G · 4080 · 5060 Ti 16G · 5070 Ti)",
+      tags: ["Strata-Inkling 0.1.71", "SQ-10.strata (10.5 GB)", "DFlash 2 (0.55 GB)", "Auto KV Spill"],
+      body: "<strong>Best-in-class 16 GB setup:</strong> <code>Inkling-2-Mini-SQ-10.strata</code> (10.47 GB native) + <code>dflash2.safetensors</code> (0.55 GB) + <code>--kv k8v4 --kv-offload auto</code>. Uses <strong>~13.5–14.5 GB VRAM</strong> at 4–8 lanes (100% GPU), delivering <strong>211 tok/s at 1L</strong> and up to <strong>689 tok/s at 16L</strong> (2.54× faster multi-lane than GGUF IQ3_S). GGUF alternative: <code>GSQ-RCO IQ3_S</code> (11.43 GB, 99.2% base quality, 2.13× faster prefill on 0.1.71)."
+    }
+  },
+  gpu24: {
+    es: {
+      title: "NVIDIA 24–32 GB VRAM (RTX 3090 · RTX 4090 · RTX 5090)",
+      tags: ["Strata-Inkling 0.1.71", "SQv2-20.strata (19.4 GB)", "Hybrid-Jev Qwen3.5-4B (32 GB)", "803.4 tok/s 16L", "v3.1: 84.35/100 (33.3m · 2.25× Mac)"],
+      body: "<strong>Máxima calidad lossless:</strong> <code>Inkling-2-Mini-SQv2-20.strata</code> (19.37 GB SF4+MX8 bit-exacto) + <code>dflash2.safetensors</code>. En RTX 5090 32 GB alcanza <strong>218 tok/s (1L) · 568 tok/s (8L) · 803.4 tok/s (16L HTTP)</strong> y permite ejecutar además <code>Qwen3.5-4B</code> residente en la misma GPU (<strong>24.2 GB VRAM combinados</strong> para todo ApexSwarm v5 Hybrid-Jev!). En RTX 4090 24 GB el <em>Auto KV Spill</em> de 0.1.71 evita cualquier OOM en contextos de 64K."
+    },
+    en: {
+      title: "NVIDIA 24–32 GB VRAM (RTX 3090 · RTX 4090 · RTX 5090)",
+      tags: ["Strata-Inkling 0.1.71", "SQv2-20.strata (19.4 GB)", "Hybrid-Jev Qwen3.5-4B (32 GB)", "803.4 tok/s 16L", "v3.1: 84.35/100 (33.3m · 2.25× Mac)"],
+      body: "<strong>Bit-exact lossless flagship:</strong> <code>Inkling-2-Mini-SQv2-20.strata</code> (19.37 GB native SF4+MX8) + <code>dflash2.safetensors</code>. On RTX 5090 32 GB hits <strong>218 tok/s (1L) · 568 tok/s (8L) · 803.4 tok/s (16L HTTP)</strong> and fits resident <code>Qwen3.5-4B</code> on the exact same GPU (<strong>24.2 GB combined VRAM</strong> for the full ApexSwarm v5 Hybrid-Jev stack!). On RTX 4090 24 GB, 0.1.71's <em>Auto KV Spill</em> prevents OOM at 64K context."
+    }
+  },
+  mac16: {
+    es: {
+      title: "Mac Apple Silicon 16–24 GB (M1/M2/M3/M4 Pro)",
+      tags: ["Splash 1.7.3 Metal", "GSQ-RCO IQ3_S (11.43 GB)", "DFlash 2", "Eco 4L–8L"],
+      body: "El instalador <code>.dmg</code> detecta automáticamente 16–24 GB de memoria unificada y selecciona <code>ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF:IQ3_S</code> (11.43 GB) sobre Splash 1.7.3 + DFlash 2: <strong>100.3 tok/s (1L) · 186.9 tok/s (4L) · 293.4 tok/s (8L) · 347.0 tok/s (16L)</strong> y <strong>21.0/25 (5/6)</strong> en el filtro Hard-6."
+    },
+    en: {
+      title: "Apple Silicon Mac 16–24 GB (M1/M2/M3/M4 Pro)",
+      tags: ["Splash 1.7.3 Metal", "GSQ-RCO IQ3_S (11.43 GB)", "DFlash 2", "Eco 4L–8L"],
+      body: "The <code>.dmg</code> installer auto-detects 16–24 GB unified memory and selects <code>ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF:IQ3_S</code> (11.43 GB) on Splash 1.7.3 + DFlash 2: <strong>100.3 tok/s (1L) · 186.9 tok/s (4L) · 293.4 tok/s (8L) · 347.0 tok/s (16L)</strong> and <strong>21.0/25 (5/6)</strong> on the Hard-6 quality gate."
+    }
+  },
+  mac32: {
+    es: {
+      title: "Mac Apple Silicon 32–128 GB (M3/M4/M5 Max · Mac Studio)",
+      tags: ["Splash 1.7.3 + Kapitsa", "NVFP4 + Visión (18 GB)", "Qwen3.5-4B Hybrid-Jev (24.7 GB)", "92.5% LiveCodeBench"],
+      body: "<strong>Perfil A Universal (v5):</strong> <code>Inkling-2-Mini NVFP4 + Visión</code> en Splash 1.7.3 (~19.8 GB) + <code>Qwen3.5-4B-4bit + DFlash 2</code> en Kapitsa (~4.6 GB) = <strong>24.7 GB RAM total</strong>. Logra <strong>100% (12/12)</strong> en el benchmark A/B/C en 12.6 min (1.80× más rápido) y <strong>96.0/100 (23/24 · 5/6 pilares al 100%) en v3.1-extreme</strong>, <strong>6/6 (100%, 0 err) en Tools</strong>, <strong>37/40 (92.5%) en LiveCodeBench</strong> y <strong>26/30 (86.7%) en AIME 2025</strong>."
+    },
+    en: {
+      title: "Apple Silicon Mac 32–128 GB (M3/M4/M5 Max · Mac Studio)",
+      tags: ["Splash 1.7.3 + Kapitsa", "NVFP4 + Vision (18 GB)", "Qwen3.5-4B Hybrid-Jev (24.7 GB)", "92.5% LiveCodeBench"],
+      body: "<strong>Profile A Universal (v5):</strong> <code>Inkling-2-Mini NVFP4 + Vision</code> on Splash 1.7.3 (~19.8 GB) + <code>Qwen3.5-4B-4bit + DFlash 2</code> on Kapitsa (~4.6 GB) = <strong>24.7 GB total RAM</strong>. Achieves <strong>100% (12/12)</strong> on the A/B/C benchmark in 12.6 min (1.80× faster) and <strong>96.0/100 (23/24 · 5/6 pillars at 100%) on v3.1-extreme</strong>, <strong>6/6 (100%, 0 err) on Tools</strong>, <strong>37/40 (92.5%) on LiveCodeBench</strong>, and <strong>26/30 (86.7%) on AIME 2025</strong>."
+    }
+  }
+};
+
+let currentLang = localStorage.getItem("apexswarm_lang") || "es";
+let currentNode = "jev";
+let currentHw = "gpu16";
+
+function renderInspector() {
+  const item = (NODE_INFO[currentNode] || NODE_INFO.jev)[currentLang];
+  document.getElementById("inspTitle").textContent = item.title;
+  document.getElementById("inspBody").innerHTML = item.body;
+  document.getElementById("inspTags").innerHTML = item.tags.map(t => `<span class="tag tag-blue">${t}</span>`).join("");
+  document.querySelectorAll(".svg-node").forEach(n => n.classList.toggle("active", n.dataset.node === currentNode));
+}
+
+function selectNode(id) {
+  currentNode = id;
+  renderInspector();
+}
+
+function renderHw() {
+  const item = (HW_TIERS[currentHw] || HW_TIERS.gpu16)[currentLang];
+  document.getElementById("hwDetail").innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+      <h3 style="margin:0;color:#e0f2fe;">${item.title}</h3>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">${item.tags.map(t => `<span class="tag tag-ok">${t}</span>`).join("")}</div>
+    </div>
+    <p style="font-size:14px;color:var(--t2);">${item.body}</p>
+  `;
+  document.querySelectorAll("#hwTabs .tab-btn").forEach(b => b.classList.toggle("active", b.dataset.hw === currentHw));
+}
+
+function setLang(lang) {
+  currentLang = (lang === "en") ? "en" : "es";
+  localStorage.setItem("apexswarm_lang", currentLang);
+  document.documentElement.lang = currentLang;
+  document.getElementById("btn-es").classList.toggle("active", currentLang === "es");
+  document.getElementById("btn-en").classList.toggle("active", currentLang === "en");
+  const dict = I18N[currentLang];
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const k = el.getAttribute("data-i18n");
+    if (dict[k] !== undefined) el.innerHTML = dict[k];
+  });
+  document.querySelectorAll("[data-svg-i18n]").forEach(el => {
+    const k = el.getAttribute("data-svg-i18n");
+    if (dict[k] !== undefined) el.textContent = dict[k];
+  });
+  renderInspector();
+  renderHw();
+}
+
+document.querySelectorAll("#hwTabs .tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    currentHw = btn.dataset.hw;
+    renderHw();
+  });
+});
+
+setLang(currentLang);
+</script>
+</body>
+</html>

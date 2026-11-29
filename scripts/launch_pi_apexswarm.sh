@@ -1,5 +1,14 @@
 #!/usr/bin/env zsh
 # Launch the `pi` coding agent against ApexSwarm (`inkling_lab.apex_server`).
+#
+# Optional low-token concise mode (-37% to -47% token savings on effort=none loops):
+#   1. Proxy concise continuation: run ApexSwarm with `APEX_CONCISE_TOOL_EFFORT=none`
+#      and launch `pi` with `--concise` or `APEX_PI_CONCISE=1` (adds `--thinking off`
+#      unless `--thinking` is already specified, mapping to `reasoning_effort=none`).
+#   2. Optional LoRA-adapted llama.cpp backend: serve `llama-server` with
+#      `harness-hub/Inkling-2-Mini-pi-adapted-preview-GGUF` (`Inkling-2-Mini-pi-lora-F16.gguf`)
+#      via `APEX_ENGINE=llamacpp APEX_LLAMA_LORA=/path/to/Inkling-2-Mini-pi-lora-F16.gguf`
+#      (or on Windows: `start_apexswarm_windows.ps1 -Engine llamacpp -LoraPath ...\Inkling-2-Mini-pi-lora-F16.gguf`).
 
 set -euo pipefail
 
@@ -11,6 +20,20 @@ API_KEY="${NEXTLM_APEX_API_KEY:-${OPENAI_API_KEY:-local}}"
 PROVIDER="${NEXTLM_PI_APEX_PROVIDER:-apex}"
 PI_CONFIG_DIR="${PI_CODING_AGENT_DIR:-$IALOCAL_CLIENT_RUNTIME/state/pi}"
 export PI_CODING_AGENT_DIR="$PI_CONFIG_DIR"
+
+CONCISE_MODE="${APEX_PI_CONCISE:-0}"
+PI_ARGS=()
+HAS_THINKING_ARG=0
+for arg in "$@"; do
+  if [[ "$arg" == "--concise" ]]; then
+    CONCISE_MODE="1"
+    continue
+  fi
+  if [[ "$arg" == "--thinking" || "$arg" == --thinking=* ]]; then
+    HAS_THINKING_ARG=1
+  fi
+  PI_ARGS+=("$arg")
+done
 
 if [[ "${1:-}" == --version || "${1:-}" == --help ]]; then exec "$PI_BIN" "$@"; fi
 if [[ -z "$PI_BIN" || ! -x "$PI_BIN" ]]; then
@@ -69,4 +92,16 @@ path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
 print(f"[pi] provider '{provider}' -> {base_url} (default={model})", file=sys.stderr)
 PY
 
-exec "$PI_BIN" --model "$PROVIDER/$MODEL" "$@"
+if [[ "$CONCISE_MODE" == "1" || "$CONCISE_MODE" == "true" ]]; then
+  export APEX_CONCISE_TOOL_EFFORT="${APEX_CONCISE_TOOL_EFFORT:-none}"
+  print -u2 "[pi] Concise mode enabled (effort=none). Pair with proxy APEX_CONCISE_TOOL_EFFORT=none or llama.cpp + Inkling-2-Mini-pi-lora-F16.gguf for -37% to -47% token savings."
+  if [[ "$HAS_THINKING_ARG" == "0" ]]; then
+    PI_ARGS=(--thinking off "${PI_ARGS[@]}")
+  fi
+fi
+
+if (( ${#PI_ARGS[@]} > 0 )); then
+  exec "$PI_BIN" --model "$PROVIDER/$MODEL" "${PI_ARGS[@]}"
+else
+  exec "$PI_BIN" --model "$PROVIDER/$MODEL"
+fi

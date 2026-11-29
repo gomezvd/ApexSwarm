@@ -38,18 +38,28 @@ if [[ -f "$ROOT_DIR/Resources/ApexSwarmControl.icns" ]]; then
   cp "$ROOT_DIR/Resources/ApexSwarmControl.icns" "$APP_DIR/Contents/Resources/ApexSwarmControl.icns"
 fi
 
-# Embed ONLY our lightweight proprietary runtime (~150 KB) so the .app is 100% standalone
+# Embed our lightweight proprietary runtime so the .app is 100% standalone
 # and can bootstrap Splash 1.7.3 + models on any fresh Apple Silicon Mac!
+# Auto-discover all inkling_lab/*.py modules except legacy server.py so newly
+# extracted modules are always embedded automatically.
 RUNTIME_DST="$APP_DIR/Contents/Resources/ApexRuntime"
 mkdir -p "$RUNTIME_DST/inkling_lab" "$RUNTIME_DST/scripts"
-cp "$REPO_ROOT/inkling_lab/__init__.py" "$RUNTIME_DST/inkling_lab/"
-cp "$REPO_ROOT/inkling_lab/apex_server.py" "$RUNTIME_DST/inkling_lab/"
-cp "$REPO_ROOT/inkling_lab/jev_router.py" "$RUNTIME_DST/inkling_lab/"
-[[ -f "$REPO_ROOT/inkling_lab/web_ui.html" ]] && cp "$REPO_ROOT/inkling_lab/web_ui.html" "$RUNTIME_DST/inkling_lab/"
+for pyf in "$REPO_ROOT/inkling_lab"/*.py; do
+  [[ -f "$pyf" ]] || continue
+  base="$(basename "$pyf")"
+  [[ "$base" == "server.py" ]] && continue
+  cp "$pyf" "$RUNTIME_DST/inkling_lab/$base"
+done
+if [[ ! -f "$RUNTIME_DST/inkling_lab/__init__.py" ]]; then
+  touch "$RUNTIME_DST/inkling_lab/__init__.py"
+fi
+if [[ -f "$REPO_ROOT/inkling_lab/web_ui.html" ]]; then
+  cp "$REPO_ROOT/inkling_lab/web_ui.html" "$RUNTIME_DST/inkling_lab/"
+fi
 for f in apex_swarm.py apex_review.py apex_sandbox.py apex_utils.py bootstrap_apexswarm.sh start_apexswarm_stack.sh; do
   cp "$REPO_ROOT/scripts/$f" "$RUNTIME_DST/scripts/$f"
 done
-for lf in launch_opencode_apexswarm.sh launch_pi_apexswarm.sh launch_omp_apexswarm.sh ialocal_client_runtime.zsh ialocal_client_metadata.py ialocal_omp_config.py; do
+for lf in swarm_code_utils.py launch_opencode_apexswarm.sh launch_pi_apexswarm.sh launch_omp_apexswarm.sh ialocal_client_runtime.zsh ialocal_client_metadata.py ialocal_omp_config.py; do
   if [[ -f "$REPO_ROOT/scripts/$lf" ]]; then
     cp "$REPO_ROOT/scripts/$lf" "$RUNTIME_DST/scripts/$lf"
   fi

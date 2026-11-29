@@ -13,6 +13,7 @@ param(
     [int]$CloverPort = 18938,
     [int]$MaxContext = 0,
     [int]$Parallel = 0,
+    [string]$LoraPath = "",
     [switch]$EcoMode,
     [switch]$OpenUI
 )
@@ -61,8 +62,8 @@ if ($vramGB -gt 0 -and $vramGB -lt 14) {
     $EcoMode = $true
     $kvOffload = "on"
 } elseif ($vramGB -gt 0 -and $vramGB -lt 22) {
-    if ($Parallel -le 0) { $Parallel = 4 }
-    if ($MaxContext -le 0) { $MaxContext = 32768 }
+    if ($Parallel -le 0) { $Parallel = $(if ($vramGB -ge 15.5) { 8 } else { 4 }) }
+    if ($MaxContext -le 0) { $MaxContext = $(if ($vramGB -ge 15.5) { 49152 } else { 32768 }) }
     $EcoMode = $true
     $kvOffload = "auto"
 } else {
@@ -73,31 +74,37 @@ if ($vramGB -gt 0 -and $vramGB -lt 14) {
 function Resolve-InklingGguf {
     param([string]$Dir)
     $preferred = @(
+        "Inkling-2-Mini-SQv2-20.strata",
         "Inkling-2-Mini-UD-Q4_K_M.gguf",
+        "Inkling-2-Mini-SQ-10.strata",
         "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
         "Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf"
     )
-    if ($vramGB -gt 0 -and $vramGB -lt 14) {
-        $preferred = @("Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf", "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf", "Inkling-2-Mini-UD-Q4_K_M.gguf")
+    if ($vramGB -gt 0 -and $vramGB -lt 12) {
+        $preferred = @("Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf", "Inkling-2-Mini-SQ-10.strata", "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf", "Inkling-2-Mini-SQv2-20.strata")
     } elseif ($vramGB -gt 0 -and $vramGB -lt 22) {
-        $preferred = @("Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf", "Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf", "Inkling-2-Mini-UD-Q4_K_M.gguf")
+        $preferred = @("Inkling-2-Mini-SQ-10.strata", "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf", "Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf", "Inkling-2-Mini-SQv2-20.strata")
     }
     foreach ($fn in $preferred) {
         $p = Join-Path $Dir $fn
         if (Test-Path $p) { return $p }
     }
-    $anyGguf = Get-ChildItem -Path $Dir -Filter "Inkling-2-Mini-*.gguf" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($anyGguf) { return $anyGguf.FullName }
-    return (Join-Path $Dir "Inkling-2-Mini-UD-Q4_K_M.gguf")
+    $anyModel = Get-ChildItem -Path $Dir -Include "Inkling-2-Mini-*.strata","Inkling-2-Mini-*.gguf" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($anyModel) { return $anyModel.FullName }
+    return (Join-Path $Dir "Inkling-2-Mini-SQv2-20.strata")
 }
 
 function Resolve-InklingMmproj {
     param([string]$Dir)
-    foreach ($fn in @("mmproj-Inkling-2-Mini-BF16.gguf", "mmproj-F16.gguf")) {
+    foreach ($fn in @("Inkling-2-Mini-Vision-v2.strata", "mmproj-Inkling-2-Mini-BF16.gguf", "mmproj-F16.gguf")) {
         $p = Join-Path $Dir $fn
         if (Test-Path $p) { return $p }
     }
     return ""
+}
+
+if ([string]::IsNullOrWhiteSpace($LoraPath) -and -not [string]::IsNullOrWhiteSpace($env:APEX_LLAMA_LORA)) {
+    $LoraPath = $env:APEX_LLAMA_LORA
 }
 
 $backendModel = "inkling-2-mini"
@@ -105,6 +112,9 @@ $fastArgs = @()
 
 # 1. Start primary Inkling-2-Mini backend (Strata-Inkling or llama.cpp)
 if ($Engine -eq "strata" -or $Engine -eq "hybrid") {
+    if (-not [string]::IsNullOrWhiteSpace($LoraPath)) {
+        Write-Host "[stack] WARNING: strata-inkling 0.1.71 does not yet support runtime --lora adapters (ignoring '$LoraPath'). To use a LoRA such as Inkling-2-Mini-pi-lora-F16.gguf, run with: -Engine llamacpp -LoraPath `"$LoraPath`"" -ForegroundColor Yellow
+    }
     if (-not (Wait-HttpJson "http://127.0.0.1:$BackendPort/v1/models" 2)) {
         $strataBin = Get-ChildItem -Path "$InstallDir\engines\strata-inkling" -Filter "strata-inkling.exe" -Recurse | Select-Object -First 1
         $controlDir = (Get-ChildItem -Path "$InstallDir\engines\strata-control" -Filter "serve" -Directory -Recurse | Select-Object -First 1).Parent.FullName
@@ -113,12 +123,11 @@ if ($Engine -eq "strata" -or $Engine -eq "hybrid") {
         }
         $inklingDir = "$InstallDir\models\inkling-2-mini"
         $modelPath = Resolve-InklingGguf $inklingDir
-        $dsparkPath = "$inklingDir\dspark-Inkling-2-Mini-Q8_0.gguf"
+        $dflash2Path = "$inklingDir\dflash2.safetensors"
         $mmprojPath = Resolve-InklingMmproj $inklingDir
         $tokPack = "$InstallDir\models\inkling-tok-pack"
 
         $sArgs = @("--native", $modelPath, "--max-context", "$MaxContext", "--parallel", "$Parallel", "--kv", "k8v4", "--kv-offload", $kvOffload)
-        if (Test-Path $dsparkPath) { $sArgs += @("--dspark", $dsparkPath) }
         # In-engine vision: strata-inkling takes the projector via --vision. A "vision" block in the
         # config would instead make strata-control spawn a separate strata-vision.exe reader (not shipped).
         if ($mmprojPath -and (Test-Path $mmprojPath)) { $sArgs += @("--vision", $mmprojPath) }
@@ -133,11 +142,12 @@ if ($Engine -eq "strata" -or $Engine -eq "hybrid") {
             log = "$logDir\strata-engine.log"
             port = $BackendPort
             gpu = 0
+            drafting = $(if (Test-Path $dflash2Path) { "dflash2" } else { "off" })
         }
         $cfgPath = "$InstallDir\strata-inkling.json"
         $cfgObj | ConvertTo-Json -Depth 5 | Set-Content -Path $cfgPath -Encoding UTF8
 
-        Write-Host "[stack] Iniciando Strata-Inkling 0.1.70 (CUDA/HIP · ${vramGB} GB VRAM · ${Parallel}L · ctx=$MaxContext · kv-offload=$kvOffload) en :$BackendPort..." -ForegroundColor Cyan
+        Write-Host "[stack] Iniciando Strata-Inkling 0.1.71 + DFlash 2 (CUDA/HIP · ${vramGB} GB VRAM · ${Parallel}L · ctx=$MaxContext · kv-offload=$kvOffload) en :$BackendPort..." -ForegroundColor Cyan
         $pStrata = Start-Process -FilePath $venvPy -ArgumentList @("-m", "serve.server", "--engine", "strata", "--config", $cfgPath, "--port", "$BackendPort") `
             -WorkingDirectory $controlDir -RedirectStandardOutput "$logDir\strata-server.log" -RedirectStandardError "$logDir\strata-server.err.log" `
             -WindowStyle Hidden -PassThru
@@ -187,6 +197,14 @@ if ($Engine -eq "llamacpp" -or $Engine -eq "clover" -or $Engine -eq "hybrid") {
             "--host", "127.0.0.1",
             "--port", "$targetPort"
         )
+        if ($Engine -eq "llamacpp" -and -not [string]::IsNullOrWhiteSpace($LoraPath)) {
+            if (Test-Path $LoraPath) {
+                $lArgs += @("--lora", $LoraPath)
+                Write-Host "[stack] LoRA adapter enabled (--lora $LoraPath) - intended for pi / reasoning_effort=none workflows (e.g. harness-hub/Inkling-2-Mini-pi-adapted-preview-GGUF)." -ForegroundColor Cyan
+            } else {
+                Write-Host "[stack] WARNING: LoRA file not found at '$LoraPath'; continuing without --lora." -ForegroundColor Yellow
+            }
+        }
         if ($Engine -eq "hybrid") {
             # If dual-GPU system, pin fast Clover to GPU 1 so both brains run in parallel at 609 + 512 tok/s
             $gpuRows = @(& nvidia-smi --query-gpu=index --format=csv,noheader 2>$null | Where-Object { $_.Trim() })

@@ -1,0 +1,982 @@
+"""Turn routing, compute profiles, message helpers, death-spiral detection, and artifact validators.
+
+Extracted from `inkling_lab.apex_server` as part of Phase 3 modularization.
+All public and internal symbols are re-exported by `inkling_lab.apex_server` for 100% compatibility.
+"""
+
+from __future__ import annotations
+
+import ast
+import base64
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import Any
+import xml.etree.ElementTree as ET
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_SCRIPTS_DIR = _REPO_ROOT / "scripts"
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+import apex_sandbox  # noqa: E402
+from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
+from inkling_lab import tool_opt  # noqa: E402
+
+
+MODEL_AUTO = "apex-swarm-auto"
+MODEL_MAX = "apex-swarm-max"
+MODEL_FAST = "apex-swarm-fast"
+
+_READ_ONLY_TOOL_HINTS = (
+    "read",
+    "view",
+    "list",
+    "ls",
+    "glob",
+    "find",
+    "grep",
+    "search",
+    "stat",
+    "cat",
+    "head",
+    "tail",
+    "outline",
+)
+_WRITE_TOOL_HINTS = ("edit", "write", "patch", "replace", "create", "apply", "bash", "exec", "run", "shell", "cmd")
+_ERROR_RE = re.compile(
+    r"(Traceback \(most recent call last\)|AssertionError|SyntaxError|TypeError|ValueError|"
+    r"NameError|ReferenceError|FAILED\b|exit code [1-9]|command failed|error:|exception:)",
+    re.I,
+)
+_HARD_PROMPT_RE = re.compile(
+    r"(implement|algorithm|debug|fix\s+the\s+bug|refactor|architect|design|prove|compute|count\s+all|"
+    r"combinator|dynamic programming|segment tree|graph|tarjan|regex|parser|rfc|sql|mvcc|deadlock|"
+    r"concurrency|search/replace|<<<<<<<\s*search|return\s+only\s+.*json|python\s+3|javascript|"
+    r"create\s+(?:a|an)\s+(?:interactive\s+)?(?:web|html|app|application|game|dashboard|tool|simulator|visualizer|editor|animation)|"
+    r"build\s+(?:a|an)\s+(?:interactive\s+)?(?:web|html|app|application|game|dashboard|tool|simulator|visualizer|editor|animation))",
+    re.I,
+)
+_WEB_APP_RE = re.compile(
+    r"(\bhtml5?\b|\bcanvas\b|\bwebgl\b|\bweb\s+app\b|\bsingle[- ]file\s+html\b|\binteractive\s+(?:app|page|ui|dashboard|visualization|simulator|game|tool|editor)\b|"
+    r"\b(?:create|build|make|design)\s+(?:a|an|the)\s+(?:[\w-]+\s+){0,5}(?:game|clone|app|application|dashboard|webpage|website|widget|simulator|visualizer|calculator|editor|ui)\b|"
+    r"\b(?:clon|clone|juego|game)\b[^\n]{0,40}\b(?:pac-?man|tetris|snake|pong|breakout|arkanoid|space\s+invaders|flappy|asteroids|minesweeper|2048|sudoku|chess|ajedrez)\b|"
+    r"\b(?:construy[eé](?:me|nos)?|cr[eé]a(?:me|nos)?|haz(?:me|nos)?|diseñ[aá](?:me)?)\b[^\n]{0,50}\b(?:clon|juego|p[aá]gina|web|html|aplicaci[oó]n|simulador|pac-?man|tetris|snake|pong)\b)",
+    re.I,
+)
+_SVG_RE = re.compile(
+    r"(\bsvg\b|\bvector\s+(?:illustration|graphic|icon|logo|diagram|drawing|art)\b)",
+    re.I,
+)
+_NON_ENGLISH_HINT_RE = re.compile(
+    r"([áéíóúüñ¿¡çàèìòùâêîôûäöß]|"
+    r"\b(?:crea(?:me|nos|r)?|haz(?:me|nos|cer)?|construy(?:e|eme|enos|a)|diseñ(?:a|ame|ar)|implementa(?:me|r)?|"
+    r"arregla(?:me|r)?|corrige(?:me)?|explica(?:me|r)?|escribe(?:me)?|quiero|necesito|puedes|"
+    r"juego|clon|cuento|historia|aplicaci[oó]n|p[aá]gina|con\s+un|para\s+que|como\s+un|en\s+el\s+fondo|"
+    r"cr[eé]e|construis|erstelle|crie)\b)",
+    re.I,
+)
+_NODE_BIN = resolve_node_bin()
+_QLMANAGE_BIN = shutil.which("qlmanage") or ("/usr/bin/qlmanage" if Path("/usr/bin/qlmanage").is_file() else None)
+_DEFAULT_NODE_BIN = _NODE_BIN
+_DEFAULT_QLMANAGE_BIN = _QLMANAGE_BIN
+
+
+def _effective_node_bin() -> str | None:
+    srv = sys.modules.get("inkling_lab.apex_server")
+    if srv is not None and hasattr(srv, "_NODE_BIN"):
+        srv_val = getattr(srv, "_NODE_BIN")
+        if srv_val != _DEFAULT_NODE_BIN:
+            return srv_val
+    return _NODE_BIN
+
+
+def _effective_qlmanage_bin() -> str | None:
+    srv = sys.modules.get("inkling_lab.apex_server")
+    if srv is not None and hasattr(srv, "_QLMANAGE_BIN"):
+        srv_val = getattr(srv, "_QLMANAGE_BIN")
+        if srv_val != _DEFAULT_QLMANAGE_BIN:
+            return srv_val
+    return _QLMANAGE_BIN
+
+
+def validate_svg_artifact(text: str) -> tuple[bool, list[str], float]:
+    """Fast deterministic XML & structural gate for any standalone SVG artifact (<2ms)."""
+    if not text or not text.strip():
+        return False, ["empty SVG artifact"], 0.0
+    m = re.search(r"(<svg\b[\s\S]*?</svg>)", text, flags=re.I)
+    if not m:
+        return False, ["missing complete <svg>...</svg> block"], 0.0
+    svg_raw = m.group(1).strip()
+    try:
+        root = ET.fromstring(svg_raw)
+    except ET.ParseError as exc:
+        return False, [f"invalid SVG XML: {exc}"], 0.0
+    tag = root.tag.split("}")[-1].lower()
+    if tag != "svg":
+        return False, [f"unexpected root tag <{tag}>"], 0.0
+    n_elems = sum(1 for _ in root.iter()) - 1
+    if n_elems < 5:
+        return False, [f"SVG too sparse ({n_elems} elements)"], 0.0
+    bonus = 0.4
+    if root.attrib.get("viewBox") or (root.attrib.get("width") and root.attrib.get("height")):
+        bonus += 0.3
+    if n_elems >= 20:
+        bonus += 0.3
+    return True, [], bonus
+
+
+def rasterize_svg_to_png_data_url(svg_text: str, size: int = 512) -> str | None:
+    """Rasterize an SVG to a compact base64 PNG data URL using native macOS qlmanage (~120ms, 0 external deps)."""
+    qlmanage_bin = _effective_qlmanage_bin()
+    if not qlmanage_bin:
+        return None
+    m = re.search(r"(<svg\b[\s\S]*?</svg>)", svg_text, flags=re.I)
+    if not m:
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="apex_svg_") as td:
+            in_svg = Path(td) / "cand.svg"
+            in_svg.write_text(m.group(1), encoding="utf-8")
+            proc = subprocess.run(
+                [qlmanage_bin, "-t", "-s", str(size), "-o", td, str(in_svg)],
+                capture_output=True,
+                timeout=4,
+            )
+            out_png = Path(td) / "cand.svg.png"
+            if proc.returncode == 0 and out_png.is_file() and out_png.stat().st_size > 200:
+                b64 = base64.b64encode(out_png.read_bytes()).decode("ascii")
+                return f"data:image/png;base64,{b64}"
+    except Exception:
+        return None
+    return None
+
+
+def looks_non_english(text: str) -> bool:
+    return bool(text and _NON_ENGLISH_HINT_RE.search(text))
+
+
+def _node_syntax_check(js_code: str) -> str | None:
+    """Run `node --check` on a JS snippet; returns error string or None if valid."""
+    node_bin = _effective_node_bin()
+    if not node_bin or not js_code.strip():
+        return None
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=True) as tf:
+            tf.write(js_code)
+            tf.flush()
+            proc = subprocess.run(
+                [node_bin, "--check", tf.name],
+                capture_output=True,
+                text=True,
+                timeout=4,
+            )
+            if proc.returncode != 0:
+                err = (proc.stderr or proc.stdout or "JavaScript syntax error").strip().splitlines()
+                return " | ".join(err[:3])[:260]
+    except Exception:
+        return None
+    return None
+
+
+def _node_web_runtime_smoke(js_code: str) -> str | None:
+    """Run inline HTML/Canvas JS for 35 simulated animation frames inside a minimal Node DOM/Canvas stub.
+
+    Catches real runtime crashes that `node --check` misses (e.g. `TypeError: Assignment to constant variable`
+    on first wall collision, `ReferenceError`, `Cannot read properties of null`, or broken physics loops).
+    """
+    node_bin = _effective_node_bin()
+    if not node_bin or not js_code.strip() or not apex_sandbox.supports_os_isolation():
+        return None
+    harness = r"""
+const noop = () => {};
+const makeCtx = () => new Proxy({
+  canvas: { width: 800, height: 600 },
+  createRadialGradient: () => ({ addColorStop: noop }),
+  createLinearGradient: () => ({ addColorStop: noop }),
+  measureText: () => ({ width: 40 }),
+  getImageData: () => ({ data: new Uint8ClampedArray(16) }),
+}, {
+  get(t, k) { return (k in t) ? t[k] : noop; },
+  set(t, k, v) { t[k] = v; return true; }
+});
+const makeEl = () => {
+  const cls = new Set();
+  const el = {
+    width: 800, height: 600, value: "600", textContent: "", innerHTML: "",
+    style: new Proxy({}, { get: () => "", set: () => true }),
+    classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), toggle: (c) => cls.has(c) ? (cls.delete(c), false) : (cls.add(c), true), contains: (c) => cls.has(c) },
+    dataset: {},
+    getContext: () => makeCtx(),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600 }),
+    addEventListener: noop, removeEventListener: noop, appendChild: (c) => c, setAttribute: noop, focus: noop,
+    querySelector: () => makeEl(), querySelectorAll: () => [],
+  };
+  return el;
+};
+const elCache = new Map();
+const getEl = (id) => { if (!elCache.has(id)) elCache.set(id, makeEl()); return elCache.get(id); };
+const rafQueue = [];
+globalThis.innerWidth = 800;
+globalThis.innerHeight = 600;
+globalThis.devicePixelRatio = 1;
+globalThis.window = globalThis;
+globalThis.self = globalThis;
+globalThis.addEventListener = noop;
+globalThis.removeEventListener = noop;
+globalThis.performance = { now: () => __now };
+globalThis.localStorage = { getItem: () => null, setItem: noop, removeItem: noop };
+globalThis.document = {
+  getElementById: getEl,
+  querySelector: getEl,
+  querySelectorAll: () => [],
+  createElement: () => makeEl(),
+  body: makeEl(),
+  documentElement: makeEl(),
+  addEventListener: noop,
+  removeEventListener: noop,
+};
+globalThis.AudioContext = class { createOscillator(){ return { connect:noop, start:noop, stop:noop, frequency:{ setValueAtTime:noop, exponentialRampToValueAtTime:noop, value:440 } }; } createGain(){ return { connect:noop, gain:{ setValueAtTime:noop, exponentialRampToValueAtTime:noop, value:0.1 } }; } get currentTime(){ return 0; } get destination(){ return {}; } resume(){ return Promise.resolve(); } };
+globalThis.webkitAudioContext = globalThis.AudioContext;
+let __now = 0;
+globalThis.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.length; };
+globalThis.cancelAnimationFrame = noop;
+globalThis.setInterval = noop;
+globalThis.setTimeout = noop;
+const vm = require('vm');
+vm.runInThisContext(code, { filename: 'inline_script.js', timeout: 1500 });
+for (let frame = 0; frame < 40 && rafQueue.length > 0; frame++) {
+  __now += 16.67;
+  const batch = rafQueue.splice(0, rafQueue.length);
+  for (const fn of batch) fn(__now);
+}
+"""
+    try:
+        proc = apex_sandbox.execute(
+            f"const code = {json.dumps(js_code)};\n" + harness,
+            node=node_bin, timeout=3, require_isolation=True,
+        )
+        if proc.returncode:
+            raw = (proc.stderr or proc.stdout or "").strip()
+            diagnostic = re.search(
+                r"^(?:TypeError|ReferenceError|RangeError|SyntaxError): .+", raw, re.M
+            )
+            if diagnostic:
+                return diagnostic[0][:260]
+    except (OSError, RuntimeError):
+        return None
+    return None
+
+
+def validate_web_artifact(text: str, path_hint: str = "") -> tuple[bool, list[str], float]:
+    """Generic deterministic syntax & completeness gate for ANY HTML/JS/CSS web app artifact."""
+    if not text or not text.strip():
+        return False, ["empty web artifact"], 0.0
+    low_path = path_hint.lower()
+    low = text.lower()
+    is_html = low_path.endswith((".html", ".htm")) or ("<html" in low) or ("<!doctype html" in low)
+    is_js = low_path.endswith((".js", ".mjs", ".cjs")) and not is_html
+
+    errors: list[str] = []
+    bonus = 0.0
+
+    if is_js:
+        err = _node_syntax_check(text)
+        if err:
+            errors.append(f"JS syntax error: {err}")
+        else:
+            bonus += 0.5
+        return len(errors) == 0, errors, bonus
+
+    if is_html:
+        if ("<html" in low or "<!doctype html" in low) and "</html>" not in low:
+            errors.append("HTML truncated: missing closing </html> tag")
+        n_sc_open = len(re.findall(r"<script\b", low))
+        n_sc_close = len(re.findall(r"</script\s*>", low))
+        if n_sc_open != n_sc_close:
+            errors.append(f"unbalanced <script> tags ({n_sc_open} open vs {n_sc_close} close)")
+        n_st_open = len(re.findall(r"<style\b", low))
+        n_st_close = len(re.findall(r"</style\s*>", low))
+        if n_st_open != n_st_close:
+            errors.append(f"unbalanced <style> tags ({n_st_open} open vs {n_st_close} close)")
+
+        scripts = re.findall(r"<script\b([^>]*)>(.*?)</script\s*>", text, flags=re.I | re.S)
+        checked_js = 0
+        for attrs, body in scripts:
+            attrs_l = attrs.lower()
+            if "src=" in attrs_l:
+                continue
+            if "type=" in attrs_l and not any(t in attrs_l for t in ("javascript", "ecmascript", "module")):
+                continue
+            if body.strip():
+                err = _node_syntax_check(body)
+                if err:
+                    errors.append(f"inline <script> JS syntax error: {err}")
+                else:
+                    rt_err = _node_web_runtime_smoke(body)
+                    if rt_err:
+                        errors.append(f"inline <script> JS runtime error: {rt_err}")
+                    else:
+                        checked_js += 1
+        if checked_js > 0 and not errors:
+            bonus += 0.75
+        if "<style" in low and "</style>" in low:
+            bonus += 0.25
+            styles_blob = "\n".join(re.findall(r"<style\b[^>]*>(.*?)</style\s*>", text, flags=re.I | re.S))
+            has_global_hidden = bool(re.search(r"(?:^|[\s,}])\.hidden\s*\{", styles_blob))
+            if not has_global_hidden:
+                for m_el in re.finditer(r"<[a-z0-9]+\b([^>]*\bclass\s*=\s*[\"']([^\"']*\bhidden\b[^\"']*)[\"'][^>]*)>", text, flags=re.I):
+                    attrs_s, cls_s = m_el.group(1), m_el.group(2)
+                    cls_tokens = [c for c in cls_s.split() if c and c != "hidden"]
+                    m_id = re.search(r"\bid\s*=\s*[\"']([^\"']+)[\"']", attrs_s, flags=re.I)
+                    el_id = m_id.group(1) if m_id else ""
+                    matched_rule = False
+                    if el_id and re.search(rf"#{re.escape(el_id)}\.hidden\b", styles_blob):
+                        matched_rule = True
+                    for ct in cls_tokens:
+                        if re.search(rf"\.{re.escape(ct)}\.hidden\b", styles_blob):
+                            matched_rule = True
+                    if not matched_rule:
+                        tag_lbl = f"#{el_id}" if el_id else f".{cls_tokens[0]}" if cls_tokens else "element"
+                        errors.append(
+                            f"CSS bug: {tag_lbl} uses class 'hidden' without a matching .hidden CSS rule (overlay stays stuck visible)"
+                        )
+                        break
+        if re.search(r"//\s*TODO\b|/\*\s*TODO\b", text, flags=re.I):
+            bonus -= 0.3
+
+    return len(errors) == 0, errors, bonus
+_TITLE_PROMPT_RE = re.compile(
+    r"(generate a (short |concise )?title|summarize this conversation|title for this chat|4 words or fewer)",
+    re.I,
+)
+
+
+def _text_of(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for p in content:
+            if isinstance(p, str):
+                parts.append(p)
+            elif isinstance(p, dict) and isinstance(p.get("text"), str):
+                parts.append(p["text"])
+        return "\n".join(parts)
+    return ""
+
+
+def _image_parts_of(content: Any) -> list[dict[str, Any]]:
+    if not isinstance(content, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for p in content:
+        if isinstance(p, dict) and p.get("type") in ("image_url", "input_image", "image"):
+            out.append(dict(p))
+    return out
+
+
+def _messages_have_images(messages: list[dict[str, Any]]) -> bool:
+    return any(_image_parts_of(m.get("content")) for m in messages)
+
+
+def _last_user_image_parts(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    for msg in reversed(messages):
+        if msg.get("role") == "user":
+            return _image_parts_of(msg.get("content"))
+    return []
+
+
+def _replace_text_preserving_images(content: Any, new_text: str) -> Any:
+    imgs = _image_parts_of(content)
+    if not imgs:
+        return new_text
+    return [{"type": "text", "text": new_text}, *imgs]
+
+
+def _last_user_text(messages: list[dict[str, Any]]) -> str:
+    for msg in reversed(messages):
+        if msg.get("role") == "user":
+            return _text_of(msg.get("content"))
+    return ""
+
+
+def _last_tool_name(messages: list[dict[str, Any]]) -> str:
+    for i in range(len(messages) - 1, -1, -1):
+        msg = messages[i]
+        if msg.get("role") == "tool":
+            if msg.get("name"):
+                return str(msg["name"])
+            tc_id = msg.get("tool_call_id")
+            if tc_id:
+                for prev in reversed(messages[:i]):
+                    if prev.get("role") == "assistant" and prev.get("tool_calls"):
+                        for tc in prev["tool_calls"]:
+                            if tc.get("id") == tc_id:
+                                return str((tc.get("function") or {}).get("name") or "")
+            return ""
+        if msg.get("role") == "user":
+            break
+    return ""
+
+
+_READ_ONLY_BASH_PREFIX_RE = re.compile(
+    r"^\s*(?:cd|ls|cat|head|tail|sed\s+-n|grep|egrep|fgrep|rg|find|wc|pwd|tree|stat|file|which|echo|git\s+(?:status|diff|log|show|branch))\b",
+    re.I,
+)
+_BASH_WRITE_OR_EXEC_RE = re.compile(
+    r"(>>?|<<|\b(?:tee|rm|mv|cp|chmod|chown|mkdir|touch|python3?|node|pytest|npm|npx|pnpm|yarn|cargo|swiftc|make|gcc|clang|curl|wget|git\s+(?:add|commit|push|reset|checkout|rebase))\b|sed\s+-i)",
+    re.I,
+)
+_DEVNULL_REDIR_RE = re.compile(r"\b[12]?>\s*/dev/null\b")
+
+
+def _last_tool_command(messages: list[dict[str, Any]]) -> str:
+    """Return the shell command string from the assistant tool_call matching the latest tool result."""
+    for i in range(len(messages) - 1, -1, -1):
+        msg = messages[i]
+        if msg.get("role") == "tool":
+            tc_id = msg.get("tool_call_id")
+            for prev in reversed(messages[:i]):
+                if prev.get("role") == "assistant" and prev.get("tool_calls"):
+                    tcs = prev["tool_calls"]
+                    target = next((tc for tc in tcs if tc_id and tc.get("id") == tc_id), tcs[-1] if tcs else None)
+                    if isinstance(target, dict):
+                        raw_args = (target.get("function") or {}).get("arguments") or ""
+                        try:
+                            parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                            if isinstance(parsed, dict):
+                                return str(parsed.get("command") or parsed.get("cmd") or "").strip()
+                        except Exception:
+                            return str(raw_args)
+                    break
+            return ""
+        if msg.get("role") == "user":
+            break
+    return ""
+
+
+def _is_read_only_bash(cmd: str) -> bool:
+    cleaned = _DEVNULL_REDIR_RE.sub("", cmd or "").strip()
+    if not cleaned or _BASH_WRITE_OR_EXEC_RE.search(cleaned):
+        return False
+    # Check each chained sub-command separated by &&, ;, or |
+    parts = [p.strip() for p in re.split(r"&&|;|\|", cleaned) if p.strip()]
+    return bool(parts) and all(_READ_ONLY_BASH_PREFIX_RE.search(p) for p in parts)
+
+
+@dataclass(frozen=True)
+class RouteDecision:
+    tier: str  # "fast" | "tool_swarm" | "apex_deep"
+    lanes: int
+    reason: str
+    problem_kind: str = "general"  # "python" | "js" | "json" | "patch" | "general"
+    route_mode: str = ""  # "" | "fast_direct" | "hybrid_cascade" | "strong_direct"
+    use_fast_wave1a: bool | None = None  # None=default hybrid; False=skip fast draft Wave 1A
+
+
+_QUANT_REASONING_RE = re.compile(
+    r"(\\boxed|\\frac|\\sum|\\prod|\b(integer|remainder|modulo|divisible|probability|expected value|"
+    r"polynomial|triangle|circle|prime|combinator|permut|sum of all|find the value|compute|calculate|"
+    r"how many|equation|derivative|integral|matrix|eigenvalue|determinant|real numbers|positive integers)\b)",
+    re.I,
+)
+
+
+_RUN_PYTHON_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "run_python",
+        "description": "Execute a self-contained Python 3 standard-library script (math, fractions, itertools, decimal, cmath, etc.) inside an isolated 8-second CPU sandbox and inspect stdout/stderr.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "description": "Complete executable Python 3 standard-library code that prints computed values.",
+                }
+            },
+            "required": ["code"],
+        },
+    },
+}
+
+
+def _looks_quantitative_reasoning(prompt: str) -> bool:
+    """Detect quantitative math/logic/exact-calculation prompts where a Python stdlib sandbox check adds ground truth."""
+    return bool(_QUANT_REASONING_RE.search(prompt or ""))
+
+
+def _extract_reasoning_text(choice: dict[str, Any]) -> str:
+    msg = (choice or {}).get("message") or {}
+    return str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
+
+
+def _add_swarm_usage(aggregate: dict[str, int], sample: dict[str, int]) -> None:
+    """Expose one lane's context size and track collective compute separately."""
+    prompt = int(sample.get("prompt_tokens") or 0)
+    completion = int(sample.get("completion_tokens") or 0)
+    aggregate["prompt_tokens"] = max(aggregate["prompt_tokens"], prompt)
+    aggregate["completion_tokens"] = max(aggregate["completion_tokens"], completion)
+    aggregate["total_tokens"] = aggregate["prompt_tokens"] + aggregate["completion_tokens"]
+    aggregate["swarm_total_tokens"] = aggregate.get("swarm_total_tokens", 0) + int(
+        sample.get("swarm_total_tokens") or sample.get("total_tokens") or (prompt + completion)
+    )
+
+
+def _extract_canonical_answer(text: str) -> str | None:
+    """Extract a canonical short final answer for lossless Stage-A consensus checks (math, MCQ, exact values)."""
+    clean = (text or "").strip()
+    if not clean:
+        return None
+    for close in ("</ifm|think>", "</think>"):
+        if close in clean:
+            clean = clean.rsplit(close, 1)[1].strip()
+    # 1. Last \boxed{...}
+    idx = clean.rfind(r"\boxed{")
+    if idx >= 0:
+        i = idx + len(r"\boxed{")
+        depth = 1
+        buf = []
+        while i < len(clean) and depth > 0:
+            ch = clean[i]
+            if ch == "{":
+                depth += 1
+                buf.append(ch)
+            elif ch == "}":
+                depth -= 1
+                if depth > 0:
+                    buf.append(ch)
+            else:
+                buf.append(ch)
+            i += 1
+        val = re.sub(r"\s+", "", "".join(buf)).strip().lower()
+        if val:
+            return f"boxed:{val}"
+    # 2. Explicit `Answer: (X)` / `Final Answer: ...`
+    m = re.findall(r"(?:final\s+)?answer\s*(?:is|:)\s*\**\(?([A-Ja-j0-9._/-]{1,24})\)?\**", clean, re.I)
+    if m:
+        return f"ans:{m[-1].strip().lower()}"
+    # 3. Very short direct factual reply (not long prose/code)
+    if len(clean) <= 100 and "```" not in clean and "\n\n" not in clean:
+        return "short:" + re.sub(r"\s+", " ", clean).strip().lower()
+    return None
+
+
+def resolve_compute_profile(body: dict[str, Any], *, eco_mode: bool = False) -> dict[str, Any]:
+    """Universal Test-Time Compute profile driven by `model`, `reasoning_effort`, `apex_compute`, or `eco_mode`.
+
+    Scales PlanSearch depth, parallel lane count, per-lane reasoning effort, token caps, and monotonic polish
+    uniformly across SVG, Web-App, General, and Code modes without any task-specific logic.
+    """
+    req_model = str(body.get("model") or MODEL_AUTO).strip().rsplit("/", 1)[-1]
+    effort = str(body.get("reasoning_effort") or "").strip().lower()
+    explicit = str(body.get("apex_compute") or "").strip().lower()
+    eco = bool(eco_mode or body.get("apex_eco"))
+
+    if explicit in ("balanced", "deep", "ultra"):
+        level = explicit
+    elif effort in ("xhigh", "max"):
+        level = "ultra"
+    elif effort == "high" or req_model == MODEL_MAX:
+        level = "deep"
+    else:
+        level = "balanced"
+
+    if level == "ultra":
+        prof = {
+            "level": "ultra",
+            "eco": eco,
+            "plan_lanes": 4,
+            "plan_effort": "medium",
+            "plan_web_app": True,
+            "svg_lanes": 4,
+            "svg_efforts": ("low", "medium", "medium", "high"),
+            "web_lanes": 4,
+            "web_efforts": ("low", "medium", "medium", "high"),
+            "web_thinking_budgets": (1536, 2048, 3072, 4096),
+            "web_grace_sec": 150.0,
+            "polish_threshold": 9,
+            "monotonic_visual_check": True,
+            "general_lanes": 6,
+            "general_efforts": ("high", "high", "xhigh", "high", "xhigh", "high"),
+            "general_fast_max_tok": 16384,
+            "synth_effort": "xhigh",
+            "synth_thinking_budget": 6144,
+            "swarm_lanes": 20,
+            "swarm_max_tok_cap": 32768,
+            "max_tok_exec": 32768,
+        }
+    elif level == "deep":
+        prof = {
+            "level": "deep",
+            "eco": eco,
+            "plan_lanes": 3,
+            "plan_effort": "low",
+            "plan_web_app": True,
+            "svg_lanes": 4,
+            "svg_efforts": ("minimal", "low", "medium", "medium"),
+            "web_lanes": 4,
+            "web_efforts": ("low", "medium", "medium", "high"),
+            "web_thinking_budgets": (1024, 1536, 2048, 3072),
+            "web_grace_sec": 90.0,
+            "polish_threshold": 9,
+            "monotonic_visual_check": True,
+            "general_lanes": 5,
+            "general_efforts": ("medium", "high", "high", "medium", "high"),
+            "general_fast_max_tok": 12288,
+            "synth_effort": "high",
+            "synth_thinking_budget": 4096,
+            "swarm_lanes": 12,
+            "swarm_max_tok_cap": 20480,
+            "max_tok_exec": 24576,
+        }
+    else:
+        prof = {
+            "level": "balanced",
+            "eco": eco,
+            "plan_lanes": 3,
+            "plan_effort": "minimal",
+            "plan_web_app": False,
+            "svg_lanes": 3,
+            "svg_efforts": ("none", "minimal", "minimal"),
+            "web_lanes": 3,
+            "web_efforts": ("minimal", "low", "low"),
+            "web_thinking_budgets": (256, 384, 512),
+            "web_grace_sec": 25.0,
+            "polish_threshold": 8,
+            "monotonic_visual_check": False,
+            "general_lanes": 4,
+            "general_efforts": ("medium", "medium", "high", "medium"),
+            "general_fast_max_tok": 8192,
+            "synth_effort": "high",
+            "synth_thinking_budget": 2048,
+            "swarm_lanes": 8,
+            "swarm_max_tok_cap": 12288,
+            "max_tok_exec": 16384,
+        }
+
+    if eco:
+        prof["plan_lanes"] = min(prof["plan_lanes"], 2)
+        prof["general_lanes"] = min(prof["general_lanes"], 3)
+        prof["general_fast_max_tok"] = min(prof["general_fast_max_tok"], 8192)
+        prof["swarm_lanes"] = min(prof["swarm_lanes"], 6)
+        prof["swarm_max_tok_cap"] = min(prof["swarm_max_tok_cap"], 12288)
+        prof["max_tok_exec"] = min(prof["max_tok_exec"], 16384)
+    return prof
+
+
+def _maybe_inject_antiloop_nudge(body: dict[str, Any]) -> dict[str, Any]:
+    """Detect repetitive read-only inspection loops in coding harnesses (OMP/Pi/OpenCode) and nudge cleanly."""
+    tools = body.get("tools") or []
+    messages = body.get("messages") or []
+    if not tools or not messages or messages[-1].get("role") != "tool":
+        return body
+    # Gather recent assistant tool calls since the last user message
+    recent_calls: list[tuple[str, str]] = []
+    for m in reversed(messages[:-1]):
+        role = m.get("role")
+        if role == "user":
+            break
+        if role == "assistant" and m.get("tool_calls"):
+            for tc in m["tool_calls"]:
+                fn = (tc.get("function") or {}) if isinstance(tc, dict) else {}
+                nm = str(fn.get("name") or "").lower()
+                args = str(fn.get("arguments") or "")
+                recent_calls.append((nm, args))
+    if len(recent_calls) < 6:
+        return body
+    window = recent_calls[:8]
+    # Abort if any recent call was a write/edit/patch (agent is making forward progress)
+    for nm, args in window:
+        if any(w in nm for w in ("write", "edit", "patch", "replace", "create")):
+            return body
+        if nm in ("bash", "shell", "exec") and not _is_read_only_bash(args) and not any(
+            k in args.lower() for k in ("sed -n", "grep ", "cat ", "head ", "tail ", "ls ")
+        ):
+            return body
+    sigs = [f"{nm}:{re.sub(r'\\s+', ' ', args).strip()[:160]}" for nm, args in window]
+    has_dup = len(set(sigs)) < len(sigs)
+    if not has_dup and len(recent_calls) < 10:
+        return body
+    new_body = dict(body)
+    new_msgs = [dict(m) for m in messages]
+    last_m = dict(new_msgs[-1])
+    nudge = (
+        "\n\n[Efficiency note: You have run multiple consecutive read-only inspections without modifying files. "
+        "Do NOT re-read the same lines again — either apply your concrete edit now, or if the work is already complete "
+        "and verified, finish and present your concise final summary to the user.]"
+    )
+    last_c = last_m.get("content")
+    if isinstance(last_c, str) and "[Efficiency note:" not in last_c:
+        last_m["content"] = last_c + nudge
+        new_msgs[-1] = last_m
+        new_body["messages"] = new_msgs
+        return new_body
+    return body
+
+
+def detect_death_spiral(messages: list[dict[str, Any]]) -> tuple[bool, int, str]:
+    """Detect consecutive failing tool results (>=2) within the current user turn (Death-Spiral).
+
+    Returns (is_spiral, consecutive_error_streak, last_error_excerpt).
+    """
+    if not messages or messages[-1].get("role") != "tool":
+        return False, 0, ""
+    streak = 0
+    last_excerpt = ""
+    for m in reversed(messages):
+        role = m.get("role")
+        if role == "user":
+            break
+        if role != "tool":
+            continue
+        txt = _text_of(m.get("content"))
+        if _ERROR_RE.search(txt):
+            streak += 1
+            if not last_excerpt:
+                err_lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+                last_excerpt = " | ".join(err_lines[-3:])[:260]
+        else:
+            break
+    return streak >= 2, streak, last_excerpt
+
+
+def _inject_death_spiral_backtrack(body: dict[str, Any], streak: int, excerpt: str) -> dict[str, Any]:
+    """Return a shallow-copied request body with a clean-context backtracking directive appended."""
+    msgs = list(body.get("messages") or [])
+    if not msgs:
+        return body
+    directive = (
+        f"[ApexSwarm Death-Spiral Rescue · {streak} consecutive tool failures detected]\n"
+        "STOP repeating the previous failing edit or command. Step back, re-read the exact error from first principles, "
+        "verify your root-cause hypothesis, and choose a fundamentally different fix or targeted inspection."
+    )
+    if excerpt:
+        directive += f"\nLatest failure: {excerpt}"
+    msgs.append({"role": "user", "content": directive})
+    out = dict(body)
+    out["messages"] = msgs
+    return out
+
+
+def classify_turn(
+    body: dict[str, Any],
+    *,
+    default_deep_lanes: int = 20,
+    default_tool_lanes: int = 6,
+) -> RouteDecision:
+    """Compute-optimal turn router (Snell et al.) for coding harnesses (OpenCode, Pi, omp)."""
+    req_model = str(body.get("model") or MODEL_AUTO).strip()
+    if "/" in req_model:
+        req_model = req_model.rsplit("/", 1)[-1]
+    messages = body.get("messages") or []
+    tools = body.get("tools") or []
+    max_tokens = int(body.get("max_tokens") or body.get("max_completion_tokens") or 4096)
+    last_user = _last_user_text(messages).strip()
+    sys_text = "\n".join(_text_of(m.get("content")) for m in messages if m.get("role") in ("system", "developer"))
+    effort = str(body.get("reasoning_effort") or "").strip().lower()
+
+    # Detect problem kind for Tier 2 ApexSwarm
+    combined_contract = sys_text + "\n" + last_user
+    has_images = _messages_have_images(messages)
+    if "<<<<<<< SEARCH" in combined_contract or "SEARCH/REPLACE" in combined_contract:
+        p_kind = "patch"
+    elif _SVG_RE.search(last_user) and not _WEB_APP_RE.search(last_user):
+        p_kind = "svg"
+    elif (
+        _WEB_APP_RE.search(last_user)
+        or ("[Active Studio Artifact" in last_user and ("HTML5" in last_user or "SVG" in last_user or "```html" in last_user.lower()))
+    ) and not re.search(r"\bpython\b", last_user, re.I):
+        p_kind = "web_app"
+    elif re.search(r"\b(javascript|node\.js|typescript)\b", combined_contract, re.I) and re.search(
+        r"(return only|implement|function|module|code)", combined_contract, re.I
+    ):
+        p_kind = "js"
+    elif re.search(r"\bpython\b", combined_contract, re.I) and re.search(
+        r"(return only|implement|def |class |algorithm|code)", combined_contract, re.I
+    ):
+        p_kind = "python"
+    elif re.search(r"(return only .*json|give\s*\{|return\s*\{|json object)", combined_contract, re.I):
+        p_kind = "json"
+    else:
+        p_kind = "general"
+
+    # Explicit model or user slash-tag overrides
+    if req_model == MODEL_FAST or last_user.lower().startswith("/fast "):
+        return RouteDecision("fast", 1, "explicit_fast_model_or_tag", p_kind)
+    if last_user.lower().startswith(("/apex ", "/swarm ")) or req_model == MODEL_MAX:
+        if tools:
+            return RouteDecision("tool_swarm", min(12, max(6, default_tool_lanes + 2)), "explicit_max_with_tools", p_kind)
+        return RouteDecision("apex_deep", default_deep_lanes, "explicit_max_deep", p_kind)
+
+    # Utility / title / micro turns -> always fast 1-lane!
+    if max_tokens <= 256 or _TITLE_PROMPT_RE.search(last_user) or _TITLE_PROMPT_RE.search(sys_text[:600]):
+        return RouteDecision("fast", 1, "utility_or_micro_turn", p_kind)
+    if effort in ("none", "off", "minimal"):
+        return RouteDecision("fast", 1, "low_effort_passthrough", p_kind)
+
+    # Tool-using agentic turns (OpenCode 2, Pi, omp)
+    if tools:
+        last_role = messages[-1].get("role") if messages else ""
+        if last_role == "tool":
+            tool_out = _text_of(messages[-1].get("content"))
+            tool_name = _last_tool_name(messages).lower()
+            is_spiral, err_streak, _ = detect_death_spiral(messages)
+            if is_spiral:
+                rescue_lanes = max(3, min(default_tool_lanes, 6))
+                return RouteDecision(
+                    "tool_swarm",
+                    rescue_lanes,
+                    f"death_spiral_rescue:{tool_name or 'tool'}:x{err_streak}",
+                    p_kind,
+                )
+            has_err = bool(_ERROR_RE.search(tool_out))
+            if has_err:
+                return RouteDecision("tool_swarm", default_tool_lanes, f"tool_error_recovery:{tool_name}", p_kind)
+            # Clean non-error tool continuations fly at Tier 0 fast (1L) so long multi-turn harness sessions stay
+            # crisp (~2-5s/turn instead of 30-80s/turn). Reserve Tier 1 Tool-Swarm for initial task planning,
+            # error/traceback recovery, and explicit `apex-swarm-max`!
+            return RouteDecision("fast", 1, f"clean_tool_continuation:{tool_name or 'tool'}", p_kind)
+
+        # User turn with tools: trivial short greeting/command -> fast; substantive task -> tool_swarm!
+        if len(last_user) < 60 and not _HARD_PROMPT_RE.search(last_user):
+            return RouteDecision("fast", 1, "short_user_turn_with_tools", p_kind)
+        return RouteDecision("tool_swarm", default_tool_lanes, "substantive_tool_turn", p_kind)
+
+    # Non-tool turns: visual Q&A without web_app -> fast by default, or deep parallel synthesis on high/max/ultra;
+    # coding/web_app/svg -> full ApexSwarm!
+    explicit_compute = str(body.get("apex_compute") or "").strip().lower()
+    if has_images and p_kind not in ("web_app", "svg"):
+        if req_model == MODEL_MAX or effort in ("high", "xhigh", "max") or explicit_compute in ("deep", "ultra"):
+            return RouteDecision("apex_deep", min(default_deep_lanes, 6), "multimodal_deep_synthesis", "general")
+        return RouteDecision("fast", 1, "multimodal_vision_turn", p_kind)
+    if p_kind in ("python", "js", "json", "patch", "web_app", "svg"):
+        lanes_pick = min(default_deep_lanes, 6 if p_kind == "svg" else 8) if p_kind in ("web_app", "svg") else default_deep_lanes
+        return RouteDecision("apex_deep", lanes_pick, f"executable_or_structured:{p_kind}", p_kind)
+    if len(last_user) >= 160 or _HARD_PROMPT_RE.search(last_user):
+        return RouteDecision("apex_deep", min(default_deep_lanes, 12), "complex_reasoning_turn", p_kind)
+    return RouteDecision("fast", 1, "simple_conversational_turn", p_kind)
+
+
+def validate_tool_calls(
+    tool_calls: list[dict[str, Any]],
+    tools_spec: list[dict[str, Any]],
+) -> tuple[bool, list[str], float]:
+    """Deterministic schema + syntax gate for candidate tool_calls from parallel swarm lanes.
+
+    Returns (all_valid, diagnostics, quality_bonus).
+    """
+    spec_map: dict[str, dict[str, Any]] = {}
+    for t in tools_spec:
+        fn = t.get("function") if isinstance(t, dict) and isinstance(t.get("function"), dict) else t
+        if isinstance(fn, dict) and isinstance(fn.get("name"), str):
+            spec_map[fn["name"]] = fn
+
+    if not tool_calls:
+        return True, [], 0.0
+
+    errors: list[str] = []
+    bonus = 0.0
+    for idx, tc in enumerate(tool_calls):
+        fn = tc.get("function") if isinstance(tc, dict) else None
+        if not isinstance(fn, dict) or not isinstance(fn.get("name"), str):
+            errors.append(f"tc[{idx}]: missing function.name")
+            continue
+        name = fn["name"]
+        if spec_map and name not in spec_map:
+            errors.append(f"tc[{idx}]: unknown tool '{name}'")
+            continue
+        raw_args = fn.get("arguments", "{}")
+        if isinstance(raw_args, str):
+            try:
+                args = json.loads(raw_args) if raw_args.strip() else {}
+            except json.JSONDecodeError as exc:
+                errors.append(f"tc[{idx}] ({name}): invalid JSON arguments ({exc.msg})")
+                continue
+        elif isinstance(raw_args, dict):
+            args = raw_args
+        else:
+            errors.append(f"tc[{idx}] ({name}): arguments not object/string")
+            continue
+        if not isinstance(args, dict):
+            errors.append(f"tc[{idx}] ({name}): parsed arguments is not a JSON object")
+            continue
+
+        params = (spec_map.get(name) or {}).get("parameters") or {}
+        req_fields = params.get("required") or []
+        for rf in req_fields:
+            if rf not in args or args[rf] is None:
+                errors.append(f"tc[{idx}] ({name}): missing required field '{rf}'")
+        props = params.get("properties") or {}
+        for k, v in args.items():
+            pdef = props.get(k)
+            if isinstance(pdef, dict):
+                expected_t = pdef.get("type")
+                if expected_t == "string" and not isinstance(v, str):
+                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected string")
+                elif expected_t == "integer" and (not isinstance(v, int) or isinstance(v, bool)):
+                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected integer")
+                elif expected_t == "boolean" and not isinstance(v, bool):
+                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected boolean")
+                elif expected_t == "array" and not isinstance(v, list):
+                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected array")
+                elif expected_t == "object" and not isinstance(v, dict):
+                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected object")
+
+        # Bonus deterministic syntax check when a tool writes Python, JSON, HTML, or JS files!
+        path_val = str(args.get("path") or args.get("file_path") or args.get("filePath") or args.get("target_file") or args.get("filename") or "")
+        content_val = args.get("content")
+        if content_val is None:
+            for _ck in ("code", "text", "new_content"):
+                if isinstance(args.get(_ck), str):
+                    content_val = args.get(_ck)
+                    break
+        if isinstance(content_val, str) and content_val.strip():
+            if path_val.endswith(".py"):
+                try:
+                    ast.parse(content_val)
+                    bonus += 0.5
+                except SyntaxError as exc:
+                    errors.append(f"tc[{idx}] ({name}): Python syntax error in '{path_val}' line {exc.lineno}: {exc.msg}")
+            elif path_val.lower().endswith((".html", ".htm", ".js", ".mjs", ".cjs")):
+                web_ok, web_errs, web_bonus = validate_web_artifact(content_val, path_hint=path_val)
+                if not web_ok:
+                    for we in web_errs:
+                        errors.append(f"tc[{idx}] ({name}): {we} in '{path_val}'")
+                else:
+                    bonus += web_bonus
+            else:
+                c_ok, c_errs, c_bonus = tool_opt.validate_code_tool_args(name, args)
+                if not c_ok:
+                    for ce in c_errs:
+                        errors.append(f"tc[{idx}] ({name}): {ce}")
+                else:
+                    bonus += c_bonus
+
+    return len(errors) == 0, errors, bonus
+
+
+def _candidate_signature(msg: dict[str, Any]) -> str:
+    """Canonical behavioral signature for clustering parallel tool/text candidates."""
+    tcs = msg.get("tool_calls") or []
+    if tcs:
+        sig_items = []
+        for tc in tcs:
+            fn = tc.get("function") or {}
+            name = fn.get("name", "")
+            raw_args = fn.get("arguments", "{}")
+            try:
+                args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                canon_args = json.dumps(args, sort_keys=True, ensure_ascii=False)
+            except Exception:
+                canon_args = str(raw_args)
+            sig_items.append(f"{name}({canon_args})")
+        return "TOOLS:" + "|".join(sig_items)
+    txt = (msg.get("content") or "").strip()
+    return "TEXT:" + re.sub(r"\s+", " ", txt)[:240]

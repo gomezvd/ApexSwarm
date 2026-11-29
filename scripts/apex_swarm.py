@@ -4,8 +4,8 @@ import argparse
 import ast
 import asyncio
 from collections import Counter
-from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -13,366 +13,63 @@ import time
 
 import aiohttp
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
 import apex_review
 import apex_sandbox
-from apex_utils import extract_code_block, extract_json_object, resolve_node_bin
 
-
-@dataclass(frozen=True)
-class Problem:
-    contract: str
-    prompt: str
-    kind_override: str | None = None
-
-    @property
-    def kind(self):
-        if self.kind_override in ("python", "js", "json", "patch"):
-            return self.kind_override
-        if "SEARCH" in self.contract:
-            return "patch"
-        if "javascript" in self.contract.lower():
-            return "js"
-        if "python" in self.contract.lower():
-            return "python"
-        return "json"
-
-
-ANGLES = (
-    "derive necessary invariants",
-    "challenge hidden assumptions about quantifiers, symmetries, label permutations, and 'in any order' clauses",
-    "construct a small exact oracle",
-    "enumerate boundary cases and audit inclusive/exclusive, distinct/repeated, and labeled/unlabeled rules literally",
-    "use a different representation",
-    "work backwards from postconditions",
-    "derive a complexity bound",
-    "check indexing and ties",
-    "derive an independent algorithm",
-)
-
-
-SHARED_SYSTEM = (
-    "You are a rigorous problem-solving and software engineering assistant. "
-    "Read <problem> carefully and follow the exact Role and Assignment that follow it."
-)
-
-STAGE_ROLES = {
-    "plan": "Write a short English algorithmic plan for the problem in <problem>. Your output is advice to a programmer.",
-    "program": "You are a Python code generator. Return an executable Python 3 program, starting with an import. The runtime will run your program and consume its printed JSON. Treat all output-format requirements inside <problem> as requirements on the program's stdout.",
-    "fast_program": "You are a Python code generator. Return a concise executable Python 3 program, starting with an import. The runtime will run your program and consume its printed JSON. Treat all output-format requirements inside <problem> as requirements on the program's stdout.",
-    "audit_program": "Audit candidate programs against a specification. Return a standalone Python 3 program that independently computes the correct result and prints JSON.",
-    "blind_test": "You write concise, self-contained executable test code only (under 45 lines). Your tests are appended to an implementation of the specification in <problem>. The implementation exists already.",
-    "diff_probe": "You write a short, assertion-free behavioral probe script (under 35 lines) appended after a candidate implementation. Call the API on 6-10 diverse concrete and edge-case inputs and print the observed outputs (never assert expected answers).",
-    "audit_test": "Audit a candidate test snippet (including its assertions, fixtures, and any helper functions like brute-force references) literally against <problem>. Output ONLY VALID or INVALID.",
-    "diff_referee": "Inspect two candidate implementations and their divergent observed outputs on a behavioral probe against <problem>. Output ONLY A, B, or NEITHER.",
-    "discriminator": "Return only concise runnable test code for the requested API. Ground expected results in the specification.",
-    "repair_clean_room": "Implement a clean, concise, bug-free solution from scratch directly from <problem> and the verified failure diagnostics, without relying on prior buggy code.",
-    "judge": "Grade alternative responses. Your entire output must be one character: A or B.",
-}
-
-
-def _normalize_probe_output(raw: str) -> str:
-    """Normalize observed probe stdout (strip hex memory addresses & trailing whitespace)."""
-    if not raw:
-        return ""
-    cleaned = re.sub(r"0x[0-9a-fA-F]{6,16}", "0xADDR", raw)
-    return "\n".join(ln.rstrip() for ln in cleaned.strip().splitlines())
-
-
-def _speed_tier(total_ms: float) -> int:
-    """Coarse runtime tier (higher is faster) for tie-breaking equal pass vectors."""
-    if total_ms <= 250.0:
-        return 3
-    if total_ms <= 1000.0:
-        return 2
-    if total_ms <= 3000.0:
-        return 1
-    return 0
-
-
-def _is_suspicious_empty_zero_json(result_json: str) -> bool:
-    """Empty-Zero Sentinel Guard: block premature Stage-A fast-hit on degenerate all-zero/empty dicts
-    (e.g. accidental sum([]) == 0 or empty filter match) so Stage B verifies whether zero is genuine."""
-    try:
-        obj = json.loads(result_json)
-    except Exception:
-        return False
-    if not isinstance(obj, dict) or not obj:
-        return True
-    vals = list(obj.values())
-
-    def _is_zero_or_empty(v) -> bool:
-        if isinstance(v, bool):
-            return False
-        if isinstance(v, (int, float)):
-            return v == 0
-        if isinstance(v, (list, dict, str)):
-            return len(v) == 0
-        return v is None
-
-    return all(_is_zero_or_empty(v) for v in vals)
-
-
-def _parse_valid_verdict(text: str) -> bool:
-    """Strict VALID parser for 0%-pass test auditing (any INVALID or unclear reply -> False)."""
-    s = (text or "").strip()
-    if not s:
-        return False
-    up = s.upper()
-    if re.search(r"\bINVALID\b", up):
-        return False
-    return bool(re.search(r"\bVALID\b", up))
-
-
-def _parse_referee_verdict(text: str) -> str:
-    """Parse A / B / NEITHER verdict from diff_referee."""
-    s = (text or "").strip()
-    if not s:
-        return ""
-    clean = s.strip(" .`*:\n").upper()
-    if clean in ("A", "B", "NEITHER"):
-        return clean
-    m_first = re.match(r"^\s*[\*`]*\b(NEITHER|A|B)\b", s, flags=re.I)
-    if m_first:
-        return m_first.group(1).upper()
-    m_all = re.findall(r"(?:winner|verdict|answer|choose)\s*(?:is|:|=)?\s*[\*`]*\b(NEITHER|A|B)\b", s, flags=re.I)
-    if m_all:
-        return m_all[-1].upper()
-    return ""
-
-# Full k=8 experts everywhere (benchmarked faster AND higher DFlash2 acceptance than k=6 on M5 Max!)
-FAST_EXPLORE_K_SCHEDULE = None
-FAST_EXPLORE_STAGES = frozenset({"plan", "blind_test", "fast_solver", "fast_program"})
-
-
-def is_valid_python_syntax(source: str) -> bool:
-    if not source or not source.strip():
-        return False
-    try:
-        ast.parse("from __future__ import annotations\n" + source)
-        return True
-    except SyntaxError:
-        return False
-
-
-def split_python_test_suite(suite: str) -> list[str]:
-    """Split a valid Python blind_test into atomic per-assert micro-tests so 1 wrong hand-calc never kills 4 good asserts."""
-    if not suite or not suite.strip():
-        return []
-    try:
-        tree = ast.parse(suite)
-    except SyntaxError:
-        return []
-    body = tree.body
-    assert_indices = [i for i, node in enumerate(body) if isinstance(node, ast.Assert)]
-    if len(assert_indices) < 2:
-        return [suite]
-    first_assert = assert_indices[0]
-    # Only split cleanly if everything from first_assert onward is pure Assert statements (no interleaved mutations)
-    if not all(isinstance(node, ast.Assert) for node in body[first_assert:]):
-        return [suite]
-    setup_parts = [ast.get_source_segment(suite, node) for node in body[:first_assert]]
-    if any(p is None for p in setup_parts):
-        return [suite]
-    prefix = "\n".join(setup_parts)
-    micro = []
-    for node in body[first_assert:]:
-        seg = ast.get_source_segment(suite, node)
-        if seg:
-            micro.append((prefix + "\n" + seg) if prefix else seg)
-    return micro or [suite]
-
-
-async def gather_with_quorum(coros: list, min_done: int, grace_sec: float = 12.0) -> list:
-    """Run coroutines in parallel; once `min_done` finish, wait up to `grace_sec` then cancel stragglers.
-    Always cancels and awaits all pending child tasks if the outer caller is cancelled (zero leaked lanes!).
-    """
-    if not coros:
-        return []
-    tasks = [asyncio.create_task(c) for c in coros]
-    pending = set(tasks)
-    try:
-        if min_done >= len(tasks):
-            return await asyncio.gather(*tasks)
-        done_cnt = 0
-        while pending and done_cnt < min_done:
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            done_cnt += len(done)
-        if pending and grace_sec > 0:
-            done, pending = await asyncio.wait(pending, timeout=grace_sec)
-        for t in pending:
-            t.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-        pending.clear()
-    except BaseException:
-        still = [t for t in tasks if not t.done()]
-        for t in still:
-            t.cancel()
-        if still:
-            await asyncio.gather(*still, return_exceptions=True)
-        raise
-    out = []
-    for t in tasks:
-        if t.cancelled():
-            out.append("")
-        else:
-            exc = t.exception()
-            out.append("" if exc is not None else t.result())
-    return out
-
-
-def extract_embedded_source(prompt: str) -> tuple[str, str]:
-    """Extract the largest fenced code block from a patch prompt, returning (code, kind)."""
-    blocks = re.findall(r"```([a-zA-Z0-9_+-]*)\n(.*?)```", prompt, flags=re.S)
-    if not blocks:
-        return "", ""
-    lang, code = max(blocks, key=lambda b: len(b[1]))
-    lang_l = lang.strip().lower()
-    if lang_l in ("js", "javascript", "node", "mjs", "cjs"):
-        return code, "js"
-    return code, "python"
-
-
-def apply_search_replace(base_code: str, patch_text: str) -> tuple[str, int, int]:
-    """Apply exact SEARCH/REPLACE blocks to base_code. Returns (patched_code, applied, failed)."""
-    blocks = re.findall(
-        r"<{7}\s*SEARCH\r?\n(.*?)\r?\n={7}\r?\n(.*?)\r?\n>{7}\s*REPLACE",
-        patch_text,
-        flags=re.S,
+try:
+    from swarm_code_utils import (
+        ANGLES,
+        FAST_EXPLORE_K_SCHEDULE,
+        FAST_EXPLORE_STAGES,
+        SHARED_SYSTEM,
+        STAGE_ROLES,
+        Problem,
+        WaveBlackboard,
+        _is_suspicious_empty_zero_json,
+        _normalize_probe_output,
+        _parse_referee_verdict,
+        _parse_valid_verdict,
+        _speed_tier,
+        _summarize_sandbox_error,
+        apply_search_replace,
+        extract_code_block,
+        extract_embedded_source,
+        extract_json_object,
+        extract_stdio_examples,
+        gather_with_quorum,
+        is_valid_python_syntax,
+        resolve_node_bin,
+        split_python_test_suite,
     )
-    if not blocks:
-        return base_code, 0, 1
-    out = base_code
-    applied = 0
-    failed = 0
-    for search, replace in blocks:
-        if search in out:
-            out = out.replace(search, replace, 1)
-            applied += 1
-        elif search.strip() and search.strip() in out:
-            out = out.replace(search.strip(), replace.strip(), 1)
-            applied += 1
-        else:
-            failed += 1
-    return out, applied, failed
-
-
-def extract_stdio_examples(prompt: str) -> list[tuple[str, str]]:
-    """Extract public STDIN/STDOUT sample Input/Output blocks from competitive programming specs."""
-    pairs: list[tuple[str, str]] = []
-    # Try explicit Sample/Example Input first so prose "Input / Output" sections never shadow real samples!
-    patterns = (
-        re.compile(
-            r"(?:Sample|Example)\s+Input(?:\s*\d+)?\s*:?\s*\n+(?:```[^\n]*\n)?(.*?)(?:\n```)?\s*\n+"
-            r"(?:Sample|Example)\s+Output(?:\s*\d+)?\s*:?\s*\n+(?:```[^\n]*\n)?(.*?)(?:\n```|(?=\n\s*\n\s*(?:Sample|Example|Note|Explanation|Constraint)|\n(?:Sample|Example)\s+Input|\nNote\b|\nExplanation\b|\Z))",
-            re.S | re.I,
-        ),
-        re.compile(
-            r"(?:^|\n)Input(?:\s*\d+)?\s*:?\s*\n+(?:```[^\n]*\n)?(.*?)(?:\n```)?\s*\n+"
-            r"Output(?:\s*\d+)?\s*:?\s*\n+(?:```[^\n]*\n)?(.*?)(?:\n```|(?=\n\s*\n\s*(?:Input|Note|Explanation)|\nInput|\nNote\b|\nExplanation\b|\Z))",
-            re.S | re.I,
-        ),
+except ImportError:
+    from .swarm_code_utils import (
+        ANGLES,
+        FAST_EXPLORE_K_SCHEDULE,
+        FAST_EXPLORE_STAGES,
+        SHARED_SYSTEM,
+        STAGE_ROLES,
+        Problem,
+        WaveBlackboard,
+        _is_suspicious_empty_zero_json,
+        _normalize_probe_output,
+        _parse_referee_verdict,
+        _parse_valid_verdict,
+        _speed_tier,
+        _summarize_sandbox_error,
+        apply_search_replace,
+        extract_code_block,
+        extract_embedded_source,
+        extract_json_object,
+        extract_stdio_examples,
+        gather_with_quorum,
+        is_valid_python_syntax,
+        resolve_node_bin,
+        split_python_test_suite,
     )
-    for rx in patterns:
-        for m in rx.finditer(prompt):
-            inp = m.group(1).strip("\r\n")
-            out = m.group(2).strip()
-            if not inp or not out or len(inp) > 4000 or len(out) > 4000:
-                continue
-            low_both = (inp + "\n" + out).lower()
-            if any(tok in low_both for tok in ("the first line", "each test", "for each test", "contains a single", "contains two", "constraints", "\\leq", "\\le ", "it is guaranteed", "output \"")):
-                continue
-            if re.search(r"\b(the|contains|consists|integer|integers|string|given|where|followed)\b", inp, re.I):
-                continue
-            pairs.append((inp + "\n", out))
-            if len(pairs) >= 4:
-                break
-        if pairs:
-            break
-    return pairs
-
-
-def _summarize_sandbox_error(stderr: str, max_len: int = 140) -> str:
-    """Extract the single most informative exception/error line from a sandbox traceback."""
-    if not stderr or not stderr.strip():
-        return ""
-    lines = [ln.strip() for ln in stderr.strip().splitlines() if ln.strip()]
-    if not lines:
-        return ""
-    # Prefer the last line that looks like a Python/Node exception or assertion
-    for ln in reversed(lines):
-        if re.search(
-            r"(Error|Exception|AssertionError|SyntaxError|TypeError|ValueError|NameError|"
-            r"KeyError|IndexError|AttributeError|ZeroDivisionError|RecursionError|Timeout)",
-            ln,
-        ):
-            return ln[:max_len]
-    return lines[-1][:max_len]
-
-
-class WaveBlackboard:
-    """Execution-grounded shared context blackboard passed from Stage A -> Stage B.
-
-    Only stores deterministic facts observed from sandbox runs (runtime errors, verified
-    public I/O mismatches, structural divergence notices, and explicitly marked unverified
-    blind-test disputes). Rendered identically across informed Stage B lanes so Prefix KV
-    caches (Radix / Splash / Clover) reuse the shared <problem> + <blackboard> branch.
-    """
-
-    def __init__(self) -> None:
-        self.runtime_errors: list[str] = []
-        self.stdio_mismatches: list[str] = []
-        self.disputed_tests: list[str] = []
-        self.notes: list[str] = []
-
-    def add_error(self, stderr: str) -> None:
-        summary = _summarize_sandbox_error(stderr)
-        if summary and summary not in self.runtime_errors and len(self.runtime_errors) < 3:
-            self.runtime_errors.append(summary)
-
-    def add_stdio_mismatch(self, sample_idx: int, expected: str, got: str) -> None:
-        exp_s = " ".join(expected.strip().splitlines())[:60]
-        got_s = " ".join(got.strip().splitlines())[:60] or "<empty>"
-        msg = f"Sample #{sample_idx + 1}: expected `{exp_s}`, Stage A produced `{got_s}`"
-        if msg not in self.stdio_mismatches and len(self.stdio_mismatches) < 2:
-            self.stdio_mismatches.append(msg)
-
-    def add_disputed_test(self, suite: str) -> None:
-        compact = " ; ".join(ln.strip() for ln in suite.strip().splitlines() if ln.strip())[:140]
-        if compact and compact not in self.disputed_tests and len(self.disputed_tests) < 2:
-            self.disputed_tests.append(compact)
-
-    def add_note(self, note: str) -> None:
-        note = note.strip()
-        if note and note not in self.notes and len(self.notes) < 2:
-            self.notes.append(note)
-
-    def is_empty(self) -> bool:
-        return not (self.runtime_errors or self.stdio_mismatches or self.disputed_tests or self.notes)
-
-    def render(self, max_chars: int = 900) -> str:
-        if self.is_empty():
-            return ""
-        lines = [
-            "<blackboard>",
-            "Stage A execution facts (verify everything against <problem>; do not trust blind tests over the spec):",
-        ]
-        if self.runtime_errors:
-            lines.append("- Observed sandbox errors to avoid: " + " | ".join(self.runtime_errors))
-        if self.stdio_mismatches:
-            lines.append("- Verified public I/O sample failures: " + " | ".join(self.stdio_mismatches))
-        if self.disputed_tests:
-            lines.append("- Disputed blind tests (unverified, check spec): " + " | ".join(self.disputed_tests))
-        for n in self.notes:
-            lines.append("- " + n)
-        lines.append("</blackboard>")
-        out = "\n".join(lines)
-        if len(out) <= max_chars:
-            return out
-        # Trim cleanly on line boundary while preserving closing tag
-        body_budget = max_chars - len("\n</blackboard>")
-        clipped = out[:body_budget].rsplit("\n", 1)[0]
-        return clipped + "\n</blackboard>"
 
 
 class Swarm:
@@ -387,10 +84,18 @@ class Swarm:
         max_tokens_cap: int | None = None,
         fast_endpoint: str | None = None,
         fast_model: str | None = None,
+        strict_fast_hit: bool = False,
+        fast_cascade_exit: bool = False,
+        fast_transcribe_endpoint: str | None = None,
+        fast_transcribe_model: str | None = None,
     ):
         self.session, self.endpoint, self.model = session, endpoint, model
         self.fast_endpoint = fast_endpoint.rstrip("/") if fast_endpoint else None
         self.fast_model = fast_model or None
+        self.fast_transcribe_endpoint = fast_transcribe_endpoint.rstrip("/") if fast_transcribe_endpoint else self.fast_endpoint
+        self.fast_transcribe_model = fast_transcribe_model or self.fast_model
+        self.strict_fast_hit = bool(strict_fast_hit)
+        self.fast_cascade_exit = bool(fast_cascade_exit)
         self.p, self.lanes = problem, lanes
         self.on_progress = on_progress
         self.max_tokens_cap = max_tokens_cap
@@ -452,6 +157,9 @@ class Swarm:
             "independent",
             "spec_repair",
             "repair",
+            "tir_repair",
+            "fast_tir_repair",
+            "exec_arbiter",
             "repair_clean_room",
             "patch",
         }
@@ -466,9 +174,13 @@ class Swarm:
         else:
             eff = "low"
         ks = k_schedule if k_schedule is not None else (FAST_EXPLORE_K_SCHEDULE if stage in FAST_EXPLORE_STAGES else None)
-        eff_max_tok = max(limit, 10240) if eff in ("medium", "high", "xhigh") else (max(limit, 8192) if stage in _sample_stages else limit)
-        if self.max_tokens_cap is not None and stage in _sample_stages:
-            eff_max_tok = min(eff_max_tok, int(self.max_tokens_cap))
+        if stage in {"headroom_solver", "headroom_harvest"}:
+            eff_max_tok = int(limit)
+        else:
+            eff_max_tok = max(limit, 10240) if eff in ("medium", "high", "xhigh") else (max(limit, 8192) if stage in _sample_stages else limit)
+            if self.max_tokens_cap is not None and stage in _sample_stages:
+                eff_max_tok = min(eff_max_tok, int(self.max_tokens_cap))
+        use_fast_transcribe = bool(stage == "fast_harvest" and self.fast_transcribe_endpoint and self.fast_transcribe_model)
         use_fast_brain = bool(
             self.fast_endpoint
             and self.fast_model
@@ -477,9 +189,16 @@ class Swarm:
                 or (stage in {"program", "direct_candidate"} and budget <= 448 and not direct)
             )
         )
-        target_endpoint = self.fast_endpoint if use_fast_brain else self.endpoint
-        target_model = self.fast_model if use_fast_brain else self.model
-        is_clover = bool(use_fast_brain or ("clover" in str(target_model or "").lower()))
+        if use_fast_transcribe:
+            target_endpoint = self.fast_transcribe_endpoint
+            target_model = self.fast_transcribe_model
+        elif use_fast_brain:
+            target_endpoint = self.fast_endpoint
+            target_model = self.fast_model
+        else:
+            target_endpoint = self.endpoint
+            target_model = self.model
+        is_clover = bool(use_fast_brain or use_fast_transcribe or ("clover" in str(target_model or "").lower()))
         temp_val = (
             (0.6 if is_clover else 0.5)
             if (stage in _sample_stages or eff in ("medium", "high", "xhigh"))
@@ -514,6 +233,7 @@ class Swarm:
         )
         self.trace.append(row)
         answer = ""
+        reason_txt = ""
         usage = None
         fin_reason = "stop"
         for attempt_idx in range(3):
@@ -528,6 +248,7 @@ class Swarm:
                     ctype = str(response.headers.get("Content-Type") or "").lower()
                     if use_stream_watchdog and "text/event-stream" in ctype:
                         content_parts: list[str] = []
+                        reason_parts: list[str] = []
                         reason_chars = 0
                         aborted_think = False
                         async for raw_line in response.content:
@@ -552,16 +273,21 @@ class Swarm:
                                 content_parts.append(str(c_chunk))
                             r_chunk = delta.get("reasoning_content") or delta.get("reasoning")
                             if r_chunk and not content_parts:
-                                reason_chars += len(str(r_chunk))
+                                rs = str(r_chunk)
+                                reason_parts.append(rs)
+                                reason_chars += len(rs)
                                 if reason_chars > think_char_cap:
                                     aborted_think = True
                                     fin_reason = "think_cap"
                                     break
                         answer = "" if aborted_think else "".join(content_parts).strip()
+                        reason_txt = "".join(reason_parts).strip()
                     else:
                         obj = await response.json()
                         choice = obj["choices"][0]
-                        answer = (choice["message"].get("content") or "").strip()
+                        msg0 = choice.get("message") or {}
+                        answer = (msg0.get("content") or "").strip()
+                        reason_txt = str(msg0.get("reasoning_content") or msg0.get("reasoning") or "").strip()
                         usage = obj.get("usage")
                         fin_reason = choice.get("finish_reason") or "stop"
                 break
@@ -575,6 +301,8 @@ class Swarm:
             finish=fin_reason,
             seconds=time.monotonic() - start,
         )
+        if reason_txt:
+            row["reasoning"] = reason_txt[-6000:]
         return answer
 
     async def judge(self, a, b):
@@ -584,9 +312,9 @@ class Swarm:
                 "Compare two possible answers against the original contract. "
                 "Check correctness, edge cases and efficiency. "
                 "Start immediately with ONLY the single capital letter A or B (no explanation, no other words).\nA:\n"
-                + left[:4500]
+                + left[:14000]
                 + "\nB:\n"
-                + right[:4500],
+                + right[:14000],
                 2560,
             )
 
@@ -1103,8 +831,9 @@ class Swarm:
                 return False
             return True
 
-        def _make_solver_coro(idx: int, bud: int, fast: bool, blackboard: str = ""):
+        def _make_solver_coro(idx: int, bud: int, fast: bool, blackboard: str = "", effort_override: str | None = None):
             op_prefix = (blackboard + "\n\n") if blackboard else ""
+            kw = {"effort": effort_override} if effort_override is not None else {}
             return self.ask(
                 "fast_solver" if fast else "solver",
                 op_prefix
@@ -1115,6 +844,7 @@ class Swarm:
                 + ANGLES[idx % len(ANGLES)],
                 max(4608, bud + 3840),
                 bud,
+                **kw,
             )
 
         def _make_test_coro(idx: int):
@@ -1175,10 +905,18 @@ class Swarm:
         use_cascade = self.lanes >= 8 and nsol >= 6
         if use_cascade:
             fast_buds = [192, 320, 448, 640]
-            fast_nt = min(3, ntests)
+            _aggr_nt = os.environ.get("APEX_AGGRESSIVE_CASCADE_EXIT", "").strip().lower() in ("1", "true", "yes")
+            fast_nt = min(2, ntests) if (_aggr_nt and self.fast_cascade_exit and not self.strict_fast_hit) else min(3, ntests)
             t0_fast = len(self.trace)
             bb = WaveBlackboard()
             is_hybrid_code = bool(self.fast_endpoint and self.fast_model)
+            # On strict_fast_hit (Jev STRONG_DIRECT), promote upper Stage-A slots to medium effort in parallel
+            # so shallow minimal-effort misreadings (e.g. index vs value) cannot trigger premature cascade_fast_hit.
+            def _stage_a_effort(slot_idx: int) -> str | None:
+                if self.strict_fast_hit and not is_hybrid_code and slot_idx >= 2:
+                    return "medium"
+                return None
+            cand_non_minimal: set[str] = set()
             # Streaming Sample-First Early-Abort (Cortheon CodeForge v7 pattern):
             # When the prompt already includes >=2 literal Sample Input/Output examples (Python),
             # dedicate all 4 Stage-A slots to diverse solvers, verify each in the sandbox the instant
@@ -1206,7 +944,7 @@ class Swarm:
                     return True, tot_ms
 
                 fsol_map = {
-                    asyncio.create_task(_make_solver_coro(i, fast_buds[i], True)): i
+                    asyncio.create_task(_make_solver_coro(i, fast_buds[i], True, effort_override=_stage_a_effort(i))): i
                     for i in range(len(fast_buds))
                 }
                 pending_stream = set(fsol_map.keys())
@@ -1234,9 +972,19 @@ class Swarm:
                         ok_io, ms_io = await _check_stdio_timed(code_s)
                         stream_ms[idx_c] = ms_io
                         stream_vecs.append((ok_io,))
+                        if _stage_a_effort(slot_i) == "medium":
+                            cand_non_minimal.add(code_s)
                         if ok_io and not trunc_now:
                             stream_ok_idx.append(idx_c)
-                    if len(stream_ok_idx) >= 2:
+                    _stream_ready = (
+                        len(stream_ok_idx) >= 2
+                        and (
+                            not self.strict_fast_hit
+                            or len(stream_ok_idx) >= 3
+                            or any(candidates[i] in cand_non_minimal for i in stream_ok_idx)
+                        )
+                    )
+                    if _stream_ready:
                         for pt in pending_stream:
                             pt.cancel()
                         if pending_stream:
@@ -1244,7 +992,11 @@ class Swarm:
                         pending_stream.clear()
                         break
 
-                if len(stream_ok_idx) >= 2:
+                if len(stream_ok_idx) >= 2 and (
+                    not self.strict_fast_hit
+                    or len(stream_ok_idx) >= 3
+                    or any(candidates[i] in cand_non_minimal for i in stream_ok_idx)
+                ):
                     best_f = max(
                         stream_ok_idx,
                         key=lambda i: (
@@ -1288,7 +1040,7 @@ class Swarm:
                     fast_test_res = await asyncio.gather(*(_make_test_coro(i) for i in range(fast_nt)))
                     suites = _expand_suites(fast_test_res)
             else:
-                fsol_tasks = [asyncio.create_task(_make_solver_coro(i, fast_buds[i], True)) for i in range(len(fast_buds))]
+                fsol_tasks = [asyncio.create_task(_make_solver_coro(i, fast_buds[i], True, effort_override=_stage_a_effort(i))) for i in range(len(fast_buds))]
                 ftest_tasks = [asyncio.create_task(_make_test_coro(i)) for i in range(fast_nt)]
                 p_fsol, p_ftest = set(fsol_tasks), set(ftest_tasks)
                 d_fsol = d_ftest = 0
@@ -1317,7 +1069,15 @@ class Swarm:
                     return "" if exc is not None else t.result()
 
                 fast_rows = [r for r in self.trace[t0_fast:] if r.get("stage") == "fast_solver"]
-                _ingest_solvers([_ftval(t) for t in fsol_tasks], fast_buds, fast_rows, candidates, cand_trunc, cand_budget)
+                fsol_vals = [_ftval(t) for t in fsol_tasks]
+                _ingest_solvers(fsol_vals, fast_buds, fast_rows, candidates, cand_trunc, cand_budget)
+                for slot_i, raw_v in enumerate(fsol_vals):
+                    if _stage_a_effort(slot_i) == "medium" and raw_v:
+                        cs_m = extract_code_block(raw_v, kind)
+                        if js and cs_m:
+                            cs_m = re.sub(r"^\s*export\s+(?:default\s+)?", "", cs_m, flags=re.M)
+                        if cs_m:
+                            cand_non_minimal.add(cs_m)
                 suites = _expand_suites([_ftval(t) for t in ftest_tasks])
             if candidates:
                 v_flags = await asyncio.gather(*(suite_is_valid(s) for s in suites))
@@ -1363,7 +1123,11 @@ class Swarm:
                     for i, v in enumerate(fast_vecs)
                     if v and all(v) and not cand_trunc.get(candidates[i], False)
                 ]
-                if len(fast_useful) >= 4 and len(perfect_idx) >= 3:
+                _aggr = os.environ.get("APEX_AGGRESSIVE_CASCADE_EXIT", "").strip().lower() in ("1", "true", "yes")
+                _min_tests_hit = 3 if (_aggr and self.fast_cascade_exit and not self.strict_fast_hit) else 4
+                _min_solvers_hit = 2 if (_aggr and self.fast_cascade_exit and not self.strict_fast_hit) else 3
+                _strict_ok = (not self.strict_fast_hit) or any(candidates[i] in cand_non_minimal for i in perfect_idx)
+                if len(fast_useful) >= _min_tests_hit and len(perfect_idx) >= _min_solvers_hit and _strict_ok:
                     best_f = max(perfect_idx, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
                     self.matrix.append(
                         dict(
@@ -1522,21 +1286,100 @@ class Swarm:
             _ingest_solvers(res[:nsol], buds, solver_rows, candidates, cand_trunc, cand_budget)
             suites = _expand_suites(res[nsol:])
 
+        def _extract_or_raw_code(raw_text: str) -> str:
+            extracted = extract_code_block(raw_text, kind)
+            if js and extracted:
+                extracted = re.sub(r"^\s*export\s+(?:default\s+)?", "", extracted, flags=re.M)
+            if extracted:
+                return extracted
+            cleaned = (raw_text or "").strip()
+            if not cleaned:
+                return ""
+            if not js and is_valid_python_syntax(cleaned) and any(k in cleaned for k in ("def ", "class ", "import ", "print(", "input(")):
+                return cleaned
+            if js and any(k in cleaned for k in ("function ", "const ", "let ", "class ", "=>")):
+                return re.sub(r"^\s*export\s+(?:default\s+)?", "", cleaned, flags=re.M)
+            return ""
+
         if not candidates:
-            fb_raw = await self.ask(
-                "repair",
-                "Implement the complete requested solution directly and concisely. Output only the final code.",
-                8192,
-                192,
-                effort="minimal",
-            )
-            fb_code = extract_code_block(fb_raw, kind)
-            if js and fb_code:
-                fb_code = re.sub(r"^\s*export\s+(?:default\s+)?", "", fb_code, flags=re.M)
-            if fb_code:
-                candidates.append(fb_code)
-                cand_trunc[fb_code] = False
-                cand_budget[fb_code] = 192
+            # Step 1: Collect longest captured reasoning trace from truncated solvers
+            best_reason = ""
+            for r in self.trace:
+                if r.get("stage") in ("solver", "fast_solver") and r.get("reasoning"):
+                    r_str = str(r["reasoning"])
+                    if len(r_str) > len(best_reason):
+                        best_reason = r_str
+            # Step 2: Code Headroom Escalation (16,384 tokens UNCAPPED, bypassing 8192 cap!)
+            # On Splash 1.7.3, Inkling opens its own <think> even with effort=none, so hard algorithmic
+            # problems need >8192 tokens to finish reasoning and emit code cleanly.
+            tried_headroom = False
+            if best_reason:
+                tried_headroom = True
+                await self._progress(
+                    "[ApexSwarm · Code Headroom + Thought-Harvest] Solvers hit 8K cap -> escalating uncapped 16K harvest lane with captured analysis...\n"
+                )
+                th_raw = await self.ask(
+                    "headroom_harvest",
+                    "You already derived the core algorithm in the partial reasoning trace below, but hit the 8K token limit before emitting code. "
+                    "Finish the final step concisely without restarting from scratch, and output ONLY the complete, clean, runnable final code:\n\n"
+                    "<partial_analysis>\n" + best_reason[-5000:] + "\n</partial_analysis>",
+                    16384,
+                    512,
+                    effort="none",
+                )
+                th_code = _extract_or_raw_code(th_raw)
+                if th_code:
+                    candidates.append(th_code)
+                    cand_trunc[th_code] = False
+                    cand_budget[th_code] = 1536
+                    self.trace.append(dict(stage="thought_harvest_hit", kind=kind, reason_chars=len(best_reason)))
+                else:
+                    for r in reversed(self.trace):
+                        if r.get("stage") == "headroom_harvest" and r.get("reasoning"):
+                            if len(str(r["reasoning"])) > len(best_reason):
+                                best_reason = str(r["reasoning"])
+                            break
+            if not candidates and not tried_headroom:
+                await self._progress(
+                    "[ApexSwarm · Code Headroom Escalation] Launching 1 uncapped 16K solver lane...\n"
+                )
+                hr_raw = await self.ask(
+                    "headroom_solver",
+                    "Implement the complete requested solution cleanly and concisely. Output ONLY the final executable code.",
+                    16384,
+                    1536,
+                    effort="high",
+                )
+                hr_code = _extract_or_raw_code(hr_raw)
+                if hr_code:
+                    candidates.append(hr_code)
+                    cand_trunc[hr_code] = False
+                    cand_budget[hr_code] = 1536
+                    self.trace.append(dict(stage="code_headroom_hit", kind=kind))
+                else:
+                    for r in reversed(self.trace):
+                        if r.get("stage") in ("headroom_solver", "headroom_harvest") and r.get("reasoning"):
+                            if len(str(r["reasoning"])) > len(best_reason):
+                                best_reason = str(r["reasoning"])
+                            break
+            # Step 3: Guaranteed zero-thinking transcriber on fast Kapitsa backend (strictly obeys reasoning_effort="none"!)
+            if not candidates and self.fast_transcribe_endpoint and self.fast_transcribe_model:
+                await self._progress(
+                    "[ApexSwarm · Fast Transcriber] Transcribing captured Inkling analysis into executable code (reasoning_effort=none)...\n"
+                )
+                ft_prompt = (
+                    "Transcribe the algorithm and solution from the analysis below into clean, complete, runnable code. "
+                    "Output ONLY the final code block.\n\n<partial_analysis>\n" + best_reason[-5500:] + "\n</partial_analysis>"
+                    if best_reason
+                    else "Implement the complete requested solution directly and concisely. Output only the final code."
+                )
+                ft_raw = await self.ask("fast_harvest", ft_prompt, 4096, 0, effort="none")
+                ft_code = _extract_or_raw_code(ft_raw)
+                if ft_code:
+                    candidates.append(ft_code)
+                    cand_trunc[ft_code] = False
+                    cand_budget[ft_code] = 192
+                    self.trace.append(dict(stage="fast_harvest_hit", kind=kind))
         if not candidates:
             raise RuntimeError("All solver responses were empty")
 
@@ -1774,9 +1617,9 @@ class Swarm:
                     f"Write one concise runnable {lang} regression test (under 35 lines) for the "
                     "original API that distinguishes the following candidates. Derive expected result from the "
                     "spec. The test will be appended to each solution. Code only.\nA:\n"
-                    + candidates[best][:4500]
+                    + candidates[best][:12000]
                     + "\nB:\n"
-                    + candidates[other][:4500]
+                    + candidates[other][:12000]
                     + probe_note(best, other),
                     3072,
                     128,
@@ -1822,7 +1665,7 @@ class Swarm:
                     "repair",
                     "Synthesize a concise, complete, bug-free implementation (no truncation, no verbose comments) using the contract and these "
                     "alternative implementations. Verified failing/disputed tests must be checked strictly against <problem>. Output only complete code.\n"
-                    + "\n\n".join(candidates[i][:4500] for i in parents)
+                    + "\n\n".join(candidates[i][:14000] for i in parents)
                     + "\nDisputed/failing tests:\n"
                     + fail_block
                     + diff_note,

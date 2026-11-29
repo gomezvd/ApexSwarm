@@ -469,3 +469,344 @@ async def _run_e2e_unified_self_openai_1tok():
     finally:
         await r_str.cleanup()
         await r_fst.cleanup()
+
+
+def test_v51_thought_harvest_recovers_from_empty_thinking_overflow():
+    asyncio.run(_test_v51_thought_harvest())
+
+
+async def _test_v51_thought_harvest():
+    """When all code solvers exhaust max_tokens inside reasoning_content, Thought-Harvest emits valid code with effort=none."""
+    import aiohttp
+    from aiohttp import web
+    import apex_swarm
+
+    seen_efforts = []
+    seen_harvest = []
+
+    async def handle_backend(request):
+        body = await request.json()
+        msgs = body.get("messages") or []
+        user_txt = msgs[-1].get("content") or ""
+        eff = body.get("reasoning_effort")
+        seen_efforts.append(eff)
+        if "<partial_analysis>" in user_txt:
+            seen_harvest.append((eff, user_txt))
+            return web.json_response({
+                "choices": [{
+                    "message": {"role": "assistant", "content": "```python\ndef add(a, b):\n    return a + b\n```"},
+                    "finish_reason": "stop",
+                }],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 15, "total_tokens": 35},
+            })
+        if "blind_test" in user_txt or "assert" in user_txt:
+            return web.json_response({
+                "choices": [{
+                    "message": {"role": "assistant", "content": "```python\nassert add(2, 3) == 5\n```"},
+                    "finish_reason": "stop",
+                }],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            })
+        # Simulate solver hitting max_tokens inside <think> (empty content, non-empty reasoning_content)
+        return web.json_response({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "To implement add(a, b), simply return a + b directly in O(1).",
+                },
+                "finish_reason": "length",
+            }],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 4096, "total_tokens": 4106},
+        })
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", handle_backend)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+    try:
+        prob = apex_swarm.Problem("Write Python code only.", "Write def add(a, b) returning a + b.", kind_override="python")
+        async with aiohttp.ClientSession() as sess:
+            sw = apex_swarm.Swarm(sess, url, "mock-inkling", prob, lanes=4, strict_fast_hit=True)
+            out = await sw.solve()
+        assert "def add(a, b):" in out
+        assert "return a + b" in out
+        assert len(seen_harvest) == 1
+        assert seen_harvest[0][0] == "none"
+        assert any(r.get("stage") == "thought_harvest_hit" for r in sw.trace)
+    finally:
+        await runner.cleanup()
+
+
+def test_v51_low_effort_passthrough_blocks_small_fast_on_code():
+    asyncio.run(_test_v51_low_effort_passthrough())
+
+
+async def _test_v51_low_effort_passthrough():
+    """Explicit reasoning_effort=none on coding prompts stays on Inkling rather than degrading to 4B."""
+    import httpx
+    from aiohttp import web
+
+    calls = {"strong": [], "fast": []}
+
+    async def handle_strong(request):
+        body = await request.json()
+        calls["strong"].append(body)
+        return web.json_response({
+            "id": "s1",
+            "object": "chat.completion",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "def solve(): return 1"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+        })
+
+    async def handle_fast(request):
+        body = await request.json()
+        calls["fast"].append(body)
+        return web.json_response({
+            "id": "f1",
+            "object": "chat.completion",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "Hola!"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+        })
+
+    async def start_srv(handler):
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", handler)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        return runner, f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+
+    r_str, url_str = await start_srv(handle_strong)
+    r_fst, url_fst = await start_srv(handle_fast)
+    try:
+        proxy = apex_server.ApexSwarmProxy(
+            url_str,
+            "thinkingmachines/Inkling-2-Mini",
+            default_deep_lanes=12,
+            default_tool_lanes=6,
+            backend_engine="hybrid",
+            fast_backend_url=url_fst,
+            fast_backend_model="qwen35-4b",
+            jev_router_url="self",
+            jev_mode="openai_1tok",
+        )
+        app = apex_server.create_app(proxy)
+
+        async def _post(body):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                return (await client.post("/v1/chat/completions", json=body)).json()
+
+        # Coding task with explicit reasoning_effort=none -> MUST hit strong (Inkling), NOT 4B!
+        o_code = await _post({
+            "model": "apex-swarm-auto",
+            "reasoning_effort": "none",
+            "messages": [{"role": "user", "content": "Write a Python function def solve(n): that computes the nth Fibonacci number modulo 10**9+7."}],
+        })
+        assert o_code["x_apex"]["reason"] == "low_effort_passthrough"
+        assert len(calls["strong"]) == 1
+        assert len(calls["fast"]) == 0
+
+        # Short greeting with explicit reasoning_effort=none -> still flies on fast 4B!
+        o_hi = await _post({
+            "model": "apex-swarm-auto",
+            "reasoning_effort": "none",
+            "messages": [{"role": "user", "content": "Hola!"}],
+        })
+        assert o_hi["x_apex"]["reason"] == "low_effort_passthrough"
+        assert len(calls["fast"]) == 1
+
+        await proxy.close()
+    finally:
+        await r_str.cleanup()
+        await r_fst.cleanup()
+
+
+def test_v51_anytime_deadline_and_repl_early_stop():
+    asyncio.run(_test_v51_anytime_deadline())
+
+
+async def _test_v51_anytime_deadline():
+    """Heavy Stage-B 28K escalation cancels slow prose when 1 verified REPL matches Stage-A OR hits soft deadline."""
+    proxy = apex_server.ApexSwarmProxy(
+        "http://127.0.0.1:9",
+        "thinkingmachines/Inkling-2-Mini",
+        default_deep_lanes=12,
+        default_tool_lanes=6,
+        backend_engine="splash",
+    )
+    proxy.soft_deadline_s = 120.0
+    call_n = {"n": 0}
+    prose_cancelled = {"flag": False}
+
+    async def fake_backend_chat(payload, use_fast=False):
+        call_n["n"] += 1
+        max_tok = int(payload.get("max_tokens") or 0)
+        # Stage A: 2 lanes both truncate at length (triggers Headroom Escalation)
+        if call_n["n"] <= 2:
+            return {
+                "choices": [{
+                    "message": {"role": "assistant", "content": "", "reasoning_content": "Answer is \\boxed{42}"},
+                    "finish_reason": "length",
+                }],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 100, "total_tokens": 110},
+            }
+        # 28K prose lane: simulate hanging until cancelled by Anytime Deadline / REPL
+        if max_tok >= 20000:
+            try:
+                await asyncio.sleep(30.0)
+            except asyncio.CancelledError:
+                prose_cancelled["flag"] = True
+                raise
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "Final answer: \\boxed{42}"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+        }
+
+    async def fake_repl(prompt, on_progress, agg_usage, n_lanes=2, max_turns=3):
+        await asyncio.sleep(0.05)
+        return [("print(42)", "42")], ["The exact answer is \\boxed{42}", "Verified: \\boxed{42}"]
+
+    proxy._backend_chat = fake_backend_chat  # type: ignore[method-assign]
+    proxy._run_python_verifier_lanes = fake_repl  # type: ignore[method-assign]
+
+    progress_msgs = []
+    async def on_prog(m):
+        progress_msgs.append(m)
+
+    dec = apex_server.RouteDecision("apex_deep", 12, "jev:strong_direct", "general", "strong_direct")
+    msg, fin, _ = await proxy.run_apex_deep(
+        {"model": "apex-swarm-auto", "messages": [{"role": "user", "content": "Find the positive integer remainder modulo 1000. Put your answer in \\boxed{}."}]},
+        dec,
+        on_prog,
+    )
+    assert "42" in msg["content"]
+    assert fin == "stop"
+    assert prose_cancelled["flag"] is True
+
+
+def test_hybrid_cascade_keeps_strict_gate_by_default():
+    import pathlib as _pl
+    srv = _pl.Path(__file__).resolve().parents[1] / "inkling_lab" / "apex_server.py"
+    sw = _pl.Path(__file__).resolve().parents[1] / "scripts" / "apex_swarm.py"
+    srv_src = srv.read_text(encoding="utf-8")
+    sw_src = sw.read_text(encoding="utf-8")
+    assert 'strict_fast_hit=(decision.route_mode in ("strong_direct", "hybrid_cascade"))' in srv_src
+    assert "APEX_AGGRESSIVE_CASCADE_EXIT" in srv_src
+    assert "APEX_AGGRESSIVE_CASCADE_EXIT" in sw_src
+
+
+def test_v51_scratchpad_recovery_rejects_placeholder_boxed():
+    asyncio.run(_test_v51_scratchpad_placeholder())
+
+
+async def _test_v51_scratchpad_placeholder():
+    proxy = apex_server.ApexSwarmProxy(
+        "http://127.0.0.1:9",
+        "thinkingmachines/Inkling-2-Mini",
+        default_deep_lanes=12,
+        default_tool_lanes=6,
+        backend_engine="splash",
+    )
+    replies = iter(["\\boxed{...}", "\\boxed{?}", "Therefore the answer is \\boxed{240}."])
+    seen_prompts = []
+
+    async def fake_chat(payload, use_fast=False):
+        seen_prompts.append(payload["messages"][0]["content"])
+        return {
+            "choices": [{"message": {"role": "assistant", "content": next(replies)}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        }
+
+    proxy._backend_chat = fake_chat  # type: ignore[method-assign]
+    u = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    r1 = await proxy._recover_truncated_scratchpad("Compute N.", "x" * 100, u)
+    r2 = await proxy._recover_truncated_scratchpad("Compute N.", "x" * 100, u)
+    r3 = await proxy._recover_truncated_scratchpad("Compute N.", "x" * 100, u)
+    assert r1 == ""
+    assert r2 == ""
+    assert "240" in r3
+    assert "\\boxed{...}" not in seen_prompts[0]
+
+
+def test_v51_tools_fast_turn_stays_on_inkling_not_small_4b():
+    asyncio.run(_test_v51_tools_fast_stays_inkling())
+
+
+async def _test_v51_tools_fast_stays_inkling():
+    import httpx
+    from aiohttp import web
+
+    calls = {"strong": [], "fast": []}
+
+    async def handle_strong(request):
+        calls["strong"].append(await request.json())
+        return web.json_response({
+            "id": "s_tool",
+            "object": "chat.completion",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{
+                        "id": "tc1",
+                        "type": "function",
+                        "function": {"name": "search_grep", "arguments": "{\"pattern\": \"foo\", \"case_sensitive\": true}"},
+                    }],
+                },
+                "finish_reason": "tool_calls",
+            }],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+        })
+
+    async def handle_fast(request):
+        calls["fast"].append(await request.json())
+        return web.json_response({
+            "id": "f_tool",
+            "object": "chat.completion",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "wrong"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+        })
+
+    async def start_srv(handler):
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", handler)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        return runner, f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+
+    r_str, url_str = await start_srv(handle_strong)
+    r_fst, url_fst = await start_srv(handle_fast)
+    try:
+        proxy = apex_server.ApexSwarmProxy(
+            url_str,
+            "thinkingmachines/Inkling-2-Mini",
+            default_deep_lanes=12,
+            default_tool_lanes=6,
+            backend_engine="hybrid",
+            fast_backend_url=url_fst,
+            fast_backend_model="qwen35-4b",
+            jev_router_url="off",
+        )
+        app = apex_server.create_app(proxy)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post("/v1/chat/completions", json={
+                "model": "apex-swarm-auto",
+                "tools": [{"type": "function", "function": {"name": "search_grep", "parameters": {"type": "object"}}}],
+                "messages": [{"role": "user", "content": "Search for foo"}],
+            })
+            data = resp.json()
+        assert data["x_apex"]["tier"] == "fast"
+        assert len(calls["strong"]) == 1
+        assert len(calls["fast"]) == 0
+        await proxy.close()
+    finally:
+        await r_str.cleanup()
+        await r_fst.cleanup()
