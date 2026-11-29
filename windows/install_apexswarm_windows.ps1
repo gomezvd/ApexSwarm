@@ -106,7 +106,7 @@ if (Test-Path "$BundleRoot\inkling_lab\web_ui.html") {
 if (-not (Test-Path "$InstallDir\app\inkling_lab\__init__.py")) {
     "" | Set-Content "$InstallDir\app\inkling_lab\__init__.py" -Encoding UTF8
 }
-foreach ($sf in @("apex_swarm.py", "apex_sandbox.py", "apex_review.py", "apex_utils.py")) {
+foreach ($sf in @("apex_swarm.py", "apex_sandbox.py", "apex_review.py", "apex_utils.py", "apex_verify_guards.py", "apex_brute_fuzzer.py", "swarm_code_utils.py")) {
     if (Test-Path "$BundleRoot\scripts\$sf") {
         Copy-Item "$BundleRoot\scripts\$sf" "$InstallDir\app\scripts\" -Force
     }

@@ -21,6 +21,9 @@ Source: "..\scripts\apex_swarm.py"; DestDir: "{app}\scripts"; Flags: ignoreversi
 Source: "..\scripts\apex_sandbox.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\apex_review.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\apex_utils.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\apex_verify_guards.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\apex_brute_fuzzer.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\swarm_code_utils.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "*"; DestDir: "{app}\windows"; Flags: ignoreversion recursesubdirs
 
 [Icons]
