@@ -20,13 +20,22 @@ the interactive demos and charts. [Original presentation](ApexSwarm-Presentacion
 
 | Highlight | Reported result |
 | --- | --- |
+| **v0.2.0 (`v6.2 Hydrogen Engine`) Multimodal, 3D/SDF/SVG & Code Swarm (`24.2 GB RAM`)** | **Hydrogen Challenge `6/6 = 100% PASS` (`0` console errs, `0.000` HUD overlap)** · **Plan-Injected `/v1/completions` (`469 tok/s`, `2×–2.7×` speedup)** · **Visual-First `2×2` Concept-to-3D (`Wave 0A→0B→1`), WebGL2 SDF Raymarching, 2.5D Sprite-Stacking, Verlet Continuum, `CIELAB` Neural-Bézier + IK SVG, Deep Research UI & `ComponentSwarm` (`284/284` tests)** |
 | **v0.1.4 (`v5.1 Hybrid-Jev Unified`) full benchmark suite (`24.2 GB RAM`)** | **`v3.1-extreme`: 96.0/100 (`23/24` full pass, 5/6 pillars 100%)** · **LiveCodeBench: `37/40` (`92.5%`)** · **AIME 2025: `26/30` (`86.7%` single-pass)** · **MMLU-Pro STEM: `90/100` (`90.0%` @ `55.8 s`, `1.79×` faster)** · **Real Tool-Calling: `6/6` (`100%`, `0` schema errors)** |
 | **v0.1.3 (v5 Hybrid-Jev Unified) LiveCodeBench record (`40/40`)** | **37/40 (92.5% ± 4.16%)** at `158.0 s/prob` (`+2.5 pts`, `1.27×` faster vs v4 Balanced `36/40 = 90.0%`), with **`24.2–24.7 GB` total RAM** (`Inkling-2-Mini` + unified `Qwen3.5-4B` Jev/Tier-0) and **`0.20–0.60 s`** everyday replies |
 | **v0.1.2 (v4.1 engine) single-pass record (`v3.1-extreme`, 24/24)** | **96.75 / 100 (22/24 full pass)** in `74.9 min` using **Inkling-2-Mini NVFP4 + Vision on Splash 1.7.3** (default ≥32 GB) + **GSQ-RCO IQ3_S (11.43 GB)** for 16–24 GB Macs |
 | Gain vs single-lane baseline (Splash 1.7.3) | **+44.75 points** (`52.00 → 96.75`), 4/6 pillars at 100%, 27% faster than v3 Balanced |
 | v4 default-model shootout (`24/24` single pass) | **Inkling-2-Mini (96.75 · ~19.5 GB)** beats Hybrid Dual-Brain (`81.08 · ~40 GB`) by **+15.67 pts** and Clover (`64.82 · 23.0m`) by **+31.93 pts** |
 | Four-turn agentic debugging | **9.26 s**, within a six-scenario suite with 6/6 passes and zero ApexSwarm JSON-schema errors |
-| Distributable installers (`v0.1.4`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.1.4.dmg`) + Windows ZIP (`installers/ApexSwarm-Windows-Installer-0.1.4.zip`) + Python wheel |
+| Distributable installers (`v0.2.0`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.2.0.dmg`) + Windows ZIP (`installers/ApexSwarm-Windows-Installer-0.2.0.zip`) + Python wheel (`installers/apexswarm-0.2.0-py3-none-any.whl`) |
+
+## Release v0.2.0 — ApexSwarm v6.2 Hydrogen Engine (Visual-First 3D/WebGL2 SDF/2.5D/Verlet, CIELAB Neural-Bézier + IK SVG, Fast Plan-Injected Completions & Deep Research Studio)
+
+`v0.2.0` introduces the **Hydrogen Engine (`v6.0–v6.2`)**:
+- **Visual-First Multimodal Architecture (`Wave 0A → Wave 0B → Wave 1`):** synthesizes a 4-panel ensemble & main-pieces reference sheet via warm `Z-Image-Turbo-q8` (`~2.4 s`, freeing `14.4 GB` Metal RAM in `20 ms` via `POST /unload`) *before* the Vision Architect plans `SlotSpec` & `slot_briefs`, followed by an 8-lane asymmetric tournament combining native Plan-Injected `/v1/completions` (`469 tok/s` pure code) and shared-KV multimodal Vision lanes.
+- **4 Web & Graphics Paradigms (`100%` generic, zero case-specific templates):** WebGL2 relativistic/volumetric SDF raymarching (`shader_sdf`), mathematical 3D PBR + PMREM IBL + screen-space bloom & glaze (`3d_scene`: `radialTerrain`, `displacedSphere`, `hemisphere`, `flaredRoof`, `curvedTube`), 2.5D normal-shaded sprite-stacking (`api.bakeStack` v2) + sub-stepped continuum Verlet physics (`api.verlet`), and editorial/data apps (`Editorial Monocle` / `Swiss Data`).
+- **3-Paradigm Vector Synthesis (`svg_constructive.py`):** combines `CIELAB` + `RETR_CCOMP` hierarchical Cubic-Bézier vectorization (`vectorize_png_to_svg`, `100% <path>`, `0 <image>`), parametric Python-to-SVG with analytical 2-bone IK (`solve_ik_2bone`, `belt_or_chain_path`), and Vision-grounded XML under symmetric `Splash Vision` judging.
+- **Deep Research Studio & Pure-Code `ComponentSwarm`:** one-click Deep Research toggle (`apex_mode="research"`) in both the native SwiftUI `ApexSwarm Control.app` and `web_ui.html`, plus AST-guarded parallel `ComponentSwarm` (`284 passed, 0 failed`).
 
 ## Release v0.1.4 — ApexSwarm v5.1 Hybrid-Jev Hardening, Modular Runtime & Full Validation
 

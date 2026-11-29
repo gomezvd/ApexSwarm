@@ -77,6 +77,17 @@ struct ChatStudioView: View {
                 .help("Nivel de cómputo en inferencia: Normal, Profundo (PlanSearch + 4L) o Ultra (máxima reflexión + verificación monótona)")
             }
 
+            Button(action: { controller.researchModeEnabled.toggle() }) {
+                HStack(spacing: 5) {
+                    Image(systemName: controller.researchModeEnabled ? "magnifyingglass.circle.fill" : "magnifyingglass.circle")
+                    Text("Investigación")
+                }
+                .font(.system(size: 11.5, weight: .semibold))
+            }
+            .buttonStyle(.bordered)
+            .tint(controller.researchModeEnabled ? ApexTheme.accent : ApexTheme.textSecondary)
+            .help("Activar pipeline de Investigación Profunda (descomposición en ejes, análisis paralelo Zero-Copy KV y síntesis verificada sin URLs inventadas)")
+
             Button(action: { controller.showStudioPane.toggle() }) {
                 HStack(spacing: 5) {
                     Image(systemName: controller.showStudioPane ? "rectangle.righthalf.inset.filled" : "rectangle.split.2x1")

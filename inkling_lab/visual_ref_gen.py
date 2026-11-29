@@ -707,11 +707,12 @@ def build_concept_sheet_prompt(
         return _join_prompt_clauses(
             [
                 f"2x2 orthographic & isometric architectural/3D diorama concept sheet of {subj}",
-                "clean studio lighting",
+                "panel 1 full ensemble & requested artistic style",
+                "panel 2 primary focal centerpiece close-up",
+                "panel 3 key secondary structures & environment props",
+                "panel 4 lighting & surface palette study",
                 "crisp proportions",
-                "rich PBR materials",
                 pal,
-                "high contrast",
                 "no text watermark",
             ]
         )

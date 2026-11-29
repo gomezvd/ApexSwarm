@@ -203,7 +203,7 @@ SPRITE_STACKING_CRAFT_GUIDE: str = (
 THREEJS_PBR_CRAFT_GUIDE: str = (
     "3D PBR, NATURAL MULTI-MATERIAL REALISM & LIGHTING CRAFT (THREE.JS):\n"
     "- Natural Multi-Material Palette: give every physical part its own authentic real-world material color & roughness (e.g., dark charcoal/slate ceramic roof tiles `#262a33` vs warm cypress/cedar timber `#7a492a` vs cream lime-plaster shoji `#f4ecd8` vs vermilion beams `#b63226`, mossy granite `#5e645b`, natural foliage, twilight sky gradient, and deep reflective water) — NEVER paint an entire building or world in a single `palette.primary` UI color!\n"
-    "- Procedural Sky/Env IBL & Curved Geometry: populate `THREE.PMREMGenerator` -> `scene.environment` (`ACESFilmicToneMapping`), and sculpt upturned catenary eaves (`state.api3d.pagodaRoof`), tapered `CatmullRomCurve3` trunks/bridges (`curvedTube`), FBM terrain (`fbm2`), and golden-angle `scatter`.\n"
+    "- Procedural Sky/Env IBL & Parametric Geometry: populate `THREE.PMREMGenerator` -> `scene.environment` (`ACESFilmicToneMapping`), and leverage mathematical 3D helpers (`state.api3d`: `radialTerrain`, `displacedSphere`, `hemisphere`, `flaredRoof`, `curvedTube`, `fbm2`, `scatter`).\n"
     "- Soft Radial-Alpha Particles & 55-70% Framing: use `THREE.CanvasTexture` (`ctx.createRadialGradient` fading to `rgba(...,0)`) on `THREE.PointsMaterial` (`transparent: true, depthWrite: false`), add contact shadows, and frame subjects to 55-70% of the viewport."
 )
 

@@ -36,6 +36,7 @@ TRACKED_PATTERNS: tuple[str, ...] = (
     "inkling_lab/web_ui.html",
     "scripts/apex_*.py",
     "scripts/swarm_code_utils.py",
+    "scripts/mflux_server.py",
     "scripts/start_apexswarm_stack.sh",
     "scripts/bootstrap_apexswarm.sh",
     "scripts/launch_*_apexswarm.sh",

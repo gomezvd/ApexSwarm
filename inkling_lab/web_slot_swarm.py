@@ -122,7 +122,7 @@ _SLOT_FUNCTIONS_SHADER_SDF: dict[str, tuple[str, str]] = {
 _SHADER_SDF_DOMAIN_CONTRACT: str = (
     "[DOMAIN CONTRACT · WEBGL2 SDF RAYMARCHING & VOLUMETRIC SHADER LAB]\n"
     "- Fragment Header Already Provided: `#version 300 es`, `precision highp float;`, uniforms (`uResolution`, `uTime`, `uCamPos`, `uCamRight`, `uCamUp`, `uCamFwd`, `uMouse`, `uParam0..uParam3`), palette `vec3` constants (`PAL_BG`, `PAL_SURFACE`, `PAL_PRIMARY`, `PAL_SECONDARY`, `PAL_ACCENT`, `PAL_TEXT`), helpers (`PI`, `TAU`, `rot2`, `hash`, `noise3`, `fbm`, `smin`, `acesToneMap`), and `void main()` are ALREADY in `skeleton.html` — NEVER redeclare `#version`, `precision`, `main()`, or pre-declared uniforms/helpers.\n"
-    "- `SLOT_WORLD` (`function glslWorldSdf()`): return a template literal GLSL string defining `vec2 mapScene(vec3 p, float t)` (for black holes / gravitational lensing, return ONLY the single pure pitch-black absorbing event-horizon sphere `vec2(length(p) - rHorizon, 1.0)` — NEVER place solid photon rings, torus shells, rim bands, or disk geometry inside `mapScene`, because bent rays orbit repeatedly through solid shells and create harsh concentric zebra rings!) AND `vec3 getBackground(vec3 rd, float t)` (use deep `#02040a` cosmos with TINY circular `smoothstep(0.09, 0.0, length(fract(d * 180.0) - 0.5))` pinpoint stars — NEVER use raw `hash(floor(rd * N))` without `length(fract(...) - 0.5)` because `floor` alone creates ugly lensed square blocks!).\n"
+    "- `SLOT_WORLD` (`function glslWorldSdf()`): return a template literal GLSL string defining `vec2 mapScene(vec3 p, float t)` (include ONLY true opaque solid SDF surfaces in `mapScene`; NEVER represent translucent glowing rings, shells, clouds, plasma, or halos as solid SDF geometry inside `mapScene`, because raymarched/bent rays hitting solid shells create concentric banding artifacts — model all glowing media continuously in `renderRay`!) AND `vec3 getBackground(vec3 rd, float t)` (for space/night skies, render sub-cell circular stars via `smoothstep(0.09, 0.0, length(fract(d * 180.0) - 0.5))` rather than raw `hash(floor(rd * N))` square cells).\n"
     "- `SLOT_ENTITIES` (`function glslShadeAndVolumetric()`): return a template literal GLSL string defining `vec3 renderRay(vec3 ro, vec3 rd, float t)` with bounded loop (`i < 96`), geodesic ray bending, smooth continuous volumetric gas density integration (`glow += trans * blackbodyColor * rho * stepLen; trans *= exp(-rho * stepLen);` with natural multi-temperature Planckian colors from crimson-orange outer gas to white-hot photon ring to sapphire Doppler blue-shift), and `return surfaceCol * trans + glow;`.\n"
     "- `SLOT_SIMULATION` & `SLOT_FX_HUD`: animate `state.uniforms` (`uParam0..uParam3`), orbital presets, and `state.hud`, and render ONLY a subtle center reticle (`W*0.5, H*0.5`) on `overlayCtx` — NEVER draw top/bottom title bars, stat cards, or slider panels on `overlayCtx` because the HTML host ALREADY renders them!"
 )
@@ -725,10 +725,7 @@ def normalize_slot_spec(
             palette["bg"] = "#03050c"
             palette["surface"] = "#0d1324"
             bg_lum = 0.02
-        elif domain == "3d_scene" and bg_lum < 0.25 and not re.search(r"\b(night|midnight|cyberpunk|neon|space|cosmos|abyss|dungeon|noir)\b", (prompt or "").lower()):
-            palette["bg"] = "#84b8e0"
-            palette["surface"] = "#566d4e"
-            bg_lum = 0.44
+
         tr, tg, tb = _rgb01(palette["text"])
         t_lum = 0.2126 * tr + 0.7152 * tg + 0.0722 * tb
         if abs(t_lum - bg_lum) < 0.40:
@@ -894,12 +891,12 @@ def normalize_slot_spec(
         if domain == "shader_sdf"
         else {
             "SLOT_WORLD": (
-                f"Build the grounded 3D environment for '{short_prompt[:140]}': FBM-sculpted island/terrain (`state.api3d.fbm2`), "
-                "golden-angle scattered natural props (`state.api3d.scatter`), `state.texLib.stoneBump`/`noiseGrain`, and reflective water/ground plane."
+                f"Build the grounded 3D environment for '{short_prompt[:140]}': FBM-sculpted terrain (`state.api3d.radialTerrain` / `fbm2`), "
+                "scattered props (`state.api3d.scatter`, `displacedSphere`), `state.texLib` surface textures, and wide horizon plane."
             ),
             "SLOT_ENTITIES": (
                 f"Construct the hero multi-part hierarchical `THREE.Group` subject for '{short_prompt[:140]}' "
-                "using curved parametric helpers (`state.api3d.pagodaRoof`, `state.api3d.curvedTube`) + tactile `MeshStandardMaterial`, "
+                "using parametric 3D helpers (`state.api3d`: `hemisphere`, `flaredRoof`, `curvedTube`, `displacedSphere`) + tactile `MeshStandardMaterial`, "
                 "and store animatable handles on `state.refs`."
             ),
             "SLOT_SIMULATION": (
@@ -967,6 +964,7 @@ async def _generate_slot_spec(
     domain: str,
     *,
     fast_backend_chat: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
+    ref_data_url: str = "",
 ) -> tuple[dict[str, Any], dict[str, int]]:
     """Wave 0 Track B: System-1 fast `SlotSpec` JSON (`fast_backend_chat` ~0.5s) with `backend_chat` fallback."""
     usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
@@ -1002,15 +1000,33 @@ async def _generate_slot_spec(
         {
             "role": "user",
             "content": (
-                f"Domain: {domain}\n{_get_domain_contract(domain)}\n\n"
-                f"{craft_guidance}\n\n"
-                f"Pure Slot Function Signatures:\n{sig_lines}\n\n"
-                f"User Request:\n{(prompt or '')[:6000]}"
+                [
+                    {
+                        "type": "text",
+                        "text": (
+                            f"Domain: {domain}\n{_get_domain_contract(domain)}\n\n"
+                            f"{craft_guidance}\n\n"
+                            f"Pure Slot Function Signatures:\n{sig_lines}\n\n"
+                            "[ATTACHED 2x2 VISUAL REFERENCE SHEET OF ENSEMBLE & MAIN PIECES]\n"
+                            "Study the attached 2x2 visual reference sheet (Panel 1: full ensemble & requested artistic style/atmosphere; Panel 2: hero focal structure; Panel 3: secondary structures & terrain props; Panel 4: lighting & material color study) BEFORE planning! "
+                            "Sample your `palette` hex colors directly from its harmonious tones, and write concrete geometric & material plans in `slot_briefs` so `SLOT_WORLD`, `SLOT_ENTITIES`, `SLOT_SIMULATION`, and `SLOT_FX_HUD` faithfully construct both the overall ensemble and the main pieces seen in the reference.\n\n"
+                            f"User Request:\n{(prompt or '')[:6000]}"
+                        ),
+                    },
+                    {"type": "image_url", "image_url": {"url": ref_data_url}},
+                ]
+                if (ref_data_url and not os.environ.get("PYTEST_CURRENT_TEST"))
+                else (
+                    f"Domain: {domain}\n{_get_domain_contract(domain)}\n\n"
+                    f"{craft_guidance}\n\n"
+                    f"Pure Slot Function Signatures:\n{sig_lines}\n\n"
+                    f"User Request:\n{(prompt or '')[:6000]}"
+                )
             ),
         },
     ]
 
-    if fast_backend_chat is not None:
+    if fast_backend_chat is not None and not (ref_data_url and not os.environ.get("PYTEST_CURRENT_TEST")):
         fast_payload: dict[str, Any] = {
             "model": backend_model,
             "messages": messages,
@@ -1095,6 +1111,8 @@ _THREE_ENV_AND_TEX_JS = r"""
           g.fillRect(bx, by, bw, bh);
         }
       }),
+      canvasWeave: __makeProceduralTex(64, true, (g, s) => { g.fillStyle = '#808080'; g.fillRect(0, 0, s, s); for (let i = 0; i < s; i += 3) { g.fillStyle = 'rgba(235,230,220,0.22)'; g.fillRect(0, i, s, 1); g.fillStyle = 'rgba(40,35,30,0.22)'; g.fillRect(i, 0, 1, s); } }),
+      brushDab: __makeProceduralTex(64, false, (g, s) => { g.save(); g.translate(s * 0.5, s * 0.5); g.rotate(-0.35); const grd = g.createRadialGradient(0, 0, 2, 0, 0, s * 0.44); grd.addColorStop(0, 'rgba(255,255,255,0.95)'); grd.addColorStop(0.65, 'rgba(255,255,255,0.55)'); grd.addColorStop(1, 'rgba(255,255,255,0)'); g.scale(1.35, 0.62); g.fillStyle = grd; g.beginPath(); g.arc(0, 0, s * 0.36, 0, Math.PI * 2); g.fill(); g.restore(); }),
     });
     state.texLib = texLib;
     const __h2 = (ix, iz) => { const s = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123; return (s - Math.floor(s)) * 2 - 1; };
@@ -1141,6 +1159,23 @@ _THREE_ENV_AND_TEX_JS = r"""
         }
         return out;
       },
+      flaredRoof: (w = 4, h = 1.1, c = 0.35, s = 4) => state.api3d.pagodaRoof(w, h, c, s),
+      radialTerrain: (radius = 14, height = 4.6, roughness = 0.48, terraces = 4, seed = 1) => {
+        const R = Math.max(2, Number(radius) || 14), H = Math.max(0.5, Number(height) || 4.6), rg = Math.max(0, Math.min(1.2, Number(roughness) ?? 0.48)), nTer = Math.max(1, Math.min(12, Number(terraces) || 4)), sd = Number(seed) || 1;
+        const geo = new THREE.CylinderGeometry(R * 0.38, R, H, 64, 14, false), pos = geo.attributes && geo.attributes.position;
+        if (pos && typeof pos.getX === 'function') {
+          for (let i = 0; i < pos.count; i++) { const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i), t = Math.max(0, Math.min(1, (vy + H * 0.5) / H)), n1 = __vn2(vx * 0.20 + sd * 7.1, vz * 0.20 - sd * 3.7), n2 = __vn2(vx * 0.52 - sd * 2.3, vz * 0.52 + sd * 5.9), rs = 1 + rg * (0.20 * n1 + 0.08 * n2) * (0.35 + 0.65 * (1 - t)), ter = Math.floor(t * nTer) / nTer; pos.setXYZ(i, vx * rs, (vy + H * 0.5) * (0.72 + 0.28 * (ter / Math.max(0.12, t))) + rg * (0.50 * n1 + 0.20 * n2) * (t > 0.05 ? 1 : 0.15) - H * 0.38, vz * rs); }
+          if (typeof geo.computeVertexNormals === 'function') geo.computeVertexNormals();
+        }
+        return geo;
+      },
+      displacedSphere: (radius = 1.5, scaleY = 1.1, roughness = 0.30, seed = 1) => {
+        const R = Math.max(0.15, Number(radius) || 1.5), sy = Math.max(0.2, Number(scaleY) || 1.1), rg = Math.max(0, Math.min(0.8, Number(roughness) ?? 0.30)), sd = Number(seed) || 1;
+        const geo = typeof THREE.IcosahedronGeometry === 'function' ? new THREE.IcosahedronGeometry(R, 2) : new THREE.SphereGeometry(R, 12, 10), pos = geo.attributes && geo.attributes.position;
+        if (pos && typeof pos.getX === 'function') { for (let i = 0; i < pos.count; i++) { const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i), n = 1 + rg * __vn2(vx * 1.1 + sd * 5.3, vz * 1.1 - sd * 4.1) + (rg * 0.4) * __vn2(vy * 2.1 + sd, vx * 2.1); pos.setXYZ(i, vx * n, (vy < 0 ? vy * 0.5 : vy * sy) * n, vz * n); } if (typeof geo.computeVertexNormals === 'function') geo.computeVertexNormals(); }
+        return geo;
+      },
+      hemisphere: (radius = 1.1, scaleY = 0.88) => { const geo = new THREE.SphereGeometry(Math.max(0.15, Number(radius) || 1.1), 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52); if (typeof geo.scale === 'function') geo.scale(1, Math.max(0.25, Number(scaleY) || 0.88), 1); return geo; },
     });
 
     try {
@@ -1174,43 +1209,28 @@ _THREE_AUTO_FRAME_JS = r"""
     try {
       if (typeof THREE.Box3 === 'function') {
         if (typeof scene.updateMatrixWorld === 'function') scene.updateMatrixWorld(true);
-        const focalBox = new THREE.Box3(), tmpBox = new THREE.Box3(), tmpSize = new THREE.Vector3();
+        const candBoxes = [], tmpBox = new THREE.Box3(), tmpSize = new THREE.Vector3(), tmpCtr = new THREE.Vector3();
         scene.traverse((obj) => {
           if (!obj || !obj.isMesh || !obj.geometry || obj === scene) return;
-          tmpBox.setFromObject(obj);
-          if (tmpBox.isEmpty()) return;
-          tmpBox.getSize(tmpSize);
-          const maxDim = Math.max(tmpSize.x, tmpSize.y, tmpSize.z);
-          const isWidePlatter = Math.max(tmpSize.x, tmpSize.z) > 16 && tmpSize.y < Math.max(tmpSize.x, tmpSize.z) * 0.22;
-          if (maxDim > 0.05 && maxDim <= 80 && !isWidePlatter) focalBox.union(tmpBox);
+          tmpBox.setFromObject(obj); if (tmpBox.isEmpty()) return;
+          tmpBox.getSize(tmpSize); tmpBox.getCenter(tmpCtr);
+          const maxDim = Math.max(tmpSize.x, tmpSize.y, tmpSize.z), isWidePlatter = Math.max(tmpSize.x, tmpSize.z) > 18 && tmpSize.y < Math.max(tmpSize.x, tmpSize.z) * 0.22;
+          if (maxDim > 0.05 && maxDim <= 48 && !isWidePlatter && Math.hypot(tmpCtr.x, tmpCtr.z) <= 32 && tmpCtr.y <= 24 && tmpCtr.y >= -8) candBoxes.push({ box: tmpBox.clone(), cx: tmpCtr.x, cz: tmpCtr.z });
         });
-        if (focalBox.isEmpty()) {
-          scene.traverse((obj) => {
-            if (!obj || !obj.isMesh || !obj.geometry) return;
-            tmpBox.setFromObject(obj);
-            if (!tmpBox.isEmpty()) {
-              tmpBox.getSize(tmpSize);
-              if (Math.max(tmpSize.x, tmpSize.y, tmpSize.z) <= 80) focalBox.union(tmpBox);
-            }
-          });
+        const focalBox = new THREE.Box3();
+        if (candBoxes.length > 0) {
+          let sumX = 0, sumZ = 0; for (let i = 0; i < candBoxes.length; i++) { sumX += candBoxes[i].cx; sumZ += candBoxes[i].cz; }
+          const meanX = sumX / candBoxes.length, meanZ = sumZ / candBoxes.length;
+          for (let i = 0; i < candBoxes.length; i++) { if (Math.hypot(candBoxes[i].cx - meanX, candBoxes[i].cz - meanZ) <= 18) focalBox.union(candBoxes[i].box); }
+          if (focalBox.isEmpty()) focalBox.copy(candBoxes[0].box);
         }
         if (!focalBox.isEmpty()) {
-          const ctr = focalBox.getCenter(new THREE.Vector3());
-          const sz = focalBox.getSize(new THREE.Vector3());
-          const span = Math.max(sz.x, sz.y, sz.z);
+          const ctr = focalBox.getCenter(new THREE.Vector3()), sz = focalBox.getSize(new THREE.Vector3()), span = Math.max(sz.x, sz.y, sz.z);
           if (Number.isFinite(ctr.x) && Number.isFinite(ctr.y) && Number.isFinite(ctr.z) && span > 0.1) {
-            if (Math.hypot(ctr.x, ctr.z) > Math.max(1.5, span * 0.20)) {
-              state.orbit.targetX = ctr.x; state.orbit.targetZ = ctr.z;
-            }
-            if (Math.abs(ctr.y - state.orbit.targetY) > Math.max(1.2, span * 0.22) || ctr.y < 0) {
-              state.orbit.targetY = Math.max(-6, Math.min(48, ctr.y));
-            }
-            const fovRad = ((camera.fov || 46) * Math.PI) / 360;
-            const heroSpan = Math.max(sz.y * 1.15, Math.min(Math.max(sz.x, sz.z), Math.max(12, sz.y * 1.75)));
-            const idealR = Math.max(8, Math.min(52, ((heroSpan * 0.52) / Math.max(0.2, Math.tan(fovRad))) * 1.08));
-            if (state.orbit.radius < idealR * 0.72 || state.orbit.radius > idealR * 1.25) {
-              state.orbit.radius = idealR;
-            }
+            if (Math.hypot(ctr.x, ctr.z) > 1.2) { state.orbit.targetX = ctr.x; state.orbit.targetZ = ctr.z; }
+            state.orbit.targetY = Math.max(0.5, Math.min(18, ctr.y));
+            const fovRad = ((camera.fov || 46) * Math.PI) / 360, heroSpan = Math.max(sz.y * 1.2, Math.min(Math.max(sz.x, sz.z) * 0.92, 28)), idealR = Math.max(10, Math.min(42, ((heroSpan * 0.54) / Math.max(0.2, Math.tan(fovRad))) * 1.06));
+            if (state.orbit.radius < idealR * 0.72 || state.orbit.radius > idealR * 1.25) state.orbit.radius = idealR;
           }
         }
       }
@@ -1727,6 +1747,7 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
     html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: {pal["bg"]}; color: {pal["text"]}; user-select: none; }}
     #appCanvas {{ display: block; width: 100vw; height: 100vh; touch-action: none; }}
     #bloomCanvas {{ position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none !important; mix-blend-mode: screen; filter: blur(14px) saturate(1.18); opacity: 0.12; z-index: 2; }}
+    #fxOverlayCanvas {{ position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none !important; z-index: 3; }}
     .hidden {{ display: none !important; }}
 {combined_hud_css}
 {safety_css_lock}
@@ -1737,23 +1758,15 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
 {hud_header_html}
   <canvas id="appCanvas"></canvas>
   <canvas id="bloomCanvas"></canvas>
+  <canvas id="fxOverlayCanvas"></canvas>
   <script>
     const palette = Object.freeze({palette_json});
     const __rawRefs = {{}};
-    const __safeRefs = typeof Proxy === 'function' ? new Proxy(__rawRefs, {{
-      get(target, prop) {{
-        if (prop in target || typeof prop !== 'string') return target[prop];
-        if (/(Group|Root|Container|Layer)s?$/i.test(prop) && typeof scene !== 'undefined' && scene && typeof THREE !== 'undefined') {{
-          const g = new THREE.Group(); g.name = prop; scene.add(g); target[prop] = g; return g;
-        }}
-        return undefined;
-      }},
-      set(target, prop, val) {{ target[prop] = val; return true; }}
-    }}) : __rawRefs;
+    const __safeRefs = typeof Proxy === 'function' ? new Proxy(__rawRefs, {{ get(t, p) {{ if (p in t || typeof p !== 'string') return t[p]; if (/(Group|Root|Container|Layer)s?$/i.test(p) && typeof scene !== 'undefined' && scene && typeof THREE !== 'undefined') {{ const g = new THREE.Group(); g.name = p; scene.add(g); t[p] = g; return g; }} return undefined; }}, set(t, p, v) {{ t[p] = v; return true; }} }}) : __rawRefs;
     const state = window.__APP_STATE__ = Object.assign({state_json}, {{
       refs: __safeRefs,
       fxInitialized: false,
-      orbit: {{ theta: 0.68, phi: 1.28, radius: 22, targetX: 0, targetY: 4.2, targetZ: 0 }}
+      orbit: {{ theta: 0.68, phi: 1.14, radius: 24, targetX: 0, targetY: 2.8, targetZ: 0 }}
     }});
     const input = {{ keys: {{}}, justPressed: {{}}, actions: {{}}, pointer: {{ x: 0, y: 0, nx: 0, ny: 0, down: false, clicked: false, dx: 0, dy: 0, wheel: 0 }} }};
     window.__SLOT_ERRORS__ = [];
@@ -1779,14 +1792,14 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
     scene.fog = new THREE.FogExp2(palette.bg, 0.0055);
     const origAdd = scene.add.bind(scene);
     scene.add = function() {{ if (scene.children.length < 420) return origAdd.apply(scene, arguments); return scene; }};
-    const camera = new THREE.PerspectiveCamera(46, (window.innerWidth || 1024) / Math.max(1, window.innerHeight || 640), 0.1, 360);
+    const camera = new THREE.PerspectiveCamera(46, (window.innerWidth || 1024) / Math.max(1, window.innerHeight || 640), 0.1, 560);
 {_THREE_ENV_AND_TEX_JS}
     // === BEGIN_SLOT:SLOT_WORLD ===
     function slotWorld(THREE, scene, state, palette) {{
-      const ground = new THREE.Mesh(new THREE.CylinderGeometry(16, 18, 1.4, 48), new THREE.MeshStandardMaterial({{ color: palette.surface, roughness: 0.82, metalness: 0.14, bumpMap: state.texLib.stoneBump, bumpScale: 0.05 }}));
-      ground.position.y = -0.7;
+      const ground = new THREE.Mesh(state.api3d.radialTerrain(14, 4.2, 0.45, 4, 1), new THREE.MeshStandardMaterial({{ color: palette.surface, roughness: 0.84, metalness: 0.08, bumpMap: state.texLib.stoneBump, bumpScale: 0.06 }}));
+      ground.position.y = -0.4;
       ground.receiveShadow = true;
-      const water = new THREE.Mesh(new THREE.CylinderGeometry(42, 42, 0.25, 48), new THREE.MeshStandardMaterial({{ color: palette.bg, roughness: 0.16, metalness: 0.78 }}));
+      const water = new THREE.Mesh(new THREE.CylinderGeometry(240, 240, 0.3, 64), new THREE.MeshStandardMaterial({{ color: palette.bg, roughness: 0.14, metalness: 0.82 }}));
       water.position.y = -1.25;
       scene.add(ground, water);
       state.refs.ground = ground;
@@ -1797,18 +1810,12 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
     // === BEGIN_SLOT:SLOT_ENTITIES ===
     function slotEntities(THREE, scene, state, palette) {{
       const hero = new THREE.Group();
-      for (let tier = 0; tier < 5; tier++) {{
-        const w = 4.6 - tier * 0.65;
-        const body = new THREE.Mesh(new THREE.BoxGeometry(w, 1.25, w), new THREE.MeshStandardMaterial({{ color: palette.primary, roughness: 0.52, metalness: 0.18 }}));
-        body.position.y = 0.8 + tier * 1.65;
-        body.castShadow = true;
-        const roof = new THREE.Mesh(state.api3d.pagodaRoof(w * 1.32, 0.95, 0.40, 4), new THREE.MeshStandardMaterial({{ color: palette.secondary, roughness: 0.36, metalness: 0.28 }}));
-        roof.position.y = body.position.y + 0.95;
-        roof.rotation.y = Math.PI * 0.25;
-        hero.add(body, roof);
-      }}
-      scene.add(hero);
-      state.refs.hero = hero;
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.6, 4.4), new THREE.MeshStandardMaterial({{ color: palette.secondary, roughness: 0.68, metalness: 0.10 }}));
+      plinth.position.y = 0.3; plinth.receiveShadow = true;
+      const core = new THREE.Mesh(new THREE.BoxGeometry(3.0, 2.2, 3.0), new THREE.MeshStandardMaterial({{ color: palette.primary, roughness: 0.48, metalness: 0.16 }}));
+      core.position.y = 1.7; core.castShadow = true;
+      hero.add(plinth, core);
+      scene.add(hero); state.refs.hero = hero;
     }}
     // === END_SLOT:SLOT_ENTITIES ===
 
@@ -1880,7 +1887,8 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
     canvas.addEventListener('wheel', (e) => {{ state.orbit.radius = Math.max(5, Math.min(95, state.orbit.radius + e.deltaY * 0.02)); }}, {{ passive: true }});
     const bloomCanvas = document.getElementById('bloomCanvas');
     const bloomCtx = bloomCanvas ? bloomCanvas.getContext('2d') : null;
-    const syncBloomSize = () => {{ if (bloomCanvas) {{ bloomCanvas.width = Math.max(160, (window.innerWidth || 1024) >> 1); bloomCanvas.height = Math.max(120, (window.innerHeight || 640) >> 1); }} }};
+    const fxOverlayCanvas = document.getElementById('fxOverlayCanvas'); state.fxCtx = fxOverlayCanvas ? fxOverlayCanvas.getContext('2d') : null;
+    const syncBloomSize = () => {{ const vw = Math.max(320, window.innerWidth || 1024), vh = Math.max(240, window.innerHeight || 640); state.fxW = vw; state.fxH = vh; if (bloomCanvas) {{ bloomCanvas.width = vw >> 1; bloomCanvas.height = vh >> 1; }} if (fxOverlayCanvas) {{ fxOverlayCanvas.width = vw; fxOverlayCanvas.height = vh; }} }};
     syncBloomSize();
     window.addEventListener('resize', () => {{
       const w = window.innerWidth || 1024, h = Math.max(1, window.innerHeight || 640);
@@ -1894,7 +1902,7 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
       if (state.autoOrbit && !input.pointer.down) state.orbit.theta += dt * 0.22;
       __runSlot('SLOT_SIMULATION', slotSimulation, THREE, scene, state, input, dt, elapsed);
       __runSlot('SLOT_FX_HUD', slotFxAndLights, THREE, scene, state, palette, dt, elapsed);
-      if (!input.pointer.down && (!Number.isFinite(state.orbit.phi) || state.orbit.phi < 1.24)) state.orbit.phi = 1.28;
+      if (!input.pointer.down && (!Number.isFinite(state.orbit.phi) || state.orbit.phi < 0.94 || state.orbit.phi > 1.30)) state.orbit.phi = 1.14;
       const r = state.orbit.radius, phi = state.orbit.phi, th = state.orbit.theta;
       const tx = Number.isFinite(state.orbit.targetX) ? state.orbit.targetX : 0;
       const ty = Number.isFinite(state.orbit.targetY) ? state.orbit.targetY : 4.2;
@@ -1903,7 +1911,7 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
       camera.lookAt(tx, ty, tz);
       renderer.render(scene, camera);
       if (bloomCtx && ((bloomTick++ & 1) === 0)) {{
-        bloomCanvas.style.opacity = state.fxBoost === false ? '0' : '0.12';
+        bloomCanvas.style.opacity = state.fxBoost === false ? '0' : String(Number.isFinite(state.bloomOpacity) ? Math.max(0, Math.min(0.65, state.bloomOpacity)) : 0.14);
         if (state.fxBoost !== false) {{ try {{ bloomCtx.clearRect(0, 0, bloomCanvas.width, bloomCanvas.height); bloomCtx.drawImage(renderer.domElement, 0, 0, bloomCanvas.width, bloomCanvas.height); }} catch (_bErr) {{}} }}
       }}
       for (let i = 0; i < hudNodes.length; i++) {{
@@ -3342,7 +3350,7 @@ def _build_slot_injected_plan(
         f"- Implement ONLY pure `function {fn_name}({fn_params})` for `{slot_name}` ({domain}).\n"
         f"- Architecture & Craft: {brief}\n"
         + (
-            f"- Natural Color & Material Realism: reserve `palette` for subtle HUD accents ONLY; give 3D meshes / GLSL shaders rich, physically natural real-world colors. For `3d_scene`, start on frame 0 (`moodCycle === 0`) in CRISP NATURAL DAYLIGHT / CLEAR SKY (`scene.background = new THREE.Color(0x7eb4de)`, soft pale-blue mist `0xb8d4e8` with low `FogExp2 <= 0.008`, neutral sun `0xfffaf0`, cool sky hemisphere `0x9ac6ec`, deep cerulean water `0x1b5478`, charcoal-slate roof tiles `0x252b35`, warm cedar timber `0x8c5a32`, ivory shoji walls `0xf5efe2`, vivid vermilion `0xc93227`, emerald foliage/moss `0x4a7038`, sakura blossom pink `0xf7b8ca` — NEVER wash frame 0 in murky brown fog or `appCanvas.style.filter`!). For `shader_sdf` black holes, `mapScene` MUST ONLY contain the pure event-horizon sphere `vec2(length(p) - rH, 1.0)` (zero solid ring/shell geometry) on `#02040a` space with continuous blackbody plasma!\n"
+            "- Prompt-Faithful Art Direction & Multi-Material Realism: if the user prompt asks for a specific artistic movement, painting style, game/film finish, or lighting mood, realize its unmistakable sky/atmosphere, directional & fill lighting contrast, material roughness/metalness/bump (`state.texLib` helpers: `stoneBump`, `canvasWeave`, `noiseGrain`, `brushDab`, `softCircle`, `glowHalo`), and color harmony 100% faithfully from frame 0; otherwise use varied, natural real-world material colors appropriate to the subject (never paint the whole scene in 1-2 flat UI colors!). For `shader_sdf`, `mapScene` MUST ONLY contain true opaque solid SDF surfaces (model all glowing rings, plasma, clouds, and halos continuously as volumetric density in `renderRay`, never as solid SDF shells!).\n"
             if domain in ("3d_scene", "shader_sdf")
             else f"- Palette Reference (adapt naturally for world depth & contrast): bg={pal['bg']}, surface={pal['surface']}, primary={pal['primary']}, secondary={pal['secondary']}, accent={pal['accent']}, text={pal['text']}.\n"
         )
@@ -3380,27 +3388,28 @@ async def run_path4_slot_tournament(
     recommend_stacking = _should_recommend_sprite_stacking(prompt, domain)
     craft_guidance = _get_web_craft_guidance(prompt, domain)
 
-    # Wave 0 (Parallel): Track A (Visual Ref + Immediate Metal release) & Track B (System-1 fast SlotSpec -> skeleton.html)
+    # Wave 0 (Visual-First): Step 0A generates 2x2 ensemble + main-pieces visual reference & unloads Metal (~2.4s),
+    # THEN Step 0B Vision Architect studies that visual reference BEFORE planning SlotSpec & slot_briefs!
     t_w0 = time.perf_counter()
     await _emit_progress(
         on_progress,
-        f"[ApexSwarm · Path 4 Slot-Tournament] Wave 0: parallel visual reference + bespoke {domain} skeleton...\n",
+        f"[ApexSwarm · Path 4 Slot-Tournament] Wave 0A: generating 2x2 ensemble & main-pieces visual reference for {domain}...\n",
     )
-    visual_subject = re.sub(r"\s+", " ", (prompt or "").strip())[:360]
-    track_a_task = asyncio.create_task(
-        _call_ref_sheet_and_release(ref_generator, visual_subject, domain=domain)
+    visual_subject = re.sub(r"\s+", " ", (prompt or "").strip())[:720]
+    ref_asset, ref_data_url, extracted_palette, flux_released = await _call_ref_sheet_and_release(
+        ref_generator, visual_subject, domain=domain
     )
-    track_b_task = asyncio.create_task(
-        _generate_slot_spec(
-            backend_chat,
-            backend_model,
-            prompt,
-            domain,
-            fast_backend_chat=fast_backend_chat,
-        )
+    await _emit_progress(
+        on_progress,
+        f"[ApexSwarm · Path 4 Slot-Tournament] Wave 0B: planning {domain} architecture & slot briefs (vision_grounded={bool(ref_data_url)})...\n",
     )
-    (ref_asset, ref_data_url, extracted_palette, flux_released), (raw_spec, spec_usage) = await asyncio.gather(
-        track_a_task, track_b_task
+    raw_spec, spec_usage = await _generate_slot_spec(
+        backend_chat,
+        backend_model,
+        prompt,
+        domain,
+        fast_backend_chat=fast_backend_chat,
+        ref_data_url=ref_data_url,
     )
     _add_swarm_usage(agg_usage, spec_usage)
 
@@ -3426,9 +3435,10 @@ async def run_path4_slot_tournament(
         if domain == "shader_sdf"
         else (
             "\n\n[HOST 3D PBR, CURVED GEOMETRY & BLOOM KIT]\n"
-            "- `scene.environment` is ALREADY populated with a procedural `PMREMGenerator` sky IBL + screen-space optical `#bloomCanvas` composite.\n"
-            "- `state.api3d` provides curved & natural helpers: `state.api3d.pagodaRoof(width, height, curve=0.38, segments=4)` (catenary upturned eaves), `state.api3d.curvedTube(pointsArray, rStart, rEnd, radialSegs=8)` (tapered `CatmullRomCurve3`), `state.api3d.fbm2(x, z, octaves=4)`, and `state.api3d.scatter(count, rMin, rMax, (x, z, i, theta, r) => ...)`.\n"
-            "- For `THREE.Points` / halos, ALWAYS use `map: state.texLib.softCircle` or `state.texLib.glowHalo` with `transparent: true, depthWrite: false`."
+            "- `scene.environment` is ALREADY populated with a procedural `PMREMGenerator` sky IBL + screen-space `#bloomCanvas` (`state.bloomOpacity = 0..0.55`) + optional 2D post-FX glaze/vignette/flare canvas `state.fxCtx` (`state.fxW x state.fxH`).\n"
+            "- `state.api3d` provides generic mathematical 3D primitives: `radialTerrain(radius=14, height=4.6, roughness=0.48, terraces=4, seed=1)` (radial FBM heightfield), `displacedSphere(radius=1.5, scaleY=1.1, roughness=0.30, seed=1)` (FBM-displaced polyhedron for boulders/foliage/organic masses), `hemisphere(radius=1.1, scaleY=0.88)`, `flaredRoof(width=4, height=1.1, curve=0.35, sides=4)` (catenary flared roof; use `curve=0` for straight pyramids or `curve>0` only when architecture calls for upturned eaves), `curvedTube(pointsArray, rStart, rEnd, radialSegs=8)`, `fbm2(x, z, octaves=4)`, and `scatter(count, rMin, rMax, fn)`.\n"
+            "- Horizon & Key-Light Invariants: make ground/water backdrop planes wide (`radius >= 220`) so no clipped disc edge is visible; place the primary `DirectionalLight` on the front-3/4 camera-facing hemisphere (`z >= 14`) so focal geometry has clear light-and-shadow relief rather than flat silhouette.\n"
+            "- `state.texLib` provides zero-CDN procedural textures: `softCircle`, `glowHalo`, `brushDab` (painterly dab alpha), `canvasWeave` (linen bump), `stoneBump`, and `noiseGrain`."
             if domain == "3d_scene"
             else (
                 "\n\n[HOST 2.5D SPRITE-STACKING, HIT-FLASH & VERLET KIT]\n"
@@ -3455,7 +3465,7 @@ async def run_path4_slot_tournament(
     if len(prompt_skeleton) > 12000 and _THREE_ENV_AND_TEX_JS.strip() in prompt_skeleton:
         prompt_skeleton = prompt_skeleton.replace(
             _THREE_ENV_AND_TEX_JS.strip(),
-            "    // [Host pre-initializes scene.environment (PMREM sky IBL), state.texLib.{softCircle,glowHalo,stoneBump}, and state.api3d.{pagodaRoof,curvedTube,fbm2,scatter}]",
+            "    // [Host pre-initializes scene.environment (PMREM sky IBL), state.fxCtx, state.bloomOpacity, state.texLib.{softCircle,glowHalo,noiseGrain,stoneBump,canvasWeave,brushDab}, and state.api3d.{radialTerrain,displacedSphere,hemisphere,flaredRoof,curvedTube,fbm2,scatter}]",
         )
     shared_user_prefix = (
         f"[USER REQUEST]\n{(prompt or '')[:6000]}\n\n"
@@ -3477,11 +3487,11 @@ async def run_path4_slot_tournament(
             )
         elif domain == "3d_scene" and slot_name in ("SLOT_ENTITIES", "SLOT_WORLD"):
             slot_craft_tail = (
-                "Leverage `state.api3d` (`pagodaRoof`, `curvedTube`, `fbm2`, `scatter`) and compact `for`-loops + a tiny `addMesh(parent, geo, mat, x, y, z)` helper so the ENTIRE function stays concise (80-135 lines MAX, NEVER copy-paste repetitive blocks!) while building rich multi-material natural colors (charcoal-slate tiles `0x262d38`, warm cedar `0x8c5a32`, cream shoji `0xf5efe2`, vivid vermilion `0xc93227`, granite `0x7a8078`, emerald moss/pines `0x3f6b38`, sakura pink `0xf7b7ca`, cerulean water `0x1c587c`, clear daylight sky `0x84b8e0`). "
+                "Use `state.api3d` (`radialTerrain`, `displacedSphere`, `hemisphere`, `flaredRoof`, `curvedTube`, `fbm2`, `scatter`), wide backdrop plane (`radius >= 220`), front-3/4 `DirectionalLight` (`z >= 14`), `state.texLib` (`stoneBump`, `canvasWeave`, `noiseGrain`, `brushDab`), and compact `for`-loops + `addMesh` helper (85-140 lines MAX) to realize the prompt's exact subject geometry and requested artistic style. "
             )
         elif domain == "3d_scene" and slot_name == "SLOT_FX_HUD":
             slot_craft_tail = (
-                "Keep frame 0 (`(state.moodCycle || 0) % 3 === 0`) in CRISP NATURAL DAYLIGHT (`bg: 0x84b8e0, fog: 0xb8d6ec, fogDensity: 0.005, key: 0xfffaf0, hemiSky: 0x9ac8f0`, ZERO CSS `filter` on `appCanvas`!), and use `state.texLib.softCircle` / `state.texLib.glowHalo` (`transparent: true, depthWrite: false`) for drifting petals & subtle lantern glints (70-120 lines MAX). "
+                "Configure frame 0 (`(state.moodCycle || 0) % 3 === 0`) to realize the user prompt's exact artistic finish: front-3/4 key light (`z >= 14`), style-authentic shadow color & `state.bloomOpacity`, `state.fxCtx` screen-space glaze/vignette/sun-flare, and style-matched `state.texLib.brushDab` / `glowHalo` water/air accents (NEVER scatter generic white snow dots across warm/sunny skies! 70-120 lines MAX). "
             )
         elif domain == "shader_sdf" and slot_name in ("SLOT_WORLD", "SLOT_ENTITIES"):
             slot_craft_tail = (
@@ -3544,7 +3554,7 @@ async def run_path4_slot_tournament(
             in_pytest_env = bool(os.environ.get("PYTEST_CURRENT_TEST"))
             fast_all_variants = (
                 not in_pytest_env
-                and os.environ.get("APEX_VISION_SLOT_LANES", "0").strip().lower() not in ("1", "true", "yes")
+                and (not ref_data_url or os.environ.get("APEX_VISION_SLOT_LANES", "1").strip().lower() in ("0", "false", "no"))
             )
 
             def _make_lane_coro(spec_item: dict[str, Any]) -> Any:

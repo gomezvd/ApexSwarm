@@ -1758,7 +1758,7 @@ async def run_constructive_svg_tournament(
         f"{base_contract}\n"
         'You are creating a flagship illustration-grade vector artwork (`viewBox="0 0 1000 700"`).\n'
         " Illustration Craft Rules:\n"
-        "1. NATURAL LIFELIKE COLORS: choose rich, natural real-world colors for sky, water, materials, foliage, and anatomy (e.g., white & pearl-silver plumage with slate wingtips and golden-coral beak/pouch for a pelican, cerulean sky, turquoise sea, warm sunlit wood — NEVER paint everything in muddy brown/amber!).\n"
+        "1. NATURAL LIFELIKE COLORS: choose rich, authentic real-world or prompt-specified colors for atmosphere, surfaces, materials, vegetation, and organic subjects — NEVER default to a muddy monochrome brown/amber wash!\n"
         '2. ORGANIC CUBIC BEZIER SCULPTING (NO SNOWMEN): sculpt torsos, S-curved necks, heads, beaks/pouches, folded layered feathers, and waves with expressive cubic Bezier `<path d="M ... C ...">` silhouettes — NEVER use raw `<circle>`/`<ellipse>` balls for bodies/heads or repetitive tile grids!\n'
         "3. EXACT MECHANICAL & ANATOMICAL COHERENCE: compute key anchor coordinates first (e.g., rear hub, crankset, front hub, diamond frame tubes, saddle, swept handlebars) so the subject faces forward toward the handlebars, sits on the saddle, holds the grips, and plants both feet on the pedals with bent knees.\n"
         'Output ONLY one complete, valid, self-contained `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700" width="1000" height="700">...</svg>` with `<defs>` gradients, subtle shadows, and layered `<g>` depth. No prose outside `<svg>`.'
@@ -2036,10 +2036,10 @@ async def run_constructive_svg_tournament(
             elif len(high_contrast) >= 2:
                 enriched_prompt = (
                     f"{prompt}\n\n"
-                    "[SENIOR ILLUSTRATION & ANATOMY CRITIC RUBRIC]\n"
-                    "- Natural Lifelike Colors: strongly prefer authentic real-world colors (e.g. white/silver pelican plumage, blue sky/ocean, natural wood) over muddy monochrome brown/orange palettes.\n"
-                    "- Organic Bezier Silhouettes vs Programmer Art: strictly penalize snowman `<circle>`/`<ellipse>` bodies, stick-sausage wings, backwards rider orientation, or repetitive brick-wall rectangle grids! Reward sculpted cubic Bezier anatomy, layered feathers, and clean perspective.\n"
-                    "- Exact Mechanical & Joint Connections: verify intact bicycle diamond frame, spokes, handlebars, saddle, and feet anchored on pedals."
+                    "[SENIOR ILLUSTRATION & GEOMETRY CRITIC RUBRIC]\n"
+                    "- Authentic Color Fidelity: strongly prefer lifelike natural colors (or the prompt's requested palette) over muddy monochrome brown/amber washes.\n"
+                    "- Organic Bezier Sculpting vs Primitive Programmer Art: penalize crude snowman `<circle>`/`<ellipse>` bodies, disconnected floating limbs, backwards subject orientation, or repetitive rectangle grids; reward expressive cubic Bezier silhouettes and layered depth.\n"
+                    "- Structural & Kinematic Coherence: verify that all articulated joints, vehicles, mechanisms, supports, and contact points connect physically."
                 )
                 champ = high_contrast[0]
                 for challenger in high_contrast[1:]:

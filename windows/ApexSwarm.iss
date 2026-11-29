@@ -1,7 +1,7 @@
 ; Inno Setup script to build ApexSwarm-Windows-Setup.exe (optional CI / Windows build)
 [Setup]
 AppName=ApexSwarm Control
-AppVersion=0.1.4
+AppVersion=0.2.0
 AppPublisher=ApexSwarm
 DefaultDirName={localappdata}\ApexSwarm\bundle
 DefaultGroupName=ApexSwarm Control
@@ -15,14 +15,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
 [Files]
-Source: "..\inkling_lab\apex_server.py"; DestDir: "{app}\inkling_lab"; Flags: ignoreversion
+Source: "..\inkling_lab\*.py"; Excludes: "server.py"; DestDir: "{app}\inkling_lab"; Flags: ignoreversion
 Source: "..\inkling_lab\web_ui.html"; DestDir: "{app}\inkling_lab"; Flags: ignoreversion
-Source: "..\scripts\apex_swarm.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
-Source: "..\scripts\apex_sandbox.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
-Source: "..\scripts\apex_review.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
-Source: "..\scripts\apex_utils.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
-Source: "..\scripts\apex_verify_guards.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
-Source: "..\scripts\apex_brute_fuzzer.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\apex_*.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\mflux_server.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\swarm_code_utils.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "*"; DestDir: "{app}\windows"; Flags: ignoreversion recursesubdirs
 

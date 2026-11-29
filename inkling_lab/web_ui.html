@@ -292,6 +292,7 @@
         <option value="high">Profundo</option>
         <option value="xhigh">Ultra</option>
       </select>
+      <button class="btn" id="researchModeBtn" title="Activar pipeline de Investigación Profunda (apex_mode=research)">🔎 Investigación</button>
       <button class="btn" id="toggleArtBtn">Panel Artefacto</button>
       <button class="btn" id="newChatBtn">Nuevo Chat</button>
     </header>
@@ -460,6 +461,7 @@ const STARTERS = [
 const state = {
   messages: [],
   pendingImages: [],
+  researchMode: false,
   artifact: null,
   artView: 'preview',
   streaming: false,
@@ -917,6 +919,14 @@ document.getElementById('artRuntimeBadge').onclick = () => {
   out.style.color = 'var(--err)';
   out.textContent = `Errores detectados en tiempo de ejecución (${state.iframeErrors.length}):\n- ` + state.iframeErrors.join('\n- ');
 };
+const researchBtn = document.getElementById('researchModeBtn');
+if (researchBtn) {
+  researchBtn.onclick = () => {
+    state.researchMode = !state.researchMode;
+    researchBtn.classList.toggle('primary', state.researchMode);
+    toast(state.researchMode ? 'Modo Investigación Profunda activado' : 'Modo Investigación Profunda desactivado');
+  };
+}
 document.getElementById('toggleArtBtn').onclick = () => document.getElementById('artCol').classList.toggle('hidden');
 document.getElementById('artDownloadBtn').onclick = () => {
   if (!state.artifact) return;
@@ -1091,15 +1101,23 @@ async function sendMessage() {
 
   const t0 = performance.now();
   try {
+    const lastTextLow = (text || '').trim().toLowerCase();
+    const isResearch = state.researchMode || lastTextLow.startsWith('/research ') || lastTextLow.startsWith('/investiga ');
+    const reqModelVal = document.getElementById('modelSel').value;
+    const reqBody = {
+      model: (isResearch && reqModelVal === 'apex-swarm-fast') ? 'apex-swarm-auto' : reqModelVal,
+      reasoning_effort: document.getElementById('effortSel').value,
+      messages: apiMsgs,
+      stream: true
+    };
+    if (isResearch) {
+      reqBody.apex_mode = 'research';
+      reqBody.max_tokens = 16384;
+    }
     const resp = await fetch('/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: document.getElementById('modelSel').value,
-        reasoning_effort: document.getElementById('effortSel').value,
-        messages: apiMsgs,
-        stream: true
-      })
+      body: JSON.stringify(reqBody)
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
     const reader = resp.body.getReader();

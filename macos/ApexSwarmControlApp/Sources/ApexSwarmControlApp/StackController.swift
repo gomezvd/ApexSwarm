@@ -19,6 +19,7 @@ final class StackController: ObservableObject {
     @Published var deepLanesSetting: Int = 12
     @Published var toolLanesSetting: Int = 6
     @Published var attachActiveArtifact: Bool = false
+    @Published var researchModeEnabled: Bool = false
     @Published var showStudioPane: Bool = false {
         didSet { if oldValue && !showStudioPane { invalidatePreview() } }
     }
@@ -717,9 +718,11 @@ final class StackController: ObservableObject {
 
         isGenerating = true
         streamStartTime = Date()
-        let shouldAttach = forceAttachArtifact || attachActiveArtifact
+        let lowerTrimmed = trimmed.lowercased()
+        let isResearchRequest = researchModeEnabled || lowerTrimmed.hasPrefix("/research ") || lowerTrimmed.hasPrefix("/investiga ")
+        let shouldAttach = !isResearchRequest && (forceAttachArtifact || attachActiveArtifact)
         let activeArt = shouldAttach ? activeArtifact : nil
-        let mode = selectedMode
+        let mode = (isResearchRequest && selectedMode == .fast) ? .auto : selectedMode
         let computeDepth = selectedComputeDepth
         let ecoFlag = ecoModeEnabled
 
@@ -759,8 +762,11 @@ final class StackController: ObservableObject {
                     "model": mode.rawValue,
                     "stream": true,
                     "messages": apiMessages,
-                    "max_tokens": computeDepth == .ultra ? 10240 : 8192,
+                    "max_tokens": isResearchRequest ? 16384 : (computeDepth == .ultra ? 10240 : 8192),
                 ]
+                if isResearchRequest {
+                    payload["apex_mode"] = "research"
+                }
                 if mode != .fast {
                     payload["reasoning_effort"] = computeDepth.rawValue
                 }
