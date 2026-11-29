@@ -264,7 +264,7 @@ struct ChatStudioView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.triangle.2.circlepath")
                                 .foregroundColor(controller.attachActiveArtifact ? ApexTheme.accent : ApexTheme.textMuted)
-                            Text("Iterar sobre el artefacto actual: v\(art.version) (\(art.kind.label))")
+                            Text("Iterar sobre el artefacto actual: v\(art.version) (\(art.kind.label))\(art.harnessAction != nil ? " · ⚡ Studio Harness" : "")")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundColor(controller.attachActiveArtifact ? ApexTheme.textPrimary : ApexTheme.textSecondary)
                             Text("· desmarcado = petición nueva")
@@ -515,35 +515,83 @@ private struct ChatMessageCard: View {
 
             if let aid = msg.artifactId,
                let art = controller.currentSession.artifacts.first(where: { $0.id == aid }) {
-                Button(action: {
-                    controller.selectedArtifactId = aid
-                    controller.showStudioPane = true
-                }) {
-                    HStack(spacing: 10) {
-                        Image(systemName: art.isWebPreviewable ? "play.circle.fill" : "terminal.fill")
-                            .font(.system(size: 18))
-                            .foregroundColor(ApexTheme.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Vista v\(art.version) · \(art.kind.label) lista")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(ApexTheme.textPrimary)
-                            Text("\(art.code.count) caracteres · Abrir en el panel interactivo")
-                                .font(.system(size: 10.5))
-                                .foregroundColor(ApexTheme.textSecondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(ApexTheme.textMuted)
-                    }
-                    .padding(10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(ApexTheme.accentSoft)
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(ApexTheme.accentBorder, lineWidth: 1))
-                    )
+                let relatedVersions = controller.currentSession.artifacts.filter {
+                    $0.sourcePrompt == art.sourcePrompt && $0.kind == art.kind
                 }
-                .buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: 6) {
+                    Button(action: {
+                        controller.selectedArtifactId = aid
+                        controller.showStudioPane = true
+                    }) {
+                        HStack(spacing: 10) {
+                            Image(systemName: art.isWebPreviewable ? "play.circle.fill" : "terminal.fill")
+                                .font(.system(size: 18))
+                                .foregroundColor(ApexTheme.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text("Vista v\(art.version) · \(art.kind.label) lista")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(ApexTheme.textPrimary)
+                                    if art.harnessAction != nil {
+                                        Text("⚡ Pulido")
+                                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                            .foregroundColor(ApexTheme.ok)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(Capsule().fill(ApexTheme.ok.opacity(0.14)))
+                                    }
+                                }
+                                Text(art.harnessSummary ?? "\(art.code.count) caracteres · Abrir en el panel interactivo")
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(ApexTheme.textSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(ApexTheme.textMuted)
+                        }
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(ApexTheme.accentSoft)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(ApexTheme.accentBorder, lineWidth: 1))
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    if relatedVersions.count > 1 {
+                        HStack(spacing: 5) {
+                            Text("Versiones:")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(ApexTheme.textMuted)
+                            ForEach(relatedVersions) { ver in
+                                let isActive = controller.activeArtifact?.id == ver.id
+                                Button(action: {
+                                    controller.selectedArtifactId = ver.id
+                                    controller.showStudioPane = true
+                                }) {
+                                    Text("v\(ver.version)")
+                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                        .foregroundColor(isActive ? ApexTheme.accentBright : ApexTheme.textSecondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            Capsule()
+                                                .fill(isActive ? ApexTheme.accentSoft : ApexTheme.surface2)
+                                                .overlay(
+                                                    Capsule().stroke(
+                                                        isActive ? ApexTheme.accent : ApexTheme.hairlineStrong,
+                                                        lineWidth: 1
+                                                    )
+                                                )
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
             }
 
             if !msg.imageDataURLs.isEmpty {

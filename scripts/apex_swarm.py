@@ -17,8 +17,10 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+import apex_brute_fuzzer
 import apex_review
 import apex_sandbox
+import apex_verify_guards
 
 try:
     from swarm_code_utils import (
@@ -88,6 +90,8 @@ class Swarm:
         fast_cascade_exit: bool = False,
         fast_transcribe_endpoint: str | None = None,
         fast_transcribe_model: str | None = None,
+        enable_inline_code_tir: bool = True,
+        enable_brute_fuzz: bool = True,
     ):
         self.session, self.endpoint, self.model = session, endpoint, model
         self.fast_endpoint = fast_endpoint.rstrip("/") if fast_endpoint else None
@@ -96,6 +100,8 @@ class Swarm:
         self.fast_transcribe_model = fast_transcribe_model or self.fast_model
         self.strict_fast_hit = bool(strict_fast_hit)
         self.fast_cascade_exit = bool(fast_cascade_exit)
+        self.enable_inline_code_tir = bool(enable_inline_code_tir)
+        self.enable_brute_fuzz = bool(enable_brute_fuzz)
         self.p, self.lanes = problem, lanes
         self.on_progress = on_progress
         self.max_tokens_cap = max_tokens_cap
@@ -159,6 +165,9 @@ class Swarm:
             "repair",
             "tir_repair",
             "fast_tir_repair",
+            "inline_code_tir",
+            "brute_fuzzer",
+            "ce_repair",
             "exec_arbiter",
             "repair_clean_room",
             "patch",
@@ -447,10 +456,19 @@ class Swarm:
             # Long repository audit prompts already contain the evidence to quote directly.
             is_long = len(self.p.prompt) >= 40000
             tool = (not is_long) and (fast or i % 5 != 4)
+            pkg_guidance = apex_verify_guards.get_sandbox_package_guidance()
+            mpmath_hint = (
+                " For nonlinear/geometric/optimization equations where symbolic sympy.solve may time out, "
+                "use 50-digit mpmath (`mp.dps = 50`, `mp.findroot`/`mp.quad`/`mp.identify`) or numpy/scipy "
+                "and verify by direct substitution."
+                if (not fast and i % 3 == 2)
+                else ""
+            )
             instruction = (
-                "Write a complete standalone Python 3 stdlib program to compute the exact requested answer. "
+                "Write a complete standalone Python 3 program to compute the exact requested answer. "
                 "DO NOT calculate or solve the math by hand in your thoughts — immediately write concise Python 3 "
                 "code to compute every field via exact enumeration, fractions, DP, or search. "
+                f"{pkg_guidance}.{mpmath_hint} "
                 "Print one JSON object using json.dumps. It will be executed offline. Embed all input; "
                 "never use input(). Output code only."
                 if tool
@@ -477,8 +495,18 @@ class Swarm:
             if tool:
                 t_exec_before = len(self.trace)
                 source, data = await execute(answer, f"{'f' if fast else 'd'}{i}")
+                fmt_reject = (
+                    apex_verify_guards.check_answer_format_gate(self.p.prompt, data)
+                    if isinstance(data, dict)
+                    else ""
+                )
+                if fmt_reject:
+                    self.trace.append(
+                        dict(stage="format_gate_reject", candidate=f"{'f' if fast else 'd'}{i}", reason=fmt_reject)
+                    )
+                    data = None
                 # Zero-Anchoring Executable TIR Self-Repair: 1 fast isolated turn on THIS lane's own stderr/stdout
-                # without leaking any other lane's answer (avoids unnecessary Stage B escalations on trivial typos).
+                # or format/bounds rejection without leaking any other lane's answer.
                 if source and not isinstance(data, dict):
                     last_exec = next(
                         (r for r in reversed(self.trace[t_exec_before:]) if r.get("stage") == "execution"),
@@ -486,16 +514,20 @@ class Swarm:
                     )
                     err_diag = (last_exec.get("error") or "").strip() if last_exec else ""
                     out_diag = (last_exec.get("stdout") or "").strip() if last_exec else ""
-                    diag_text = (
-                        f"stderr: {_summarize_sandbox_error(err_diag)}"
-                        if err_diag
-                        else (f"stdout (not valid JSON dict): {out_diag[:240]}" if out_diag else "empty stdout / non-zero exit")
-                    )
+                    if fmt_reject:
+                        diag_text = f"format/bounds gate rejected output: {fmt_reject}"
+                    elif err_diag:
+                        diag_text = f"stderr: {_summarize_sandbox_error(err_diag)}"
+                    elif out_diag:
+                        diag_text = f"stdout (not valid JSON dict): {out_diag[:240]}"
+                    else:
+                        diag_text = "empty stdout / non-zero exit"
                     tir_stage = "fast_tir_repair" if (fast and self.fast_endpoint and self.fast_model) else "tir_repair"
                     repaired = await self.ask(
                         tir_stage,
-                        "Your Python 3 program failed execution or did not print a valid JSON object.\n"
+                        "Your Python 3 program failed execution or failed format/bounds validation.\n"
                         f"Diagnostic: {diag_text}\n"
+                        f"{pkg_guidance}\n"
                         "Fix ONLY this bug cleanly and print one JSON object using json.dumps. Output Python code only.\n"
                         f"Broken code:\n```python\n{source[:4500]}\n```",
                         2048,
@@ -510,9 +542,21 @@ class Swarm:
                     if rep_src:
                         rep_src2, rep_data = await execute(rep_src, f"{'f' if fast else 'd'}{i}-tir")
                         if isinstance(rep_data, dict):
-                            source, data = rep_src2, rep_data
+                            rep_fmt_reject = apex_verify_guards.check_answer_format_gate(self.p.prompt, rep_data)
+                            if not rep_fmt_reject:
+                                source, data = rep_src2, rep_data
+                            else:
+                                self.trace.append(
+                                    dict(
+                                        stage="format_gate_reject",
+                                        candidate=f"{'f' if fast else 'd'}{i}-tir",
+                                        reason=rep_fmt_reject,
+                                    )
+                                )
             else:
                 source, data = "", extract_json_object(answer)
+                if isinstance(data, dict) and apex_verify_guards.check_answer_format_gate(self.p.prompt, data):
+                    data = None
             result = (
                 json.dumps(data, sort_keys=True, ensure_ascii=False)
                 if isinstance(data, dict)
@@ -756,8 +800,9 @@ class Swarm:
                     f"Candidate A ({ranked[0][1]} votes): {top_a}\n```python\n{src_a[:2600]}\n```\n"
                     f"Candidate B ({ranked[1][1]} votes): {top_b}\n```python\n{src_b[:2600]}\n```\n"
                     "Identify the exact mathematical/logic bug between A and B and write ONE concise, independent "
-                    "exact verification Python 3 script (using fractions/decimal/brute-force on small cases or exact DP) "
-                    "that prints the true JSON object via json.dumps. Output Python code only.",
+                    "exact verification Python 3 script (using fractions/decimal/50-digit mpmath/brute-force on small cases or exact DP; "
+                    + apex_verify_guards.get_sandbox_package_guidance()
+                    + ") that prints the true JSON object via json.dumps. Output Python code only.",
                     3072,
                     768,
                 )
@@ -923,8 +968,9 @@ class Swarm:
             # it completes via FIRST_COMPLETED, cancel slow stragglers as soon as >=2 pass 100%,
             # and rank by _speed_tier to avoid O(N^2) TLE traps!
             if (not js) and len(stdio_public_ex) >= 2:
-                async def _check_stdio_timed(cand_src: str) -> tuple[bool, float]:
+                async def _check_stdio_timed(cand_src: str) -> tuple[bool, float, list[dict[str, str]]]:
                     tot_ms = 0.0
+                    diffs: list[dict[str, str]] = []
                     for j_ex, (inp_s, exp_s) in enumerate(stdio_public_ex):
                         async with gate:
                             t_s0 = time.perf_counter()
@@ -935,16 +981,59 @@ class Swarm:
                         if proc.returncode != 0:
                             if proc.stderr:
                                 bb.add_error(proc.stderr)
-                            return False, tot_ms
+                            diffs.append(
+                                dict(
+                                    name=f"sample_{j_ex + 1}",
+                                    inp=inp_s[:300],
+                                    expected=exp_s[:200],
+                                    got=(proc.stdout or "")[:200],
+                                    error=_summarize_sandbox_error(proc.stderr or f"exit={proc.returncode}"),
+                                )
+                            )
+                            return False, tot_ms, diffs
                         got_l = [ln.rstrip() for ln in proc.stdout.strip().splitlines()]
                         exp_l = [ln.rstrip() for ln in exp_s.strip().splitlines()]
                         if got_l != exp_l:
                             bb.add_stdio_mismatch(j_ex, exp_s, proc.stdout)
-                            return False, tot_ms
-                    return True, tot_ms
+                            diffs.append(
+                                dict(
+                                    name=f"sample_{j_ex + 1}",
+                                    inp=inp_s[:300],
+                                    expected=exp_s.strip()[:200],
+                                    got=proc.stdout.strip()[:200],
+                                    error="",
+                                )
+                            )
+                            return False, tot_ms, diffs
+                    return True, tot_ms, diffs
+
+                async def _run_stream_slot(slot_i: int) -> tuple[str, bool, bool, float]:
+                    raw_ans = await _make_solver_coro(slot_i, fast_buds[slot_i], True, effort_override=_stage_a_effort(slot_i))
+                    fast_rows_now = [r for r in self.trace[t0_fast:] if r.get("stage") == "fast_solver"]
+                    trunc_now = bool(fast_rows_now and fast_rows_now[-1].get("finish") == "length")
+                    code_s = extract_code_block(raw_ans, kind)
+                    if not code_s:
+                        return "", trunc_now, False, 0.0
+                    ok_io, ms_io, diffs = await _check_stdio_timed(code_s)
+                    # CodeForge v8 Inline Wave-1 Executable TIR Self-Repair (zero cross-slot anchoring):
+                    # Cancelled immediately if >=2 other slots already pass 100% first.
+                    if (not ok_io) and self.enable_inline_code_tir and diffs and not trunc_now:
+                        tir_prompt = apex_brute_fuzzer.build_inline_tir_repair_prompt(
+                            self.p.prompt, code_s, diffs, stdin_mode=True
+                        )
+                        repaired_raw = await self.ask("inline_code_tir", tir_prompt, 3072, 256)
+                        rep_code = extract_code_block(repaired_raw, kind)
+                        if rep_code and rep_code.strip() != code_s.strip() and is_valid_python_syntax(rep_code):
+                            rep_ok, rep_ms, _ = await _check_stdio_timed(rep_code)
+                            self.trace.append(
+                                dict(stage="inline_code_tir_eval", slot=slot_i, passed=rep_ok, ms=round(rep_ms, 2))
+                            )
+                            if rep_ok:
+                                code_s, ok_io, ms_io = rep_code, True, rep_ms
+                    return code_s, trunc_now, ok_io, ms_io
 
                 fsol_map = {
-                    asyncio.create_task(_make_solver_coro(i, fast_buds[i], True, effort_override=_stage_a_effort(i))): i
+                    asyncio.create_task(_run_stream_slot(i)): i
                     for i in range(len(fast_buds))
                 }
                 pending_stream = set(fsol_map.keys())
@@ -959,17 +1048,13 @@ class Swarm:
                         slot_i = fsol_map[t]
                         if t.cancelled() or t.exception() is not None:
                             continue
-                        raw_ans = t.result()
-                        fast_rows_now = [r for r in self.trace[t0_fast:] if r.get("stage") == "fast_solver"]
-                        trunc_now = bool(fast_rows_now and fast_rows_now[-1].get("finish") == "length")
-                        code_s = extract_code_block(raw_ans, kind)
+                        code_s, trunc_now, ok_io, ms_io = t.result()
                         if not code_s or code_s in candidates:
                             continue
                         idx_c = len(candidates)
                         candidates.append(code_s)
                         cand_trunc[code_s] = trunc_now
                         cand_budget[code_s] = fast_buds[slot_i]
-                        ok_io, ms_io = await _check_stdio_timed(code_s)
                         stream_ms[idx_c] = ms_io
                         stream_vecs.append((ok_io,))
                         if _stage_a_effort(slot_i) == "medium":
@@ -1577,6 +1662,109 @@ class Swarm:
             vectors[i] == vectors[best] and budget_scores[i] >= 768 and not trunc_flags[i]
             for i in range(len(candidates))
         )
+        _brute_fuzz_ran = False
+
+        async def _maybe_sound_brute_fuzz(cur_best_idx: int, extra_candidates: list[str] | None = None) -> str | None:
+            nonlocal _brute_fuzz_ran
+            if _brute_fuzz_ran or js or (not self.enable_brute_fuzz) or len(stdio_public_ex) < 2 or not candidates:
+                return None
+            _brute_fuzz_ran = True
+            fuzz_raw = await self.ask(
+                "brute_fuzzer",
+                apex_brute_fuzzer.build_brute_fuzzer_prompt(self.p.prompt, stdio_public_ex),
+                2560,
+                512,
+            )
+            fuzz_src = extract_code_block(fuzz_raw, "python")
+            if not fuzz_src:
+                return None
+            oracle = await asyncio.to_thread(
+                apex_brute_fuzzer.run_sound_brute_oracle, fuzz_src, stdio_public_ex
+            )
+            self.trace.append(
+                dict(
+                    stage="brute_oracle",
+                    sound=oracle.sound,
+                    samples_passed=oracle.samples_passed,
+                    samples_total=oracle.samples_total,
+                    pairs=len(oracle.oracle_pairs),
+                    error=oracle.error[:200],
+                )
+            )
+            if not (oracle.sound and oracle.oracle_pairs):
+                return None
+            pool_codes: list[tuple[str, float]] = [(candidates[cur_best_idx], cand_ms[cur_best_idx])]
+            for extra_c in (extra_candidates or []):
+                if extra_c and all(extra_c != pc for pc, _ in pool_codes):
+                    pool_codes.append((extra_c, cand_ms[cur_best_idx]))
+            for idx in range(len(candidates)):
+                if len(pool_codes) >= 4:
+                    break
+                if (
+                    idx != cur_best_idx
+                    and not trunc_flags[idx]
+                    and (not n_stdio or sum(vectors[idx][-n_stdio:]) == n_stdio)
+                    and all(candidates[idx] != pc for pc, _ in pool_codes)
+                ):
+                    pool_codes.append((candidates[idx], cand_ms[idx]))
+            fuzz_results = await asyncio.gather(
+                *(
+                    asyncio.to_thread(
+                        apex_brute_fuzzer.eval_candidate_on_oracle_pairs,
+                        code_c,
+                        oracle.oracle_pairs,
+                    )
+                    for code_c, _ in pool_codes
+                )
+            )
+            best_pos, best_f_res = max(
+                enumerate(fuzz_results),
+                key=lambda item: (item[1].passed, _speed_tier(pool_codes[item[0]][1]), -item[1].runtime_ms),
+            )
+            best_f_code = pool_codes[best_pos][0]
+            if best_pos != 0 and best_f_res.passed > fuzz_results[0].passed:
+                self.trace.append(
+                    dict(
+                        stage="brute_fuzz_promote_sibling",
+                        old_passed=fuzz_results[0].passed,
+                        new_passed=best_f_res.passed,
+                        total=best_f_res.total,
+                    )
+                )
+                await self._progress(
+                    f"[ApexSwarm · Sound Brute Fuzzer] Promoted sibling ({best_f_res.passed}/{best_f_res.total} vs {fuzz_results[0].passed}/{best_f_res.total}).\n"
+                )
+                return best_f_code
+            if (not best_f_res.perfect) and best_f_res.minimal_ce is not None:
+                ce_prompt = apex_brute_fuzzer.build_counterexample_repair_prompt(
+                    self.p.prompt, best_f_code, best_f_res.minimal_ce, mode="surgical"
+                )
+                ce_raw = await self.ask("ce_repair", ce_prompt, 4096, 768)
+                ce_src = extract_code_block(ce_raw, "python")
+                if ce_src and is_valid_python_syntax(ce_src):
+                    ce_vec, _, _ = await vector_timed(ce_src)
+                    ce_stdio_ok = (not n_stdio) or (sum(ce_vec[-n_stdio:]) == n_stdio)
+                    if ce_stdio_ok:
+                        ce_fuzz = await asyncio.to_thread(
+                            apex_brute_fuzzer.eval_candidate_on_oracle_pairs,
+                            ce_src,
+                            oracle.oracle_pairs,
+                        )
+                        self.trace.append(
+                            dict(
+                                stage="brute_fuzz_ce_repair",
+                                old_passed=best_f_res.passed,
+                                new_passed=ce_fuzz.passed,
+                                total=ce_fuzz.total,
+                            )
+                        )
+                        if ce_fuzz.passed > best_f_res.passed:
+                            await self._progress(
+                                f"[ApexSwarm · Sound Brute Fuzzer] Counterexample repair rescued solution ({best_f_res.passed}->{ce_fuzz.passed}/{ce_fuzz.total}).\n"
+                            )
+                            return ce_src
+            return None
+
         if (
             (len(useful) + n_stdio) >= 3
             and groups[vectors[best]] >= 3
@@ -1586,7 +1774,8 @@ class Swarm:
             and not diff_diverged
             and not rescued_suites
         ):
-            return candidates[best]
+            fuzz_pick = await _maybe_sound_brute_fuzz(best)
+            return fuzz_pick if fuzz_pick is not None else candidates[best]
 
         if len(candidates) > 1 or rescued_suites or (n_stdio and not all(vectors[best][-n_stdio:])):
             other = None
@@ -1731,10 +1920,16 @@ class Swarm:
                     best_stdio_c = sum(best_cv[-n_stdio:]) if n_stdio else 0
                     best_stdio_b = sum(vectors[best][-n_stdio:]) if n_stdio else 0
                     if trunc_flags[best] or (best_stdio_c, sum(best_cv)) > (best_stdio_b, sum(vectors[best])):
-                        return best_child
+                        fuzz_pick = await _maybe_sound_brute_fuzz(best, extra_candidates=[best_child])
+                        return fuzz_pick if fuzz_pick is not None else best_child
                     if (best_stdio_c, sum(best_cv)) == (best_stdio_b, sum(vectors[best])) and best_child != candidates[best]:
+                        fuzz_pick = await _maybe_sound_brute_fuzz(best, extra_candidates=[best_child])
+                        if fuzz_pick is not None:
+                            return fuzz_pick
                         return await self.judge(candidates[best], best_child)
-        return candidates[best]
+
+        fuzz_pick = await _maybe_sound_brute_fuzz(best)
+        return fuzz_pick if fuzz_pick is not None else candidates[best]
 
     async def patch(self, plans):
         base_code, base_kind = extract_embedded_source(self.p.prompt)

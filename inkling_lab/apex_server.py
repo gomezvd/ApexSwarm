@@ -57,7 +57,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 import apex_sandbox  # noqa: E402
 import apex_swarm  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
-from inkling_lab import jev_router, tool_opt, tool_swarm, visual_judge, web_svg_pipeline  # noqa: E402
+from inkling_lab import jev_router, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     MODEL_AUTO,
     MODEL_FAST,
@@ -1575,6 +1575,22 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         body = await request.json()
         return JSONResponse(await web_svg_pipeline.run_visual_audit(proxy, body))
 
+    @app.post("/v1/apex/harness_step")
+    async def apex_harness_step(request: Request):
+        """Layer 4 Studio Harness step: interactive Playwright playtest + surgical runtime repair / monotonic visual polish."""
+        body = await request.json()
+        res = await web_playtester.run_harness_step(
+            lambda pl: proxy._backend_chat(pl, use_fast=False),
+            proxy.backend_model,
+            code=str(body.get("code") or body.get("html") or ""),
+            prompt=str(body.get("prompt") or body.get("instruction") or ""),
+            client_errors=list(body.get("client_errors") or []),
+            snapshot_b64=body.get("snapshot_b64"),
+            reference_b64=body.get("reference_b64"),
+            mode=str(body.get("mode") or "auto_fix"),
+        )
+        return JSONResponse(res)
+
     @app.get("/v1/models")
     async def list_models():
         # Exact IALocal metadata contract consumed by `ialocal_client_metadata.py`, OpenCode 2, Pi, and omp!
@@ -1690,15 +1706,24 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                     and (decision.problem_kind != "general" or len(_last_u_txt) > 260)
                 )
             )
+            # Never delegate tool-calling turns to a secondary fast model without schema verification (fixes T2_strict_schema & T3_lru_agent_loop)
             use_fast_t0 = bool(
                 proxy.is_hybrid
+                and not _has_tools
                 and not _messages_have_images(body.get("messages") or [])
                 and not _small_fast_blocked
             )
             t0_url = proxy.fast_backend_url if use_fast_t0 else proxy.backend_url
             t0_body = dict(body)
+            _tools_list = body.get("tools") or []
+            _has_write_t = any(
+                any(w in str(((t.get("function") if isinstance(t, dict) and isinstance(t.get("function"), dict) else t) or {}).get("name", "")).lower() for w in ("write", "edit", "patch", "create", "save"))
+                for t in _tools_list if isinstance(t, dict)
+            )
             _concise_ov = tool_opt.concise_continuation_overrides(
-                decision.reason, str(body.get("reasoning_effort") or "")
+                decision.reason,
+                str(body.get("reasoning_effort") or ""),
+                has_write_tools=_has_write_t,
             )
             if _concise_ov:
                 t0_body.update(_concise_ov)
@@ -1736,6 +1761,33 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 return StreamingResponse(_passthrough_sse(), media_type="text/event-stream")
 
             out = await proxy._backend_chat(fwd, use_fast=use_fast_t0)
+            if _has_tools:
+                _ch0 = (out.get("choices") or [{}])[0]
+                _msg0 = _ch0.get("message") or {}
+                _tcs0 = _msg0.get("tool_calls") or []
+                _ok0, _errs0, _ = validate_tool_calls(_tcs0, _tools_list)
+                if not _ok0:
+                    proxy.stats.invalid_tool_calls_rejected += 1
+                    _retry_lanes = max(2, min(4, proxy.default_tool_lanes))
+                    async def _noop_prog(_m: str) -> None:
+                        return None
+                    _w_msg, _w_fin, _w_usage = await proxy.run_tool_swarm(
+                        body, _retry_lanes, _noop_prog, route_reason="tier0_schema_rescue"
+                    )
+                    out = {
+                        "id": f"chatcmpl-apex-{uuid.uuid4().hex[:12]}",
+                        "object": "chat.completion",
+                        "created": int(time.time()),
+                        "model": req_model,
+                        "choices": [{"index": 0, "message": _w_msg, "finish_reason": _w_fin}],
+                        "usage": _w_usage,
+                        "x_apex": {
+                            "tier": "tool_swarm",
+                            "lanes": _retry_lanes,
+                            "reason": f"tier0_schema_rescue:{decision.reason}",
+                        },
+                    }
+                    return JSONResponse(out)
             out["model"] = req_model
             x_meta = {"tier": decision.tier, "lanes": decision.lanes, "reason": decision.reason}
             if decision.route_mode:
@@ -1749,6 +1801,33 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         else:
             proxy.stats.tier2_apex_deep += 1
 
+        async def _exec_tier12(prog_cb):
+                raw_wb = body.get("wall_budget_sec")
+                if raw_wb is None:
+                    raw_wb = os.environ.get("APEX_WALL_BUDGET_SEC", "0")
+                try:
+                    wb_sec = float(raw_wb or 0)
+                except (TypeError, ValueError):
+                    wb_sec = 0.0
+                coro = (
+                    proxy.run_tool_swarm(body, decision.lanes, prog_cb, route_reason=decision.reason)
+                    if decision.tier == "tool_swarm"
+                    else proxy.run_apex_deep(body, decision, prog_cb)
+                )
+                if wb_sec <= 0:
+                    return await coro
+                try:
+                    return await asyncio.wait_for(coro, timeout=wb_sec)
+                except asyncio.TimeoutError:
+                    await prog_cb(f"[ApexSwarm · Wall-Budget Guard] Reached {wb_sec:.0f}s budget -> fast 1-lane fallback!\n")
+                    fb_body = dict(body)
+                    fb_body["reasoning_effort"] = "low"
+                    fb_body["thinking_token_budget"] = 256
+                    fb_body["max_tokens"] = min(int(body.get("max_tokens") or 8192), 8192)
+                    fb_out = await proxy._backend_chat(fb_body, use_fast=False)
+                    fb_ch = (fb_out.get("choices") or [{}])[0]
+                    return fb_ch.get("message") or {"role": "assistant", "content": ""}, fb_ch.get("finish_reason") or "stop", fb_out.get("usage") or {}
+
         if not stream:
             reasoning_log: list[str] = []
 
@@ -1756,11 +1835,9 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 reasoning_log.append(msg)
 
             t0 = time.perf_counter()
-            if decision.tier == "tool_swarm":
-                msg_out, fin, usage = await proxy.run_tool_swarm(body, decision.lanes, _collect_prog, route_reason=decision.reason)
-            else:
-                msg_out, fin, usage = await proxy.run_apex_deep(body, decision, _collect_prog)
+            msg_out, fin, usage = await _exec_tier12(_collect_prog)
             msg_copy = dict(msg_out)
+            ref_assets = msg_copy.pop("x_reference_assets", None)
             existing_r = msg_copy.get("reasoning_content") or ""
             msg_copy["reasoning_content"] = "".join(reasoning_log) + ("\n" + existing_r if existing_r else "")
             return JSONResponse(
@@ -1777,6 +1854,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                         "reason": decision.reason,
                         "problem_kind": decision.problem_kind,
                         **({"route_mode": decision.route_mode} if decision.route_mode else {}),
+                        **({"reference_assets": ref_assets} if ref_assets else {}),
                         "seconds": round(time.perf_counter() - t0, 2),
                     },
                 }
@@ -1810,10 +1888,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                             },
                         )
                     )
-                    if decision.tier == "tool_swarm":
-                        msg_out, fin, usage = await proxy.run_tool_swarm(body, decision.lanes, _emit_prog, route_reason=decision.reason)
-                    else:
-                        msg_out, fin, usage = await proxy.run_apex_deep(body, decision, _emit_prog)
+                    msg_out, fin, usage = await _exec_tier12(_emit_prog)
                     elapsed = time.perf_counter() - t0
                     proxy.stats.total_wall_sec += elapsed
                     proxy.stats.last_wall_sec = elapsed
@@ -1835,7 +1910,11 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                     )
                     if len(proxy.stats.recent_runs) > 25:
                         del proxy.stats.recent_runs[:-25]
-                    await q.put(("done", (msg_out, fin, usage, elapsed)))
+                    _msg_sse = dict(msg_out)
+                    _ref_sse = _msg_sse.pop("x_reference_assets", None)
+                    if _ref_sse:
+                        await q.put(("event", {"type": "reference_assets", "reference_assets": _ref_sse}))
+                    await q.put(("done", (_msg_sse, fin, usage, elapsed)))
                 except Exception as exc:
                     await q.put(("err", f"{type(exc).__name__}: {exc}"))
                 finally:

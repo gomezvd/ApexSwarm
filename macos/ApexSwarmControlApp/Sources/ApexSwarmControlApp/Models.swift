@@ -152,9 +152,52 @@ struct ArtifactVersion: Identifiable, Codable, Equatable {
     var code: String
     var createdAt: Date = Date()
     var sourcePrompt: String
+    var harnessAction: String? = nil
+    var harnessSummary: String? = nil
 
     var isWebPreviewable: Bool { kind.isWebPreviewable }
     var isSandboxRunnable: Bool { kind.isSandboxRunnable }
+}
+
+// MARK: - Layer 4 Studio Harness Models
+
+enum StudioHarnessMode: String, CaseIterable, Identifiable, Codable {
+    case autoFix = "auto_fix"
+    case polish = "polish"
+
+    var id: String { rawValue }
+}
+
+struct StudioHarnessPlaytest: Codable, Equatable {
+    var ok: Bool?
+    var console_errors: [String]?
+    var page_errors: [String]?
+    var is_blank: Bool?
+    var frame_delta: Double?
+}
+
+struct StudioHarnessStepRequest: Codable {
+    var code: String
+    var prompt: String
+    var client_errors: [String]
+    var snapshot_b64: String?
+    var reference_b64: String?
+    var mode: String
+}
+
+struct StudioHarnessStepResponse: Codable, Equatable {
+    var ok: Bool
+    var changed: Bool
+    var action: String?
+    var code: String?
+    var summary: String?
+    var playtest: StudioHarnessPlaytest?
+}
+
+struct StudioReferenceAsset: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var role: String
+    var data_url: String
 }
 
 struct DeliberationStep: Identifiable, Codable, Equatable {

@@ -659,3 +659,30 @@ class TestConciseAndSharedPrefix:
             {"role": "system", "content": "SYS"},
             {"role": "user", "content": "PROMPT"},
         ]
+
+
+def test_esm_module_script_passes_validate_web_artifact():
+    from inkling_lab.routing import validate_web_artifact
+    esm_html = """<!DOCTYPE html>
+<html><head><style>.hidden { display: none !important; }</style></head>
+<body><canvas id="c"></canvas>
+<script type="module">
+import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";
+const scene = new THREE.Scene();
+export const ready = Boolean(scene);
+</script></body></html>"""
+    ok, errs, bonus = validate_web_artifact(esm_html, "pagoda.html")
+    assert ok is True, f"ESM Three.js HTML should pass! errs={errs}"
+    assert errs == []
+    assert bonus >= 0.75
+
+
+def test_concise_continuation_uses_low_effort_when_write_tools_present(monkeypatch):
+    from inkling_lab.tool_opt import concise_continuation_overrides
+    monkeypatch.delenv("APEX_CONCISE_TOOL_EFFORT", raising=False)
+    monkeypatch.delenv("APEX_CONCISE_TOOL_CONT", raising=False)
+    ov_ro = concise_continuation_overrides("clean_tool_continuation:read_file", "", has_write_tools=False)
+    assert ov_ro["reasoning_effort"] == "none"
+    ov_rw = concise_continuation_overrides("clean_tool_continuation:read_file", "", has_write_tools=True)
+    assert ov_rw["reasoning_effort"] == "low"
+    assert ov_rw["thinking_token_budget"] > 0

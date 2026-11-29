@@ -1,0 +1,671 @@
+"""Unit tests for Path 4 (`ApexSwarm/inkling_lab/web_slot_swarm.py` & `bench_path1_vs_path4.py`).
+
+Fast, deterministic offline suite (zero live LLM or Playwright calls) verifying:
+  1. `build_executable_skeleton` for `game_2d`, `interactive_app`, and `3d_scene` passes
+     `validate_web_artifact` AND the 30-frame Node V8 harness out-of-the-box.
+  2. `verify_slot_candidate_isolated` catches broken candidates (`ReferenceError` and `NaN`
+     state corruption) in isolation and selects healthy Variant B.
+  3. Combinatorial `2^4 = 16` fallback resolves inter-slot integration clashes (`1A + 2A` ->
+     `1A + 2B`) in pure Python/Node with zero LLM calls.
+  4. Full `run_path4_slot_tournament` async pipeline with mocked 8-lane `backend_chat` and
+     mocked `ref_generator` (verifying immediate `aclose()` before Wave 1 and 100% identical
+     shared KV prefix across all 8 lanes).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from dataclasses import dataclass
+import io
+import json
+from pathlib import Path
+import sys
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+
+import inkling_lab  # noqa: E402
+
+_APEX_INKLING_DIR = str(ROOT / "inkling_lab")
+if hasattr(inkling_lab, "__path__") and _APEX_INKLING_DIR not in inkling_lab.__path__:
+    inkling_lab.__path__.insert(0, _APEX_INKLING_DIR)
+
+import bench_path1_vs_path4  # noqa: E402
+from inkling_lab import web_playtester, web_slot_swarm  # noqa: E402
+from inkling_lab.routing import validate_web_artifact  # noqa: E402
+from inkling_lab.web_slot_swarm import (  # noqa: E402
+    SLOT_LANE_MARKER,
+    SLOT_NAMES,
+    THREE_CLASSIC_CDN_URL,
+    begin_slot_marker,
+    build_executable_skeleton,
+    extract_slot_function_js,
+    normalize_slot_spec,
+    run_node_vm_harness,
+    run_path4_slot_tournament,
+    select_best_slot_combination,
+    verify_slot_candidate_isolated,
+)
+
+
+def _make_colorful_png_data_url() -> str:
+    """Create a tiny colorful PNG data URL so Pillow palette extraction exercises real swatches."""
+    try:
+        from PIL import Image
+
+        im = Image.new("RGB", (16, 16), (10, 14, 28))
+        for y in range(4, 12):
+            for x in range(2, 8):
+                im.putpixel((x, y), (34, 211, 238))
+            for x in range(8, 14):
+                im.putpixel((x, y), (244, 63, 94))
+        im.putpixel((14, 14), (250, 204, 21))
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return (
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+
+
+@dataclass
+class FakeReferenceAsset:
+    data_url: str
+    ok: bool = True
+
+
+def _chat_resp(
+    content: str,
+    *,
+    finish_reason: str = "stop",
+    prompt_tokens: int = 420,
+    completion_tokens: int = 260,
+) -> dict[str, Any]:
+    return {
+        "choices": [{"message": {"content": content}, "finish_reason": finish_reason}],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("domain", "prompt"),
+    [
+        ("game_2d", "Build a Neon Cyber Ronin HTML5 Canvas rooftop katana arcade game."),
+        ("interactive_app", "Create an interactive Verlet cloth simulation studio on HTML5 Canvas."),
+        ("3d_scene", "Build an interactive Three.js 3D five-story Kyoto pagoda diorama on water."),
+    ],
+)
+def test_build_executable_skeleton_valid_and_passes_30_frame_vm(domain: str, prompt: str) -> None:
+    spec = normalize_slot_spec({}, domain, prompt)
+    skel = build_executable_skeleton(domain, spec, prompt)
+    lines = skel.splitlines()
+
+    assert 160 <= len(lines) <= 220, f"Unexpected skeleton line count: {len(lines)}"
+    assert "pointer-events: none" in skel
+    assert ".hidden" in skel
+    for sname in SLOT_NAMES:
+        assert begin_slot_marker(sname) in skel
+        assert f"// === END_SLOT:{sname} ===" in skel
+
+    if domain == "3d_scene":
+        assert THREE_CLASSIC_CDN_URL in skel
+
+    static_ok, static_errs, bonus = validate_web_artifact(skel, "index.html")
+    assert static_ok is True, f"Static validation failed: {static_errs}"
+    assert bonus > 0.0
+
+    vm = run_node_vm_harness(skel, domain, frames=30)
+    assert vm["ok"] is True, f"30-frame Node VM failed: {vm}"
+    assert vm["frames_run"] == 30
+    assert vm["has_nan"] is False
+    if domain == "3d_scene":
+        assert vm["scene_children"] >= 3
+        assert vm["mesh_count"] >= 4
+        assert vm["light_count"] >= 2
+    else:
+        assert vm["draw_ops"] > 100
+
+
+def test_extract_slot_function_js_handles_fences_thinking_and_arrow() -> None:
+    raw = """<think>planning crisp procedural shapes</think>
+Here is the slot implementation:
+```javascript
+export const slotWorld = (ctx, W, H, state, palette, dt, elapsed) => {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, palette.bg);
+  g.addColorStop(1, palette.surface);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+};
+```
+Trailing notes ignored!
+"""
+    js, errs = extract_slot_function_js(raw, "slotWorld")
+    assert errs == []
+    assert js.startswith("function slotWorld(")
+    assert "Trailing notes" not in js
+
+    bad_js, bad_errs = extract_slot_function_js("```js\nfunction slotWorld(ctx) { if (true) {\n```", "slotWorld")
+    assert bad_js == ""
+    assert any("unbalanced" in e for e in bad_errs)
+
+
+def test_verify_slot_candidate_isolated_catches_reference_error_and_nan() -> None:
+    domain = "game_2d"
+    prompt = "Neon Cyber Ronin rooftop slasher"
+    skel = build_executable_skeleton(domain, normalize_slot_spec({}, domain, prompt), prompt)
+    baseline_vm = run_node_vm_harness(skel, domain, frames=30)
+
+    broken_ref_a = """```javascript
+function slotEntities(ctx, W, H, state, palette, dt, elapsed) {
+  undeclaredPhantomRenderer.drawEverything(ctx, state);
+}
+```"""
+    broken_nan_a = """```javascript
+function slotSimulation(state, input, W, H, dt, elapsed, api) {
+  state.score = 0 / 0;
+  state.player.x = Math.sqrt(-25);
+}
+```"""
+    healthy_entities_b = """```javascript
+function slotEntities(ctx, W, H, state, palette, dt, elapsed) {
+  const p = state.player || { x: W * 0.5, y: H * 0.6, r: 18 };
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 26);
+  g.addColorStop(0, palette.accent);
+  g.addColorStop(1, palette.primary);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, 20, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = palette.text;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  for (let blade = 0; blade < 4; blade++) {
+    const ang = elapsed * 4.0 + blade * (Math.PI * 0.5);
+    ctx.beginPath();
+    ctx.arc(Math.cos(ang) * 28, Math.sin(ang) * 28, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  const enemies = state.enemies || [];
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    ctx.fillStyle = palette.secondary;
+    ctx.fillRect(e.x - 14, e.y - 14, 28, 28);
+    ctx.strokeStyle = palette.accent;
+    ctx.strokeRect(e.x - 16, e.y - 16, 32, 32);
+  }
+}
+```"""
+
+    res_ref = verify_slot_candidate_isolated(
+        skel, "SLOT_ENTITIES", broken_ref_a, domain, baseline_vm=baseline_vm
+    )
+    assert res_ref["ok"] is False
+    assert any("ReferenceError" in e for e in res_ref["errors"])
+
+    res_nan = verify_slot_candidate_isolated(
+        skel, "SLOT_SIMULATION", broken_nan_a, domain, baseline_vm=baseline_vm
+    )
+    assert res_nan["ok"] is False
+    assert res_nan["vm"]["has_nan"] is True
+    assert any("NaN" in e for e in res_nan["errors"])
+
+    res_b = verify_slot_candidate_isolated(
+        skel, "SLOT_ENTITIES", healthy_entities_b, domain, baseline_vm=baseline_vm
+    )
+    assert res_b["ok"] is True
+    assert res_b["ops_above_stub"] is True
+    assert res_b["richness"] > 1.0
+
+    res_ref["variant_id"] = "A"
+    res_b["variant_id"] = "B"
+    combo_res = select_best_slot_combination(
+        skel,
+        {
+            "SLOT_WORLD": [],
+            "SLOT_ENTITIES": [res_ref, res_b],
+            "SLOT_SIMULATION": [],
+            "SLOT_FX_HUD": [],
+        },
+        domain,
+    )
+    assert combo_res["ok"] is True
+    assert combo_res["selected_combo"]["SLOT_ENTITIES"] == "B"
+    assert combo_res["selected_combo"]["SLOT_WORLD"] == "stub"
+
+
+def test_combinatorial_fallback_resolves_inter_slot_clash_without_llm() -> None:
+    domain = "game_2d"
+    prompt = "Starlight vector shooter"
+    skel = build_executable_skeleton(domain, normalize_slot_spec({}, domain, prompt), prompt)
+    base_vm = run_node_vm_harness(skel, domain, frames=30)
+
+    # 1A (richer -> higher isolated score than 1B) sets `state.formation = "delta_wing"` (a string).
+    cand_1a_js = """```javascript
+function slotEntities(ctx, W, H, state, palette, dt, elapsed) {
+  state.formation = "delta_wing";
+  const p = state.player || { x: W * 0.5, y: H * 0.65 };
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, 28);
+  grad.addColorStop(0, palette.accent);
+  grad.addColorStop(1, palette.primary);
+  ctx.fillStyle = grad;
+  for (let i = 0; i < 6; i++) {
+    const a = elapsed * 2.5 + i;
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * 18, Math.sin(a) * 18, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+```"""
+    cand_1b_js = """```javascript
+function slotEntities(ctx, W, H, state, palette, dt, elapsed) {
+  const p = state.player || { x: W * 0.5, y: H * 0.65 };
+  ctx.fillStyle = palette.primary;
+  for (let i = 0; i < 3; i++) {
+    ctx.fillRect(p.x - 16 + i * 8, p.y - 16, 12, 24);
+  }
+}
+```"""
+
+    # 2A (richer -> higher isolated score than 2B) passes alone (when `state.formation` is undefined),
+    # EXCEPT when `state.formation` is truthy non-array (set by 1A!) it calls `state.formation.push(...)` -> TypeError!
+    cand_2a_js = """```javascript
+function slotSimulation(state, input, W, H, dt, elapsed, api) {
+  if (state.formation) {
+    state.formation.push({ x: 100, y: 80 });
+  }
+  const p = state.player;
+  p.x = api.clamp(p.x + Math.sin(elapsed * 3.1) * 140 * dt, 40, W - 40);
+  p.y = api.clamp(p.y + Math.cos(elapsed * 2.4) * 110 * dt, 80, H - 40);
+  if (Math.floor(elapsed * 60) % 15 === 0) {
+    api.spawnBurst(p.x, p.y, '#22d3ee', 6);
+    api.shake(2);
+    api.playTone(520, 0.05, 'sine');
+  }
+  state.score += 5;
+  state.hud.score = String(state.score);
+}
+```"""
+    # 2B is completely safe regardless of `state.formation`.
+    cand_2b_js = """```javascript
+function slotSimulation(state, input, W, H, dt, elapsed, api) {
+  const p = state.player;
+  p.x = api.clamp(p.x + Math.cos(elapsed * 2.0) * 120 * dt, 40, W - 40);
+  state.score += 3;
+  state.hud.score = String(state.score);
+}
+```"""
+
+    v_1a = verify_slot_candidate_isolated(skel, "SLOT_ENTITIES", cand_1a_js, domain, baseline_vm=base_vm)
+    v_1b = verify_slot_candidate_isolated(skel, "SLOT_ENTITIES", cand_1b_js, domain, baseline_vm=base_vm)
+    v_2a = verify_slot_candidate_isolated(skel, "SLOT_SIMULATION", cand_2a_js, domain, baseline_vm=base_vm)
+    v_2b = verify_slot_candidate_isolated(skel, "SLOT_SIMULATION", cand_2b_js, domain, baseline_vm=base_vm)
+
+    assert v_1a["ok"] and v_1b["ok"] and v_2a["ok"] and v_2b["ok"]
+    assert v_1a["total_score"] > v_1b["total_score"]
+    assert v_2a["total_score"] > v_2b["total_score"]
+    v_1a["variant_id"], v_1b["variant_id"] = "A", "B"
+    v_2a["variant_id"], v_2b["variant_id"] = "A", "B"
+
+    # Confirm 1A + 2A directly clashes at runtime:
+    clashing_html = web_slot_swarm.splice_slots_into_skeleton(
+        skel, {"SLOT_ENTITIES": v_1a["js_code"], "SLOT_SIMULATION": v_2a["js_code"]}
+    )
+    clash_vm = run_node_vm_harness(clashing_html, domain, frames=30)
+    assert clash_vm["ok"] is False
+    assert "TypeError" in clash_vm["error"]
+
+    # Combinatorial splicer resolves the clash automatically in 0 LLM tokens!
+    resolved = select_best_slot_combination(
+        skel,
+        {
+            "SLOT_WORLD": [],
+            "SLOT_ENTITIES": [v_1a, v_1b],
+            "SLOT_SIMULATION": [v_2a, v_2b],
+            "SLOT_FX_HUD": [],
+        },
+        domain,
+    )
+    assert resolved["ok"] is True
+    assert resolved["fallback_used"] is True
+    assert resolved["combinations_tested"] >= 2
+    # Must NOT pick ("A", "A"); picks either ("A", "B") or ("B", "A") whichever has higher sum!
+    chosen_pair = (
+        resolved["selected_combo"]["SLOT_ENTITIES"],
+        resolved["selected_combo"]["SLOT_SIMULATION"],
+    )
+    assert chosen_pair in (("A", "B"), ("B", "A"))
+    ok_final, errs_final, _ = validate_web_artifact(resolved["html"], "index.html")
+    assert ok_final is True, errs_final
+
+
+@pytest.mark.parametrize("domain_kind", ["game_2d", "3d_scene"])
+def test_run_path4_slot_tournament_shared_prefix_and_immediate_flux_aclose(domain_kind: str) -> None:
+    prompt = (
+        "Build a Three.js 3D five-story Kyoto pagoda diorama on reflective water with lanterns."
+        if domain_kind == "3d_scene"
+        else "Build a Neon Cyber Ronin HTML5 2D Canvas rooftop katana action game."
+    )
+    png_url = _make_colorful_png_data_url()
+    timeline: list[str] = []
+    recorded_wave1_payloads: list[dict[str, Any]] = []
+
+    class SpyRefGenerator:
+        def __init__(self) -> None:
+            self.gen_calls = 0
+            self.aclose_calls = 0
+
+        async def generate_reference_sheet(
+            self, visual_subject: str, *, domain: str = "", palette_hint: str = ""
+        ) -> FakeReferenceAsset:
+            _ = (visual_subject, domain, palette_hint)
+            self.gen_calls += 1
+            timeline.append("flux_gen")
+            return FakeReferenceAsset(data_url=png_url)
+
+        async def aclose(self) -> None:
+            self.aclose_calls += 1
+            timeline.append("flux_aclose")
+
+    spy_ref = SpyRefGenerator()
+
+    async def mock_backend_chat(payload: dict[str, Any]) -> dict[str, Any]:
+        msgs = payload["messages"]
+        sys_txt = str(msgs[0]["content"])
+        if "Output ONLY a compact valid JSON object" in sys_txt:
+            timeline.append("wave0_spec")
+            spec_json = {
+                "title": "Test Tournament Studio",
+                "subtitle": "Deterministic pure-slot synthesis",
+                "palette": {
+                    "bg": "#0a1020",
+                    "surface": "#162238",
+                    "primary": "#22d3ee",
+                    "secondary": "#f43f5e",
+                    "accent": "#facc15",
+                    "text": "#f8fafc",
+                },
+                "hud_stats": [
+                    {"id": "score", "label": "Score", "initial": "0"},
+                    {"id": "wave", "label": "Wave", "initial": "1"},
+                    {"id": "health", "label": "HP", "initial": "100"},
+                ],
+                "controls": [
+                    {"id": "btnMode", "label": "Overdrive", "state_key": "overdrive", "kind": "toggle"},
+                    {"id": "btnPulse", "label": "Pulse", "state_key": "moodCycle", "kind": "action"},
+                ],
+                "state_schema": {"score": 0, "wave": 1, "health": 100},
+                "slot_briefs": {
+                    "SLOT_WORLD": "Build layered world backdrop.",
+                    "SLOT_ENTITIES": "Build crisp hero and props.",
+                    "SLOT_SIMULATION": "Update animation and hud cleanly.",
+                    "SLOT_FX_HUD": "Render particles and lighting.",
+                },
+            }
+            return _chat_resp(json.dumps(spec_json), prompt_tokens=300, completion_tokens=180)
+
+        # Wave 1 slot lane call!
+        timeline.append("wave1_lane")
+        recorded_wave1_payloads.append(payload)
+        user_content = msgs[1]["content"]
+        tail_txt = user_content[-1]["text"] if isinstance(user_content, list) else str(user_content)
+
+        if domain_kind == "3d_scene":
+            if "SLOT_WORLD" in tail_txt:
+                code = """```javascript
+function slotWorld(THREE, scene, state, palette) {
+  const island = new THREE.Mesh(new THREE.CylinderGeometry(18, 20, 1.8, 48), new THREE.MeshStandardMaterial({ color: palette.surface, roughness: 0.8 }));
+  island.position.y = -0.9;
+  const pond = new THREE.Mesh(new THREE.CylinderGeometry(48, 48, 0.3, 48), new THREE.MeshStandardMaterial({ color: palette.bg, metalness: 0.75, roughness: 0.15 }));
+  pond.position.y = -1.4;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(22, 0.45, 12, 48), new THREE.MeshStandardMaterial({ color: palette.accent }));
+  ring.rotation.x = Math.PI * 0.5;
+  scene.add(island, pond, ring);
+  state.refs.water = pond;
+}
+```"""
+            elif "SLOT_ENTITIES" in tail_txt:
+                code = """```javascript
+function slotEntities(THREE, scene, state, palette) {
+  const pagoda = new THREE.Group();
+  for (let i = 0; i < 6; i++) {
+    const w = 5.0 - i * 0.62;
+    const core = new THREE.Mesh(new THREE.BoxGeometry(w, 1.2, w), new THREE.MeshStandardMaterial({ color: palette.primary, roughness: 0.5 }));
+    core.position.y = 0.7 + i * 1.55;
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.95, 0.9, 4), new THREE.MeshStandardMaterial({ color: palette.secondary, roughness: 0.4 }));
+    roof.position.y = core.position.y + 0.9;
+    roof.rotation.y = Math.PI * 0.25;
+    pagoda.add(core, roof);
+  }
+  scene.add(pagoda);
+  state.refs.hero = pagoda;
+}
+```"""
+            elif "SLOT_SIMULATION" in tail_txt:
+                code = """```javascript
+function slotSimulation(THREE, scene, state, input, dt, elapsed) {
+  if (state.refs.hero) state.refs.hero.rotation.y = Math.sin(elapsed * 0.5) * 0.12;
+  state.score = Math.floor(elapsed * 10);
+  state.hud.score = String(state.score);
+}
+```"""
+            else:
+                code = """```javascript
+function slotFxAndLights(THREE, scene, state, palette, dt, elapsed) {
+  if (!state.fxInitialized) {
+    state.fxInitialized = true;
+    const hemi = new THREE.HemisphereLight(palette.accent, palette.bg, 0.85);
+    const key = new THREE.DirectionalLight('#ffe0b2', 2.3);
+    key.position.set(15, 25, 15);
+    const pt1 = new THREE.PointLight(palette.secondary, 2.5, 30);
+    pt1.position.set(5, 3.5, 5);
+    const pt2 = new THREE.PointLight(palette.primary, 2.0, 26);
+    pt2.position.set(-5, 3.5, -4);
+    scene.add(hemi, key, pt1, pt2);
+    state.refs.lantern = pt1;
+  }
+  if (state.refs.lantern) state.refs.lantern.intensity = 2.2 + Math.sin(elapsed * 5.0) * 0.4;
+}
+```"""
+        else:
+            if "SLOT_WORLD" in tail_txt:
+                code = """```javascript
+function slotWorld(ctx, W, H, state, palette, dt, elapsed) {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, palette.bg);
+  g.addColorStop(1, palette.surface);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = palette.primary;
+  for (let i = 0; i < 18; i++) {
+    const bx = ((i * 97 + elapsed * 24) % (W + 80)) - 40;
+    const bh = 90 + (i % 5) * 34;
+    ctx.globalAlpha = 0.18;
+    ctx.fillRect(bx, H - bh, 52, bh);
+  }
+  ctx.globalAlpha = 1;
+}
+```"""
+            elif "SLOT_ENTITIES" in tail_txt:
+                code = """```javascript
+function slotEntities(ctx, W, H, state, palette, dt, elapsed) {
+  const p = state.player || { x: W * 0.5, y: H * 0.65 };
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.fillStyle = palette.primary;
+  ctx.beginPath();
+  ctx.arc(0, 0, 20, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.restore();
+  for (const e of (state.enemies || [])) {
+    ctx.fillStyle = palette.secondary;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, 15, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+```"""
+            elif "SLOT_SIMULATION" in tail_txt:
+                code = """```javascript
+function slotSimulation(state, input, W, H, dt, elapsed, api) {
+  const p = state.player;
+  p.x = api.clamp(p.x + Math.sin(elapsed * 2.2) * 160 * dt, 40, W - 40);
+  if (state.enemies.length < 6) {
+    state.enemies.push({ x: 80 + state.enemies.length * 110, y: 150, vx: 95, r: 15 });
+  }
+  for (const e of state.enemies) {
+    e.x += e.vx * dt;
+    if (e.x < 40 || e.x > W - 40) e.vx *= -1;
+  }
+  if (state.particles.length < 12) api.spawnBurst(p.x, p.y, '#facc15', 4);
+  state.score = Math.floor(elapsed * 50);
+  state.hud.score = String(state.score);
+}
+```"""
+            else:
+                code = """```javascript
+function slotFxAndHud(ctx, W, H, state, palette, dt, elapsed, api) {
+  for (let i = state.particles.length - 1; i >= 0; i--) {
+    const pt = state.particles[i];
+    pt.x += pt.vx * dt;
+    pt.y += pt.vy * dt;
+    pt.life -= dt;
+    if (pt.life <= 0) { state.particles.splice(i, 1); continue; }
+    ctx.fillStyle = pt.color || palette.accent;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  state.hud.health = String(state.health || 100);
+}
+```"""
+        return _chat_resp(code, prompt_tokens=1650, completion_tokens=310)
+
+    res = asyncio.run(
+        run_path4_slot_tournament(
+            mock_backend_chat,
+            "thinkingmachines/Inkling-2-Mini",
+            prompt,
+            ref_generator=spy_ref,
+            run_playtest_guard=False,
+        )
+    )
+
+    assert res["path"] == "path4_slot_tournament"
+    assert res["domain"] == domain_kind
+    assert res["combinations_space"] == 16
+    assert len(res["reference_assets"]) == 1
+
+    # Verify Metal RAM release (`aclose`) happened BEFORE any of the 8 Wave 1 LLM lanes started!
+    assert spy_ref.gen_calls == 1
+    assert spy_ref.aclose_calls == 1
+    assert timeline.index("flux_aclose") < timeline.index("wave1_lane")
+
+    # Verify all 8 Wave 1 lanes ran with 100% identical shared KV prefix!
+    assert len(recorded_wave1_payloads) == 8
+    temps_seen = [p["temperature"] for p in recorded_wave1_payloads]
+    assert temps_seen.count(0.45) == 4
+    assert temps_seen.count(0.65) == 4
+    assert all(p["max_tokens"] == 8192 and p["reasoning_effort"] == "low" for p in recorded_wave1_payloads)
+
+    base_sys = recorded_wave1_payloads[0]["messages"][0]["content"]
+    base_user_parts = recorded_wave1_payloads[0]["messages"][1]["content"]
+    assert isinstance(base_user_parts, list) and len(base_user_parts) == 3
+    base_prefix_txt = base_user_parts[0]["text"]
+    base_img_part = base_user_parts[1]
+
+    lane_tails: set[str] = set()
+    for p in recorded_wave1_payloads:
+        assert p["messages"][0]["content"] == base_sys
+        u_parts = p["messages"][1]["content"]
+        assert u_parts[0]["text"] == base_prefix_txt
+        assert u_parts[1] == base_img_part
+        assert u_parts[2]["text"].startswith(SLOT_LANE_MARKER)
+        lane_tails.add(u_parts[2]["text"])
+    assert len(lane_tails) == 8
+
+    static_ok, static_errs, _ = validate_web_artifact(res["html"], "index.html")
+    assert static_ok is True, static_errs
+    vm_final = run_node_vm_harness(res["html"], domain_kind, frames=30)
+    assert vm_final["ok"] is True
+
+
+def test_run_path4_playtest_guard_invokes_auto_fix_zero_extra_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    guard_calls: list[dict[str, Any]] = []
+
+    async def fake_harness_step(
+        backend_chat: Any,
+        backend_model: str,
+        code: str,
+        prompt: str = "",
+        client_errors: list[str] | None = None,
+        snapshot_b64: str | None = None,
+        reference_b64: str | None = None,
+        mode: str = "auto",
+    ) -> dict[str, Any]:
+        _ = (backend_chat, backend_model, prompt, client_errors, snapshot_b64)
+        guard_calls.append({"mode": mode, "reference_b64": reference_b64, "code_len": len(code)})
+        return {
+            "ok": True,
+            "changed": False,
+            "action": "already_healthy",
+            "code": code,
+            "playtest": {"ok": True, "frame_delta": 8.5, "color_std": 28.0, "hud_overlap_ratio": 0.0},
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        }
+
+    monkeypatch.setattr(web_playtester, "run_harness_step", fake_harness_step)
+
+    async def fast_mock_chat(payload: dict[str, Any]) -> dict[str, Any]:
+        sys_txt = str(payload["messages"][0]["content"])
+        if "Output ONLY a compact valid JSON object" in sys_txt:
+            return _chat_resp("{}", prompt_tokens=100, completion_tokens=20)
+        # Emit empty so fallback stubs win cleanly and super fast
+        return _chat_resp("```javascript\n// fallback\n```", prompt_tokens=200, completion_tokens=10)
+
+    res = asyncio.run(
+        run_path4_slot_tournament(
+            fast_mock_chat,
+            "mock-model",
+            "Build a 2D arcade shooter game",
+            run_playtest_guard=True,
+        )
+    )
+    assert len(guard_calls) == 1
+    assert guard_calls[0]["mode"] == "auto_fix"
+    assert res["stats"]["playtest_action"] == "already_healthy"
+    assert res["playtest"]["hud_overlap_ratio"] == 0.0
+
+
+def test_bench_path1_vs_path4_cli_and_case_specs() -> None:
+    args = bench_path1_vs_path4.parse_args(
+        ["--cases", "cyber_ronin,pagoda", "--out-dir", "output/apex_swarm/path1_vs_path4_live", "--polish-v2"]
+    )
+    assert args.cases == "cyber_ronin,pagoda"
+    assert args.out_dir == "output/apex_swarm/path1_vs_path4_live"
+    assert args.polish_v2 is True
+    assert bench_path1_vs_path4.BENCHMARK_CASES["cyber_ronin"]["domain"] == "game_2d"
+    assert bench_path1_vs_path4.BENCHMARK_CASES["pagoda"]["domain"] == "3d_scene"

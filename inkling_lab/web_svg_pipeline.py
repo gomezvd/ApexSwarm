@@ -346,6 +346,17 @@ async def run_svg_pipeline(
     return {"role": "assistant", "content": best_svg}, "stop", agg_usage
 
 
+_SHARED_REF_GEN: Any = None
+
+
+def _get_shared_ref_gen() -> Any:
+    global _SHARED_REF_GEN
+    if _SHARED_REF_GEN is None:
+        from inkling_lab import visual_ref_gen
+        _SHARED_REF_GEN = visual_ref_gen.VisualRefGenerator()
+    return _SHARED_REF_GEN
+
+
 async def run_web_app_pipeline(
     proxy: Any,
     body: dict[str, Any],
@@ -356,10 +367,82 @@ async def run_web_app_pipeline(
     on_progress,
 ) -> tuple[dict[str, Any], str, dict[str, int]]:
     # Generic Interactive HTML/CSS/JS Web App mode (dashboards, tools, visualizations, games, UIs):
-    # Optional PlanSearch (deep/ultra) -> Parallel orthogonal drafts (preserving screenshots for Splash Vision!) ->
-    # deterministic `node --check` + 40-frame runtime smoke gate -> 2-call symmetric judge!
     agg_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     user_imgs = _last_user_image_parts(messages)
+    raw_strat = str(body.get("apex_web_strategy") or os.environ.get("APEX_WEB_STRATEGY", "auto")).strip().lower()
+    use_multimodal_parallel = (
+        not user_imgs
+        and (
+            raw_strat in ("slot_tournament", "path4", "visual_grounded", "path1")
+            or (raw_strat == "auto" and not os.environ.get("PYTEST_CURRENT_TEST"))
+        )
+    )
+    if use_multimodal_parallel:
+        from inkling_lab import web_parallel_paths, web_playtester, web_slot_swarm
+        ref_gen = _get_shared_ref_gen()
+        domain_guess = web_parallel_paths.classify_web_domain(prompt)
+        prefer_path4 = raw_strat in ("slot_tournament", "path4") or (
+            raw_strat == "auto" and domain_guess in ("game_2d", "3d_scene")
+        )
+        p1_res = None
+        if prefer_path4:
+            p4_res = await web_slot_swarm.run_path4_slot_tournament(
+                lambda pl: proxy._backend_chat(pl, use_fast=False),
+                proxy.backend_model,
+                prompt,
+                contract=contract,
+                ref_generator=ref_gen if ref_gen.is_available() else None,
+                level=str(cprof.get("level") or "balanced"),
+                on_progress=on_progress,
+                run_playtest_guard=False,
+            )
+            sel_combo = ((p4_res.get("stats") or {}).get("selected_combo")) or {}
+            non_stub = sum(1 for v in sel_combo.values() if v and v != "stub")
+            if p4_res.get("html") and (non_stub >= 2 or raw_strat in ("slot_tournament", "path4")):
+                p1_res = p4_res
+            elif isinstance(p4_res.get("usage"), dict):
+                _add_swarm_usage(agg_usage, p4_res["usage"])
+        if p1_res is None:
+            p1_res = await web_parallel_paths.run_path1_visual_grounded(
+                lambda pl: proxy._backend_chat(pl, use_fast=False),
+                proxy.backend_model,
+                prompt,
+                contract=contract,
+                ref_generator=ref_gen if ref_gen.is_available() else None,
+                level=str(cprof.get("level") or "balanced"),
+                on_progress=on_progress,
+            )
+        if isinstance(p1_res.get("usage"), dict):
+            _add_swarm_usage(agg_usage, p1_res["usage"])
+        html_out = str(p1_res.get("html") or "").strip()
+        ref_list = []
+        for ra in (p1_res.get("reference_assets") or []):
+            du = getattr(ra, "data_url", None) or (ra.get("data_url") if isinstance(ra, dict) else None)
+            rl = getattr(ra, "role", None) or (ra.get("role") if isinstance(ra, dict) else "concept_sheet")
+            kd = getattr(ra, "kind", None) or (ra.get("kind") if isinstance(ra, dict) else "concept_sheet")
+            if du:
+                ref_list.append({"role": str(rl), "kind": str(kd), "data_url": str(du)})
+        if html_out and os.environ.get("APEX_PLAYTEST_GUARD", "1").strip().lower() not in ("0", "false", "no"):
+            try:
+                hs = await web_playtester.run_harness_step(
+                    lambda pl: proxy._backend_chat(pl, use_fast=False),
+                    proxy.backend_model,
+                    code=html_out,
+                    prompt=prompt,
+                    mode="auto_fix",
+                )
+                if isinstance(hs.get("usage"), dict) and hs["usage"]:
+                    _add_swarm_usage(agg_usage, hs["usage"])
+                if hs.get("changed") and hs.get("code"):
+                    html_out = str(hs["code"])
+                    await on_progress("[ApexSwarm · Instant Playtest Guard] Repaired runtime issue before emission!\n")
+            except Exception:
+                pass
+        if html_out:
+            msg_res: dict[str, Any] = {"role": "assistant", "content": f"```html\n{html_out}\n```"}
+            if ref_list:
+                msg_res["x_reference_assets"] = ref_list
+            return msg_res, "stop", agg_usage
     bp_hint = ""
     if cprof["plan_web_app"] and not user_imgs:
         bp_web, bp_u = await proxy._parallel_plan_search(

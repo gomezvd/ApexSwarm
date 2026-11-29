@@ -161,13 +161,28 @@ def looks_non_english(text: str) -> bool:
     return bool(text and _NON_ENGLISH_HINT_RE.search(text))
 
 
-def _node_syntax_check(js_code: str) -> str | None:
-    """Run `node --check` on a JS snippet; returns error string or None if valid."""
+_ESM_HINT_RE = re.compile(
+    r"(?:^|\n)\s*(?:import\s+(?:[\w*{]|[\x27\x22])|export\s+(?:default|const|let|var|function|class|\{))",
+    re.M,
+)
+
+
+def _is_es_module_js(js_code: str, script_attrs: str = "", path_hint: str = "") -> bool:
+    if path_hint.lower().endswith(".mjs"):
+        return True
+    if re.search(r"\btype\s*=\s*[\x27\x22]?module\b", script_attrs, flags=re.I):
+        return True
+    return bool(_ESM_HINT_RE.search(js_code or ""))
+
+
+def _node_syntax_check(js_code: str, *, is_module: bool = False) -> str | None:
+    """Run `node --check` on a JS/ESM snippet; returns error string or None if valid."""
     node_bin = _effective_node_bin()
     if not node_bin or not js_code.strip():
         return None
+    suffix = ".mjs" if (is_module or _is_es_module_js(js_code)) else ".js"
     try:
-        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=True) as tf:
+        with tempfile.NamedTemporaryFile("w", suffix=suffix, encoding="utf-8", delete=True) as tf:
             tf.write(js_code)
             tf.flush()
             proc = subprocess.run(
@@ -231,6 +246,9 @@ globalThis.addEventListener = noop;
 globalThis.removeEventListener = noop;
 globalThis.performance = { now: () => __now };
 globalThis.localStorage = { getItem: () => null, setItem: noop, removeItem: noop };
+globalThis.matchMedia = (q) => ({ matches: false, media: String(q || ''), addListener: noop, removeListener: noop, addEventListener: noop, removeEventListener: noop });
+globalThis.ResizeObserver = class { observe(){} unobserve(){} disconnect(){} };
+globalThis.IntersectionObserver = class { observe(){} unobserve(){} disconnect(){} };
 globalThis.document = {
   getElementById: getEl,
   querySelector: getEl,
@@ -286,7 +304,7 @@ def validate_web_artifact(text: str, path_hint: str = "") -> tuple[bool, list[st
     bonus = 0.0
 
     if is_js:
-        err = _node_syntax_check(text)
+        err = _node_syntax_check(text, is_module=_is_es_module_js(text, path_hint=low_path))
         if err:
             errors.append(f"JS syntax error: {err}")
         else:
@@ -305,6 +323,7 @@ def validate_web_artifact(text: str, path_hint: str = "") -> tuple[bool, list[st
         if n_st_open != n_st_close:
             errors.append(f"unbalanced <style> tags ({n_st_open} open vs {n_st_close} close)")
 
+        has_external_script = bool(re.search(r"<script\b[^>]*\bsrc\s*=", low))
         scripts = re.findall(r"<script\b([^>]*)>(.*?)</script\s*>", text, flags=re.I | re.S)
         checked_js = 0
         for attrs, body in scripts:
@@ -314,9 +333,15 @@ def validate_web_artifact(text: str, path_hint: str = "") -> tuple[bool, list[st
             if "type=" in attrs_l and not any(t in attrs_l for t in ("javascript", "ecmascript", "module")):
                 continue
             if body.strip():
-                err = _node_syntax_check(body)
+                is_mod = _is_es_module_js(body, script_attrs=attrs_l)
+                err = _node_syntax_check(body, is_module=is_mod)
                 if err:
                     errors.append(f"inline <script> JS syntax error: {err}")
+                elif is_mod or has_external_script:
+                    # ES modules (`import ... from`) or pages loading external `<script src=...>` globals (e.g. THREE, D3, Chart)
+                    # cannot run inside isolated Node `vm.runInThisContext` without those globals; syntax passed `node --check`
+                    # and full runtime verification is handled by Playwright Chromium.
+                    checked_js += 1
                 else:
                     rt_err = _node_web_runtime_smoke(body)
                     if rt_err:

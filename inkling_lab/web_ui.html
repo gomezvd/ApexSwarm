@@ -144,8 +144,63 @@
 
   /* Artifact Pane */
   .art-head {
-    display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
   }
+  .art-harness-bar {
+    display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-bottom: 1px solid var(--line);
+    background: rgba(24,28,37,0.72); flex-wrap: wrap;
+  }
+  .ver-pills { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .ver-pill {
+    padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--s2);
+    color: var(--t2); font-family: var(--mono); font-size: 11px; font-weight: 600; cursor: pointer;
+    transition: all .14s ease;
+  }
+  .ver-pill:hover { border-color: var(--accent-border); color: var(--t1); background: var(--s3); }
+  .ver-pill.active {
+    background: var(--accent-soft); border-color: var(--accent); color: var(--accent-bright);
+    box-shadow: 0 0 0 1px rgba(90,169,255,0.18);
+  }
+  .rt-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+    font-family: var(--mono); font-size: 11px; font-weight: 600; cursor: pointer; border: 1px solid var(--line-strong);
+    background: var(--s2); transition: all .14s ease;
+  }
+  .rt-pill.ok {
+    color: var(--ok); border-color: rgba(61,209,143,0.38); background: rgba(61,209,143,0.10);
+  }
+  .rt-pill.warn {
+    color: var(--warn); border-color: rgba(230,171,61,0.42); background: rgba(230,171,61,0.12);
+  }
+  .rt-pill.err {
+    color: var(--err); border-color: rgba(240,97,107,0.45); background: rgba(240,97,107,0.13);
+  }
+  .btn.harness-btn {
+    background: linear-gradient(180deg, rgba(90,169,255,0.22), rgba(56,121,219,0.26));
+    border-color: var(--accent-border); color: var(--accent-bright);
+  }
+  .btn.harness-btn:hover:not(:disabled) {
+    background: linear-gradient(180deg, var(--accent), var(--accent-deep)); color: #fff; border-color: transparent;
+  }
+  .ref-strip {
+    border-bottom: 1px solid var(--line); background: var(--s1); padding: 6px 14px;
+  }
+  .ref-strip summary {
+    cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--accent-bright);
+    display: flex; align-items: center; justify-content: space-between; list-style: none; user-select: none;
+  }
+  .ref-strip summary::-webkit-details-marker { display: none; }
+  .ref-hint { font-size: 10.5px; color: var(--t3); font-family: var(--mono); font-weight: 400; }
+  .ref-thumbs { display: flex; gap: 8px; overflow-x: auto; padding: 7px 0 2px; align-items: center; }
+  .ref-card {
+    display: inline-flex; flex-direction: column; gap: 3px; padding: 4px; border-radius: 8px;
+    background: var(--s2); border: 1px solid var(--line-strong); cursor: pointer; flex-shrink: 0;
+    transition: all .14s ease;
+  }
+  .ref-card:hover { border-color: var(--accent-border); }
+  .ref-card.active { border-color: var(--accent); background: var(--accent-soft); }
+  .ref-card img { height: 52px; width: auto; max-width: 96px; object-fit: cover; border-radius: 5px; display: block; }
+  .ref-role { font-size: 9.5px; font-family: var(--mono); color: var(--t2); text-align: center; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .art-body { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
   .art-iframe { flex: 1; width: 100%; border: 0; background: #fff; }
   .art-code {
@@ -261,12 +316,32 @@
           <div class="art-head">
             <strong id="artTitle" style="font-size:13px;">Vista previa</strong>
             <span class="metric-chip" id="artKind">HTML5</span>
+            <div class="ver-pills" id="artVersionPills"></div>
             <div class="spacer"></div>
             <button class="btn" id="artPreviewBtn">Preview</button>
             <button class="btn" id="artCodeBtn">Código</button>
             <button class="btn" id="artRunBtn" style="display:none;">▶ Sandbox</button>
             <button class="btn" id="artAuditBtn" style="display:none;">✓ Auditar</button>
             <button class="btn" id="artDownloadBtn">Descargar</button>
+          </div>
+          <div class="art-harness-bar" id="artHarnessBar" style="display:none;">
+            <button class="rt-pill ok" id="artRuntimeBadge" title="Ver detalles de errores en tiempo de ejecución">✓ Runtime OK</button>
+            <div class="spacer"></div>
+            <select class="sel" id="autoHarnessSel" title="Modo Auto-Harness tras renderizar v1">
+              <option value="off">Auto-Harness: Off</option>
+              <option value="auto_fix" selected>Auto-Fix (Errores)</option>
+              <option value="polish">Auto-Pulido Visual</option>
+            </select>
+            <button class="btn harness-btn" id="artHarnessBtn" title="Ejecutar reparación de errores o pulido visual con verificación">⚡ Pulir / Reparar</button>
+          </div>
+          <div id="refAssetsWrap" style="display:none;">
+            <details class="ref-strip" id="refAssetsDetails" open>
+              <summary>
+                <span>🎨 Referencias Visuales (<span id="refAssetsCount">0</span>)</span>
+                <span class="ref-hint">Clic para elegir referencia activa</span>
+              </summary>
+              <div class="ref-thumbs" id="refAssetsList"></div>
+            </details>
           </div>
           <div class="art-body">
             <iframe id="artIframe" class="art-iframe" sandbox="allow-scripts allow-forms allow-modals"></iframe>
@@ -389,6 +464,18 @@ const state = {
   artView: 'preview',
   streaming: false,
   tpsHistory: [],
+  iframeErrors: [],
+  iframeRunId: '',
+  artifactVersions: [],
+  activeVersionIdx: 0,
+  autoHarnessMode: 'auto_fix',
+  harnessBusy: false,
+  autoHarnessTimer: null,
+  autoHarnessDoneForPrompt: false,
+  lastUserPrompt: '',
+  referenceAssets: [],
+  selectedRefIdx: 0,
+  snapshotResolvers: {},
 };
 
 function toast(msg) {
@@ -452,7 +539,305 @@ function extractArtifact(text) {
   return null;
 }
 
-function showArtifact(art) {
+function buildIframeTelemetryScript(runId) {
+  return '<script>(function(){' +
+    'if(window.__apexRuntimeHooked)return;window.__apexRuntimeHooked=true;' +
+    'var RUN_ID=' + JSON.stringify(runId || '') + ';' +
+    'function sendErr(msg){try{window.parent.postMessage({type:"apex_iframe_error",runId:RUN_ID,message:String(msg||"Runtime error").slice(0,1200)},"*");}catch(_){}}' +
+    'window.addEventListener("error",function(ev){' +
+      'var loc=(ev&&ev.lineno)?" (line "+ev.lineno+")":"";' +
+      'var m=(ev&&(ev.message||(ev.error&&ev.error.message)))||"Uncaught Error";' +
+      'sendErr(m+loc);' +
+    '});' +
+    'window.addEventListener("unhandledrejection",function(ev){' +
+      'var r=ev?ev.reason:"";' +
+      'var m=(r&&(r.message||r.stack))?(r.message||String(r)):String(r||"Unhandled rejection");' +
+      'sendErr("UnhandledRejection: "+m);' +
+    '});' +
+    'var origErr=console.error;' +
+    'console.error=function(){' +
+      'var parts=[];' +
+      'for(var i=0;i<arguments.length;i++){var a=arguments[i];try{parts.push(typeof a==="object"&&a!==null?(a.stack||a.message||JSON.stringify(a)):String(a));}catch(_){parts.push(String(a));}}' +
+      'sendErr(parts.join(" "));' +
+      'if(origErr)return origErr.apply(console,arguments);' +
+    '};' +
+    'window.addEventListener("message",function(ev){' +
+      'if(!ev||!ev.data||ev.data.type!=="apex_capture_snapshot")return;' +
+      'var b64="";' +
+      'try{var cv=document.querySelector("canvas");if(cv&&cv.width>0&&cv.height>0){var u=cv.toDataURL("image/png");var c=u.indexOf(",");b64=c>=0?u.slice(c+1):u;}}catch(_){}' +
+      'try{window.parent.postMessage({type:"apex_iframe_snapshot",reqId:ev.data.reqId,b64:b64},"*");}catch(_){}' +
+    '});' +
+  '})();<' + '/script>';
+}
+
+function injectIframeTelemetry(rawHtml, runId) {
+  const scriptTag = buildIframeTelemetryScript(runId);
+  if (/<head(\s[^>]*)?>/i.test(rawHtml)) {
+    return rawHtml.replace(/<head(\s[^>]*)?>/i, (m) => m + scriptTag);
+  }
+  if (/<html(\s[^>]*)?>/i.test(rawHtml)) {
+    return rawHtml.replace(/<html(\s[^>]*)?>/i, (m) => m + '<head>' + scriptTag + '</head>');
+  }
+  return scriptTag + rawHtml;
+}
+
+function stripDataUrlPrefix(val) {
+  if (!val || typeof val !== 'string') return '';
+  const idx = val.indexOf(',');
+  return (val.startsWith('data:') && idx >= 0) ? val.slice(idx + 1) : val;
+}
+
+function updateRuntimeBadge() {
+  const badge = document.getElementById('artRuntimeBadge');
+  if (!badge) return;
+  const n = state.iframeErrors.length;
+  if (n === 0) {
+    badge.className = 'rt-pill ok';
+    badge.textContent = '✓ Runtime OK';
+  } else {
+    badge.className = n >= 2 ? 'rt-pill err' : 'rt-pill warn';
+    badge.textContent = `⚠ ${n} err`;
+  }
+}
+
+window.addEventListener('message', (ev) => {
+  const d = ev?.data;
+  if (!d || typeof d !== 'object') return;
+  if (d.type === 'apex_iframe_error') {
+    if (d.runId && state.iframeRunId && d.runId !== state.iframeRunId) return;
+    const msg = String(d.message || 'Runtime error').trim();
+    if (!msg) return;
+    if (!state.iframeErrors.includes(msg) && state.iframeErrors.length < 40) {
+      state.iframeErrors.push(msg);
+      updateRuntimeBadge();
+    }
+  } else if (d.type === 'apex_iframe_snapshot' && d.reqId && state.snapshotResolvers[d.reqId]) {
+    const resolve = state.snapshotResolvers[d.reqId];
+    delete state.snapshotResolvers[d.reqId];
+    resolve(String(d.b64 || ''));
+  }
+});
+
+function requestIframeSnapshotB64(timeoutMs = 240) {
+  return new Promise((resolve) => {
+    const iframe = document.getElementById('artIframe');
+    if (!iframe || !iframe.contentWindow) return resolve('');
+    const reqId = 'snap_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    const timer = setTimeout(() => {
+      if (state.snapshotResolvers[reqId]) {
+        delete state.snapshotResolvers[reqId];
+        resolve('');
+      }
+    }, timeoutMs);
+    state.snapshotResolvers[reqId] = (b64) => {
+      clearTimeout(timer);
+      resolve(b64 || '');
+    };
+    try {
+      iframe.contentWindow.postMessage({ type: 'apex_capture_snapshot', reqId }, '*');
+    } catch {
+      clearTimeout(timer);
+      delete state.snapshotResolvers[reqId];
+      resolve('');
+    }
+  });
+}
+
+function renderVersionPills() {
+  const box = document.getElementById('artVersionPills');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!state.artifactVersions.length) return;
+  state.artifactVersions.forEach((ver, idx) => {
+    const btn = document.createElement('button');
+    btn.className = 'ver-pill' + (idx === state.activeVersionIdx ? ' active' : '');
+    btn.textContent = ver.label;
+    btn.title = ver.note ? `${ver.label}: ${ver.note}` : ver.label;
+    btn.onclick = () => selectArtifactVersion(idx);
+    box.appendChild(btn);
+  });
+}
+
+function selectArtifactVersion(idx) {
+  const ver = state.artifactVersions[idx];
+  if (!ver) return;
+  if (state.autoHarnessTimer) {
+    clearTimeout(state.autoHarnessTimer);
+    state.autoHarnessTimer = null;
+  }
+  state.activeVersionIdx = idx;
+  state.artifact = { kind: ver.kind, title: ver.title, code: ver.code };
+  state.iframeErrors = [];
+  updateRuntimeBadge();
+  renderVersionPills();
+  const out = document.getElementById('artOut');
+  if (ver.note) {
+    out.style.display = '';
+    out.style.color = 'var(--t2)';
+    out.textContent = `[${ver.label}] ${ver.note}`;
+  }
+  setArtView(state.artView === 'code' ? 'code' : 'preview', { skipAutoHarness: true });
+}
+
+function ingestReferenceAssets(rawList) {
+  if (!Array.isArray(rawList)) return;
+  const normalized = [];
+  for (const item of rawList) {
+    if (!item) continue;
+    if (typeof item === 'string') {
+      const url = item.startsWith('data:') ? item : `data:image/jpeg;base64,${item}`;
+      normalized.push({ role: 'reference', data_url: url });
+    } else if (typeof item === 'object') {
+      const rawUrl = item.data_url || item.url || (item.b64 ? `data:image/jpeg;base64,${item.b64}` : '');
+      if (rawUrl) normalized.push({ role: item.role || 'concept_sheet', data_url: rawUrl });
+    }
+  }
+  if (!normalized.length) return;
+  state.referenceAssets = normalized;
+  if (state.selectedRefIdx >= normalized.length) state.selectedRefIdx = 0;
+  renderReferenceAssets();
+}
+
+function renderReferenceAssets() {
+  const wrap = document.getElementById('refAssetsWrap');
+  const list = document.getElementById('refAssetsList');
+  const countEl = document.getElementById('refAssetsCount');
+  if (!wrap || !list || !countEl) return;
+  if (!state.referenceAssets.length) {
+    wrap.style.display = 'none';
+    list.innerHTML = '';
+    return;
+  }
+  wrap.style.display = '';
+  countEl.textContent = String(state.referenceAssets.length);
+  list.innerHTML = '';
+  state.referenceAssets.forEach((asset, idx) => {
+    const card = document.createElement('div');
+    card.className = 'ref-card' + (idx === state.selectedRefIdx ? ' active' : '');
+    card.title = `Referencia (${asset.role}) — clic para activar, doble clic para abrir`;
+    const img = document.createElement('img');
+    img.src = asset.data_url;
+    img.alt = asset.role;
+    const lbl = document.createElement('div');
+    lbl.className = 'ref-role';
+    lbl.textContent = asset.role;
+    card.appendChild(img);
+    card.appendChild(lbl);
+    card.onclick = () => {
+      state.selectedRefIdx = idx;
+      renderReferenceAssets();
+    };
+    card.ondblclick = () => {
+      const w = window.open();
+      if (w) w.document.write(`<body style="margin:0;background:#0B0D11;display:grid;place-items:center;min-height:100vh"><img src="${asset.data_url}" style="max-width:96vw;max-height:96vh;border-radius:8px"/></body>`);
+    };
+    list.appendChild(card);
+  });
+}
+
+function scheduleAutoHarnessIfNeeded() {
+  if (state.autoHarnessTimer) {
+    clearTimeout(state.autoHarnessTimer);
+    state.autoHarnessTimer = null;
+  }
+  const art = state.artifact;
+  if (!art || art.kind !== 'html') return;
+  if (state.autoHarnessMode === 'off' || state.autoHarnessDoneForPrompt) return;
+  const scheduledRunId = state.iframeRunId;
+  state.autoHarnessTimer = setTimeout(() => {
+    state.autoHarnessTimer = null;
+    if (!state.artifact || state.artifact.kind !== 'html') return;
+    if (state.iframeRunId !== scheduledRunId) return;
+    if (state.harnessBusy || state.autoHarnessDoneForPrompt || state.autoHarnessMode === 'off') return;
+    if (state.autoHarnessMode === 'auto_fix' && state.iframeErrors.length > 0) {
+      state.autoHarnessDoneForPrompt = true;
+      runHarnessStep('auto_fix', { auto: true });
+    } else if (state.autoHarnessMode === 'polish') {
+      state.autoHarnessDoneForPrompt = true;
+      runHarnessStep('polish', { auto: true });
+    }
+  }, 1200);
+}
+
+async function runHarnessStep(explicitMode = null, opts = {}) {
+  if (!state.artifact || state.harnessBusy) return;
+  const art = state.artifact;
+  if (art.kind !== 'html' && art.kind !== 'svg') return;
+  const mode = explicitMode || (state.iframeErrors.length > 0 ? 'auto_fix' : 'polish');
+  const btn = document.getElementById('artHarnessBtn');
+  const out = document.getElementById('artOut');
+  state.harnessBusy = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = mode === 'auto_fix' ? '⏳ Reparando…' : '⏳ Puliendo…';
+  }
+  out.style.display = '';
+  out.style.color = 'var(--accent-bright)';
+  out.textContent = opts.auto
+    ? `[Auto-Harness · ${mode}] Verificando y mejorando ${state.artifactVersions[state.activeVersionIdx]?.label || 'v1'}…`
+    : `[Harness · ${mode}] Ejecutando playtest + mejora sobre ${state.artifactVersions[state.activeVersionIdx]?.label || 'v1'}…`;
+
+  try {
+    const snapB64 = art.kind === 'html' ? await requestIframeSnapshotB64(240) : '';
+    const refAsset = state.referenceAssets[state.selectedRefIdx] || state.referenceAssets[0];
+    const refB64 = refAsset ? stripDataUrlPrefix(refAsset.data_url) : '';
+    const payload = {
+      code: art.code,
+      prompt: state.lastUserPrompt || art.title || 'Aplicación interactiva HTML5',
+      client_errors: state.iframeErrors.slice(0, 25),
+      mode,
+    };
+    if (snapB64) payload.snapshot_b64 = snapB64;
+    if (refB64) payload.reference_b64 = refB64;
+
+    const r = await fetch('/v1/apex/harness_step', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}: ${await r.text()}`);
+    const d = await r.json();
+    const summaryText = d.summary || d.action || 'Paso completado';
+    const pt = d.playtest ? ` · playtest=${d.playtest.ok ? 'OK' : 'WARN'}${typeof d.playtest.frame_delta === 'number' ? ` (Δ=${d.playtest.frame_delta.toFixed(1)})` : ''}` : '';
+
+    if (d.changed && d.code) {
+      const nextLabel = `v${state.artifactVersions.length + 1}`;
+      state.artifactVersions.push({
+        label: nextLabel,
+        code: d.code,
+        kind: art.kind,
+        title: art.title,
+        note: summaryText,
+      });
+      state.activeVersionIdx = state.artifactVersions.length - 1;
+      state.artifact = { kind: art.kind, title: art.title, code: d.code };
+      state.iframeErrors = [];
+      updateRuntimeBadge();
+      renderVersionPills();
+      setArtView(state.artView === 'code' ? 'code' : 'preview', { skipAutoHarness: true });
+      out.style.display = '';
+      out.style.color = 'var(--ok)';
+      out.textContent = `[${nextLabel} · ${d.action || mode}] ${summaryText}${pt}`;
+      toast(`Actualizado a ${nextLabel}`);
+    } else {
+      out.style.display = '';
+      out.style.color = d.ok !== false ? 'var(--ok)' : 'var(--warn)';
+      out.textContent = `[${d.action || 'sin cambios'}] ${summaryText}${pt}`;
+    }
+  } catch (e) {
+    out.style.display = '';
+    out.style.color = 'var(--err)';
+    out.textContent = 'Error en Studio Harness: ' + (e.message || e);
+  } finally {
+    state.harnessBusy = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '⚡ Pulir / Reparar';
+    }
+  }
+}
+
+function showArtifact(art, opts = {}) {
   state.artifact = art;
   const col = document.getElementById('artCol');
   col.classList.remove('hidden');
@@ -462,11 +847,30 @@ function showArtifact(art) {
   const isRun = art.kind === 'python' || art.kind === 'javascript';
   document.getElementById('artRunBtn').style.display = isRun ? '' : 'none';
   document.getElementById('artAuditBtn').style.display = art.kind === 'html' ? '' : 'none';
+  document.getElementById('artHarnessBar').style.display = isWeb ? '' : 'none';
   document.getElementById('artOut').style.display = 'none';
+  state.iframeErrors = [];
+  updateRuntimeBadge();
+  if (isWeb && opts.resetVersions !== false) {
+    state.artifactVersions = [{
+      label: 'v1',
+      code: art.code,
+      kind: art.kind,
+      title: art.title,
+      note: 'Versión inicial generada',
+    }];
+    state.activeVersionIdx = 0;
+    state.autoHarnessDoneForPrompt = false;
+  } else if (!isWeb) {
+    state.artifactVersions = [];
+    state.activeVersionIdx = 0;
+  }
+  renderVersionPills();
+  renderReferenceAssets();
   setArtView(isWeb ? 'preview' : 'code');
 }
 
-function setArtView(mode) {
+function setArtView(mode, opts = {}) {
   state.artView = mode;
   const art = state.artifact;
   if (!art) return;
@@ -475,9 +879,17 @@ function setArtView(mode) {
   if (mode === 'preview' && (art.kind === 'html' || art.kind === 'svg')) {
     iframe.style.display = '';
     codeEl.style.display = 'none';
-    iframe.srcdoc = art.kind === 'svg'
-      ? `<!doctype html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0B0D11">${art.code}</body></html>`
-      : art.code;
+    state.iframeErrors = [];
+    state.iframeRunId = 'run_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    updateRuntimeBadge();
+    if (art.kind === 'svg') {
+      iframe.srcdoc = `<!doctype html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0B0D11">${art.code}</body></html>`;
+    } else {
+      iframe.onload = () => {
+        if (!opts.skipAutoHarness) scheduleAutoHarnessIfNeeded();
+      };
+      iframe.srcdoc = injectIframeTelemetry(art.code, state.iframeRunId);
+    }
   } else {
     iframe.style.display = 'none';
     codeEl.style.display = '';
@@ -485,8 +897,26 @@ function setArtView(mode) {
   }
 }
 
-document.getElementById('artPreviewBtn').onclick = () => setArtView('preview');
-document.getElementById('artCodeBtn').onclick = () => setArtView('code');
+document.getElementById('artPreviewBtn').onclick = () => setArtView('preview', { skipAutoHarness: true });
+document.getElementById('artCodeBtn').onclick = () => setArtView('code', { skipAutoHarness: true });
+document.getElementById('autoHarnessSel').onchange = (e) => {
+  state.autoHarnessMode = e.target.value;
+};
+document.getElementById('artHarnessBtn').onclick = () => runHarnessStep();
+document.getElementById('artRuntimeBadge').onclick = () => {
+  const out = document.getElementById('artOut');
+  if (!state.iframeErrors.length) {
+    out.style.display = out.style.display === 'none' ? '' : 'none';
+    if (out.style.display !== 'none') {
+      out.style.color = 'var(--ok)';
+      out.textContent = '✓ Runtime OK — 0 errores JS o promesas rechazadas en #artIframe.';
+    }
+    return;
+  }
+  out.style.display = '';
+  out.style.color = 'var(--err)';
+  out.textContent = `Errores detectados en tiempo de ejecución (${state.iframeErrors.length}):\n- ` + state.iframeErrors.join('\n- ');
+};
 document.getElementById('toggleArtBtn').onclick = () => document.getElementById('artCol').classList.toggle('hidden');
 document.getElementById('artDownloadBtn').onclick = () => {
   if (!state.artifact) return;
@@ -610,8 +1040,20 @@ document.getElementById('imgInput').onchange = (e) => {
 
 document.getElementById('newChatBtn').onclick = () => {
   if (state.streaming) return;
+  if (state.autoHarnessTimer) {
+    clearTimeout(state.autoHarnessTimer);
+    state.autoHarnessTimer = null;
+  }
   state.messages = [];
   state.artifact = null;
+  state.artifactVersions = [];
+  state.activeVersionIdx = 0;
+  state.iframeErrors = [];
+  state.referenceAssets = [];
+  state.selectedRefIdx = 0;
+  state.lastUserPrompt = '';
+  renderVersionPills();
+  renderReferenceAssets();
   document.getElementById('artCol').classList.add('hidden');
   renderMessages();
 };
@@ -626,6 +1068,10 @@ async function sendMessage() {
   renderAttachments();
   inp.value = '';
 
+  state.lastUserPrompt = text || state.lastUserPrompt;
+  state.referenceAssets = [];
+  state.selectedRefIdx = 0;
+  renderReferenceAssets();
   state.messages.push({ role: 'user', content: text, images: imgs });
   const assistant = { role: 'assistant', content: '', reasoning: '', streaming: true, meta: '' };
   state.messages.push(assistant);
@@ -676,7 +1122,13 @@ async function sendMessage() {
         if (d.content) assistant.content += d.content;
         if (ev.x_apex) {
           const x = ev.x_apex;
-          assistant.meta = `${x.tier} · ${x.lanes} lanes · ${x.seconds || ((performance.now()-t0)/1000).toFixed(1)}s`;
+          if (x.tier || x.lanes || x.seconds) {
+            assistant.meta = `${x.tier || 'apex'} · ${x.lanes || 1} lanes · ${x.seconds || ((performance.now()-t0)/1000).toFixed(1)}s`;
+          }
+          const refs = x.reference_assets || x.reference_images;
+          if (Array.isArray(refs) && refs.length) ingestReferenceAssets(refs);
+        } else if (Array.isArray(ev.reference_assets) || Array.isArray(ev.reference_images)) {
+          ingestReferenceAssets(ev.reference_assets || ev.reference_images);
         }
         renderMessages();
       }

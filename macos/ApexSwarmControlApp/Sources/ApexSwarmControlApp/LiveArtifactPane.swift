@@ -2,26 +2,46 @@ import AppKit
 import SwiftUI
 import WebKit
 
-// MARK: - WKWebView with Live JS Console, Runtime Error Capture & FPS Bridge
+// MARK: - WKWebView with Live JS Console, Runtime Error Capture (apexErrorBridge) & FPS Bridge
 
 struct ApexWebView: NSViewRepresentable {
     let htmlContent: String
     let reloadToken: UUID
+    @Binding var runtimeErrors: [String]
     let onConsole: (ConsoleEntry) -> Void
     let onFPS: (Int) -> Void
+    let onDidFinishLoad: () -> Void
     let onRegisterSnapshot: (@escaping (@escaping (String?) -> Void) -> Void) -> Void
+    let onRegisterPNGSnapshot: (@escaping (@escaping (String?) -> Void) -> Void) -> Void
     let onRegisterInteractProbe: (@escaping (@escaping ([String: Any]) -> Void) -> Void) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onConsole: onConsole, onFPS: onFPS)
+        Coordinator(
+            onRuntimeError: { errMsg in
+                let trimmed = errMsg.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                if !runtimeErrors.contains(trimmed) && runtimeErrors.count < 40 {
+                    runtimeErrors.append(trimmed)
+                }
+            },
+            onConsole: onConsole,
+            onFPS: onFPS,
+            onDidFinishLoad: onDidFinishLoad
+        )
     }
 
     func makeNSView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         let ucc = WKUserContentController()
+        ucc.add(context.coordinator, name: "apexErrorBridge")
         ucc.add(context.coordinator, name: "apexConsole")
         ucc.add(context.coordinator, name: "apexFps")
-        ucc.addUserScript(WKUserScript(source: Self.bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        ucc.addUserScript(
+            WKUserScript(source: Self.errorBridgeScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        ucc.addUserScript(
+            WKUserScript(source: Self.bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
         cfg.userContentController = ucc
         cfg.websiteDataStore = .nonPersistent()
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -31,12 +51,14 @@ struct ApexWebView: NSViewRepresentable {
         webView.navigationDelegate = context.coordinator
         loadPreview(into: webView, coordinator: context.coordinator)
         registerSnapshotClosure(for: webView)
+        registerPNGSnapshotClosure(for: webView)
         registerInteractProbeClosure(for: webView)
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         registerSnapshotClosure(for: webView)
+        registerPNGSnapshotClosure(for: webView)
         registerInteractProbeClosure(for: webView)
         if context.coordinator.lastToken != reloadToken || context.coordinator.lastHTML != htmlContent {
             loadPreview(into: webView, coordinator: context.coordinator)
@@ -166,6 +188,102 @@ struct ApexWebView: NSViewRepresentable {
         }
     }
 
+    private func registerPNGSnapshotClosure(for webView: WKWebView) {
+        onRegisterPNGSnapshot { [weak webView] completion in
+            DispatchQueue.main.async {
+                guard let wv = webView else {
+                    completion(nil)
+                    return
+                }
+                let snapCfg = WKSnapshotConfiguration()
+                wv.takeSnapshot(with: snapCfg) { image, _ in
+                    if let img = image {
+                        completion(Self.encodeImageToPNGBase64(img, maxDimension: 1024))
+                    } else {
+                        completion(nil)
+                    }
+                }
+            }
+        }
+    }
+
+    static func encodeImageToPNGBase64(_ image: NSImage, maxDimension: CGFloat = 1024) -> String? {
+        var targetSize = image.size
+        guard targetSize.width > 1, targetSize.height > 1 else { return nil }
+        let maxSide = max(targetSize.width, targetSize.height)
+        if maxSide > maxDimension {
+            let scale = maxDimension / maxSide
+            targetSize = NSSize(width: floor(targetSize.width * scale), height: floor(targetSize.height * scale))
+        }
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(max(1, targetSize.width)),
+            pixelsHigh: Int(max(1, targetSize.height)),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        image.draw(in: NSRect(origin: .zero, size: targetSize), from: .zero, operation: .copy, fraction: 1.0)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let pngData = bitmap.representation(using: .png, properties: [:]) else { return nil }
+        return pngData.base64EncodedString()
+    }
+
+    /// Dedicated Layer 4 runtime error telemetry bridge (`apexErrorBridge`) injected at `.atDocumentStart`.
+    private static let errorBridgeScript = """
+        (function(){
+          if (window.__apexErrorBridgeInstalled) return;
+          window.__apexErrorBridgeInstalled = true;
+          function reportError(kind, msg, line) {
+            try {
+              var full = String(msg || 'Runtime error').slice(0, 1200);
+              if (line && line > 0) full += ' (line ' + line + ')';
+              window.webkit.messageHandlers.apexErrorBridge.postMessage({
+                kind: kind,
+                message: full,
+                line: line || 0
+              });
+            } catch (e) {}
+          }
+          var prevOnError = window.onerror;
+          window.onerror = function(message, source, lineno, colno, error) {
+            var txt = (error && error.message) ? error.message : String(message || 'Uncaught error');
+            reportError('onerror', txt, lineno || 0);
+            if (typeof prevOnError === 'function') {
+              return prevOnError.apply(this, arguments);
+            }
+            return false;
+          };
+          window.addEventListener('error', function(ev) {
+            var txt = (ev && (ev.message || (ev.error && ev.error.message))) || 'Runtime error';
+            reportError('error', txt, (ev && ev.lineno) || 0);
+          });
+          window.addEventListener('unhandledrejection', function(ev) {
+            var r = ev ? ev.reason : '';
+            var txt = (r && r.message) ? r.message : String(r || 'Unhandled promise rejection');
+            reportError('unhandledrejection', 'UnhandledRejection: ' + txt, 0);
+          });
+          var origConsoleError = console.error;
+          console.error = function() {
+            var parts = Array.from(arguments).map(function(a) {
+              try {
+                return (typeof a === 'object' && a !== null) ? (a.stack || a.message || JSON.stringify(a)) : String(a);
+              } catch (e) {
+                return String(a);
+              }
+            });
+            reportError('console.error', parts.join(' '), 0);
+            if (origConsoleError) return origConsoleError.apply(console, arguments);
+          };
+        })();
+        """
+
     private static let bridge = """
         (function(){
           if (window.__apexBridgeInstalled) return;
@@ -230,16 +348,25 @@ struct ApexWebView: NSViewRepresentable {
         """
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        let onRuntimeError: (String) -> Void
         let onConsole: (ConsoleEntry) -> Void
         let onFPS: (Int) -> Void
+        let onDidFinishLoad: () -> Void
         var lastToken: UUID = UUID()
         var lastHTML: String = ""
         var nextPreviewURL: URL?
         var isActive = true
 
-        init(onConsole: @escaping (ConsoleEntry) -> Void, onFPS: @escaping (Int) -> Void) {
+        init(
+            onRuntimeError: @escaping (String) -> Void,
+            onConsole: @escaping (ConsoleEntry) -> Void,
+            onFPS: @escaping (Int) -> Void,
+            onDidFinishLoad: @escaping () -> Void
+        ) {
+            self.onRuntimeError = onRuntimeError
             self.onConsole = onConsole
             self.onFPS = onFPS
+            self.onDidFinishLoad = onDidFinishLoad
         }
 
         func webView(
@@ -256,8 +383,33 @@ struct ApexWebView: NSViewRepresentable {
             decisionHandler(.allow)
         }
 
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard isActive else { return }
+            DispatchQueue.main.async { [weak self] in
+                if self?.isActive == true {
+                    self?.onDidFinishLoad()
+                }
+            }
+        }
+
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard isActive, message.frameInfo.isMainFrame else { return }
+            if message.name == "apexErrorBridge" {
+                let text: String
+                if let dict = message.body as? [String: Any] {
+                    text = String((dict["message"] as? String ?? "").prefix(1200))
+                } else if let str = message.body as? String {
+                    text = String(str.prefix(1200))
+                } else {
+                    text = ""
+                }
+                if !text.isEmpty {
+                    DispatchQueue.main.async { [weak self] in
+                        if self?.isActive == true { self?.onRuntimeError(text) }
+                    }
+                }
+                return
+            }
             if message.name == "apexFps", let fps = message.body as? Int {
                 DispatchQueue.main.async { [weak self] in
                     if self?.isActive == true { self?.onFPS(fps) }
@@ -277,20 +429,33 @@ struct ApexWebView: NSViewRepresentable {
     }
 }
 
-// MARK: - Live Studio Artifact Pane
+// MARK: - Live Studio Artifact Pane (Layer 4 Studio Harness UI)
 
 struct LiveArtifactPane: View {
     @ObservedObject var controller: StackController
+    @AppStorage("apex_studio_auto_fix") private var autoFixHarnessEnabled: Bool = true
     @State private var showCode: Bool = false
     @State private var showConsole: Bool = false
     @State private var viewportMode: String = "desktop"
     @State private var reloadToken: UUID = UUID()
+    @State private var runtimeErrors: [String] = []
+    @State private var isRunningHarness: Bool = false
+    @State private var harnessModeInFlight: String = "polish"
+    @State private var harnessBannerText: String? = nil
+    @State private var harnessBannerOK: Bool = true
+    @State private var autoFixedArtifactIds: Set<UUID> = []
+    @State private var autoFixWatchTask: Task<Void, Never>? = nil
+    @State private var capturePNGSnapshotHandler: ((@escaping (String?) -> Void) -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
             headerBar
             Divider().background(ApexTheme.hairline)
             if let art = controller.activeArtifact {
+                if art.isWebPreviewable {
+                    harnessToolbar(art)
+                    Divider().background(ApexTheme.hairline)
+                }
                 if art.isWebPreviewable && !showCode {
                     webPreviewBody(art)
                 } else {
@@ -301,6 +466,15 @@ struct LiveArtifactPane: View {
             }
         }
         .background(ApexTheme.surface0)
+        .onChange(of: controller.selectedArtifactId) { _, _ in
+            autoFixWatchTask?.cancel()
+            runtimeErrors = []
+            harnessBannerText = controller.activeArtifact?.harnessSummary
+            harnessBannerOK = true
+        }
+        .onDisappear {
+            autoFixWatchTask?.cancel()
+        }
     }
 
     private var headerBar: some View {
@@ -312,85 +486,29 @@ struct LiveArtifactPane: View {
                 .foregroundColor(ApexTheme.textPrimary)
 
             if let art = controller.activeArtifact {
-                Menu {
-                    ForEach(controller.currentSession.artifacts) { v in
-                        Button("v\(v.version) · \(v.kind.label) — \(v.title)") {
-                            controller.selectedArtifactId = v.id
-                            controller.consoleEntries = []
-                            reloadToken = UUID()
-                        }
-                    }
-                } label: {
-                    StatusPill(text: "v\(art.version) · \(art.kind.label)", dotColor: ApexTheme.accent, subtle: true)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                versionPillSelector(active: art)
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 if art.isWebPreviewable {
-                    if controller.liveFPS > 0 && !showCode {
-                        Text("\(controller.liveFPS) FPS")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundColor(ApexTheme.textSecondary)
-                    }
                     Picker("", selection: $viewportMode) {
                         Image(systemName: "desktopcomputer").tag("desktop")
                         Image(systemName: "ipad").tag("tablet")
                         Image(systemName: "iphone").tag("mobile")
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 96)
+                    .frame(width: 92)
 
                     Button(action: {
+                        runtimeErrors = []
                         controller.consoleEntries = []
                         reloadToken = UUID()
                     }) {
                         Image(systemName: "arrow.clockwise")
                     }
                     .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .help("Recargar vista previa")
-
-                    let errCount = controller.consoleEntries.filter { $0.level == "error" }.count
-                    Button(action: { showConsole.toggle() }) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "ladybug")
-                            if errCount > 0 {
-                                Text("\(errCount)").font(.system(size: 10, weight: .bold))
-                            }
-                        }
-                        .foregroundColor(errCount > 0 ? ApexTheme.err : ApexTheme.textSecondary)
-                    }
-                    .buttonStyle(.bordered)
-                    .help("Consola de ejecución")
-
-                    if errCount > 0 {
-                        Button("Auto-Corregir") {
-                            controller.autoFixActiveWebError()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(ApexTheme.err)
-                    }
-
-                    if let qaText = controller.visualQABadge {
-                        StatusPill(
-                            text: qaText,
-                            dotColor: controller.isVisualAuditing ? ApexTheme.accent : (controller.visualQAOK ? ApexTheme.ok : ApexTheme.warn),
-                            subtle: true
-                        )
-                    }
-
-                    Button(action: { controller.visualReviewActiveArtifact() }) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "eye")
-                            Text(controller.isCapturingSnapshot ? "Capturando..." : (controller.isVisualAuditing ? "Auditando..." : "Revisión visual"))
-                        }
-                        .font(.system(size: 11.5, weight: .semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(ApexTheme.accent)
-                    .disabled(controller.isGenerating || controller.isCapturingSnapshot || controller.isVisualAuditing || showCode)
-                    .help("Captura la vista previa actual y usa Visión de Splash 1.7.3 para detectar y corregir fallos visuales")
                 }
 
                 if art.isSandboxRunnable {
@@ -409,9 +527,14 @@ struct LiveArtifactPane: View {
                     showCode.toggle()
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
                 .disabled(!art.isWebPreviewable)
 
                 Menu {
+                    if art.isWebPreviewable {
+                        Button("Revisión visual (Splash)") { controller.visualReviewActiveArtifact() }
+                        Divider()
+                    }
                     Button("Guardar archivo") { controller.saveActiveArtifactToWorkspace() }
                     Button("Abrir en Navegador") { controller.openActiveArtifactInBrowser() }
                     Button("Copiar Código") {
@@ -435,8 +558,126 @@ struct LiveArtifactPane: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
         .background(ApexTheme.surface1)
+    }
+
+    /// Compact clickable `v1 · v2 · v3` pill selector for instant A/B version comparison.
+    @ViewBuilder
+    private func versionPillSelector(active: ArtifactVersion) -> some View {
+        let versions = controller.currentSession.artifacts
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(versions) { v in
+                    let isSelected = v.id == active.id
+                    Button(action: {
+                        autoFixWatchTask?.cancel()
+                        controller.selectedArtifactId = v.id
+                        runtimeErrors = []
+                        controller.consoleEntries = []
+                        harnessBannerText = v.harnessSummary
+                        reloadToken = UUID()
+                    }) {
+                        Text("v\(v.version)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundColor(isSelected ? ApexTheme.accentBright : ApexTheme.textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                Capsule()
+                                    .fill(isSelected ? ApexTheme.accentSoft : ApexTheme.surface2)
+                                    .overlay(
+                                        Capsule().stroke(
+                                            isSelected ? ApexTheme.accent : ApexTheme.hairlineStrong,
+                                            lineWidth: 1
+                                        )
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(v.harnessSummary ?? "v\(v.version) · \(v.kind.label) — \(v.title)")
+                }
+            }
+        }
+        .frame(maxWidth: 190)
+    }
+
+    /// Layer 4 Studio Harness Toolbar: Runtime Health Badge (`0 err` / `N err`), Auto-Fix toggle, and `⚡ Pulir / Reparar`.
+    private func harnessToolbar(_ art: ArtifactVersion) -> some View {
+        let errCount = runtimeErrors.count
+        return HStack(spacing: 8) {
+            Button(action: { showConsole.toggle() }) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(errCount == 0 ? ApexTheme.ok : ApexTheme.err)
+                        .frame(width: 6.5, height: 6.5)
+                    Text("\(errCount) err")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundColor(errCount == 0 ? ApexTheme.ok : ApexTheme.err)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(
+                    Capsule()
+                        .fill(errCount == 0 ? ApexTheme.ok.opacity(0.11) : ApexTheme.err.opacity(0.14))
+                        .overlay(
+                            Capsule().stroke(
+                                errCount == 0 ? ApexTheme.ok.opacity(0.38) : ApexTheme.err.opacity(0.45),
+                                lineWidth: 1
+                            )
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .help("Estado de ejecución JS en vivo (clic para abrir consola)")
+
+            if controller.liveFPS > 0 && !showCode {
+                Text("\(controller.liveFPS) FPS")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundColor(ApexTheme.textMuted)
+            }
+
+            if let qaText = harnessBannerText ?? controller.visualQABadge {
+                Text(qaText)
+                    .font(.system(size: 11))
+                    .foregroundColor(harnessBannerOK ? ApexTheme.textSecondary : ApexTheme.warn)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            Spacer(minLength: 4)
+
+            Toggle("Auto-Fix", isOn: $autoFixHarnessEnabled)
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(ApexTheme.textSecondary)
+                .help("Si v1 reporta errores JS en los primeros 1.5s, repara automáticamente y promueve a v2")
+
+            Button(action: {
+                let targetMode = runtimeErrors.isEmpty ? "polish" : "auto_fix"
+                Task { await runHarnessStep(for: art, mode: targetMode, isAuto: false) }
+            }) {
+                HStack(spacing: 4) {
+                    if isRunningHarness {
+                        ProgressView().controlSize(.mini)
+                    }
+                    Text(
+                        isRunningHarness
+                            ? (harnessModeInFlight == "auto_fix" ? "Reparando..." : "Puliendo...")
+                            : "⚡ Pulir / Reparar"
+                    )
+                    .font(.system(size: 11.5, weight: .semibold))
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .tint(errCount > 0 ? ApexTheme.err : ApexTheme.accent)
+            .disabled(isRunningHarness || controller.isGenerating)
+            .help("Ejecuta POST /v1/apex/harness_step con errores en vivo y captura PNG de WKWebView")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(ApexTheme.surface2.opacity(0.78))
     }
 
     @ViewBuilder
@@ -454,6 +695,7 @@ struct LiveArtifactPane: View {
                     ApexWebView(
                         htmlContent: htmlDoc,
                         reloadToken: reloadToken,
+                        runtimeErrors: $runtimeErrors,
                         onConsole: { entry in
                             guard controller.currentSessionId == sessionId,
                                   controller.activeArtifact?.id == art.id else { return }
@@ -468,10 +710,20 @@ struct LiveArtifactPane: View {
                                   controller.activeArtifact?.id == art.id else { return }
                             controller.liveFPS = fps
                         },
+                        onDidFinishLoad: {
+                            guard controller.currentSessionId == sessionId,
+                                  controller.activeArtifact?.id == art.id else { return }
+                            scheduleAutoFixCheckIfInitialV1(art, sessionId: sessionId)
+                        },
                         onRegisterSnapshot: { handler in
                             guard controller.currentSessionId == sessionId,
                                   controller.activeArtifact?.id == art.id else { return }
                             controller.captureWebSnapshot = handler
+                        },
+                        onRegisterPNGSnapshot: { handler in
+                            guard controller.currentSessionId == sessionId,
+                                  controller.activeArtifact?.id == art.id else { return }
+                            capturePNGSnapshotHandler = handler
                         },
                         onRegisterInteractProbe: { handler in
                             guard controller.currentSessionId == sessionId,
@@ -490,17 +742,31 @@ struct LiveArtifactPane: View {
                 Divider().background(ApexTheme.hairline)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Consola de ejecución (\(controller.consoleEntries.count))")
+                        Text("Consola y puente de errores (\(runtimeErrors.count) err · \(controller.consoleEntries.count) logs)")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(ApexTheme.textSecondary)
                         Spacer()
-                        Button("Limpiar") { controller.consoleEntries = [] }
-                            .font(.system(size: 11))
-                            .buttonStyle(.plain)
-                            .foregroundColor(ApexTheme.accent)
+                        Button("Limpiar") {
+                            runtimeErrors = []
+                            controller.consoleEntries = []
+                        }
+                        .font(.system(size: 11))
+                        .buttonStyle(.plain)
+                        .foregroundColor(ApexTheme.accent)
                     }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(runtimeErrors.enumerated()), id: \.offset) { _, errText in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Text("RUNTIME")
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                        .foregroundColor(ApexTheme.err)
+                                    Text(errText)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundColor(ApexTheme.textPrimary)
+                                        .textSelection(.enabled)
+                                }
+                            }
                             ForEach(controller.consoleEntries) { e in
                                 HStack(alignment: .top, spacing: 6) {
                                     Text(e.level.uppercased())
@@ -519,6 +785,134 @@ struct LiveArtifactPane: View {
                 .padding(10)
                 .background(ApexTheme.surface1)
             }
+        }
+    }
+
+    /// Watches the first 1.5s after initial load of `v1` (un-repaired artifact); if `Auto-Fix` is enabled
+    /// and `WKWebView` reported JS runtime errors via `apexErrorBridge`, triggers 1 `auto_fix` harness pass.
+    private func scheduleAutoFixCheckIfInitialV1(_ art: ArtifactVersion, sessionId: UUID) {
+        autoFixWatchTask?.cancel()
+        guard autoFixHarnessEnabled,
+              art.kind == .html,
+              art.version == 1 || art.harnessAction == nil,
+              !autoFixedArtifactIds.contains(art.id) else { return }
+
+        let targetId = art.id
+        autoFixWatchTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            guard autoFixHarnessEnabled,
+                  controller.currentSessionId == sessionId,
+                  controller.activeArtifact?.id == targetId,
+                  !runtimeErrors.isEmpty,
+                  !isRunningHarness,
+                  !autoFixedArtifactIds.contains(targetId) else { return }
+            autoFixedArtifactIds.insert(targetId)
+            await runHarnessStep(for: art, mode: "auto_fix", isAuto: true)
+        }
+    }
+
+    @MainActor
+    private func captureOptionalPNGBase64() async -> String? {
+        guard let handler = capturePNGSnapshotHandler else { return nil }
+        return await withCheckedContinuation { continuation in
+            var resumed = false
+            let lock = NSLock()
+            func finish(_ val: String?) {
+                lock.lock()
+                defer { lock.unlock() }
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: val)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+                finish(nil)
+            }
+            handler { b64 in
+                finish(b64)
+            }
+        }
+    }
+
+    @MainActor
+    private func runHarnessStep(for art: ArtifactVersion, mode: String, isAuto: Bool) async {
+        guard !isRunningHarness else { return }
+        let sessionId = controller.currentSessionId
+        isRunningHarness = true
+        harnessModeInFlight = mode
+        harnessBannerOK = true
+        harnessBannerText = isAuto
+            ? "Auto-Fix detectó \(runtimeErrors.count) err · reparando v\(art.version)..."
+            : (mode == "auto_fix" ? "Reparando errores de ejecución..." : "Ejecutando pulido visual y playtest...")
+
+        defer {
+            isRunningHarness = false
+        }
+
+        let snapshotB64 = showCode ? nil : await captureOptionalPNGBase64()
+        let reqBody = StudioHarnessStepRequest(
+            code: art.code,
+            prompt: art.sourcePrompt.isEmpty ? art.title : art.sourcePrompt,
+            client_errors: Array(runtimeErrors.prefix(25)),
+            snapshot_b64: snapshotB64,
+            reference_b64: nil,
+            mode: mode
+        )
+
+        guard let url = URL(string: "http://127.0.0.1:\(controller.proxyPort)/v1/apex/harness_step") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 180
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        do {
+            req.httpBody = try JSONEncoder().encode(reqBody)
+            let (data, httpResp) = try await URLSession.shared.data(for: req)
+            if let http = httpResp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                let errTxt = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+                harnessBannerOK = false
+                harnessBannerText = "Harness HTTP \(http.statusCode): \(errTxt.prefix(80))"
+                return
+            }
+            let decoded = try JSONDecoder().decode(StudioHarnessStepResponse.self, from: data)
+            let summary = decoded.summary ?? decoded.action ?? "Paso completado"
+
+            if decoded.changed, let updatedCode = decoded.code, !updatedCode.isEmpty,
+               let sIdx = controller.sessions.firstIndex(where: { $0.id == sessionId }) {
+                let nextVer = controller.sessions[sIdx].artifacts.count + 1
+                let promoted = ArtifactVersion(
+                    version: nextVer,
+                    title: art.title,
+                    kind: art.kind,
+                    code: updatedCode,
+                    sourcePrompt: art.sourcePrompt,
+                    harnessAction: decoded.action ?? mode,
+                    harnessSummary: summary
+                )
+                autoFixedArtifactIds.insert(promoted.id)
+                controller.sessions[sIdx].artifacts.append(promoted)
+                if let mIdx = controller.sessions[sIdx].messages.lastIndex(where: { $0.artifactId == art.id }) {
+                    controller.sessions[sIdx].messages[mIdx].artifactId = promoted.id
+                }
+                controller.sessions[sIdx].updatedAt = Date()
+                controller.saveSession(controller.sessions[sIdx])
+
+                if controller.currentSessionId == sessionId {
+                    runtimeErrors = []
+                    controller.consoleEntries = []
+                    controller.selectedArtifactId = promoted.id
+                    reloadToken = UUID()
+                }
+                harnessBannerOK = true
+                harnessBannerText = "v\(promoted.version): \(summary)"
+                controller.showToast("Promovido a v\(promoted.version)")
+            } else {
+                harnessBannerOK = decoded.ok
+                harnessBannerText = summary
+            }
+        } catch {
+            harnessBannerOK = false
+            harnessBannerText = "Error en Studio Harness: \(error.localizedDescription)"
         }
     }
 

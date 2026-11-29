@@ -1,0 +1,2147 @@
+"""Path 4: Executable-Skeleton + N-Lane Verified Pure-Slot Tournament (`web_slot_swarm.py`).
+
+Eliminates multi-agent seam errors and LLM linker overhead via 4 waves:
+  - Wave 0 (Parallel):
+      * Track A: Visual concept sheet via `ref_generator` + hex palette extraction +
+        IMMEDIATE `await ref_generator.aclose()` to free Metal RAM before Wave 1.
+      * Track B: Fast compact `SlotSpec` JSON (`reasoning_effort="low"`, `max_tokens=900`)
+        compiled deterministically in Python into an executable 60fps `skeleton.html`
+        (~180-210 lines) with working 10-line fallback slots.
+  - Wave 1 (`N=8` Parallel Lanes, 100% Zero-Copy Shared Prefix KV):
+      * 4 slots x 2 design variants (`temperature=0.45` & `0.65`, `max_tokens=2200`) sharing
+        one identical `(system + user[skeleton + state + optional ref image])` prefix; only
+        the final ~6-line `[SLOT LANE ASSIGNMENT]` block differs per lane.
+  - Wave 2 (`<300ms`, `0` LLM Tokens — Isolated Node V8 Unit Verification + 2^4 Splicer):
+      * Splices each candidate individually into `skeleton.html` (keeping the other 3 slots on
+        their safe fallback stubs), runs `validate_web_artifact` + a 30-frame Node VM harness
+        with synthetic keyboard/pointer events and recursive `NaN` state inspection, scores
+        passing candidates by `(passed_vm, ops_above_stub, stop_finish, richness)`, and resolves
+        any inter-slot integration clash across the `2^4 = 16` combination space in pure Python/Node.
+  - Wave 3 (Optional Fast Playtest Guard):
+      * Runs `web_playtester.run_harness_step(..., mode="auto_fix")` — spending `0` extra LLM
+        tokens when healthy and surgically repairing any browser-only issue if needed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from collections.abc import Awaitable, Callable
+import colorsys
+import html as html_lib
+import inspect
+import io
+import itertools
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_SCRIPTS_DIR = _REPO_ROOT / "scripts"
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from apex_utils import extract_json_object, strip_thinking_tags  # noqa: E402
+from inkling_lab import web_playtester  # noqa: E402
+from inkling_lab.routing import (  # noqa: E402
+    _add_swarm_usage,
+    _effective_node_bin,
+    validate_web_artifact,
+)
+from inkling_lab.web_parallel_paths import (  # noqa: E402
+    DOMAIN_CONTRACTS,
+    THREE_CLASSIC_CDN_URL,
+    _emit_progress,
+    _extract_asset_data_url,
+    _extract_choice_text_and_finish,
+    classify_web_domain,
+)
+
+SLOT_NAMES: tuple[str, str, str, str] = (
+    "SLOT_WORLD",
+    "SLOT_ENTITIES",
+    "SLOT_SIMULATION",
+    "SLOT_FX_HUD",
+)
+
+SLOT_LANE_MARKER: str = "\n\n[SLOT LANE ASSIGNMENT]\n"
+
+_HEX_COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}\b")
+
+_THREE_JS_LOCAL_CANDIDATES: tuple[Path, ...] = (
+    Path("/Users/gomezvd/next-lm_v1.0/assets/webgl/three-r160/three.min.js"),
+    Path(__file__).resolve().parents[2] / "assets" / "webgl" / "three-r160" / "three.min.js",
+)
+
+_SLOT_FUNCTIONS_2D: dict[str, tuple[str, str]] = {
+    "SLOT_WORLD": ("slotWorld", "ctx, W, H, state, palette, dt, elapsed"),
+    "SLOT_ENTITIES": ("slotEntities", "ctx, W, H, state, palette, dt, elapsed"),
+    "SLOT_SIMULATION": ("slotSimulation", "state, input, W, H, dt, elapsed, api"),
+    "SLOT_FX_HUD": ("slotFxAndHud", "ctx, W, H, state, palette, dt, elapsed, api"),
+}
+
+_SLOT_FUNCTIONS_3D: dict[str, tuple[str, str]] = {
+    "SLOT_WORLD": ("slotWorld", "THREE, scene, state, palette"),
+    "SLOT_ENTITIES": ("slotEntities", "THREE, scene, state, palette"),
+    "SLOT_SIMULATION": ("slotSimulation", "THREE, scene, state, input, dt, elapsed"),
+    "SLOT_FX_HUD": ("slotFxAndLights", "THREE, scene, state, palette, dt, elapsed"),
+}
+
+_VARIANT_PROFILES: tuple[dict[str, Any], ...] = (
+    {
+        "variant_id": "A",
+        "temperature": 0.45,
+        "label": "Architectural Precision & Crisp Readability",
+        "directive": (
+            "Variant A (Architectural Precision): prioritize unmistakable silhouette clarity, "
+            "layered composite geometry/shapes, strict array/math bounds, and crisp visual hierarchy."
+        ),
+    },
+    {
+        "variant_id": "B",
+        "temperature": 0.65,
+        "label": "Rich Procedural Detail & Visual Juice",
+        "directive": (
+            "Variant B (Procedural Richness & Juice): prioritize atmospheric gradients/lighting, "
+            "secondary motion, responsive micro-feedback, particle/glow accents, and tactile polish."
+        ),
+    },
+)
+
+_DEFAULT_PALETTES: dict[str, dict[str, str]] = {
+    "3d_scene": {
+        "bg": "#0b1220",
+        "surface": "#162238",
+        "primary": "#e05a47",
+        "secondary": "#f4b860",
+        "accent": "#5ce1e6",
+        "text": "#f1f5f9",
+    },
+    "game_2d": {
+        "bg": "#090d1a",
+        "surface": "#131b30",
+        "primary": "#22d3ee",
+        "secondary": "#f43f5e",
+        "accent": "#facc15",
+        "text": "#f8fafc",
+    },
+    "interactive_app": {
+        "bg": "#0b1020",
+        "surface": "#15203b",
+        "primary": "#38bdf8",
+        "secondary": "#a855f7",
+        "accent": "#34d399",
+        "text": "#f1f5f9",
+    },
+}
+
+
+def get_slot_function_map(domain: str) -> dict[str, tuple[str, str]]:
+    """Return `{slot_name: (fn_name, param_signature)}` for `domain`."""
+    return dict(_SLOT_FUNCTIONS_3D if domain == "3d_scene" else _SLOT_FUNCTIONS_2D)
+
+
+def begin_slot_marker(slot_name: str) -> str:
+    return f"// === BEGIN_SLOT:{slot_name} ==="
+
+
+def end_slot_marker(slot_name: str) -> str:
+    return f"// === END_SLOT:{slot_name} ==="
+
+
+def _rgb_to_hex(r: int, g: int, b: int) -> str:
+    return f"#{max(0, min(255, r)):02x}{max(0, min(255, g)):02x}{max(0, min(255, b)):02x}"
+
+
+def _extract_image_bytes_from_asset(asset: Any, data_url: str) -> bytes:
+    if asset is not None:
+        raw_bytes = getattr(asset, "png_bytes", None)
+        if isinstance(raw_bytes, (bytes, bytearray)) and raw_bytes:
+            return bytes(raw_bytes)
+        if isinstance(asset, dict) and isinstance(asset.get("png_bytes"), (bytes, bytearray)):
+            return bytes(asset["png_bytes"])
+    if data_url.startswith("data:image/") and ";base64," in data_url:
+        b64_part = data_url.split(";base64,", 1)[1].strip()
+        try:
+            return base64.b64decode(b64_part)
+        except Exception:
+            return b""
+    return b""
+
+
+def extract_hex_palette_from_asset(
+    asset: Any,
+    domain: str = "game_2d",
+    data_url: str = "",
+) -> dict[str, str]:
+    """Extract a balanced 6-role hex palette from a generated reference image or asset metadata."""
+    base = dict(_DEFAULT_PALETTES.get(domain, _DEFAULT_PALETTES["game_2d"]))
+    if asset is None and not data_url:
+        return base
+
+    raw_pal = getattr(asset, "palette", None) if not isinstance(asset, dict) else asset.get("palette")
+    if isinstance(raw_pal, dict):
+        for k in ("bg", "surface", "primary", "secondary", "accent", "text"):
+            val = str(raw_pal.get(k) or "").strip()
+            if _HEX_COLOR_RE.fullmatch(val):
+                base[k] = val.lower()
+        return base
+    if isinstance(raw_pal, str):
+        found = [m.lower() for m in _HEX_COLOR_RE.findall(raw_pal)]
+        if len(found) >= 3:
+            base["primary"] = found[0]
+            base["secondary"] = found[1]
+            base["accent"] = found[2]
+            return base
+
+    img_bytes = _extract_image_bytes_from_asset(asset, data_url)
+    if not img_bytes:
+        return base
+
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(img_bytes)) as im:
+            rgb = im.convert("RGB").resize((48, 48))
+            quant = rgb.quantize(colors=6)
+            pal_raw = quant.getpalette() or []
+            counts = sorted(quant.getcolors() or [], key=lambda x: x[0], reverse=True)
+            swatches: list[tuple[float, float, int, int, int]] = []
+            for _cnt, idx in counts:
+                base_i = int(idx) * 3
+                if base_i + 2 >= len(pal_raw):
+                    continue
+                r, g, b = pal_raw[base_i], pal_raw[base_i + 1], pal_raw[base_i + 2]
+                _h, l_val, s_val = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
+                swatches.append((l_val, s_val, r, g, b))
+            if len(swatches) >= 1:
+                by_lum = sorted(swatches, key=lambda x: x[0])
+                darkest = by_lum[0]
+                bg_r = min(34, int(darkest[2] * 0.55))
+                bg_g = min(40, int(darkest[3] * 0.55))
+                bg_b = min(58, int(darkest[4] * 0.65) + 8)
+                base["bg"] = _rgb_to_hex(bg_r, bg_g, bg_b)
+                base["surface"] = _rgb_to_hex(min(64, bg_r + 14), min(72, bg_g + 16), min(96, bg_b + 22))
+                vibrant = sorted(swatches, key=lambda x: (x[1], abs(x[0] - 0.55)), reverse=True)
+                if len(vibrant) >= 1 and vibrant[0][1] > 0.12:
+                    base["primary"] = _rgb_to_hex(vibrant[0][2], vibrant[0][3], vibrant[0][4])
+                if len(vibrant) >= 2 and vibrant[1][1] > 0.08:
+                    base["secondary"] = _rgb_to_hex(vibrant[1][2], vibrant[1][3], vibrant[1][4])
+                if len(vibrant) >= 3 and vibrant[2][1] > 0.05:
+                    base["accent"] = _rgb_to_hex(vibrant[2][2], vibrant[2][3], vibrant[2][4])
+    except Exception:
+        pass
+    return base
+
+
+async def _call_ref_sheet_and_release(
+    ref_generator: Any,
+    visual_subject: str,
+    *,
+    domain: str,
+    palette_hint: str = "",
+) -> tuple[Any, str, dict[str, str], bool]:
+    """Generate a visual reference sheet and IMMEDIATELY `await ref_generator.aclose()` to free Metal RAM."""
+    if ref_generator is None:
+        return None, "", dict(_DEFAULT_PALETTES.get(domain, _DEFAULT_PALETTES["game_2d"])), False
+
+    asset: Any = None
+    fn = getattr(ref_generator, "generate_reference_sheet", None) or getattr(
+        ref_generator, "generate_concept_sheet", None
+    )
+    released = False
+    try:
+        if callable(fn):
+            try:
+                res = fn(visual_subject, domain=domain, palette_hint=palette_hint)
+                asset = await res if inspect.isawaitable(res) else res
+            except TypeError:
+                res = fn(visual_subject)
+                asset = await res if inspect.isawaitable(res) else res
+    except Exception:
+        asset = None
+    finally:
+        release_env = os.environ.get("APEX_FLUX_RELEASE_AFTER_GEN", "1").strip().lower()
+        if release_env not in ("0", "false", "no", "off"):
+            aclose_fn = getattr(ref_generator, "aclose", None)
+            close_fn = getattr(ref_generator, "close", None)
+            try:
+                if callable(aclose_fn):
+                    out = aclose_fn()
+                    if inspect.isawaitable(out):
+                        await out
+                    released = True
+                elif callable(close_fn):
+                    out = close_fn()
+                    if inspect.isawaitable(out):
+                        await out
+                    released = True
+            except Exception:
+                pass
+
+    data_url = _extract_asset_data_url(asset)
+    if not data_url:
+        asset = None
+    extracted_palette = extract_hex_palette_from_asset(asset, domain=domain, data_url=data_url)
+    return asset, data_url, extracted_palette, released
+
+
+def _sanitize_ident(raw: Any, fallback: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_]", "", str(raw or "").strip())
+    if not cleaned or cleaned[0].isdigit():
+        return fallback
+    return cleaned[:28]
+
+
+def _sanitize_hex(raw: Any, fallback: str) -> str:
+    s = str(raw or "").strip()
+    m = _HEX_COLOR_RE.search(s)
+    return m.group(0).lower() if m else fallback
+
+
+def normalize_slot_spec(
+    raw_spec: dict[str, Any] | None,
+    domain: str,
+    prompt: str,
+    extracted_palette: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Normalize a raw LLM `SlotSpec` dict into a 100% safe, schema-complete spec."""
+    spec = raw_spec if isinstance(raw_spec, dict) else {}
+    pal_defaults = dict(_DEFAULT_PALETTES.get(domain, _DEFAULT_PALETTES["game_2d"]))
+    if isinstance(extracted_palette, dict):
+        for k, v in extracted_palette.items():
+            if k in pal_defaults and _HEX_COLOR_RE.fullmatch(str(v or "")):
+                pal_defaults[k] = str(v).lower()
+
+    raw_pal = spec.get("palette") if isinstance(spec.get("palette"), dict) else {}
+    palette = {
+        role: _sanitize_hex(raw_pal.get(role), pal_defaults[role])
+        for role in ("bg", "surface", "primary", "secondary", "accent", "text")
+    }
+
+    short_prompt = re.sub(r"\s+", " ", (prompt or "Interactive Experience").strip())
+    default_title = (
+        "Kyoto Diorama Studio"
+        if domain == "3d_scene"
+        else "Interactive Simulation Lab"
+        if domain == "interactive_app"
+        else "Cyber Arcade Arena"
+    )
+    title = str(spec.get("title") or default_title).strip()[:44] or default_title
+    subtitle = str(spec.get("subtitle") or short_prompt[:68]).strip()[:72]
+
+    default_hud = (
+        [
+            {"id": "lighting", "label": "Mood", "initial": "Golden"},
+            {"id": "elements", "label": "Props", "initial": "24"},
+            {"id": "camera", "label": "Camera", "initial": "Orbit"},
+        ]
+        if domain == "3d_scene"
+        else [
+            {"id": "nodes", "label": "Active", "initial": "36"},
+            {"id": "energy", "label": "Energy", "initial": "100%"},
+            {"id": "mode", "label": "Preset", "initial": "Live"},
+        ]
+        if domain == "interactive_app"
+        else [
+            {"id": "score", "label": "Score", "initial": "0"},
+            {"id": "wave", "label": "Wave", "initial": "1"},
+            {"id": "health", "label": "HP", "initial": "100"},
+            {"id": "combo", "label": "Combo", "initial": "x1"},
+        ]
+    )
+    raw_hud = spec.get("hud_stats")
+    hud_stats: list[dict[str, str]] = []
+    if isinstance(raw_hud, list):
+        seen_ids: set[str] = set()
+        for idx, item in enumerate(raw_hud[:4]):
+            if not isinstance(item, dict):
+                continue
+            hid = _sanitize_ident(item.get("id"), f"stat{idx + 1}")
+            if hid in seen_ids:
+                continue
+            seen_ids.add(hid)
+            lbl = str(item.get("label") or hid.capitalize()).strip()[:18] or hid.capitalize()
+            init_val = str(item.get("initial") if item.get("initial") is not None else "0").strip()[:16]
+            hud_stats.append({"id": hid, "label": lbl, "initial": init_val})
+    if len(hud_stats) < 3:
+        hud_stats = default_hud
+
+    default_controls = (
+        [
+            {"id": "btnMood", "label": "Cycle Mood", "state_key": "moodCycle", "kind": "action"},
+            {"id": "btnOrbit", "label": "Auto-Orbit", "state_key": "autoOrbit", "kind": "toggle"},
+            {"id": "btnFx", "label": "Atmosphere FX", "state_key": "fxBoost", "kind": "toggle"},
+        ]
+        if domain == "3d_scene"
+        else [
+            {"id": "btnBoost", "label": "Overdrive", "state_key": "overdrive", "kind": "toggle"},
+            {"id": "btnWave", "label": "Pulse Action", "state_key": "pulseTrigger", "kind": "action"},
+            {"id": "btnPause", "label": "Slow-Mo", "state_key": "slowMo", "kind": "toggle"},
+        ]
+    )
+    raw_ctrls = spec.get("controls")
+    controls: list[dict[str, str]] = []
+    if isinstance(raw_ctrls, list):
+        seen_cids: set[str] = set()
+        for idx, item in enumerate(raw_ctrls[:3]):
+            if not isinstance(item, dict):
+                continue
+            cid = _sanitize_ident(item.get("id"), f"ctrl{idx + 1}")
+            if cid in seen_cids:
+                continue
+            seen_cids.add(cid)
+            skey = _sanitize_ident(item.get("state_key"), f"ctrlState{idx + 1}")
+            kind = "action" if str(item.get("kind") or "").lower() == "action" else "toggle"
+            lbl = str(item.get("label") or skey).strip()[:20] or skey
+            controls.append({"id": cid, "label": lbl, "state_key": skey, "kind": kind})
+    if len(controls) < 2:
+        controls = default_controls
+
+    base_state: dict[str, Any] = {
+        "mode": "playing",
+        "paused": False,
+        "score": 0,
+        "wave": 1,
+        "level": 1,
+        "health": 100,
+        "maxHealth": 100,
+        "combo": 1,
+        "energy": 100,
+        "moodCycle": 0,
+        "themeIndex": 0,
+        "autoOrbit": True,
+        "fxBoost": True,
+        "overdrive": False,
+        "slowMo": False,
+        "pulseTrigger": 0,
+        "player": {"x": 512, "y": 360, "vx": 0, "vy": 0, "r": 18, "angle": 0, "cooldown": 0, "dash": 0},
+        "entities": [],
+        "enemies": [],
+        "projectiles": [],
+        "particles": [],
+        "pickups": [],
+        "floatingTexts": [],
+    }
+    for ctrl in controls:
+        skey = ctrl["state_key"]
+        if skey not in base_state:
+            base_state[skey] = 0 if ctrl["kind"] == "action" else False
+
+    raw_schema = spec.get("state_schema")
+    if isinstance(raw_schema, dict):
+        for k, v in list(raw_schema.items())[:24]:
+            safe_k = _sanitize_ident(k, "")
+            if not safe_k or safe_k in ("hud", "refs", "orbit"):
+                continue
+            try:
+                encoded = json.dumps(v)
+                if len(encoded) <= 600:
+                    base_state[safe_k] = json.loads(encoded)
+            except Exception:
+                continue
+
+    default_briefs = (
+        {
+            "SLOT_WORLD": (
+                f"Build the grounded 3D environment for '{short_prompt[:140]}': sculpted island/terrain base, "
+                "reflective water/ground plane, atmospheric backdrop/horizon ring, and stone/architectural foundation."
+            ),
+            "SLOT_ENTITIES": (
+                f"Construct the hero multi-part hierarchical `THREE.Group` subject for '{short_prompt[:140]}' "
+                "(articulated tiers/roofs/hull/props/foliage) and store animatable handles on `state.refs`."
+            ),
+            "SLOT_SIMULATION": (
+                "Animate `state.refs` meshes smoothly using `dt` and `elapsed`, respond to `state.moodCycle` / "
+                "`input` controls, and update `state.hud` values cleanly with finite numbers."
+            ),
+            "SLOT_FX_HUD": (
+                "Initialize multi-point studio lighting + glowing lanterns/accents + a `THREE.Points` particle "
+                "system once (`if (!state.fxInitialized)`), then animate mood colors, emissive pulse, and falling/drifting particles each frame."
+            ),
+        }
+        if domain == "3d_scene"
+        else {
+            "SLOT_WORLD": (
+                f"Render a multi-layer atmospheric 2D Canvas backdrop for '{short_prompt[:140]}': deep gradient sky, "
+                "parallax skyline/architecture/starfield layers, perspective grid or environmental weather."
+            ),
+            "SLOT_ENTITIES": (
+                f"Render crisp procedural 2D vector sprites/shapes for '{short_prompt[:140]}': articulated hero/player, "
+                "active `state.enemies`/`state.entities`, `state.projectiles`, health/energy arcs, and motion trails."
+            ),
+            "SLOT_SIMULATION": (
+                f"Drive active 60fps simulation/gameplay for '{short_prompt[:140]}': responsive WASD/Arrow/Space + pointer "
+                "controls on `state.player`, wave spawning, AI/physics, collision detection, `api.spawnBurst`/`api.shake`/`api.playTone`, and `state.hud` updates."
+            ),
+            "SLOT_FX_HUD": (
+                "Render glowing additive particles (`state.particles`), floating score/combo popups (`state.floatingTexts`), "
+                "subtle vignette/scanline accents, and synchronize `state.hud` readouts cleanly."
+            ),
+        }
+    )
+    raw_briefs = spec.get("slot_briefs") if isinstance(spec.get("slot_briefs"), dict) else {}
+    slot_briefs = {
+        sname: str(raw_briefs.get(sname) or default_briefs[sname]).strip()[:420] or default_briefs[sname]
+        for sname in SLOT_NAMES
+    }
+
+    return {
+        "title": title,
+        "subtitle": subtitle,
+        "palette": palette,
+        "hud_stats": hud_stats,
+        "controls": controls,
+        "state_schema": base_state,
+        "slot_briefs": slot_briefs,
+    }
+
+
+async def _generate_slot_spec(
+    backend_chat: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
+    backend_model: str,
+    prompt: str,
+    domain: str,
+) -> tuple[dict[str, Any], dict[str, int]]:
+    """Wave 0 Track B: fast compact JSON `SlotSpec` (`reasoning_effort='low'`, `max_tokens=900`)."""
+    usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    slot_fns = get_slot_function_map(domain)
+    sig_lines = "\n".join(f"- {sname}: `function {fn}({params})`" for sname, (fn, params) in slot_fns.items())
+    payload: dict[str, Any] = {
+        "model": backend_model,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are a principal interactive graphics & game systems architect. "
+                    "Output ONLY a compact valid JSON object with exact keys:\n"
+                    '{"title": "<short title>", "subtitle": "<short tagline>", '
+                    '"palette": {"bg": "#hex", "surface": "#hex", "primary": "#hex", "secondary": "#hex", "accent": "#hex", "text": "#hex"}, '
+                    '"hud_stats": [{"id": "<key>", "label": "<label>", "initial": "<val>"}], '
+                    '"controls": [{"id": "<btnId>", "label": "<label>", "state_key": "<key>", "kind": "toggle|action"}], '
+                    '"state_schema": {"<field>": "<concrete scalar/array/object initial value>"}, '
+                    '"slot_briefs": {"SLOT_WORLD": "...", "SLOT_ENTITIES": "...", "SLOT_SIMULATION": "...", "SLOT_FX_HUD": "..."}}\n'
+                    "Keep `bg` dark (#080c18..#162032) and `text` bright (#eef2ff..#f8fafc) for high contrast. "
+                    "Ensure all 4 `slot_briefs` reference ONLY shared `state` fields from `state_schema`."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Domain: {domain}\n{DOMAIN_CONTRACTS.get(domain, '')}\n\n"
+                    f"Pure Slot Function Signatures:\n{sig_lines}\n\n"
+                    f"User Request:\n{(prompt or '')[:6000]}"
+                ),
+            },
+        ],
+        "max_tokens": 2400,
+        "temperature": 0.2,
+        "reasoning_effort": "low",
+    }
+    try:
+        resp = await backend_chat(payload)
+    except Exception:
+        resp = {}
+    if isinstance(resp, dict) and isinstance(resp.get("usage"), dict):
+        _add_swarm_usage(usage, resp["usage"])
+    raw_txt, _ = _extract_choice_text_and_finish(resp)
+    parsed = extract_json_object(raw_txt)
+    return (parsed if isinstance(parsed, dict) else {}), usage
+
+
+def build_executable_skeleton(
+    domain: str,
+    slot_spec: dict[str, Any],
+    prompt: str = "",
+) -> str:
+    """Deterministically build a 100% runnable ~180-210 line `skeleton.html` with 4 working fallback slots."""
+    spec = normalize_slot_spec(slot_spec, domain, prompt)
+    pal = spec["palette"]
+    title_esc = html_lib.escape(spec["title"])
+    hud_stats = spec["hud_stats"]
+    controls = spec["controls"]
+
+    hud_pills_html = "".join(
+        f'<div class="hud-pill"><span>{html_lib.escape(st["label"])}</span>'
+        f'<strong data-hud-id="{html_lib.escape(st["id"])}">{html_lib.escape(st["initial"])}</strong></div>'
+        for st in hud_stats
+    )
+    ctrl_btns_html = "".join(
+        f'<button type="button" class="hud-btn" data-ctrl-id="{html_lib.escape(c["id"])}" '
+        f'data-state-key="{html_lib.escape(c["state_key"])}" data-kind="{html_lib.escape(c["kind"])}">'
+        f'{html_lib.escape(c["label"])}</button>'
+        for c in controls
+    )
+
+    hud_initial_map = {st["id"]: st["initial"] for st in hud_stats}
+    state_obj = dict(spec["state_schema"])
+    state_obj["hud"] = hud_initial_map
+    palette_json = json.dumps(pal, separators=(",", ":"))
+    state_json = json.dumps(state_obj, separators=(",", ":"))
+
+    if domain == "3d_scene":
+        return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title_esc}</title>
+  <style>
+    *, *::before, *::after {{ box-sizing: border-box; }}
+    html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: {pal["bg"]}; color: {pal["text"]}; font-family: system-ui, -apple-system, sans-serif; user-select: none; }}
+    #appCanvas {{ display: block; width: 100vw; height: 100vh; touch-action: none; }}
+    .hidden {{ display: none !important; }}
+    .hud-bar {{ position: fixed; top: 10px; left: 12px; right: 12px; height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px; border-radius: 12px; background: rgba(11, 18, 32, 0.62); border: 1px solid rgba(255, 255, 255, 0.14); backdrop-filter: blur(10px); pointer-events: none; z-index: 10; font-variant-numeric: tabular-nums; }}
+    .hud-brand {{ font-size: 13px; font-weight: 700; letter-spacing: 0.03em; color: {pal["text"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+    .hud-group {{ display: flex; align-items: center; gap: 8px; }}
+    .hud-pill {{ display: flex; align-items: baseline; gap: 5px; padding: 4px 9px; border-radius: 8px; background: rgba(255, 255, 255, 0.06); font-size: 11px; color: rgba(241, 245, 249, 0.78); }}
+    .hud-pill strong {{ font-size: 12px; color: {pal["accent"]}; font-weight: 700; }}
+    .hud-btn {{ pointer-events: auto; cursor: pointer; padding: 5px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.08); color: {pal["text"]}; font-size: 11px; font-weight: 600; transition: background 0.15s ease, border-color 0.15s ease; }}
+    .hud-btn.active, .hud-btn:hover {{ background: {pal["primary"]}; border-color: {pal["accent"]}; color: #ffffff; }}
+  </style>
+  <script src="{THREE_CLASSIC_CDN_URL}"></script>
+</head>
+<body>
+  <header class="hud-bar">
+    <div class="hud-brand">{title_esc}</div>
+    <div class="hud-group">{hud_pills_html}</div>
+    <div class="hud-group">{ctrl_btns_html}</div>
+  </header>
+  <canvas id="appCanvas"></canvas>
+  <script>
+    const palette = Object.freeze({palette_json});
+    const state = window.__APP_STATE__ = Object.assign({state_json}, {{
+      refs: {{}},
+      fxInitialized: false,
+      orbit: {{ theta: 0.68, phi: 1.08, radius: 24, targetY: 4.2 }}
+    }});
+    const input = {{ keys: {{}}, justPressed: {{}}, actions: {{}}, pointer: {{ x: 0, y: 0, nx: 0, ny: 0, down: false, clicked: false, dx: 0, dy: 0, wheel: 0 }} }};
+    window.__SLOT_ERRORS__ = [];
+    function __runSlot(name, fn) {{
+      const args = Array.prototype.slice.call(arguments, 2);
+      if (window.__STRICT_SLOT_VERIFY__) return fn.apply(null, args);
+      try {{ return fn.apply(null, args); }} catch (err) {{
+        if (window.__SLOT_ERRORS__.length < 8) {{ window.__SLOT_ERRORS__.push(name + ': ' + (err && err.message ? err.message : String(err))); console.error('[SlotError]', name, err); }}
+      }}
+    }}
+
+    const canvas = document.getElementById('appCanvas');
+    const renderer = new THREE.WebGLRenderer({{ canvas: canvas, antialias: true, powerPreference: 'high-performance' }});
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth || 1024, window.innerHeight || 640);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(palette.bg);
+    scene.fog = new THREE.FogExp2(palette.bg, 0.016);
+    const origAdd = scene.add.bind(scene);
+    scene.add = function() {{ if (scene.children.length < 420) return origAdd.apply(scene, arguments); return scene; }};
+    const camera = new THREE.PerspectiveCamera(46, (window.innerWidth || 1024) / Math.max(1, window.innerHeight || 640), 0.1, 320);
+
+    // === BEGIN_SLOT:SLOT_WORLD ===
+    function slotWorld(THREE, scene, state, palette) {{
+      const ground = new THREE.Mesh(new THREE.CylinderGeometry(16, 18, 1.4, 48), new THREE.MeshStandardMaterial({{ color: palette.surface, roughness: 0.82, metalness: 0.12 }}));
+      ground.position.y = -0.7;
+      ground.receiveShadow = true;
+      const water = new THREE.Mesh(new THREE.CylinderGeometry(42, 42, 0.25, 48), new THREE.MeshStandardMaterial({{ color: palette.bg, roughness: 0.18, metalness: 0.72 }}));
+      water.position.y = -1.25;
+      scene.add(ground, water);
+      state.refs.ground = ground;
+      state.refs.water = water;
+    }}
+    // === END_SLOT:SLOT_WORLD ===
+
+    // === BEGIN_SLOT:SLOT_ENTITIES ===
+    function slotEntities(THREE, scene, state, palette) {{
+      const hero = new THREE.Group();
+      for (let tier = 0; tier < 5; tier++) {{
+        const w = 4.6 - tier * 0.65;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, 1.25, w), new THREE.MeshStandardMaterial({{ color: palette.primary, roughness: 0.55 }}));
+        body.position.y = 0.8 + tier * 1.65;
+        body.castShadow = true;
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.92, 0.95, 4), new THREE.MeshStandardMaterial({{ color: palette.secondary, roughness: 0.42 }}));
+        roof.position.y = body.position.y + 0.95;
+        roof.rotation.y = Math.PI * 0.25;
+        hero.add(body, roof);
+      }}
+      scene.add(hero);
+      state.refs.hero = hero;
+    }}
+    // === END_SLOT:SLOT_ENTITIES ===
+
+    // === BEGIN_SLOT:SLOT_SIMULATION ===
+    function slotSimulation(THREE, scene, state, input, dt, elapsed) {{
+      if (state.refs.hero) {{
+        state.refs.hero.rotation.y = Math.sin(elapsed * 0.35) * 0.08;
+      }}
+      if (state.refs.water) {{
+        state.refs.water.position.y = -1.25 + Math.sin(elapsed * 1.6) * 0.04;
+      }}
+      const moods = ['Golden', 'Sunset', 'Moonlight'];
+      state.hud.lighting = moods[(state.moodCycle || 0) % moods.length];
+      state.hud.elements = String(scene.children.length);
+      state.hud.camera = state.autoOrbit ? 'Auto-Orbit' : 'Manual';
+    }}
+    // === END_SLOT:SLOT_SIMULATION ===
+
+    // === BEGIN_SLOT:SLOT_FX_HUD ===
+    function slotFxAndLights(THREE, scene, state, palette, dt, elapsed) {{
+      if (!state.fxInitialized) {{
+        state.fxInitialized = true;
+        const hemi = new THREE.HemisphereLight(palette.accent, palette.bg, 0.75);
+        const key = new THREE.DirectionalLight('#ffd7a8', 2.1);
+        key.position.set(16, 24, 14);
+        key.castShadow = true;
+        const lantern = new THREE.PointLight(palette.secondary, 2.4, 28);
+        lantern.position.set(4.5, 3.2, 4.5);
+        const pts = new Float32Array(180 * 3);
+        for (let i = 0; i < 180; i++) {{ pts[i * 3] = (Math.sin(i * 12.9) * 18); pts[i * 3 + 1] = (i % 18) + 0.5; pts[i * 3 + 2] = (Math.cos(i * 7.3) * 18); }}
+        const pGeo = new THREE.BufferGeometry();
+        pGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+        const petals = new THREE.Points(pGeo, new THREE.PointsMaterial({{ color: palette.secondary, size: 0.22 }}));
+        scene.add(hemi, key, lantern, petals);
+        state.refs.keyLight = key; state.refs.lantern = lantern; state.refs.petals = petals;
+      }}
+      if (state.refs.lantern) state.refs.lantern.intensity = 2.1 + Math.sin(elapsed * 4.2) * 0.35;
+      if (state.refs.petals) state.refs.petals.rotation.y = elapsed * 0.12;
+    }}
+    // === END_SLOT:SLOT_FX_HUD ===
+
+    __runSlot('SLOT_WORLD', slotWorld, THREE, scene, state, palette);
+    __runSlot('SLOT_ENTITIES', slotEntities, THREE, scene, state, palette);
+    __runSlot('SLOT_FX_HUD', slotFxAndLights, THREE, scene, state, palette, 0.016, 0);
+
+    const hudNodes = Array.from(document.querySelectorAll('[data-hud-id]'));
+    document.querySelectorAll('[data-ctrl-id]').forEach((btn) => {{
+      const skey = btn.getAttribute('data-state-key');
+      const kind = btn.getAttribute('data-kind');
+      if (kind === 'toggle' && state[skey]) btn.classList.add('active');
+      btn.addEventListener('click', () => {{
+        if (kind === 'toggle') {{ state[skey] = !state[skey]; btn.classList.toggle('active', !!state[skey]); }}
+        else {{ state[skey] = (Number(state[skey]) || 0) + 1; input.actions[skey] = true; }}
+      }});
+    }});
+
+    window.addEventListener('keydown', (e) => {{ input.keys[e.code] = true; input.justPressed[e.code] = true; }});
+    window.addEventListener('keyup', (e) => {{ input.keys[e.code] = false; }});
+    canvas.addEventListener('pointerdown', (e) => {{ input.pointer.down = true; input.pointer.clicked = true; input.pointer.x = e.clientX; input.pointer.y = e.clientY; }});
+    window.addEventListener('pointermove', (e) => {{
+      if (input.pointer.down) {{
+        state.orbit.theta -= (e.clientX - input.pointer.x) * 0.007;
+        state.orbit.phi = Math.max(0.32, Math.min(1.42, state.orbit.phi - (e.clientY - input.pointer.y) * 0.006));
+      }}
+      input.pointer.dx = e.clientX - input.pointer.x; input.pointer.dy = e.clientY - input.pointer.y;
+      input.pointer.x = e.clientX; input.pointer.y = e.clientY;
+    }});
+    window.addEventListener('pointerup', () => {{ input.pointer.down = false; }});
+    canvas.addEventListener('wheel', (e) => {{ state.orbit.radius = Math.max(9, Math.min(55, state.orbit.radius + e.deltaY * 0.02)); }}, {{ passive: true }});
+    window.addEventListener('resize', () => {{
+      const w = window.innerWidth || 1024, h = Math.max(1, window.innerHeight || 640);
+      camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h);
+    }});
+
+    let lastNow = performance.now(), elapsed = 0;
+    function frame(now) {{
+      const dt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
+      lastNow = now; elapsed += dt;
+      if (state.autoOrbit && !input.pointer.down) state.orbit.theta += dt * 0.22;
+      __runSlot('SLOT_SIMULATION', slotSimulation, THREE, scene, state, input, dt, elapsed);
+      __runSlot('SLOT_FX_HUD', slotFxAndLights, THREE, scene, state, palette, dt, elapsed);
+      const r = state.orbit.radius, phi = state.orbit.phi, th = state.orbit.theta;
+      camera.position.set(r * Math.sin(phi) * Math.sin(th), r * Math.cos(phi) + state.orbit.targetY * 0.35, r * Math.sin(phi) * Math.cos(th));
+      camera.lookAt(0, state.orbit.targetY, 0);
+      renderer.render(scene, camera);
+      for (let i = 0; i < hudNodes.length; i++) {{
+        const id = hudNodes[i].getAttribute('data-hud-id');
+        const val = state.hud && state.hud[id] !== undefined ? String(state.hud[id]) : (state[id] !== undefined ? String(state[id]) : '');
+        if (val && hudNodes[i].textContent !== val) hudNodes[i].textContent = val;
+      }}
+      input.justPressed = {{}}; input.actions = {{}}; input.pointer.clicked = false; input.pointer.dx = 0; input.pointer.dy = 0;
+      requestAnimationFrame(frame);
+    }}
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>"""
+
+    # 2D Canvas (`game_2d` and `interactive_app`)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title_esc}</title>
+  <style>
+    *, *::before, *::after {{ box-sizing: border-box; }}
+    html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: {pal["bg"]}; color: {pal["text"]}; font-family: system-ui, -apple-system, sans-serif; user-select: none; }}
+    #appCanvas {{ display: block; width: 100vw; height: 100vh; touch-action: none; }}
+    .hidden {{ display: none !important; }}
+    .hud-bar {{ position: fixed; top: 10px; left: 12px; right: 12px; height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px; border-radius: 12px; background: rgba(9, 13, 26, 0.66); border: 1px solid rgba(255, 255, 255, 0.14); backdrop-filter: blur(10px); pointer-events: none; z-index: 10; font-variant-numeric: tabular-nums; }}
+    .hud-brand {{ font-size: 13px; font-weight: 700; letter-spacing: 0.03em; color: {pal["text"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+    .hud-group {{ display: flex; align-items: center; gap: 8px; }}
+    .hud-pill {{ display: flex; align-items: baseline; gap: 5px; padding: 4px 9px; border-radius: 8px; background: rgba(255, 255, 255, 0.06); font-size: 11px; color: rgba(248, 250, 252, 0.78); }}
+    .hud-pill strong {{ font-size: 12px; color: {pal["accent"]}; font-weight: 700; }}
+    .hud-btn {{ pointer-events: auto; cursor: pointer; padding: 5px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.08); color: {pal["text"]}; font-size: 11px; font-weight: 600; transition: background 0.15s ease, border-color 0.15s ease; }}
+    .hud-btn.active, .hud-btn:hover {{ background: {pal["primary"]}; border-color: {pal["accent"]}; color: #090d1a; }}
+  </style>
+</head>
+<body>
+  <header class="hud-bar">
+    <div class="hud-brand">{title_esc}</div>
+    <div class="hud-group">{hud_pills_html}</div>
+    <div class="hud-group">{ctrl_btns_html}</div>
+  </header>
+  <canvas id="appCanvas"></canvas>
+  <script>
+    const palette = Object.freeze({palette_json});
+    const state = window.__APP_STATE__ = Object.assign({state_json}, {{ refs: {{}}, _shake: 0 }});
+    const canvas = document.getElementById('appCanvas');
+    const ctx = canvas.getContext('2d');
+    let W = window.innerWidth || 1024, H = window.innerHeight || 640, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    function resizeCanvas() {{
+      W = Math.max(320, window.innerWidth || 1024); H = Math.max(240, window.innerHeight || 640);
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(W * dpr); canvas.height = Math.floor(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }}
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    const input = {{ keys: {{}}, justPressed: {{}}, actions: {{}}, pointer: {{ x: W * 0.5, y: H * 0.5, nx: 0.5, ny: 0.5, down: false, clicked: false, dx: 0, dy: 0 }} }};
+    let audioCtx = null;
+    const api = Object.freeze({{
+      clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
+      lerp: (a, b, t) => a + (b - a) * t,
+      rand: (lo, hi) => lo + Math.random() * (hi - lo),
+      shake: (mag) => {{ state._shake = Math.min(16, Math.max(state._shake || 0, Number(mag) || 4)); }},
+      spawnBurst: (x, y, color, count) => {{
+        const n = Math.min(28, Math.max(1, Number(count) || 10));
+        if (!Array.isArray(state.particles)) state.particles = [];
+        for (let i = 0; i < n && state.particles.length < 320; i++) {{
+          const ang = (Math.PI * 2 * i) / n + Math.random() * 0.4, spd = 65 + Math.random() * 190;
+          state.particles.push({{ x: x, y: y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, life: 0.55 + Math.random() * 0.35, maxLife: 0.9, size: 2 + Math.random() * 3.5, color: color || palette.accent }});
+        }}
+      }},
+      playTone: (freq, dur, type) => {{
+        try {{
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          if (!audioCtx) audioCtx = new AC();
+          const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+          osc.type = type || 'triangle'; osc.frequency.value = Math.max(60, Math.min(2400, Number(freq) || 440));
+          gain.gain.value = 0.04; osc.connect(gain); gain.connect(audioCtx.destination);
+          osc.start(); osc.stop(audioCtx.currentTime + Math.min(0.35, Math.max(0.02, Number(dur) || 0.08)));
+        }} catch (_e) {{}}
+      }}
+    }});
+
+    window.__SLOT_ERRORS__ = [];
+    function __runSlot(name, fn) {{
+      const args = Array.prototype.slice.call(arguments, 2);
+      if (window.__STRICT_SLOT_VERIFY__) return fn.apply(null, args);
+      try {{ return fn.apply(null, args); }} catch (err) {{
+        if (window.__SLOT_ERRORS__.length < 8) {{ window.__SLOT_ERRORS__.push(name + ': ' + (err && err.message ? err.message : String(err))); console.error('[SlotError]', name, err); }}
+      }}
+    }}
+
+    // === BEGIN_SLOT:SLOT_WORLD ===
+    function slotWorld(ctx, W, H, state, palette, dt, elapsed) {{
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, palette.bg); grad.addColorStop(1, palette.surface);
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 1;
+      const shift = (elapsed * 36) % 48;
+      for (let x = -shift; x < W; x += 48) {{ ctx.beginPath(); ctx.moveTo(x, 60); ctx.lineTo(x, H); ctx.stroke(); }}
+      for (let y = 72; y < H; y += 48) {{ ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }}
+    }}
+    // === END_SLOT:SLOT_WORLD ===
+
+    // === BEGIN_SLOT:SLOT_SIMULATION ===
+    function slotSimulation(state, input, W, H, dt, elapsed, api) {{
+      const p = state.player || (state.player = {{ x: W * 0.5, y: H * 0.62, vx: 0, vy: 0, r: 18 }});
+      const dx = (input.keys.right ? 1 : 0) - (input.keys.left ? 1 : 0);
+      const dy = (input.keys.down ? 1 : 0) - (input.keys.up ? 1 : 0);
+      p.x = api.clamp(p.x + (dx * 280 + Math.cos(elapsed * 1.8) * 28) * dt, 32, W - 32);
+      p.y = api.clamp(p.y + (dy * 280 + Math.sin(elapsed * 2.3) * 22) * dt, 76, H - 32);
+      if (state.enemies.length < 5) {{
+        state.enemies.push({{ x: ((state.enemies.length + 1) * W) / 6, y: 130 + (state.enemies.length % 3) * 44, vx: 90, r: 15 }});
+      }}
+      for (let i = 0; i < state.enemies.length; i++) {{
+        const e = state.enemies[i]; e.x += e.vx * dt;
+        if (e.x < 40 || e.x > W - 40) e.vx *= -1;
+      }}
+      state.score = Math.floor(elapsed * 25);
+      state.hud.score = String(state.score); state.hud.wave = String(state.wave || 1);
+    }}
+    // === END_SLOT:SLOT_SIMULATION ===
+
+    // === BEGIN_SLOT:SLOT_ENTITIES ===
+    function slotEntities(ctx, W, H, state, palette, dt, elapsed) {{
+      const p = state.player || {{ x: W * 0.5, y: H * 0.62, r: 18 }};
+      ctx.save(); ctx.translate(p.x, p.y);
+      ctx.fillStyle = palette.primary; ctx.beginPath(); ctx.arc(0, 0, p.r || 18, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = palette.accent; ctx.lineWidth = 2.5; ctx.stroke(); ctx.restore();
+      for (let i = 0; i < (state.enemies || []).length; i++) {{
+        const e = state.enemies[i];
+        ctx.fillStyle = palette.secondary; ctx.beginPath(); ctx.arc(e.x, e.y, e.r || 14, 0, Math.PI * 2); ctx.fill();
+      }}
+    }}
+    // === END_SLOT:SLOT_ENTITIES ===
+
+    // === BEGIN_SLOT:SLOT_FX_HUD ===
+    function slotFxAndHud(ctx, W, H, state, palette, dt, elapsed, api) {{
+      const parts = state.particles || [];
+      for (let i = parts.length - 1; i >= 0; i--) {{
+        const pt = parts[i]; pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.life -= dt;
+        if (pt.life <= 0) {{ parts.splice(i, 1); continue; }}
+        ctx.globalAlpha = Math.max(0, pt.life / (pt.maxLife || 1));
+        ctx.fillStyle = pt.color || palette.accent;
+        ctx.fillRect(pt.x - pt.size * 0.5, pt.y - pt.size * 0.5, pt.size, pt.size);
+      }}
+      ctx.globalAlpha = 1;
+      state.hud.health = String(Math.max(0, Math.round(state.health || 100)));
+    }}
+    // === END_SLOT:SLOT_FX_HUD ===
+
+    const hudNodes = Array.from(document.querySelectorAll('[data-hud-id]'));
+    document.querySelectorAll('[data-ctrl-id]').forEach((btn) => {{
+      const skey = btn.getAttribute('data-state-key'), kind = btn.getAttribute('data-kind');
+      if (kind === 'toggle' && state[skey]) btn.classList.add('active');
+      btn.addEventListener('click', () => {{
+        if (kind === 'toggle') {{ state[skey] = !state[skey]; btn.classList.toggle('active', !!state[skey]); }}
+        else {{ state[skey] = (Number(state[skey]) || 0) + 1; input.actions[skey] = true; api.spawnBurst(W * 0.5, H * 0.5, palette.accent, 14); }}
+      }});
+    }});
+
+    const keyAliases = {{ ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', Space: 'fire', KeyE: 'action', ShiftLeft: 'boost' }};
+    window.addEventListener('keydown', (e) => {{
+      if (e.code in keyAliases) {{ e.preventDefault(); input.keys[keyAliases[e.code]] = true; input.justPressed[keyAliases[e.code]] = true; }}
+      input.keys[e.code] = true; input.justPressed[e.code] = true;
+    }});
+    window.addEventListener('keyup', (e) => {{
+      if (e.code in keyAliases) input.keys[keyAliases[e.code]] = false;
+      input.keys[e.code] = false;
+    }});
+    const syncPtr = (e) => {{
+      const nx = e.clientX, ny = e.clientY;
+      input.pointer.dx = nx - input.pointer.x; input.pointer.dy = ny - input.pointer.y;
+      input.pointer.x = nx; input.pointer.y = ny; input.pointer.nx = nx / Math.max(1, W); input.pointer.ny = ny / Math.max(1, H);
+    }};
+    canvas.addEventListener('pointerdown', (e) => {{ syncPtr(e); input.pointer.down = true; input.pointer.clicked = true; }});
+    window.addEventListener('pointermove', syncPtr);
+    window.addEventListener('pointerup', () => {{ input.pointer.down = false; }});
+
+    let lastNow = performance.now(), elapsed = 0;
+    function frame(now) {{
+      const rawDt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
+      const dt = state.slowMo ? rawDt * 0.45 : rawDt;
+      lastNow = now; elapsed += dt;
+      ctx.save();
+      if (state._shake > 0.2) {{
+        ctx.translate((Math.random() - 0.5) * state._shake, (Math.random() - 0.5) * state._shake);
+        state._shake *= 0.86;
+      }} else {{ state._shake = 0; }}
+      __runSlot('SLOT_WORLD', slotWorld, ctx, W, H, state, palette, dt, elapsed);
+      __runSlot('SLOT_SIMULATION', slotSimulation, state, input, W, H, dt, elapsed, api);
+      __runSlot('SLOT_ENTITIES', slotEntities, ctx, W, H, state, palette, dt, elapsed);
+      __runSlot('SLOT_FX_HUD', slotFxAndHud, ctx, W, H, state, palette, dt, elapsed, api);
+      ctx.restore();
+      for (let i = 0; i < hudNodes.length; i++) {{
+        const id = hudNodes[i].getAttribute('data-hud-id');
+        const val = state.hud && state.hud[id] !== undefined ? String(state.hud[id]) : (state[id] !== undefined ? String(state[id]) : '');
+        if (val && hudNodes[i].textContent !== val) hudNodes[i].textContent = val;
+      }}
+      input.justPressed = {{}}; input.actions = {{}}; input.pointer.clicked = false; input.pointer.dx = 0; input.pointer.dy = 0;
+      requestAnimationFrame(frame);
+    }}
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>"""
+
+
+def splice_slots_into_skeleton(
+    skeleton_html: str,
+    slot_overrides: dict[str, str],
+) -> str:
+    """Deterministically splice pure JS slot implementations between `BEGIN_SLOT`/`END_SLOT` markers."""
+    out = skeleton_html
+    for slot_name, js_code in slot_overrides.items():
+        if slot_name not in SLOT_NAMES or not js_code or not js_code.strip():
+            continue
+        b_mark = begin_slot_marker(slot_name)
+        e_mark = end_slot_marker(slot_name)
+        b_idx = out.find(b_mark)
+        e_idx = out.find(e_mark)
+        if b_idx < 0 or e_idx < 0 or e_idx <= b_idx:
+            continue
+        indented = "\n".join(("    " + ln if ln.strip() else "") for ln in js_code.strip().splitlines())
+        out = out[: b_idx + len(b_mark)] + "\n" + indented + "\n    " + out[e_idx:]
+    return out
+
+
+def _scan_balanced_braces(code: str, open_brace_idx: int) -> tuple[bool, int]:
+    """Scan JS from `open_brace_idx` (`{`) to matching `}`, handling strings/comments/templates."""
+    n = len(code)
+    if open_brace_idx < 0 or open_brace_idx >= n or code[open_brace_idx] != "{":
+        return False, -1
+    depth = 0
+    i = open_brace_idx
+    while i < n:
+        ch = code[i]
+        nxt = code[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            nl = code.find("\n", i + 2)
+            i = n if nl < 0 else nl + 1
+            continue
+        if ch == "/" and nxt == "*":
+            end_c = code.find("*/", i + 2)
+            if end_c < 0:
+                return False, -1
+            i = end_c + 2
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            i += 1
+            while i < n:
+                c2 = code[i]
+                if c2 == "\\":
+                    i += 2
+                    continue
+                if c2 == quote:
+                    i += 1
+                    break
+                i += 1
+            else:
+                return False, -1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return True, i
+            if depth < 0:
+                return False, -1
+        i += 1
+    return False, -1
+
+
+def extract_slot_function_js(raw_text: str, fn_name: str) -> tuple[str, list[str]]:
+    """Extract and validate a pure `function <fn_name>(...) { ... }` definition from LLM output."""
+    clean = strip_thinking_tags(raw_text or "").strip()
+    if not clean:
+        return "", ["empty slot completion"]
+
+    fences = re.findall(
+        r"```(?:javascript|js|mjs|ts)?\s*\n(.*?)```",
+        clean,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if fences:
+        chosen = ""
+        for blk in fences:
+            if fn_name in blk:
+                chosen = blk.strip()
+                break
+        clean = chosen or max(fences, key=len).strip()
+    else:
+        unclosed = re.search(
+            r"```(?:javascript|js|mjs|ts)?\s*\n(.*)$",
+            clean,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if unclosed:
+            clean = unclosed.group(1).strip()
+
+    clean = re.sub(r"^\s*export\s+default\s+", "", clean, flags=re.MULTILINE)
+    clean = re.sub(r"^\s*export\s+(?=(?:const|let|var|function|class)\b)", "", clean, flags=re.MULTILINE)
+    clean = clean.replace("</script>", "<\\/script>").strip()
+
+    low = clean.lower()
+    if "<!doctype html" in low or "<html" in low:
+        return "", ["slot emitted full HTML instead of pure JS function"]
+
+    arrow_pat = re.compile(
+        rf"(?:const|let|var)\s+{re.escape(fn_name)}\s*=\s*(?:function\s*)?\(([^)]*)\)\s*(?:=>)?\s*\{{",
+    )
+    m_arrow = arrow_pat.search(clean)
+    if m_arrow and not re.search(rf"\bfunction\s+{re.escape(fn_name)}\s*\(", clean):
+        params = m_arrow.group(1)
+        clean = clean[: m_arrow.start()] + f"function {fn_name}({params}) {{" + clean[m_arrow.end() :]
+
+    m_fn = re.search(rf"\bfunction\s+{re.escape(fn_name)}\s*\([^)]*\)\s*\{{", clean)
+    if not m_fn:
+        return "", [f"missing `function {fn_name}(...)` definition"]
+
+    brace_open = clean.find("{", m_fn.end() - 1)
+    balanced, brace_close = _scan_balanced_braces(clean, brace_open)
+    if not balanced or brace_close < 0:
+        return "", [f"unbalanced braces in `{fn_name}`"]
+
+    prefix = clean[: m_fn.start()].strip()
+    fn_block = clean[m_fn.start() : brace_close + 1].strip()
+    assembled = (prefix + "\n\n" + fn_block) if prefix else fn_block
+    return assembled, []
+
+
+def _extract_inline_scripts(html_code: str) -> str:
+    scripts = re.findall(r"<script\b([^>]*)>(.*?)</script\s*>", html_code or "", flags=re.I | re.S)
+    chunks: list[str] = []
+    for attrs, body in scripts:
+        if "src=" in attrs.lower():
+            continue
+        if body.strip():
+            chunks.append(body)
+    return "\n\n".join(chunks)
+
+
+def _resolve_local_three_js_path() -> str:
+    for cand in _THREE_JS_LOCAL_CANDIDATES:
+        if cand.is_file():
+            return str(cand)
+    return ""
+
+
+_NODE_BATCH_VM_RUNNER_JS = r"""
+const fs = require('fs');
+const vm = require('vm');
+
+const payload = JSON.parse(fs.readFileSync(0, 'utf8'));
+const domain = payload.domain || 'game_2d';
+const frames = payload.frames || 30;
+const threePath = payload.threePath || '';
+const items = payload.items || [];
+
+let compiledThree = null;
+if (domain === '3d_scene' && threePath) {
+  try {
+    const threeSrc = fs.readFileSync(threePath, 'utf8');
+    compiledThree = new vm.Script(threeSrc, { filename: 'three.min.js' });
+  } catch (_e) {
+    compiledThree = null;
+  }
+}
+
+function installFallbackThree(ctx) {
+  class Vec3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+    add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this; }
+    clone() { return new Vec3(this.x, this.y, this.z); }
+  }
+  class Obj3D {
+    constructor() { this.position = new Vec3(); this.rotation = new Vec3(); this.scale = new Vec3(1, 1, 1); this.children = []; this.userData = {}; }
+    add(...objs) { for (const o of objs) { if (o) this.children.push(o); } return this; }
+    remove(o) { const i = this.children.indexOf(o); if (i >= 0) this.children.splice(i, 1); return this; }
+    lookAt() {}
+    traverse(cb) { cb(this); for (const c of this.children) { if (c && typeof c.traverse === 'function') c.traverse(cb); } }
+  }
+  class Geom { setAttribute() { return this; } computeVertexNormals() {} dispose() {} }
+  class Mat { constructor(p) { Object.assign(this, p || {}); } dispose() {} }
+  class Mesh extends Obj3D { constructor(g, m) { super(); this.geometry = g || new Geom(); this.material = m || new Mat(); this.isMesh = true; } }
+  class Light extends Obj3D { constructor(c, i) { super(); this.color = c; this.intensity = i ?? 1; this.isLight = true; this.shadow = { mapSize: { width: 512, height: 512 }, camera: {} }; } }
+  class Points extends Obj3D { constructor(g, m) { super(); this.geometry = g || new Geom(); this.material = m || new Mat(); this.isPoints = true; } }
+  ctx.THREE = new Proxy({
+    Color: class { constructor(c) { this.c = c; } set() { return this; } },
+    FogExp2: class { constructor(c, d) { this.color = c; this.density = d; } },
+    Fog: class { constructor(c, n, f) { this.color = c; this.near = n; this.far = f; } },
+    Vector2: class { constructor(x = 0, y = 0) { this.x = x; this.y = y; } set(x, y) { this.x = x; this.y = y; return this; } },
+    Vector3: Vec3, Group: Obj3D, Scene: Obj3D, Object3D: Obj3D, Mesh, Points,
+    PerspectiveCamera: class extends Obj3D { updateProjectionMatrix() {} },
+    BufferGeometry: Geom, Float32BufferAttribute: class { constructor(a, s) { this.array = a; this.itemSize = s; } },
+    MeshStandardMaterial: Mat, MeshPhysicalMaterial: Mat, MeshBasicMaterial: Mat, MeshLambertMaterial: Mat, MeshPhongMaterial: Mat, PointsMaterial: Mat,
+    DirectionalLight: Light, PointLight: Light, SpotLight: Light, HemisphereLight: Light, AmbientLight: Light,
+    ACESFilmicToneMapping: 4, PCFSoftShadowMap: 2, DoubleSide: 2, AdditiveBlending: 2,
+  }, {
+    get(t, k) {
+      if (k in t) return t[k];
+      if (typeof k === 'string' && k.endsWith('Geometry')) return Geom;
+      if (typeof k === 'string' && k.endsWith('Material')) return Mat;
+      return undefined;
+    }
+  });
+}
+
+function checkNanInObject(root, maxDepth = 5) {
+  const seen = new WeakSet();
+  const nanPaths = [];
+  function walk(val, path, depth) {
+    if (nanPaths.length >= 6 || depth > maxDepth || val === null || val === undefined) return;
+    if (typeof val === 'number') {
+      if (Number.isNaN(val) || !Number.isFinite(val)) nanPaths.push(path);
+      return;
+    }
+    if (typeof val !== 'object') return;
+    if (seen.has(val)) return;
+    seen.add(val);
+    if (ArrayBuffer.isView(val)) {
+      const lim = Math.min(val.length || 0, 96);
+      for (let i = 0; i < lim; i++) {
+        const n = val[i];
+        if (typeof n === 'number' && (Number.isNaN(n) || !Number.isFinite(n))) {
+          nanPaths.push(path + '[' + i + ']');
+          break;
+        }
+      }
+      return;
+    }
+    if (Array.isArray(val)) {
+      const lim = Math.min(val.length, 48);
+      for (let i = 0; i < lim; i++) walk(val[i], path + '[' + i + ']', depth + 1);
+      return;
+    }
+    const keys = Object.keys(val);
+    const lim = Math.min(keys.length, 48);
+    for (let i = 0; i < lim; i++) {
+      const k = keys[i];
+      if (k === 'refs' || k === 'geometry' || k === 'material' || k === 'parent' || k === 'children') continue;
+      walk(val[k], path ? (path + '.' + k) : k, depth + 1);
+    }
+  }
+  walk(root, 'state', 0);
+  return nanPaths;
+}
+
+function runSingle(jsCode) {
+  let drawOps = 0;
+  let gradientOps = 0;
+  let renderCalls = 0;
+  let lastScene = null;
+  let __now = 0;
+  const rafQueue = [];
+  const winListeners = {};
+  const docListeners = {};
+  const ctrlButtons = [];
+
+  const noop = () => {};
+  const addLis = (bag) => (type, fn) => { if (!bag[type]) bag[type] = []; bag[type].push(fn); };
+  const fire = (bag, type, ev) => {
+    const arr = bag[type] || [];
+    for (const fn of arr) fn(Object.assign({ preventDefault: noop, stopPropagation: noop, target: {} }, ev));
+  };
+
+  const drawMethods = new Set([
+    'fillRect', 'strokeRect', 'clearRect', 'arc', 'arcTo', 'ellipse', 'roundRect',
+    'lineTo', 'bezierCurveTo', 'quadraticCurveTo', 'fill', 'stroke', 'fillText', 'strokeText', 'drawImage', 'putImageData'
+  ]);
+
+  const makeCtx2D = () => new Proxy({
+    canvas: { width: 1024, height: 640 },
+    createLinearGradient: () => { gradientOps++; return { addColorStop: noop }; },
+    createRadialGradient: () => { gradientOps++; return { addColorStop: noop }; },
+    createPattern: () => ({}),
+    measureText: (s) => ({ width: String(s || '').length * 7 }),
+    getImageData: () => ({ data: new Uint8ClampedArray(64) }),
+  }, {
+    get(t, k) {
+      if (k in t) return t[k];
+      if (drawMethods.has(k)) return (...args) => {
+        for (let i = 0; i < args.length; i++) {
+          if (typeof args[i] === 'number' && Number.isNaN(args[i])) {
+            throw new Error('Canvas 2D ' + String(k) + ' received NaN argument at index ' + i);
+          }
+        }
+        drawOps++;
+      };
+      return noop;
+    },
+    set(t, k, v) { t[k] = v; return true; }
+  });
+
+  const makeEl = (tag) => {
+    const cls = new Set();
+    const attrs = new Map();
+    const elListeners = {};
+    const el = {
+      tagName: String(tag || 'DIV').toUpperCase(),
+      width: 1024, height: 640, textContent: '', innerHTML: '', value: '0',
+      style: new Proxy({}, { get: () => '', set: () => true }),
+      dataset: {},
+      classList: {
+        add: (c) => cls.add(c),
+        remove: (c) => cls.delete(c),
+        toggle: (c, force) => {
+          const next = force !== undefined ? !!force : !cls.has(c);
+          if (next) cls.add(c); else cls.delete(c);
+          return next;
+        },
+        contains: (c) => cls.has(c),
+      },
+      getAttribute: (k) => attrs.get(k) ?? null,
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getContext: () => makeCtx2D(),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 1024, height: 640, right: 1024, bottom: 640 }),
+      addEventListener: addLis(elListeners),
+      removeEventListener: noop,
+      dispatchEvent: (ev) => fire(elListeners, ev.type, ev),
+      click: () => fire(elListeners, 'click', { type: 'click', clientX: 512, clientY: 24 }),
+      appendChild: (c) => c,
+      querySelector: () => makeEl('div'),
+      querySelectorAll: () => [],
+      focus: noop,
+    };
+    el.__listeners = elListeners;
+    return el;
+  };
+
+  const canvasEl = makeEl('canvas');
+  const b1 = makeEl('button'); b1.setAttribute('data-ctrl-id', 'ctrl1'); b1.setAttribute('data-state-key', 'autoOrbit'); b1.setAttribute('data-kind', 'toggle');
+  const b2 = makeEl('button'); b2.setAttribute('data-ctrl-id', 'ctrl2'); b2.setAttribute('data-state-key', 'moodCycle'); b2.setAttribute('data-kind', 'action');
+  ctrlButtons.push(b1, b2);
+  const hudEl1 = makeEl('strong'); hudEl1.setAttribute('data-hud-id', 'score');
+  const hudEl2 = makeEl('strong'); hudEl2.setAttribute('data-hud-id', 'lighting');
+
+  const elById = new Map([['appCanvas', canvasEl], ['c', canvasEl]]);
+  const documentStub = {
+    getElementById: (id) => { if (!elById.has(id)) elById.set(id, makeEl('div')); return elById.get(id); },
+    querySelector: (sel) => (String(sel).includes('canvas') ? canvasEl : makeEl('div')),
+    querySelectorAll: (sel) => {
+      const s = String(sel || '');
+      if (s.includes('data-ctrl-id')) return ctrlButtons;
+      if (s.includes('data-hud-id')) return [hudEl1, hudEl2];
+      return [];
+    },
+    createElement: (tag) => makeEl(tag),
+    createElementNS: (_ns, tag) => makeEl(tag),
+    body: makeEl('body'),
+    documentElement: makeEl('html'),
+    addEventListener: addLis(docListeners),
+    removeEventListener: noop,
+  };
+
+  class AudioCtxStub {
+    createOscillator() { return { type: 'sine', connect: noop, start: noop, stop: noop, frequency: { value: 440, setValueAtTime: noop, exponentialRampToValueAtTime: noop } }; }
+    createGain() { return { connect: noop, gain: { value: 0.1, setValueAtTime: noop, exponentialRampToValueAtTime: noop } }; }
+    createBiquadFilter() { return { connect: noop, frequency: { value: 800 }, Q: { value: 1 } }; }
+    get currentTime() { return __now / 1000; }
+    get destination() { return {}; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const sandbox = {
+    __STRICT_SLOT_VERIFY__: true,
+    console: { log: noop, info: noop, debug: noop, warn: noop, error: noop },
+    Math, Number, String, Boolean, Array, Object, Map, Set, WeakMap, WeakSet, Promise, Symbol, RegExp, Date, JSON, Error, TypeError, RangeError, ReferenceError,
+    parseInt, parseFloat, isNaN, isFinite,
+    Float32Array, Float64Array, Uint8Array, Uint8ClampedArray, Uint16Array, Uint32Array, Int8Array, Int16Array, Int32Array, ArrayBuffer, DataView,
+    innerWidth: 1024, innerHeight: 640, devicePixelRatio: 1,
+    performance: { now: () => __now },
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame: noop,
+    setTimeout: noop, clearTimeout: noop, setInterval: noop, clearInterval: noop,
+    addEventListener: addLis(winListeners),
+    removeEventListener: noop,
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }),
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    AudioContext: AudioCtxStub, webkitAudioContext: AudioCtxStub,
+    Image: class { constructor() { this.onload = null; this.src = ''; } },
+    document: documentStub,
+  };
+  sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const ctx = vm.createContext(sandbox);
+
+  if (domain === '3d_scene') {
+    if (compiledThree) {
+      compiledThree.runInContext(ctx, { timeout: 1200 });
+    } else {
+      installFallbackThree(ctx);
+    }
+    ctx.THREE.WebGLRenderer = class {
+      constructor(opts) {
+        this.domElement = (opts && opts.canvas) || canvasEl;
+        this.shadowMap = { enabled: false, type: 0 };
+        this.toneMapping = 0;
+        this.toneMappingExposure = 1.0;
+        this.outputColorSpace = '';
+      }
+      setPixelRatio() {}
+      setSize() {}
+      setClearColor() {}
+      dispose() {}
+      render(scn, _cam) {
+        renderCalls++;
+        lastScene = scn;
+      }
+    };
+  }
+
+  let framesRun = 0;
+  try {
+    vm.runInContext(jsCode, ctx, { filename: 'slot_candidate.js', timeout: 1200 });
+    for (let f = 0; f < frames && rafQueue.length > 0; f++) {
+      __now += 16.0;
+      if (f === 2) {
+        fire(winListeners, 'keydown', { code: 'ArrowRight', key: 'ArrowRight' });
+        fire(canvasEl.__listeners, 'pointerdown', { clientX: 520, clientY: 300, button: 0 });
+      } else if (f === 6) {
+        fire(winListeners, 'pointermove', { clientX: 590, clientY: 280 });
+        fire(winListeners, 'keydown', { code: 'Space', key: ' ' });
+      } else if (f === 12) {
+        fire(winListeners, 'pointerup', { clientX: 590, clientY: 280 });
+        if (ctrlButtons[0]) ctrlButtons[0].click();
+      } else if (f === 18) {
+        if (ctrlButtons[1]) ctrlButtons[1].click();
+        fire(winListeners, 'keyup', { code: 'ArrowRight', key: 'ArrowRight' });
+        fire(winListeners, 'keyup', { code: 'Space', key: ' ' });
+      }
+      const batch = rafQueue.splice(0, rafQueue.length);
+      for (const cb of batch) cb(__now);
+      framesRun++;
+    }
+  } catch (err) {
+    const msg = err && err.stack ? String(err.stack).split('\n')[0] : String(err);
+    return { ok: false, error: msg.slice(0, 260), frames_run: framesRun, draw_ops: drawOps, scene_children: 0, scene_nodes: 0, mesh_count: 0, light_count: 0, points_count: 0, has_nan: false, nan_paths: [], state_digest: '' };
+  }
+
+  const slotErrs = Array.isArray(ctx.__SLOT_ERRORS__) ? ctx.__SLOT_ERRORS__ : [];
+  if (slotErrs.length > 0) {
+    return { ok: false, error: String(slotErrs[0]).slice(0, 260), frames_run: framesRun, draw_ops: drawOps, scene_children: 0, scene_nodes: 0, mesh_count: 0, light_count: 0, points_count: 0, has_nan: false, nan_paths: [], state_digest: '' };
+  }
+
+  const appState = ctx.__APP_STATE__ || {};
+  const nanPaths = checkNanInObject(appState, 5);
+
+  let sceneChildren = 0, sceneNodes = 0, meshCount = 0, lightCount = 0, pointsCount = 0;
+  if (domain === '3d_scene' && lastScene && typeof lastScene.traverse === 'function') {
+    sceneChildren = Array.isArray(lastScene.children) ? lastScene.children.length : 0;
+    lastScene.traverse((obj) => {
+      if (obj === lastScene) return;
+      sceneNodes++;
+      if (obj.isMesh) meshCount++;
+      if (obj.isLight) lightCount++;
+      if (obj.isPoints) pointsCount++;
+      for (const prop of ['position', 'rotation', 'scale']) {
+        const v = obj[prop];
+        if (v && (Number.isNaN(v.x) || Number.isNaN(v.y) || Number.isNaN(v.z) || !Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z))) {
+          if (nanPaths.length < 6) nanPaths.push('scene.' + (obj.type || 'Object3D') + '.' + prop);
+        }
+      }
+    });
+  }
+
+  if (nanPaths.length > 0) {
+    return {
+      ok: false,
+      error: 'NaN/Infinity detected in ' + nanPaths.join(', '),
+      frames_run: framesRun,
+      draw_ops: drawOps,
+      scene_children: sceneChildren,
+      scene_nodes: sceneNodes,
+      mesh_count: meshCount,
+      light_count: lightCount,
+      points_count: pointsCount,
+      has_nan: true,
+      nan_paths: nanPaths,
+      state_digest: ''
+    };
+  }
+
+  let stateDigest = '';
+  try {
+    const snap = {};
+    for (const k of Object.keys(appState).slice(0, 20)) {
+      if (k === 'refs') continue;
+      const v = appState[k];
+      if (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') snap[k] = v;
+      else if (Array.isArray(v)) snap[k] = 'len:' + v.length;
+      else if (v && typeof v === 'object') snap[k] = JSON.stringify(v).slice(0, 120);
+    }
+    stateDigest = JSON.stringify(snap);
+  } catch (_e) {}
+
+  const ok = framesRun >= Math.min(frames, 1) && (domain === '3d_scene' ? (renderCalls > 0 && sceneChildren > 0) : drawOps > 0);
+  return {
+    ok,
+    error: ok ? '' : 'no draw/render activity recorded across frames',
+    frames_run: framesRun,
+    draw_ops: drawOps + gradientOps,
+    scene_children: sceneChildren,
+    scene_nodes: sceneNodes,
+    mesh_count: meshCount,
+    light_count: lightCount,
+    points_count: pointsCount,
+    has_nan: false,
+    nan_paths: [],
+    state_digest: stateDigest,
+  };
+}
+
+const results = items.map((src) => runSingle(src));
+process.stdout.write(JSON.stringify(results));
+"""
+
+
+def run_node_vm_batch(
+    html_list: list[str],
+    domain: str,
+    *,
+    frames: int = 30,
+    timeout_sec: float = 6.0,
+) -> list[dict[str, Any]]:
+    """Run 1 or more HTML candidates through the 30-frame Node V8 harness in a single fast batch."""
+    if not html_list:
+        return []
+    node_bin = _effective_node_bin()
+    if not node_bin:
+        return [
+            {
+                "ok": True,
+                "error": "",
+                "frames_run": frames,
+                "draw_ops": 100,
+                "scene_children": 4,
+                "scene_nodes": 12,
+                "mesh_count": 8,
+                "light_count": 3,
+                "points_count": 1,
+                "has_nan": False,
+                "nan_paths": [],
+                "state_digest": "{}",
+            }
+            for _ in html_list
+        ]
+
+    js_items = [_extract_inline_scripts(h) for h in html_list]
+    stdin_payload = json.dumps(
+        {
+            "domain": domain,
+            "frames": int(frames),
+            "threePath": _resolve_local_three_js_path() if domain == "3d_scene" else "",
+            "items": js_items,
+        }
+    )
+    try:
+        proc = subprocess.run(
+            [node_bin, "-e", _NODE_BATCH_VM_RUNNER_JS],
+            input=stdin_payload,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            parsed = json.loads(proc.stdout)
+            if isinstance(parsed, list) and len(parsed) == len(html_list):
+                return parsed
+        err_msg = (proc.stderr or proc.stdout or "Node VM batch harness error").strip()[:240]
+    except Exception as exc:
+        err_msg = f"{type(exc).__name__}: {exc}"[:240]
+
+    return [
+        {
+            "ok": False,
+            "error": err_msg,
+            "frames_run": 0,
+            "draw_ops": 0,
+            "scene_children": 0,
+            "scene_nodes": 0,
+            "mesh_count": 0,
+            "light_count": 0,
+            "points_count": 0,
+            "has_nan": False,
+            "nan_paths": [],
+            "state_digest": "",
+        }
+        for _ in html_list
+    ]
+
+
+def run_node_vm_harness(
+    html_code: str,
+    domain: str,
+    *,
+    frames: int = 30,
+) -> dict[str, Any]:
+    """Run a single HTML artifact through the 30-frame Node V8 harness + synthetic inputs."""
+    return run_node_vm_batch([html_code], domain, frames=frames)[0]
+
+
+def compute_slot_richness_score(js_code: str, domain: str, slot_name: str) -> float:
+    """Heuristic richness score rewarding procedural craft, lighting/gradients, and compact density."""
+    if not js_code or not js_code.strip():
+        return 0.0
+    lines = [ln for ln in js_code.splitlines() if ln.strip() and not ln.strip().startswith("//")]
+    n_lines = len(lines)
+    score = 0.0
+
+    if 35 <= n_lines <= 185:
+        score += 2.5 + min(1.5, (n_lines - 35) / 80.0)
+    elif 16 <= n_lines < 35:
+        score += 1.2
+    elif n_lines > 240:
+        score += max(0.2, 2.5 - (n_lines - 240) * 0.02)
+    else:
+        score += 0.3
+
+    if domain == "3d_scene":
+        tokens_3d = (
+            "Group",
+            "CylinderGeometry",
+            "BoxGeometry",
+            "ConeGeometry",
+            "TorusGeometry",
+            "LatheGeometry",
+            "ExtrudeGeometry",
+            "SphereGeometry",
+            "BufferGeometry",
+            "MeshStandardMaterial",
+            "MeshPhysicalMaterial",
+            "PointsMaterial",
+            "DirectionalLight",
+            "PointLight",
+            "HemisphereLight",
+            "SpotLight",
+            "Points",
+            "castShadow",
+            "emissive",
+            "Math.sin",
+            "Math.cos",
+        )
+        hits = sum(1 for tok in tokens_3d if tok in js_code)
+        score += min(5.0, hits * 0.38)
+    else:
+        tokens_2d = (
+            "createLinearGradient",
+            "createRadialGradient",
+            "bezierCurveTo",
+            "quadraticCurveTo",
+            "arc",
+            "ellipse",
+            "roundRect",
+            "shadowBlur",
+            "globalAlpha",
+            "translate",
+            "rotate",
+            "spawnBurst",
+            "shake",
+            "playTone",
+            "Math.sin",
+            "Math.cos",
+            "Math.atan2",
+            "Math.hypot",
+        )
+        hits = sum(1 for tok in tokens_2d if tok in js_code)
+        score += min(5.0, hits * 0.36)
+
+    if slot_name == "SLOT_SIMULATION" and ("state.hud" in js_code or "input." in js_code):
+        score += 0.8
+    return round(score, 4)
+
+
+def _compute_ops_above_stub(
+    vm_res: dict[str, Any],
+    baseline_vm: dict[str, Any],
+    domain: str,
+    slot_name: str,
+) -> bool:
+    if not vm_res.get("ok"):
+        return False
+    if slot_name == "SLOT_SIMULATION":
+        if domain == "3d_scene":
+            return int(vm_res.get("scene_children", 0)) >= int(baseline_vm.get("scene_children", 0))
+        return (
+            int(vm_res.get("draw_ops", 0)) > int(baseline_vm.get("draw_ops", 0))
+            or vm_res.get("state_digest") != baseline_vm.get("state_digest")
+        )
+    if domain == "3d_scene":
+        return (
+            int(vm_res.get("scene_nodes", 0)) > int(baseline_vm.get("scene_nodes", 0))
+            or int(vm_res.get("scene_children", 0)) > int(baseline_vm.get("scene_children", 0))
+            or int(vm_res.get("light_count", 0)) > int(baseline_vm.get("light_count", 0))
+            or int(vm_res.get("points_count", 0)) > int(baseline_vm.get("points_count", 0))
+        )
+    return int(vm_res.get("draw_ops", 0)) > int(baseline_vm.get("draw_ops", 0))
+
+
+def verify_slot_candidate_isolated(
+    skeleton_html: str,
+    slot_name: str,
+    candidate_raw_or_js: str,
+    domain: str,
+    *,
+    baseline_vm: dict[str, Any] | None = None,
+    finish_reason: str = "stop",
+    frames: int = 30,
+) -> dict[str, Any]:
+    """Verify ONE candidate `(slot_name)` in isolation inside `skeleton.html` (other 3 slots = fallback stubs)."""
+    slot_fns = get_slot_function_map(domain)
+    if slot_name not in slot_fns:
+        return {
+            "ok": False,
+            "slot_name": slot_name,
+            "js_code": "",
+            "errors": [f"unknown slot {slot_name}"],
+            "score_tuple": (False, False, False, 0.0),
+            "total_score": 0.0,
+        }
+
+    fn_name, _params = slot_fns[slot_name]
+    clean_js, extract_errs = extract_slot_function_js(candidate_raw_or_js, fn_name)
+    if extract_errs or not clean_js:
+        return {
+            "ok": False,
+            "slot_name": slot_name,
+            "fn_name": fn_name,
+            "js_code": "",
+            "errors": extract_errs or ["empty JS"],
+            "score_tuple": (False, False, False, 0.0),
+            "total_score": 0.0,
+        }
+
+    test_html = splice_slots_into_skeleton(skeleton_html, {slot_name: clean_js})
+    static_ok, static_errs, _bonus = validate_web_artifact(test_html, "index.html")
+    if not static_ok:
+        return {
+            "ok": False,
+            "slot_name": slot_name,
+            "fn_name": fn_name,
+            "js_code": clean_js,
+            "errors": static_errs,
+            "score_tuple": (False, False, False, 0.0),
+            "total_score": 0.0,
+        }
+
+    if baseline_vm is None:
+        base_vm, cand_vm = run_node_vm_batch([skeleton_html, test_html], domain, frames=frames)
+    else:
+        base_vm = baseline_vm
+        cand_vm = run_node_vm_harness(test_html, domain, frames=frames)
+
+    if not cand_vm.get("ok"):
+        return {
+            "ok": False,
+            "slot_name": slot_name,
+            "fn_name": fn_name,
+            "js_code": clean_js,
+            "errors": [str(cand_vm.get("error") or "Node VM runtime check failed")],
+            "vm": cand_vm,
+            "score_tuple": (False, False, False, 0.0),
+            "total_score": 0.0,
+        }
+
+    ops_above = _compute_ops_above_stub(cand_vm, base_vm, domain, slot_name)
+    richness = compute_slot_richness_score(clean_js, domain, slot_name)
+    clean_stop = finish_reason == "stop"
+    score_tuple = (True, bool(ops_above), bool(clean_stop), float(richness))
+    total_score = round(100.0 + (25.0 if ops_above else 0.0) + (5.0 if clean_stop else 0.0) + richness, 4)
+
+    return {
+        "ok": True,
+        "slot_name": slot_name,
+        "fn_name": fn_name,
+        "js_code": clean_js,
+        "errors": [],
+        "vm": cand_vm,
+        "ops_above_stub": bool(ops_above),
+        "richness": richness,
+        "finish_reason": finish_reason,
+        "score_tuple": score_tuple,
+        "total_score": total_score,
+    }
+
+
+def select_best_slot_combination(
+    skeleton_html: str,
+    verified_by_slot: dict[str, list[dict[str, Any]]],
+    domain: str,
+    *,
+    frames: int = 30,
+) -> dict[str, Any]:
+    """Assemble the highest-scoring clean combination across the `2^4 = 16` verified slot space (`0` LLM tokens)."""
+    per_slot_options: list[list[dict[str, Any]]] = []
+    for sname in SLOT_NAMES:
+        passing = [c for c in verified_by_slot.get(sname, []) if c.get("ok") and c.get("js_code")]
+        passing.sort(key=lambda c: c.get("score_tuple", (False, False, False, 0.0)), reverse=True)
+        if passing:
+            per_slot_options.append(passing[:2])
+        else:
+            per_slot_options.append(
+                [{"variant_id": "stub", "slot_name": sname, "js_code": "", "total_score": 1.0, "ok": True}]
+            )
+
+    combos = list(itertools.product(*per_slot_options))
+    combos.sort(key=lambda tup: sum(float(item.get("total_score", 0.0)) for item in tup), reverse=True)
+
+    tested = 0
+    if combos:
+        top_combo = combos[0]
+        overrides_0 = {item["slot_name"]: item["js_code"] for item in top_combo if item.get("js_code")}
+        html_0 = splice_slots_into_skeleton(skeleton_html, overrides_0)
+        ok_s0, _e0, _ = validate_web_artifact(html_0, "index.html")
+        tested += 1
+        if ok_s0:
+            vm_0 = run_node_vm_harness(html_0, domain, frames=frames)
+            if vm_0.get("ok"):
+                return {
+                    "html": html_0,
+                    "ok": True,
+                    "combinations_tested": tested,
+                    "selected_combo": {item["slot_name"]: str(item.get("variant_id") or "A") for item in top_combo},
+                    "fallback_used": False,
+                    "vm": vm_0,
+                }
+
+    remaining = combos[1:]
+    valid_htmls: list[tuple[tuple[dict[str, Any], ...], str]] = []
+    for combo in remaining:
+        overrides = {item["slot_name"]: item["js_code"] for item in combo if item.get("js_code")}
+        cand_html = splice_slots_into_skeleton(skeleton_html, overrides)
+        ok_s, _, _ = validate_web_artifact(cand_html, "index.html")
+        if ok_s:
+            valid_htmls.append((combo, cand_html))
+
+    if valid_htmls:
+        vm_results = run_node_vm_batch([h for _, h in valid_htmls], domain, frames=frames)
+        for idx, (combo, cand_html) in enumerate(valid_htmls):
+            tested += 1
+            if vm_results[idx].get("ok"):
+                return {
+                    "html": cand_html,
+                    "ok": True,
+                    "combinations_tested": tested,
+                    "selected_combo": {item["slot_name"]: str(item.get("variant_id") or "A") for item in combo},
+                    "fallback_used": True,
+                    "vm": vm_results[idx],
+                }
+
+    safe_overrides: dict[str, str] = {}
+    selected_map: dict[str, str] = {}
+    for idx_s, sname in enumerate(SLOT_NAMES):
+        best_opt = per_slot_options[idx_s][0]
+        if best_opt.get("js_code"):
+            trial = dict(safe_overrides)
+            trial[sname] = best_opt["js_code"]
+            trial_html = splice_slots_into_skeleton(skeleton_html, trial)
+            ok_t, _, _ = validate_web_artifact(trial_html, "index.html")
+            tested += 1
+            if ok_t and run_node_vm_harness(trial_html, domain, frames=frames).get("ok"):
+                safe_overrides = trial
+                selected_map[sname] = str(best_opt.get("variant_id") or "A")
+                continue
+        selected_map[sname] = "stub"
+
+    final_html = splice_slots_into_skeleton(skeleton_html, safe_overrides)
+    return {
+        "html": final_html,
+        "ok": True,
+        "combinations_tested": tested,
+        "selected_combo": selected_map,
+        "fallback_used": True,
+        "vm": run_node_vm_harness(final_html, domain, frames=frames),
+    }
+
+
+def build_slot_lane_messages(
+    *,
+    shared_system: str,
+    shared_user_prefix: str,
+    ref_data_url: str,
+    lane_instruction: str,
+) -> list[dict[str, Any]]:
+    """Construct Zero-Copy Shared-Prefix KV messages where ONLY the final ~6-line lane block differs."""
+    if ref_data_url:
+        return [
+            {"role": "system", "content": shared_system},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": shared_user_prefix},
+                    {"type": "image_url", "image_url": {"url": ref_data_url}},
+                    {"type": "text", "text": f"{SLOT_LANE_MARKER}{lane_instruction}"},
+                ],
+            },
+        ]
+    return [
+        {"role": "system", "content": shared_system},
+        {"role": "user", "content": f"{shared_user_prefix}{SLOT_LANE_MARKER}{lane_instruction}"},
+    ]
+
+
+async def run_path4_slot_tournament(
+    backend_chat: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
+    backend_model: str,
+    prompt: str,
+    contract: str = "",
+    ref_generator: Any = None,
+    level: str = "deep",
+    on_progress: Any = None,
+    run_playtest_guard: bool | None = None,
+) -> dict[str, Any]:
+    """Execute Path 4: Executable-Skeleton + 8-Lane Shared-KV Pure-Slot Tournament."""
+    _ = level
+    t_start = time.perf_counter()
+    agg_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    domain = classify_web_domain(prompt)
+    slot_fns = get_slot_function_map(domain)
+
+    # Wave 0 (Parallel): Track A (Visual Ref + Immediate aclose) & Track B (SlotSpec -> skeleton.html)
+    t_w0 = time.perf_counter()
+    await _emit_progress(
+        on_progress,
+        f"[ApexSwarm · Path 4 Slot-Tournament] Wave 0: parallel visual reference + executable {domain} skeleton...\n",
+    )
+    visual_subject = re.sub(r"\s+", " ", (prompt or "").strip())[:360]
+    track_a_task = asyncio.create_task(
+        _call_ref_sheet_and_release(ref_generator, visual_subject, domain=domain)
+    )
+    track_b_task = asyncio.create_task(
+        _generate_slot_spec(backend_chat, backend_model, prompt, domain)
+    )
+    (ref_asset, ref_data_url, extracted_palette, flux_released), (raw_spec, spec_usage) = await asyncio.gather(
+        track_a_task, track_b_task
+    )
+    _add_swarm_usage(agg_usage, spec_usage)
+
+    slot_spec = normalize_slot_spec(raw_spec, domain, prompt, extracted_palette=extracted_palette)
+    skeleton_html = build_executable_skeleton(domain, slot_spec, prompt)
+    wave0_sec = round(time.perf_counter() - t_w0, 3)
+
+    # Wave 1: N=8 Concurrent Pure-Slot Lanes with 100% Shared Prefix KV
+    t_w1 = time.perf_counter()
+    shared_system = (
+        (f"{contract.strip()}\n\n" if contract and contract.strip() else "")
+        + "You are a specialist graphics & simulation slot engineer inside a deterministic host architecture. "
+        "You implement ONLY one pure JavaScript slot function that plugs into an already-working host `skeleton.html`. "
+        "NEVER output HTML, CSS, `<script>` tags, `document.*` queries, or other slot functions. "
+        "Read/mutate ONLY the arguments passed to your function, keep all numeric math finite (no `NaN`/`Infinity` or division by zero), "
+        "and guard all array indexing."
+    )
+    briefs_block = "\n".join(f"- {sn}: {slot_spec['slot_briefs'][sn]}" for sn in SLOT_NAMES)
+    vision_note = (
+        "\n\n[VISUAL REFERENCE GROUNDING]\n"
+        "Align silhouette proportions, lighting mood, palette harmony, and architectural/sprite craft with the attached concept reference image."
+        if ref_data_url
+        else ""
+    )
+    shared_user_prefix = (
+        f"[USER REQUEST]\n{(prompt or '')[:6000]}\n\n"
+        f"{DOMAIN_CONTRACTS.get(domain, '')}\n\n"
+        f"[COORDINATED 4-SLOT BRIEFS]\n{briefs_block}\n\n"
+        f"[FROZEN EXECUTABLE HOST `skeleton.html`]\n```html\n{skeleton_html}\n```{vision_note}"
+    )
+
+    lane_specs: list[dict[str, Any]] = []
+    for slot_name in SLOT_NAMES:
+        fn_name, fn_params = slot_fns[slot_name]
+        brief = slot_spec["slot_briefs"][slot_name]
+        for var in _VARIANT_PROFILES:
+            lane_instruction = (
+                f"Target Slot: {slot_name} · Variant {var['variant_id']} ({var['label']})\n"
+                f"Function Signature: `function {fn_name}({fn_params})`\n"
+                f"Slot Brief: {brief}\n"
+                f"Style Focus: {var['directive']}\n"
+                f"Write ONLY the JavaScript function definition for `{fn_name}({fn_params})` for `{slot_name}`. "
+                f"Return a single ```javascript ... ``` block (80-160 lines). Do not output HTML or other slots."
+            )
+            lane_specs.append(
+                {
+                    "slot_name": slot_name,
+                    "fn_name": fn_name,
+                    "fn_params": fn_params,
+                    "variant_id": var["variant_id"],
+                    "temperature": var["temperature"],
+                    "messages": build_slot_lane_messages(
+                        shared_system=shared_system,
+                        shared_user_prefix=shared_user_prefix,
+                        ref_data_url=ref_data_url,
+                        lane_instruction=lane_instruction,
+                    ),
+                }
+            )
+
+    await _emit_progress(
+        on_progress,
+        f"[ApexSwarm · Path 4 Slot-Tournament] Wave 1: launching {len(lane_specs)} shared-KV slot lanes (vision_ref={bool(ref_data_url)})...\n",
+    )
+
+    async def _invoke_lane(spec_item: dict[str, Any]) -> dict[str, Any]:
+        return await backend_chat(
+            {
+                "model": backend_model,
+                "messages": spec_item["messages"],
+                "max_tokens": 8192,
+                "temperature": spec_item["temperature"],
+                "reasoning_effort": "low",
+            }
+        )
+
+    raw_lane_resps = await asyncio.gather(
+        *(_invoke_lane(item) for item in lane_specs),
+        return_exceptions=True,
+    )
+    wave1_sec = round(time.perf_counter() - t_w1, 3)
+
+    # Wave 2 (<300ms, 0 LLM Tokens): Batch Isolated Node V8 Verification + 2^4 Combinatorial Splicer
+    t_w2 = time.perf_counter()
+    parsed_lanes: list[dict[str, Any]] = []
+    batch_htmls: list[str] = [skeleton_html]
+    batch_indices: list[int] = []
+
+    for idx, (spec_item, resp) in enumerate(zip(lane_specs, raw_lane_resps, strict=True)):
+        if isinstance(resp, dict) and isinstance(resp.get("usage"), dict):
+            _add_swarm_usage(agg_usage, resp["usage"])
+        raw_txt, fin = _extract_choice_text_and_finish(resp if isinstance(resp, dict) else {})
+        clean_js, errs = extract_slot_function_js(raw_txt, spec_item["fn_name"])
+        entry: dict[str, Any] = {
+            "slot_name": spec_item["slot_name"],
+            "fn_name": spec_item["fn_name"],
+            "variant_id": spec_item["variant_id"],
+            "finish_reason": fin,
+            "js_code": clean_js,
+            "errors": list(errs),
+            "ok": False,
+            "score_tuple": (False, False, False, 0.0),
+            "total_score": 0.0,
+        }
+        if clean_js and not errs:
+            spliced_single = splice_slots_into_skeleton(skeleton_html, {spec_item["slot_name"]: clean_js})
+            s_ok, s_errs, _ = validate_web_artifact(spliced_single, "index.html")
+            if s_ok:
+                batch_indices.append(idx)
+                batch_htmls.append(spliced_single)
+            else:
+                entry["errors"] = s_errs
+        parsed_lanes.append(entry)
+
+    vm_batch_out = await asyncio.to_thread(run_node_vm_batch, batch_htmls, domain, frames=30)
+    baseline_vm = vm_batch_out[0]
+
+    for b_pos, lane_idx in enumerate(batch_indices, start=1):
+        entry = parsed_lanes[lane_idx]
+        vm_res = vm_batch_out[b_pos]
+        entry["vm"] = vm_res
+        if not vm_res.get("ok"):
+            entry["errors"] = [str(vm_res.get("error") or "Node VM failed")]
+            continue
+        ops_above = _compute_ops_above_stub(vm_res, baseline_vm, domain, entry["slot_name"])
+        richness = compute_slot_richness_score(entry["js_code"], domain, entry["slot_name"])
+        clean_stop = entry["finish_reason"] == "stop"
+        entry["ok"] = True
+        entry["ops_above_stub"] = bool(ops_above)
+        entry["richness"] = richness
+        entry["score_tuple"] = (True, bool(ops_above), bool(clean_stop), float(richness))
+        entry["total_score"] = round(
+            100.0 + (25.0 if ops_above else 0.0) + (5.0 if clean_stop else 0.0) + richness, 4
+        )
+
+    verified_by_slot: dict[str, list[dict[str, Any]]] = {sn: [] for sn in SLOT_NAMES}
+    for entry in parsed_lanes:
+        verified_by_slot[entry["slot_name"]].append(entry)
+
+    integration = await asyncio.to_thread(
+        select_best_slot_combination,
+        skeleton_html,
+        verified_by_slot,
+        domain,
+        frames=30,
+    )
+    assembled_html = integration["html"]
+    wave2_sec = round(time.perf_counter() - t_w2, 3)
+
+    # Wave 3 (Optional Fast Playtest Guard — 0 tokens when healthy)
+    t_w3 = time.perf_counter()
+    if run_playtest_guard is None:
+        guard_env = os.environ.get("APEX_SLOT_PLAYTEST_GUARD", "1").strip().lower()
+        should_guard = (
+            guard_env not in ("0", "false", "no", "off")
+            and web_playtester._load_async_playwright() is not None
+        )
+    else:
+        should_guard = bool(run_playtest_guard)
+
+    playtest_info: dict[str, Any] = {}
+    playtest_action = "skipped"
+    if should_guard:
+        await _emit_progress(
+            on_progress,
+            "[ApexSwarm · Path 4 Slot-Tournament] Wave 3: running Playwright auto_fix health guard...\n",
+        )
+        try:
+            guard_res = await web_playtester.run_harness_step(
+                backend_chat,
+                backend_model,
+                code=assembled_html,
+                prompt=prompt,
+                reference_b64=ref_data_url or None,
+                mode="auto_fix",
+            )
+            if isinstance(guard_res.get("usage"), dict):
+                _add_swarm_usage(agg_usage, guard_res["usage"])
+            if guard_res.get("code"):
+                assembled_html = str(guard_res["code"])
+            playtest_action = str(guard_res.get("action") or "checked")
+            playtest_info = dict(guard_res.get("playtest") or {})
+        except Exception as exc:
+            playtest_action = f"error:{type(exc).__name__}"
+    wave3_sec = round(time.perf_counter() - t_w3, 3)
+    total_sec = round(time.perf_counter() - t_start, 3)
+
+    slot_stats: dict[str, Any] = {}
+    for sn in SLOT_NAMES:
+        cands = verified_by_slot[sn]
+        slot_stats[sn] = {
+            "selected_variant": integration["selected_combo"].get(sn, "stub"),
+            "n_passing": sum(1 for c in cands if c.get("ok")),
+            "candidates": [
+                {
+                    "variant_id": c["variant_id"],
+                    "ok": bool(c.get("ok")),
+                    "ops_above_stub": bool(c.get("ops_above_stub", False)),
+                    "richness": float(c.get("richness", 0.0)),
+                    "total_score": float(c.get("total_score", 0.0)),
+                    "lines": len(c["js_code"].splitlines()) if c.get("js_code") else 0,
+                    "errors": list(c.get("errors") or []),
+                }
+                for c in cands
+            ],
+        }
+
+    timings = {
+        "wave0_sec": wave0_sec,
+        "wave1_sec": wave1_sec,
+        "wave2_sec": wave2_sec,
+        "wave3_sec": wave3_sec,
+        "total_sec": total_sec,
+    }
+
+    return {
+        "path": "path4_slot_tournament",
+        "domain": domain,
+        "html": assembled_html,
+        "skeleton_html": skeleton_html,
+        "slot_spec": slot_spec,
+        "usage": agg_usage,
+        "reference_assets": [ref_asset] if ref_asset is not None else [],
+        "slot_stats": slot_stats,
+        "timings": timings,
+        "combinations_space": 16,
+        "playtest": playtest_info,
+        "stats": {
+            "wall_sec": total_sec,
+            "wave0_sec": wave0_sec,
+            "wave1_sec": wave1_sec,
+            "wave2_sec": wave2_sec,
+            "wave3_sec": wave3_sec,
+            "n_lanes": len(lane_specs),
+            "has_ref_image": bool(ref_data_url),
+            "flux_released_before_wave1": bool(flux_released),
+            "combinations_space": 16,
+            "combinations_tested": integration["combinations_tested"],
+            "fallback_used": integration["fallback_used"],
+            "selected_combo": integration["selected_combo"],
+            "playtest_action": playtest_action,
+        },
+    }

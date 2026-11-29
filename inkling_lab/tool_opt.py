@@ -683,6 +683,7 @@ async def gather_tool_consensus(
 def concise_continuation_overrides(
     route_reason: str,
     current_effort: str = "",
+    has_write_tools: bool = False,
 ) -> dict[str, Any]:
     """Return low-overhead reasoning overrides for clean tool continuations.
 
@@ -702,8 +703,13 @@ def concise_continuation_overrides(
     if enabled_raw in _DISABLE_ENV_VALUES:
         return {}
 
-    target_effort = os.environ.get("APEX_CONCISE_TOOL_EFFORT", "none").strip().lower()
-    if target_effort not in _CONCISE_BUDGET_MAP:
+    raw_eff_env = os.environ.get("APEX_CONCISE_TOOL_EFFORT", "").strip().lower()
+    if raw_eff_env in _CONCISE_BUDGET_MAP:
+        target_effort = raw_eff_env
+    elif has_write_tools:
+        # Preserve a tiny thinking budget when write/edit tools are available so code-writing turns stay bug-free!
+        target_effort = "low"
+    else:
         target_effort = "none"
 
     return {

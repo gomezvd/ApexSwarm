@@ -59,7 +59,7 @@ fi
 for f in apex_swarm.py apex_review.py apex_sandbox.py apex_utils.py bootstrap_apexswarm.sh start_apexswarm_stack.sh; do
   cp "$REPO_ROOT/scripts/$f" "$RUNTIME_DST/scripts/$f"
 done
-for lf in swarm_code_utils.py launch_opencode_apexswarm.sh launch_pi_apexswarm.sh launch_omp_apexswarm.sh ialocal_client_runtime.zsh ialocal_client_metadata.py ialocal_omp_config.py; do
+for lf in swarm_code_utils.py apex_component_swarm.py apex_brute_fuzzer.py apex_verify_guards.py launch_opencode_apexswarm.sh launch_pi_apexswarm.sh launch_omp_apexswarm.sh ialocal_client_runtime.zsh ialocal_client_metadata.py ialocal_omp_config.py; do
   if [[ -f "$REPO_ROOT/scripts/$lf" ]]; then
     cp "$REPO_ROOT/scripts/$lf" "$RUNTIME_DST/scripts/$lf"
   fi
