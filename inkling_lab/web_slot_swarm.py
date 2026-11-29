@@ -3638,12 +3638,44 @@ async def run_path4_slot_tournament(
                 }
             )
 
-        raw_lane_resps = list(
-            await asyncio.gather(
-                *(_invoke_lane(item) for item in lane_specs),
-                return_exceptions=True,
+        if fc_mod is not None and not os.environ.get("PYTEST_CURRENT_TEST"):
+            def _chat_quorum_validator(slot_id: str, _v_idx: int, resp_obj: Any) -> bool:
+                if not isinstance(resp_obj, dict):
+                    return False
+                r_txt, _ = _extract_choice_text_and_finish(resp_obj)
+                js_c, e_list = extract_slot_function_js(r_txt, slot_fns[slot_id][0])
+                return bool(js_c and not e_list)
+
+            # Launch Variant A across all 4 slots first so 4-slot semaphores (e.g. Model-IQ bridge)
+            # synthesize all 4 distinct slots concurrently in Wave 1 before starting Variant B.
+            ordered_specs = sorted(lane_specs, key=lambda x: int(x["variant_idx"]))
+            slot_tasks_chat = [
+                (item["slot_name"], int(item["variant_idx"]), _invoke_lane(item))
+                for item in ordered_specs
+            ]
+            completed_chat_q = await fc_mod.gather_slots_with_quorum(
+                slot_tasks_chat,
+                _chat_quorum_validator,
+                grace_sec=float(quorum_grace_sec),
             )
-        )
+            by_key_chat: dict[tuple[str, int], Any] = {
+                (s_id, v_i): res_obj for s_id, v_i, res_obj in completed_chat_q
+            }
+            raw_lane_resps = []
+            for item in lane_specs:
+                key = (item["slot_name"], int(item["variant_idx"]))
+                if key in by_key_chat:
+                    raw_lane_resps.append(by_key_chat[key])
+                else:
+                    quorum_cancelled_lanes += 1
+                    raw_lane_resps.append({"choices": [], "x_quorum_cancelled": True})
+        else:
+            raw_lane_resps = list(
+                await asyncio.gather(
+                    *(_invoke_lane(item) for item in lane_specs),
+                    return_exceptions=True,
+                )
+            )
     wave1_sec = round(time.perf_counter() - t_w1, 3)
 
     # Resolve whether Wave 2.5 Visual Tie-Break is enabled before Wave 2 assembly

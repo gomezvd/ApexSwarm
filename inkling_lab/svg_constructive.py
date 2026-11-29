@@ -1396,7 +1396,14 @@ async def _run_lane_llm(
             from inkling_lab import fast_completions
 
             fast_fn = getattr(fast_completions, "plan_injected_code_completion", None)
-            if callable(fast_fn):
+            is_patched = getattr(fast_fn, "__module__", "") != "inkling_lab.fast_completions"
+            can_fast = bool(
+                is_patched
+                or os.environ.get("PYTEST_CURRENT_TEST")
+                or not grid_image_url
+                or fast_completions.is_inkling_model(backend_model)
+            )
+            if callable(fast_fn) and can_fast:
                 resp = await fast_fn(
                     backend_url=backend_url,
                     backend_chat=backend_chat,

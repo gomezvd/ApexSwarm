@@ -810,3 +810,30 @@ async def _test_v51_tools_fast_stays_inkling():
     finally:
         await r_str.cleanup()
         await r_fst.cleanup()
+
+
+def test_jev_never_downgrades_svg_or_web_app_in_auto_mode():
+    for prompt, expected_kind in [
+        ("Hazme un svg de un pelicano en bicicleta", "svg"),
+        ("Crea una app html interactiva de una isla griega en 3D", "web_app"),
+    ]:
+        body = {"model": "apex-swarm-auto", "messages": [{"role": "user", "content": prompt}]}
+        heur = apex_server.classify_turn(body)
+        assert heur.tier == "apex_deep"
+        assert heur.problem_kind == expected_kind
+        assert jev_router.should_skip_jev(body, heur) is True
+        j_fast = jev_router.JevRouteResult(
+            route="fast_direct", e_diff=1.0, p_verifiable=0.1, latency_ms=20.0, policy="balanced"
+        )
+        overridden = jev_router.apply_jev_override(
+            heur,
+            j_fast,
+            body,
+            is_hybrid=True,
+            fast_backend_model="qwen35-4b",
+            default_deep_lanes=8,
+            default_tool_lanes=4,
+            route_decision_cls=apex_server.RouteDecision,
+        )
+        assert overridden.tier == "apex_deep"
+        assert overridden.problem_kind == expected_kind

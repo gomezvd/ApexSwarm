@@ -287,6 +287,9 @@ def should_skip_jev(body: dict[str, Any], heuristic_decision: Any) -> bool:
         return True
     if reason.startswith(("clean_tool_continuation:", "tool_error_recovery:", "death_spiral:", "death_spiral_rescue:")):
         return True
+    p_kind = str(getattr(heuristic_decision, "problem_kind", "") or "")
+    if not (body.get("tools") or []) and p_kind in ("web_app", "svg", "research"):
+        return True
     effort = str(body.get("reasoning_effort") or "").strip().lower()
     if effort in ("none", "off", "minimal", "high", "xhigh", "max"):
         return True
@@ -316,6 +319,16 @@ def apply_jev_override(
     tag = f"jev:{jev_res.route}(d={jev_res.e_diff:.2f},v={jev_res.p_verifiable:.2f})"
 
     if jev_res.route == "fast_direct":
+        if not tools and p_kind in ("web_app", "svg", "research"):
+            lanes_pick = min(default_deep_lanes, 6 if p_kind == "svg" else 8)
+            return route_decision_cls(
+                tier="apex_deep",
+                lanes=lanes_pick,
+                reason=f"{tag}:preserved_{p_kind}",
+                problem_kind=p_kind,
+                route_mode="strong_direct",
+                use_fast_wave1a=False,
+            )
         return route_decision_cls(
             tier="fast",
             lanes=1,
