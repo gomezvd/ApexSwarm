@@ -106,6 +106,7 @@ def _chat_resp(
         ("game_2d", "Build a Neon Cyber Ronin HTML5 Canvas rooftop katana arcade game."),
         ("interactive_app", "Create an interactive Verlet cloth simulation studio on HTML5 Canvas."),
         ("3d_scene", "Build an interactive Three.js 3D five-story Kyoto pagoda diorama on water."),
+        ("shader_sdf", "Create a Gargantua black hole with gravitational lensing and accretion disk."),
     ],
 )
 def test_build_executable_skeleton_valid_and_passes_30_frame_vm(domain: str, prompt: str) -> None:
@@ -135,6 +136,9 @@ def test_build_executable_skeleton_valid_and_passes_30_frame_vm(domain: str, pro
         assert vm["scene_children"] >= 3
         assert vm["mesh_count"] >= 4
         assert vm["light_count"] >= 2
+    elif domain == "shader_sdf":
+        assert vm["draw_ops"] >= 30
+        assert vm["glsl_chars"] > 800
     else:
         assert vm["draw_ops"] > 100
 
@@ -1037,3 +1041,436 @@ def test_design_craft_guidance_injected_into_path4_and_path1_interactive_app(
     assert res_p1["domain"] == "interactive_app"
     assert any("[DESIGN & VISUAL CRAFT]" in blob for blob in captured_path1_prompts)
 
+def test_classify_web_domain_detects_shader_sdf_and_respects_3d_and_2d_overrides() -> None:
+    from inkling_lab import design_craft
+
+    shader_prompts = [
+        "Create an interactive Gargantua black hole with gravitational lensing and accretion disk",
+        "Build a WebGL2 raymarching Mandelbulb fractal SDF explorer with orbit camera",
+        "Create glowing liquid metaballs and volumetric nebula in a GLSL shader world",
+        "Build an ocean water caustics shader lab with live parameter sliders",
+        "Interactive volcanic plasma and lava shader sandbox",
+    ]
+    for sp in shader_prompts:
+        assert design_craft.classify_web_domain(sp) == "shader_sdf"
+        assert web_slot_swarm.classify_web_domain(sp) == "shader_sdf"
+
+    # Explicit Three.js polygon scene or 2D game overrides shader_sdf cleanly
+    assert web_slot_swarm.classify_web_domain("Build a Three.js black hole polygon scene with OrbitControls") == "3d_scene"
+    assert web_slot_swarm.classify_web_domain("Build a 2D game about dodging black holes on HTML5 Canvas") == "game_2d"
+
+
+def test_shader_sdf_glsl_slot_splicing_and_vm_catches_broken_glsl() -> None:
+    domain = "shader_sdf"
+    prompt = "Create a relativistic black hole with gravitational lensing, accretion disk, and raymarching SDFs"
+    skel = build_executable_skeleton(domain, normalize_slot_spec({}, domain, prompt), prompt)
+    base_vm = run_node_vm_harness(skel, domain, frames=30)
+    assert base_vm["ok"] is True
+
+    # Variant A for SLOT_WORLD: unbalanced braces in GLSL
+    broken_world_a = """```javascript
+function glslWorldSdf() {
+  return `
+vec2 mapScene(vec3 p, float t) {
+  if (length(p) < 1.0) {
+    return vec2(length(p) - 0.8, 1.0);
+}
+vec3 getBackground(vec3 rd, float t) { return PAL_BG; }
+`;
+}
+```"""
+
+    # Variant A for SLOT_ENTITIES: missing renderRay function!
+    broken_shade_a = """```javascript
+function glslShadeAndVolumetric() {
+  return `
+vec3 wrongHelperOnly(vec3 ro, vec3 rd, float t) {
+  return vec3(0.2, 0.4, 0.8);
+}
+`;
+}
+```"""
+
+    # Variant B for SLOT_WORLD: valid rich SDF scene using smin, rot2, fbm, uParam0..2, PAL_*
+    valid_world_b = """```javascript
+function glslWorldSdf() {
+  return `
+vec2 mapScene(vec3 p, float t) {
+  float eh = length(p) - (0.78 + 0.25 * uParam0);
+  vec3 q = p;
+  q.xz = rot2(t * 0.6) * q.xz;
+  float ringMajor = length(q.xz) - (2.4 + 0.5 * uParam1);
+  float accretion = length(vec2(ringMajor, q.y * 4.2)) - (0.38 + 0.14 * fbm(q * 2.5 + t));
+  float jet = length(q.xz) - (0.14 + 0.08 * abs(q.y)) + 0.1 * noise3(q * 3.0);
+  float gas = smin(accretion, max(jet, abs(q.y) - 3.5), 0.35);
+  return (eh < gas) ? vec2(eh, 1.0) : vec2(gas, 2.0);
+}
+vec3 getBackground(vec3 rd, float t) {
+  float st = pow(max(0.0, hash(floor(rd * 210.0))), 24.0);
+  float dust = fbm(rd * 3.5 + vec3(0.0, t * 0.03, 0.0));
+  return mix(PAL_BG, PAL_SURFACE, clamp(dust, 0.0, 1.0)) + PAL_ACCENT * st * 1.5;
+}
+`;
+}
+```"""
+
+    # Variant B for SLOT_ENTITIES: valid relativistic raymarcher with renderRay + tetrahedral normals + AO
+    valid_shade_b = """```javascript
+function glslShadeAndVolumetric() {
+  return `
+vec3 renderRay(vec3 ro, vec3 rd, float t) {
+  vec3 p = ro;
+  vec3 dir = rd;
+  vec3 accumGlow = vec3(0.0);
+  float distSum = 0.0;
+  float matId = 0.0;
+  for (int i = 0; i < 88; i++) {
+    p = ro + dir * distSum;
+    float rSq = max(dot(p, p), 0.12);
+    dir = normalize(dir - p / (rSq * sqrt(rSq)) * (0.05 * (0.5 + uParam0)));
+    vec2 res = mapScene(p, t);
+    float d = res.x;
+    if (res.y > 1.5) {
+      float w = (0.032 * (0.5 + uParam3)) / (0.07 + d * d * 4.5);
+      accumGlow += mix(PAL_PRIMARY, PAL_ACCENT, clamp(uParam2, 0.0, 1.0)) * w;
+    }
+    if (d < 0.003) {
+      matId = res.y;
+      break;
+    }
+    distSum += clamp(abs(d) * 0.65, 0.02, 0.6);
+    if (distSum > 36.0) break;
+  }
+  vec3 baseCol = getBackground(dir, t);
+  if (matId > 0.5 && matId < 1.5) {
+    baseCol = PAL_BG * 0.04;
+  } else if (matId >= 1.5) {
+    vec2 eps = vec2(0.004, -0.004);
+    vec3 nrm = normalize(
+      eps.xyy * mapScene(p + eps.xyy, t).x +
+      eps.yyx * mapScene(p + eps.yyx, t).x +
+      eps.yxy * mapScene(p + eps.yxy, t).x +
+      eps.xxx * mapScene(p + eps.xxx, t).x
+    );
+    float fres = pow(1.0 - max(dot(nrm, -dir), 0.0), 3.0);
+    baseCol = mix(PAL_PRIMARY, PAL_SECONDARY, fres);
+  }
+  return baseCol + accumGlow;
+}
+`;
+}
+```"""
+
+    res_wa = verify_slot_candidate_isolated(skel, "SLOT_WORLD", broken_world_a, domain, baseline_vm=base_vm)
+    assert res_wa["ok"] is False
+    assert any("Unbalanced" in e for e in res_wa["errors"])
+    res_wa["variant_id"] = "A"
+
+    res_ea = verify_slot_candidate_isolated(skel, "SLOT_ENTITIES", broken_shade_a, domain, baseline_vm=base_vm)
+    assert res_ea["ok"] is False
+    assert any("renderRay" in e for e in res_ea["errors"])
+    res_ea["variant_id"] = "A"
+
+    res_wb = verify_slot_candidate_isolated(skel, "SLOT_WORLD", valid_world_b, domain, baseline_vm=base_vm)
+    assert res_wb["ok"] is True, res_wb["errors"]
+    assert res_wb["ops_above_stub"] is True
+    res_wb["variant_id"] = "B"
+
+    res_eb = verify_slot_candidate_isolated(skel, "SLOT_ENTITIES", valid_shade_b, domain, baseline_vm=base_vm)
+    assert res_eb["ok"] is True, res_eb["errors"]
+    assert res_eb["ops_above_stub"] is True
+    res_eb["variant_id"] = "B"
+
+    combo = select_best_slot_combination(
+        skel,
+        {
+            "SLOT_WORLD": [res_wa, res_wb],
+            "SLOT_ENTITIES": [res_ea, res_eb],
+            "SLOT_SIMULATION": [],
+            "SLOT_FX_HUD": [],
+        },
+        domain,
+        frames=30,
+    )
+    assert combo["ok"] is True
+    assert combo["selected_combo"]["SLOT_WORLD"] == "B"
+    assert combo["selected_combo"]["SLOT_ENTITIES"] == "B"
+    assert combo["vm"]["frames_run"] == 30
+    assert combo["vm"]["has_nan"] is False
+
+
+def test_3d_scene_api3d_curved_geometry_and_optical_bloom_in_three_r160_vm() -> None:
+    domain = "3d_scene"
+    prompt = "Build a Three.js 3D Kyoto pagoda with curved eaves, pine trunks, and FBM island"
+    skel = build_executable_skeleton(domain, normalize_slot_spec({}, domain, prompt), prompt)
+    assert 'id="bloomCanvas"' in skel
+    assert "mix-blend-mode: screen" in skel
+
+    world_js = """function slotWorld(THREE, scene, state, palette) {
+  const islandGeo = new THREE.CylinderGeometry(10, 12, 1.8, 24, 4);
+  const pos = islandGeo.attributes.position;
+  let noiseSum = 0;
+  for (let i = 0; i < pos.count; i++) {
+    const h = state.api3d.fbm2(pos.getX(i) * 0.18, pos.getZ(i) * 0.18, 4);
+    noiseSum += Math.abs(h);
+    pos.setY(i, pos.getY(i) + h * 0.45);
+  }
+  islandGeo.computeVertexNormals();
+  const island = new THREE.Mesh(islandGeo, new THREE.MeshStandardMaterial({ color: palette.surface, roughness: 0.8 }));
+  scene.add(island);
+
+  const scattered = state.api3d.scatter(14, 4.5, 11.0, (x, z, i) => {
+    const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.7, 0.4), new THREE.MeshStandardMaterial({ color: palette.accent, emissive: palette.secondary }));
+    lantern.position.set(x, 0.6 + (i % 3) * 0.1, z);
+    scene.add(lantern);
+    return Math.hypot(x, z);
+  });
+  state.wave = scattered.length;
+  state.energy = Math.round(noiseSum * 10);
+}"""
+
+    entities_js = """function slotEntities(THREE, scene, state, palette) {
+  const group = new THREE.Group();
+  const roofGeo = state.api3d.pagodaRoof(5.4, 1.2, 0.44, 4);
+  const roofMesh = new THREE.Mesh(roofGeo, new THREE.MeshStandardMaterial({ color: palette.primary, roughness: 0.38 }));
+  roofMesh.position.y = 3.2;
+  const trunkGeo = state.api3d.curvedTube([[0, 0, 0], [0.8, 1.6, 0.3], [0.2, 3.1, -0.4], [-0.4, 4.2, 0.2]], 0.42, 0.11, 8);
+  const trunkMesh = new THREE.Mesh(trunkGeo, new THREE.MeshStandardMaterial({ color: palette.secondary, roughness: 0.72 }));
+  group.add(roofMesh, trunkMesh);
+  scene.add(group);
+  state.refs.hero = group;
+  state.combo = (roofGeo.attributes.position.count > 40 && trunkGeo.attributes.position.count > 40) ? 777 : 0;
+}"""
+
+    assembled = web_slot_swarm.splice_slots_into_skeleton(skel, {"SLOT_WORLD": world_js, "SLOT_ENTITIES": entities_js})
+    ok_s, errs_s, _ = validate_web_artifact(assembled, "index.html")
+    assert ok_s is True, errs_s
+
+    vm = run_node_vm_harness(assembled, domain, frames=30)
+    assert vm["ok"] is True, vm
+    assert vm["frames_run"] == 30
+    assert vm["has_nan"] is False
+    # Optical bloom copies renderer.domElement every 2 frames -> >=15 drawImage ops on bloomCanvas!
+    assert vm["draw_ops"] >= 15
+    digest = json.loads(vm["state_digest"])
+    assert digest["wave"] == 14
+    assert digest["energy"] > 0
+    assert digest["combo"] == 777
+
+
+def test_game_2d_verlet_continuum_tearing_and_sprite_stack_hit_flash_in_node_vm() -> None:
+    domain = "game_2d"
+    prompt = "Build a 2.5D cyber arena with tearable Verlet chains and white enemy hit-flashes"
+    skel = build_executable_skeleton(domain, normalize_slot_spec({}, domain, prompt), prompt)
+    base_vm = run_node_vm_harness(skel, domain, frames=30)
+
+    sim_js = """```javascript
+function slotSimulation(state, input, W, H, dt, elapsed, api) {
+  if (!state.refs.verlet) {
+    const vw = api.verlet.createWorld({ gravity: { x: 0, y: 920 }, damping: 0.99, substeps: 6 });
+    const p0 = vw.addPoint(300, 90, true);
+    const p1 = vw.addPoint(300, 120, false);
+    const p2 = vw.addPoint(300, 150, false);
+    const intactStick = vw.addStick(p0, p1, 0.95, 200);
+    const tearableStick = vw.addStick(p1, p2, 0.95, 42);
+    // Stretch p2 beyond tearDist (42) so step() severs tearableStick cleanly!
+    p2.y = 260;
+    state.refs.verlet = vw;
+    state.refs.intactStick = intactStick;
+    state.refs.tearableStick = tearableStick;
+  }
+  const vw = state.refs.verlet;
+  vw.applyWind(45, -10, 0.4, elapsed);
+  vw.step(dt);
+  state.combo = (state.refs.tearableStick.torn && !state.refs.intactStick.torn) ? 901 : 0;
+  state.score = Math.round(vw.points[1].y);
+}
+```"""
+
+    ent_js = """```javascript
+function slotEntities(ctx, W, H, state, palette, dt, elapsed, api) {
+  if (!state.refs.enemyStack) {
+    const slices = Array.from({ length: 10 }, (_, z) => (sctx, zi, normZ, sw, sh) => {
+      sctx.fillStyle = zi < 5 ? palette.primary : palette.accent;
+      sctx.fillRect(4, 4, sw - 8, sh - 8);
+    });
+    state.refs.enemyStack = api.bakeStack({ width: 20, height: 20, slices, scale: 2, angles: 16 });
+  }
+  const st = state.refs.enemyStack;
+  state.level = (st.flashFrames && st.flashFrames.length === 16) ? 16 : 0;
+  api.drawStack(ctx, st, 420, 300, elapsed * 2.0, 1.15, 4, 0.85, 0.04);
+  const vw = state.refs.verlet;
+  if (vw) {
+    ctx.strokeStyle = palette.accent;
+    for (let i = 0; i < vw.sticks.length; i++) {
+      const s = vw.sticks[i];
+      if (!s.active) continue;
+      ctx.beginPath(); ctx.moveTo(s.a.x, s.a.y); ctx.lineTo(s.b.x, s.b.y); ctx.stroke();
+    }
+  }
+}
+```"""
+
+    assembled = web_slot_swarm.splice_slots_into_skeleton(skel, {"SLOT_SIMULATION": extract_slot_function_js(sim_js, "slotSimulation")[0], "SLOT_ENTITIES": extract_slot_function_js(ent_js, "slotEntities")[0]})
+    ok_s, errs_s, _ = validate_web_artifact(assembled, "index.html")
+    assert ok_s is True, errs_s
+
+    vm = run_node_vm_harness(assembled, domain, frames=30)
+    assert vm["ok"] is True, vm
+    assert vm["draw_ops"] > base_vm["draw_ops"]
+    assert vm["has_nan"] is False
+    digest = json.loads(vm["state_digest"])
+    assert digest["combo"] == 901
+    assert digest["level"] == 16
+    assert digest["score"] >= 115
+
+
+def test_wave0_fast_backend_chat_system1_spec_and_fallback_plus_metal_release() -> None:
+    fast_payloads: list[dict[str, Any]] = []
+    main_payloads: list[dict[str, Any]] = []
+    metal_calls = 0
+
+    class FakeRefGenWithMetalRelease:
+        async def generate_reference_sheet(self, subject: str, domain: str = "", palette_hint: str = "") -> FakeReferenceAsset:
+            _ = (subject, domain, palette_hint)
+            return FakeReferenceAsset(data_url=_make_test_png_data_url())
+
+        async def release_metal_memory(self) -> bool:
+            nonlocal metal_calls
+            metal_calls += 1
+            return True
+
+        async def aclose(self) -> None:
+            raise AssertionError("release_metal_memory() should be preferred over aclose()")
+
+    async def fast_chat_ok(payload: dict[str, Any]) -> dict[str, Any]:
+        fast_payloads.append(payload)
+        return _chat_resp(
+            json.dumps(
+                {
+                    "title": "System1 Fast Spec",
+                    "subtitle": "0.43s Qwen3.5-4B Spec",
+                    "aesthetic_archetype": "diegetic_cyber_hud",
+                    "hud_layout": "split_corners",
+                }
+            ),
+            prompt_tokens=300,
+            completion_tokens=110,
+        )
+
+    async def main_chat(payload: dict[str, Any]) -> dict[str, Any]:
+        main_payloads.append(payload)
+        sys_txt = str(payload["messages"][0]["content"])
+        if "Output ONLY a compact valid JSON object" in sys_txt:
+            return _chat_resp('{"title": "Fallback Main Spec"}', prompt_tokens=350, completion_tokens=140)
+        return _chat_resp("```javascript\n// use stub\n```", prompt_tokens=800, completion_tokens=40)
+
+    res = asyncio.run(
+        run_path4_slot_tournament(
+            main_chat,
+            "thinkingmachines/Inkling-2-Mini",
+            "Build a 2D Cyber Ronin game",
+            ref_generator=FakeRefGenWithMetalRelease(),
+            run_playtest_guard=False,
+            fast_backend_chat=fast_chat_ok,
+        )
+    )
+    assert res["slot_spec"]["title"] == "System1 Fast Spec"
+    assert metal_calls == 1
+    assert res["stats"]["flux_released_before_wave1"] is True
+    assert len(fast_payloads) == 1
+    assert fast_payloads[0]["max_tokens"] == 1400
+    assert fast_payloads[0]["reasoning_effort"] == "none"
+    assert fast_payloads[0]["chat_template_kwargs"] == {"enable_thinking": False}
+    # Main backend was ONLY used for the 8 Wave 1 lanes (0 Wave 0 calls!)
+    assert len(main_payloads) == 8
+
+    # Now verify seamless fallback to backend_chat when fast_backend_chat returns invalid JSON
+    async def fast_chat_broken(_payload: dict[str, Any]) -> dict[str, Any]:
+        return _chat_resp("NOT VALID JSON {{{", prompt_tokens=100, completion_tokens=12)
+
+    main_payloads.clear()
+    res_fb = asyncio.run(
+        run_path4_slot_tournament(
+            main_chat,
+            "thinkingmachines/Inkling-2-Mini",
+            "Build a 2D Cyber Ronin game",
+            run_playtest_guard=False,
+            fast_backend_chat=fast_chat_broken,
+        )
+    )
+    assert res_fb["slot_spec"]["title"] == "Fallback Main Spec"
+    assert len(main_payloads) == 9  # 1 fallback Wave 0 call + 8 Wave 1 calls
+
+
+def test_wave1_asymmetric_plan_injected_lanes_and_quorum_straggler_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time as _time
+    from inkling_lab import fast_completions
+
+    plan_calls: list[dict[str, Any]] = []
+    vision_b_calls: list[dict[str, Any]] = []
+    straggler_cancelled = False
+
+    async def fake_plan_injected(**kwargs: Any) -> dict[str, Any]:
+        plan_calls.append(kwargs)
+        assert kwargs["max_tokens"] == 3200
+        assert kwargs["temperature"] == 0.35
+        assert kwargs["code_fence_lang"] == "javascript"
+        user_txt = kwargs["user"]
+        tail = user_txt.split(SLOT_LANE_MARKER)[-1]
+        if "SLOT_WORLD" in tail:
+            fn_code = "function slotWorld(ctx, W, H, state, palette, dt, elapsed, api) { ctx.fillStyle = palette.bg; ctx.fillRect(0, 0, W, H); }"
+        elif "SLOT_ENTITIES" in tail:
+            fn_code = "function slotEntities(ctx, W, H, state, palette, dt, elapsed, api) { ctx.fillStyle = palette.primary; ctx.fillRect(120, 120, 32, 32); }"
+        elif "SLOT_SIMULATION" in tail:
+            fn_code = "function slotSimulation(state, input, W, H, dt, elapsed, api) { state.score += 1; state.hud.score = String(state.score); }"
+        else:
+            fn_code = "function slotFxAndHud(ctx, W, H, state, palette, dt, elapsed, api) { api.drawGlow(ctx, 200, 200, 20, palette.accent, 0.3); }"
+        await asyncio.sleep(0.01)
+        return _chat_resp(f"```javascript\n{fn_code}\n```", prompt_tokens=900, completion_tokens=120)
+
+    monkeypatch.setattr(fast_completions, "plan_injected_code_completion", fake_plan_injected)
+
+    async def mock_backend(payload: dict[str, Any]) -> dict[str, Any]:
+        nonlocal straggler_cancelled
+        msgs = payload["messages"]
+        if "Output ONLY a compact valid JSON object" in str(msgs[0]["content"]):
+            return _chat_resp('{"title": "Asymmetric Quorum Arena"}', prompt_tokens=200, completion_tokens=60)
+        vision_b_calls.append(payload)
+        assert payload["max_tokens"] == 6144
+        assert payload["temperature"] == 0.58
+        content_blob = json.dumps(msgs[1]["content"])
+        if "SLOT_ENTITIES" in content_blob:
+            try:
+                await asyncio.sleep(5.0)
+            except asyncio.CancelledError:
+                straggler_cancelled = True
+                raise
+        await asyncio.sleep(0.015)
+        return _chat_resp(
+            "```javascript\nfunction slotWorld(ctx, W, H, state, palette, dt, elapsed, api) { ctx.fillStyle = palette.surface; ctx.fillRect(0, 0, W, H); }\n```"
+            if "SLOT_WORLD" in content_blob
+            else "```javascript\n// minor variant\n```"
+        )
+
+    start = _time.perf_counter()
+    res = asyncio.run(
+        run_path4_slot_tournament(
+            mock_backend,
+            "thinkingmachines/Inkling-2-Mini",
+            "Build a 2D Cyber Ronin game",
+            run_playtest_guard=False,
+            backend_url="http://127.0.0.1:18888",
+            quorum_grace_sec=0.05,
+        )
+    )
+    elapsed_wall = _time.perf_counter() - start
+    assert elapsed_wall < 1.0, f"Straggler was not cancelled promptly: {elapsed_wall:.2f}s"
+    assert straggler_cancelled is True
+    assert len(plan_calls) == 4
+    assert len(vision_b_calls) == 4
+    assert res["stats"]["asymmetric_fast_wave1"] is True
+    assert res["stats"]["quorum_cancelled_lanes"] >= 1
+    assert res["slot_stats"]["SLOT_ENTITIES"]["selected_variant"] == "A"

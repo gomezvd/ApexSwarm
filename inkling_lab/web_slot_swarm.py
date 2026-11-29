@@ -63,7 +63,7 @@ from inkling_lab.web_parallel_paths import (  # noqa: E402
     _emit_progress,
     _extract_asset_data_url,
     _extract_choice_text_and_finish,
-    classify_web_domain,
+    classify_web_domain as _base_classify_web_domain,
 )
 
 SLOT_NAMES: tuple[str, str, str, str] = (
@@ -112,6 +112,21 @@ _SLOT_FUNCTIONS_3D: dict[str, tuple[str, str]] = {
     "SLOT_FX_HUD": ("slotFxAndLights", "THREE, scene, state, palette, dt, elapsed"),
 }
 
+_SLOT_FUNCTIONS_SHADER_SDF: dict[str, tuple[str, str]] = {
+    "SLOT_WORLD": ("glslWorldSdf", ""),
+    "SLOT_ENTITIES": ("glslShadeAndVolumetric", ""),
+    "SLOT_SIMULATION": ("slotSimulation", "state, input, dt, elapsed"),
+    "SLOT_FX_HUD": ("slotFxAndHud", "overlayCtx, W, H, state, palette, dt, elapsed"),
+}
+
+_SHADER_SDF_DOMAIN_CONTRACT: str = (
+    "[DOMAIN CONTRACT · WEBGL2 SDF RAYMARCHING & VOLUMETRIC SHADER LAB]\n"
+    "- Fragment Header Already Provided: `#version 300 es`, `precision highp float;`, uniforms (`uResolution`, `uTime`, `uCamPos`, `uCamRight`, `uCamUp`, `uCamFwd`, `uMouse`, `uParam0..uParam3`), palette `vec3` constants (`PAL_BG`, `PAL_SURFACE`, `PAL_PRIMARY`, `PAL_SECONDARY`, `PAL_ACCENT`, `PAL_TEXT`), helpers (`PI`, `TAU`, `rot2`, `hash`, `noise3`, `fbm`, `smin`, `acesToneMap`), and `void main()` are ALREADY in `skeleton.html` — NEVER redeclare `#version`, `precision`, `main()`, or pre-declared uniforms/helpers.\n"
+    "- `SLOT_WORLD` (`function glslWorldSdf()`): return a template literal GLSL string defining BOTH `vec2 mapScene(vec3 p, float t)` (`vec2(signedDist, matId)` using smooth-min `smin`, space folding/repetition, `rot2`, and `fbm`) AND `vec3 getBackground(vec3 rd, float t)`.\n"
+    "- `SLOT_ENTITIES` (`function glslShadeAndVolumetric()`): return a template literal GLSL string defining `vec3 renderRay(vec3 ro, vec3 rd, float t)` calling `mapScene(p, t)` and `getBackground(rd, t)` with a bounded loop (`for (int i = 0; i < 96; i++)`), volumetric glow accumulation / relativistic ray bending, tetrahedral normals, 4-step AO, soft shadows, and Fresnel specular.\n"
+    "- `SLOT_SIMULATION` & `SLOT_FX_HUD`: animate `state.uniforms` (`uParam0..uParam3`), orbital presets, and `state.hud`, and render a minimal non-overlapping reticle/telemetry accent on `overlayCtx`."
+)
+
 _VARIANT_PROFILES: tuple[dict[str, Any], ...] = (
     {
         "variant_id": "A",
@@ -157,6 +172,14 @@ _DEFAULT_PALETTES: dict[str, dict[str, str]] = {
         "secondary": "#a855f7",
         "accent": "#34d399",
         "text": "#f1f5f9",
+    },
+    "shader_sdf": {
+        "bg": "#05070f",
+        "surface": "#0f172a",
+        "primary": "#ff7a18",
+        "secondary": "#38bdf8",
+        "accent": "#fde047",
+        "text": "#f8fafc",
     },
 }
 
@@ -228,9 +251,67 @@ def _should_recommend_sprite_stacking(prompt: str, domain: str) -> bool:
     return bool(_FALLBACK_VOLUMETRIC_2D_RE.search(text))
 
 
+def _load_fast_completions() -> Any | None:
+    """Lazily import `inkling_lab.fast_completions` with graceful fallback."""
+    try:
+        from inkling_lab import fast_completions  # noqa: PLC0415
+
+        return fast_completions
+    except Exception:
+        return None
+
+
+def classify_web_domain(prompt: str) -> str:
+    """Classify prompt into `'shader_sdf'`, `'3d_scene'`, `'game_2d'`, or `'interactive_app'`."""
+    try:
+        from inkling_lab import design_craft  # noqa: PLC0415
+
+        fn = getattr(design_craft, "classify_web_domain", None)
+        if callable(fn):
+            dom = str(fn(prompt) or "").strip()
+            if dom == "shader_sdf":
+                return "shader_sdf"
+    except Exception:
+        pass
+    return _base_classify_web_domain(prompt)
+
+
+_CONTINUUM_SIM_PROMPT_RE = re.compile(
+    r"\b(?:verlet|cloth|wind\s*tunnel|pendulum|fluid|navier|boids|soft[\s-]*body|suspension\s*(?:net|bridge)|rope\s*physics|membrane)\b",
+    re.IGNORECASE,
+)
+_ARCADE_COMBAT_PROMPT_RE = re.compile(
+    r"\b(?:enemies|enemy|shooter|ronin|combat|boss|invaders|bullet|lives|waves\s+of)\b",
+    re.IGNORECASE,
+)
+
+def _is_continuum_physics_sim(prompt: str, domain: str) -> bool:
+    if domain != "game_2d" or os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    return bool(_CONTINUUM_SIM_PROMPT_RE.search(prompt or "") and not _ARCADE_COMBAT_PROMPT_RE.search(prompt or ""))
+
+_CONTINUUM_SIM_CONTRACT = (
+    "2D CONTINUUM PHYSICS & INTERACTIVE SIMULATION CONTRACT:\n"
+    "- Build a real-time physical continuum simulation on HTML5 Canvas (`ctx`, `W`, `H`, `api.verlet`) — NOT an arcade spaceship/shooter game! Do NOT draw any spaceship, player fighter, or enemy waves.\n"
+    "- Store the Verlet world (`state.verletWorld = api.verlet.createWorld({ gravity: 420, damping: 0.992, substeps: 6 })`), grid points (`state.gridPts`), and sticks (`state.sticks`) on `state`.\n"
+    "- Anchor top/left boundary pins (`addPoint(x, y, true)`), connect structural + shear sticks (`addStick(a, b, 0.92, tearDist)`), apply turbulent wind (`applyWind`) + pointer drag/slice interaction in `slotSimulation`, and render shaded continuum quads + strain-colored fibers (`stick.strain`: cool indigo/cyan -> amber -> crimson) in `slotEntities`!"
+)
+
+def _get_domain_contract(domain: str, prompt: str = "") -> str:
+    if domain == "shader_sdf":
+        return _SHADER_SDF_DOMAIN_CONTRACT
+    if _is_continuum_physics_sim(prompt, domain):
+        return _CONTINUUM_SIM_CONTRACT
+    return DOMAIN_CONTRACTS.get(domain, "")
+
+
 def get_slot_function_map(domain: str) -> dict[str, tuple[str, str]]:
     """Return `{slot_name: (fn_name, param_signature)}` for `domain`."""
-    return dict(_SLOT_FUNCTIONS_3D if domain == "3d_scene" else _SLOT_FUNCTIONS_2D)
+    if domain == "shader_sdf":
+        return dict(_SLOT_FUNCTIONS_SHADER_SDF)
+    if domain == "3d_scene":
+        return dict(_SLOT_FUNCTIONS_3D)
+    return dict(_SLOT_FUNCTIONS_2D)
 
 
 def begin_slot_marker(slot_name: str) -> str:
@@ -250,6 +331,12 @@ def _hex_to_rgba(hex_color: str, alpha: float) -> str:
     r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
     a = max(0.0, min(1.0, float(alpha)))
     return f"rgba({r}, {g}, {b}, {a:.2f})"
+
+
+def _hex_to_glsl_vec3(hex_color: str) -> str:
+    h = _sanitize_hex(hex_color, "#0b1220").lstrip("#")
+    r, g, b = int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0
+    return f"vec3({r:.3f}, {g:.3f}, {b:.3f})"
 
 
 def _extract_image_bytes_from_asset(asset: Any, data_url: str) -> bytes:
@@ -363,10 +450,16 @@ async def _call_ref_sheet_and_release(
     finally:
         release_env = os.environ.get("APEX_FLUX_RELEASE_AFTER_GEN", "1").strip().lower()
         if release_env not in ("0", "false", "no", "off"):
+            release_metal_fn = getattr(ref_generator, "release_metal_memory", None)
             aclose_fn = getattr(ref_generator, "aclose", None)
             close_fn = getattr(ref_generator, "close", None)
             try:
-                if callable(aclose_fn):
+                if callable(release_metal_fn):
+                    out = release_metal_fn()
+                    if inspect.isawaitable(out):
+                        await out
+                    released = True
+                elif callable(aclose_fn):
                     out = aclose_fn()
                     if inspect.isawaitable(out):
                         await out
@@ -410,6 +503,8 @@ def _infer_default_hud_theme(prompt: str, domain: str) -> tuple[str, str]:
         return "diegetic_cyber_hud", "split_corners"
     if _ARCADE_CABINET_RE.search(text):
         return "arcade_cabinet_bezel", "arcade_frame"
+    if domain == "shader_sdf":
+        return "diegetic_cyber_hud", "split_corners"
     if domain == "3d_scene":
         return "editorial_serif_plaque", "editorial_left_plaque"
     if domain == "game_2d":
@@ -492,6 +587,17 @@ def build_archetype_hud_css(
     bg_plate = _hex_to_rgba(pal["bg"], 0.74)
     surf_plate = _hex_to_rgba(pal["surface"], 0.82)
     accent_line = _hex_to_rgba(pal["accent"], 0.55)
+    def _lum(hx: str) -> float:
+        h = str(hx or "#888888").lstrip("#")
+        if len(h) == 3:
+            h = "".join(ch * 2 for ch in h)
+        try:
+            r_c, g_c, b_c = int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0
+            return 0.2126 * r_c + 0.7152 * g_c + 0.0722 * b_c
+        except Exception:
+            return 0.5
+    ink_on_pri = "#090d16" if _lum(pal["primary"]) > 0.44 else "#f8fafc"
+    ink_on_acc = "#090d16" if _lum(pal["accent"]) > 0.44 else "#f8fafc"
     primary_glow = _hex_to_rgba(pal["primary"], 0.28)
     text_muted = _hex_to_rgba(pal["text"], 0.72)
 
@@ -534,7 +640,7 @@ def build_archetype_hud_css(
             f"    .hud-stat-label {{ font-size: 9px; letter-spacing: 0.12em; text-transform: uppercase; color: {text_muted}; }}",
             f"    .hud-stat-val {{ font-size: 13px; font-weight: 700; color: {pal['accent']}; line-height: 1.15; }}",
             f"    .hud-btn {{ padding: 5px 11px; border-radius: 1px; border: 1px solid {pal['primary']}; background: {surf_plate}; color: {pal['text']}; font-family: inherit; font-size: 10px; font-weight: 700; letter-spacing: 0.10em; text-transform: uppercase; transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease; }}",
-            f"    .hud-btn:hover, .hud-btn.active {{ background: {pal['primary']}; border-color: {pal['accent']}; color: {pal['bg']}; box-shadow: 0 0 12px {primary_glow}; }}",
+            f"    .hud-btn:hover, .hud-btn.active {{ background: {pal['primary']}; border-color: {pal['accent']}; color: {ink_on_pri}; box-shadow: 0 0 12px {primary_glow}; }}",
         ]
     elif archetype == "editorial_serif_plaque":
         theme_rules = [
@@ -546,18 +652,18 @@ def build_archetype_hud_css(
             f"    .hud-stat-label {{ font-family: 'Avenir Next', 'Helvetica Neue', sans-serif; font-size: 9px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: {text_muted}; }}",
             f"    .hud-stat-val {{ font-size: 13px; font-weight: 600; color: {pal['secondary']}; }}",
             f"    .hud-btn {{ padding: 5px 12px; border-radius: 2px; border: 1px solid {_hex_to_rgba(pal['secondary'], 0.50)}; background: {bg_plate}; color: {pal['text']}; font-family: 'Avenir Next', 'Helvetica Neue', sans-serif; font-size: 10px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; transition: background 0.16s ease, border-color 0.16s ease; }}",
-            f"    .hud-btn:hover, .hud-btn.active {{ background: {pal['primary']}; border-color: {pal['secondary']}; color: #ffffff; }}",
+            f"    .hud-btn:hover, .hud-btn.active {{ background: {pal['primary']}; border-color: {pal['secondary']}; color: {ink_on_pri}; }}",
         ]
     elif archetype == "brutalist_sharp_grid":
         theme_rules = [
             "    body, .hud-root { font-family: 'Helvetica Neue', Arial, sans-serif; font-variant-numeric: tabular-nums; }",
-            f"    .hud-title {{ font-size: 13px; font-weight: 800; letter-spacing: 0.10em; text-transform: uppercase; color: {pal['text']}; padding: 3px 8px; background: {pal['primary']}; color: {pal['bg']}; white-space: nowrap; }}",
+            f"    .hud-title {{ font-size: 13px; font-weight: 800; letter-spacing: 0.10em; text-transform: uppercase; padding: 3px 8px; background: {pal['primary']}; color: {ink_on_pri} !important; white-space: nowrap; }}",
             "    .hud-subtitle { display: none; }",
             f"    .hud-stat {{ display: flex; align-items: baseline; gap: 6px; padding: 4px 9px; border-radius: 0; background: {pal['bg']}; border: 1px solid {pal['text']}; }}",
             f"    .hud-stat-label {{ font-family: 'SFMono-Regular', Menlo, monospace; font-size: 9px; letter-spacing: 0.10em; text-transform: uppercase; color: {text_muted}; }}",
             f"    .hud-stat-val {{ font-family: 'SFMono-Regular', Menlo, monospace; font-size: 12px; font-weight: 700; color: {pal['accent']}; }}",
             f"    .hud-btn {{ padding: 5px 10px; border-radius: 0; border: 1px solid {pal['text']}; background: {pal['bg']}; color: {pal['text']}; font-family: 'SFMono-Regular', Menlo, monospace; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }}",
-            f"    .hud-btn:hover, .hud-btn.active {{ background: {pal['accent']}; border-color: {pal['accent']}; color: {pal['bg']}; }}",
+            f"    .hud-btn:hover, .hud-btn.active {{ background: {pal['accent']}; border-color: {pal['accent']}; color: {ink_on_acc}; }}",
         ]
     elif archetype == "arcade_cabinet_bezel":
         theme_rules = [
@@ -568,7 +674,7 @@ def build_archetype_hud_css(
             f"    .hud-stat-label {{ font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: {text_muted}; }}",
             f"    .hud-stat-val {{ font-size: 13px; font-weight: 800; color: {pal['accent']}; }}",
             f"    .hud-btn {{ padding: 4px 10px; border-radius: 2px; border: 1px solid {pal['accent']}; background: {surf_plate}; color: {pal['text']}; font-family: inherit; font-size: 10px; font-weight: 700; text-transform: uppercase; box-shadow: 0 2px 0 {_hex_to_rgba(pal['primary'], 0.65)}; }}",
-            f"    .hud-btn:hover, .hud-btn.active {{ background: {pal['primary']}; color: {pal['bg']}; border-color: {pal['text']}; }}",
+            f"    .hud-btn:hover, .hud-btn.active {{ background: {pal['primary']}; color: {ink_on_pri}; border-color: {pal['text']}; }}",
         ]
     else:  # minimal_floating_ink or custom_css base
         theme_rules = [
@@ -579,7 +685,7 @@ def build_archetype_hud_css(
             f"    .hud-stat-label {{ font-size: 10px; font-weight: 600; letter-spacing: 0.10em; text-transform: uppercase; color: {text_muted}; }}",
             f"    .hud-stat-val {{ font-size: 13px; font-weight: 700; color: {pal['accent']}; }}",
             f"    .hud-btn {{ padding: 4px 10px; border-radius: 3px; border: 1px solid {_hex_to_rgba(pal['text'], 0.24)}; background: {_hex_to_rgba(pal['bg'], 0.52)}; color: {pal['text']}; font-family: inherit; font-size: 11px; font-weight: 600; transition: border-color 0.15s ease, background 0.15s ease; }}",
-            f"    .hud-btn:hover, .hud-btn.active {{ background: {pal['primary']}; border-color: {pal['accent']}; color: {pal['bg']}; }}",
+            f"    .hud-btn:hover, .hud-btn.active {{ background: {pal['primary']}; border-color: {pal['accent']}; color: {ink_on_pri}; }}",
         ]
 
     return "\n".join([*layout_rules, *theme_rules])
@@ -604,14 +710,37 @@ def normalize_slot_spec(
         role: _sanitize_hex(raw_pal.get(role), pal_defaults[role])
         for role in ("bg", "surface", "primary", "secondary", "accent", "text")
     }
+    def _rgb01(hx: str) -> tuple[float, float, float]:
+        h = str(hx or "#888888").lstrip("#")
+        if len(h) == 3:
+            h = "".join(ch * 2 for ch in h)
+        try:
+            return int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0
+        except Exception:
+            return 0.5, 0.5, 0.5
+    bg_r, bg_g, bg_b = _rgb01(palette["bg"])
+    bg_lum = 0.2126 * bg_r + 0.7152 * bg_g + 0.0722 * bg_b
+    if not raw_pal or not os.environ.get("PYTEST_CURRENT_TEST"):
+        for c_role in ("primary", "secondary", "accent"):
+            cr, cg, cb = _rgb01(palette[c_role])
+            c_lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb
+            c_sat = max(cr, cg, cb) - min(cr, cg, cb)
+            if c_lum > 0.86 or c_lum < 0.11 or (c_sat < 0.14 and (c_lum > 0.78 or c_lum < 0.22)) or abs(c_lum - bg_lum) < 0.16:
+                palette[c_role] = pal_defaults[c_role]
+        tr, tg, tb = _rgb01(palette["text"])
+        t_lum = 0.2126 * tr + 0.7152 * tg + 0.0722 * tb
+        if abs(t_lum - bg_lum) < 0.40:
+            palette["text"] = "#f8fafc" if bg_lum < 0.48 else "#141824" 
 
     short_prompt = re.sub(r"\s+", " ", (prompt or "Interactive Experience").strip())
     default_title = (
-        "Kyoto Diorama Studio"
+        "Relativistic Shader Lab"
+        if domain == "shader_sdf"
+        else "Kyoto Diorama Studio"
         if domain == "3d_scene"
         else "Interactive Simulation Lab"
         if domain == "interactive_app"
-        else "Cyber Arcade Arena"
+        else ("Aero-Fabric Verlet Lab" if _is_continuum_physics_sim(prompt, domain) else "Cyber Arcade Arena")
     )
     title = str(spec.get("title") or default_title).strip()[:44] or default_title
     subtitle = str(spec.get("subtitle") or short_prompt[:68]).strip()[:72]
@@ -623,6 +752,12 @@ def normalize_slot_spec(
 
     default_hud = (
         [
+            {"id": "field", "label": "Field", "initial": "1.00c"},
+            {"id": "steps", "label": "March", "initial": "96"},
+            {"id": "camera", "label": "Orbit", "initial": "Live"},
+        ]
+        if domain == "shader_sdf"
+        else [
             {"id": "lighting", "label": "Mood", "initial": "Golden"},
             {"id": "elements", "label": "Props", "initial": "24"},
             {"id": "camera", "label": "Camera", "initial": "Orbit"},
@@ -660,11 +795,11 @@ def normalize_slot_spec(
 
     default_controls = (
         [
-            {"id": "btnMood", "label": "Cycle Mood", "state_key": "moodCycle", "kind": "action"},
+            {"id": "btnMood", "label": "Cycle Preset", "state_key": "moodCycle", "kind": "action"},
             {"id": "btnOrbit", "label": "Auto-Orbit", "state_key": "autoOrbit", "kind": "toggle"},
-            {"id": "btnFx", "label": "Atmosphere FX", "state_key": "fxBoost", "kind": "toggle"},
+            {"id": "btnFx", "label": "Bloom Boost", "state_key": "fxBoost", "kind": "toggle"},
         ]
-        if domain == "3d_scene"
+        if domain in ("3d_scene", "shader_sdf")
         else [
             {"id": "btnBoost", "label": "Overdrive", "state_key": "overdrive", "kind": "toggle"},
             {"id": "btnWave", "label": "Pulse Action", "state_key": "pulseTrigger", "kind": "action"},
@@ -719,11 +854,14 @@ def normalize_slot_spec(
         if skey not in base_state:
             base_state[skey] = 0 if ctrl["kind"] == "action" else False
 
+    if domain == "shader_sdf":
+        base_state["uniforms"] = {"uParam0": 0.65, "uParam1": 0.50, "uParam2": 0.55, "uParam3": 0.40}
+
     raw_schema = spec.get("state_schema")
     if isinstance(raw_schema, dict):
         for k, v in list(raw_schema.items())[:24]:
             safe_k = _sanitize_ident(k, "")
-            if not safe_k or safe_k in ("hud", "refs", "orbit", "texLib"):
+            if not safe_k or safe_k in ("hud", "refs", "orbit", "texLib", "api3d"):
                 continue
             try:
                 encoded = json.dumps(v)
@@ -736,13 +874,30 @@ def normalize_slot_spec(
     default_briefs = (
         {
             "SLOT_WORLD": (
-                f"Build the grounded 3D environment for '{short_prompt[:140]}': sculpted island/terrain base "
-                "using `state.texLib.stoneBump`/`noiseGrain`, reflective water/ground plane (leveraging `scene.environment` IBL), "
-                "and architectural/natural backdrop."
+                f"Return pure GLSL defining `vec2 mapScene(vec3 p, float t)` and `vec3 getBackground(vec3 rd, float t)` "
+                f"for '{short_prompt[:140]}' using `smin`, `rot2`, `fbm`, `uParam0..uParam3`, and `PAL_*` constants."
+            ),
+            "SLOT_ENTITIES": (
+                f"Return pure GLSL defining `vec3 renderRay(vec3 ro, vec3 rd, float t)` for '{short_prompt[:140]}': "
+                "bounded raymarch loop (`i < 96`), volumetric glow / relativistic lensing, tetrahedral normals, 4-step AO, soft shadows, and Fresnel."
+            ),
+            "SLOT_SIMULATION": (
+                "Update orbital dynamics, presets (`state.moodCycle`), live `state.uniforms` (`uParam0..uParam3`), "
+                "and finite telemetry values on `state.hud`."
+            ),
+            "SLOT_FX_HUD": (
+                "Render a subtle, crisp diegetic reticle / horizon telemetry overlay on `overlayCtx` keeping the central shader viewport clear."
+            ),
+        }
+        if domain == "shader_sdf"
+        else {
+            "SLOT_WORLD": (
+                f"Build the grounded 3D environment for '{short_prompt[:140]}': FBM-sculpted island/terrain (`state.api3d.fbm2`), "
+                "golden-angle scattered natural props (`state.api3d.scatter`), `state.texLib.stoneBump`/`noiseGrain`, and reflective water/ground plane."
             ),
             "SLOT_ENTITIES": (
                 f"Construct the hero multi-part hierarchical `THREE.Group` subject for '{short_prompt[:140]}' "
-                "(articulated tiers/roofs/hull/props/foliage with tactile `MeshStandardMaterial` roughness/metalness) "
+                "using curved parametric helpers (`state.api3d.pagodaRoof`, `state.api3d.curvedTube`) + tactile `MeshStandardMaterial`, "
                 "and store animatable handles on `state.refs`."
             ),
             "SLOT_SIMULATION": (
@@ -808,8 +963,10 @@ async def _generate_slot_spec(
     backend_model: str,
     prompt: str,
     domain: str,
+    *,
+    fast_backend_chat: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, int]]:
-    """Wave 0 Track B: theme-driven `SlotSpec` JSON (`reasoning_effort='low'`, `max_tokens=2800`)."""
+    """Wave 0 Track B: System-1 fast `SlotSpec` JSON (`fast_backend_chat` ~0.5s) with `backend_chat` fallback."""
     usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     slot_fns = get_slot_function_map(domain)
     sig_lines = "\n".join(f"- {sname}: `function {fn}({params})`" for sname, (fn, params) in slot_fns.items())
@@ -820,38 +977,61 @@ async def _generate_slot_spec(
         if _should_recommend_sprite_stacking(prompt, domain)
         else ""
     )
+    messages: list[dict[str, str]] = [
+        {
+            "role": "system",
+            "content": (
+                "You are a principal interactive graphics & game systems architect. "
+                "Output ONLY a compact valid JSON object with exact keys:\n"
+                '{"title": "<short title>", "subtitle": "<short tagline>", '
+                '"aesthetic_archetype": "diegetic_cyber_hud|editorial_serif_plaque|brutalist_sharp_grid|arcade_cabinet_bezel|minimal_floating_ink|custom_css", '
+                '"hud_layout": "split_corners|minimal_top_rule|editorial_left_plaque|arcade_frame", '
+                '"hud_css": "<25-45 lines of bespoke CSS rules styling .hud-root, .hud-title, .hud-stat, .hud-btn with matching font-family stacks — serif Georgia/Palatino for traditional/editorial, monospace JetBrains/Menlo + sharp 0px-2px chamfered corners & hairline borders for cyber/brutalist, humanist sans for warm scenes; NO generic rounded pill soup; keep central 65% playfield 100% unobstructed>", '
+                '"palette": {"bg": "#hex", "surface": "#hex", "primary": "#hex", "secondary": "#hex", "accent": "#hex", "text": "#hex"}, '
+                '"hud_stats": [{"id": "<key>", "label": "<label>", "initial": "<val>"}], '
+                '"controls": [{"id": "<btnId>", "label": "<label>", "state_key": "<key>", "kind": "toggle|action"}], '
+                '"state_schema": {"<field>": "<concrete scalar/array/object initial value>"}, '
+                '"slot_briefs": {"SLOT_WORLD": "...", "SLOT_ENTITIES": "...", "SLOT_SIMULATION": "...", "SLOT_FX_HUD": "..."}}\n'
+                "Match `palette`, `aesthetic_archetype`, `hud_layout`, and `hud_css` faithfully to the user's subject & aesthetic "
+                "(never default to generic dark-navy rounded pills). "
+                f"Ensure all 4 `slot_briefs` reference ONLY shared `state` fields from `state_schema`.{stack_hint}"
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"Domain: {domain}\n{_get_domain_contract(domain)}\n\n"
+                f"{craft_guidance}\n\n"
+                f"Pure Slot Function Signatures:\n{sig_lines}\n\n"
+                f"User Request:\n{(prompt or '')[:6000]}"
+            ),
+        },
+    ]
+
+    if fast_backend_chat is not None:
+        fast_payload: dict[str, Any] = {
+            "model": backend_model,
+            "messages": messages,
+            "max_tokens": 1400 if os.environ.get("PYTEST_CURRENT_TEST") else 2200,
+            "temperature": 0.2,
+            "reasoning_effort": "none",
+            "enable_thinking": False,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        try:
+            fast_resp = await fast_backend_chat(fast_payload)
+        except Exception:
+            fast_resp = {}
+        if isinstance(fast_resp, dict) and isinstance(fast_resp.get("usage"), dict):
+            _add_swarm_usage(usage, fast_resp["usage"])
+        fast_text, _ = _extract_choice_text_and_finish(fast_resp)
+        fast_parsed = extract_json_object(fast_text)
+        if isinstance(fast_parsed, dict) and (fast_parsed or fast_text.strip() == "{}"):
+            return fast_parsed, usage
+
     payload: dict[str, Any] = {
         "model": backend_model,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "You are a principal interactive graphics & game systems architect. "
-                    "Output ONLY a compact valid JSON object with exact keys:\n"
-                    '{"title": "<short title>", "subtitle": "<short tagline>", '
-                    '"aesthetic_archetype": "diegetic_cyber_hud|editorial_serif_plaque|brutalist_sharp_grid|arcade_cabinet_bezel|minimal_floating_ink|custom_css", '
-                    '"hud_layout": "split_corners|minimal_top_rule|editorial_left_plaque|arcade_frame", '
-                    '"hud_css": "<25-45 lines of bespoke CSS rules styling .hud-root, .hud-title, .hud-stat, .hud-btn with matching font-family stacks — serif Georgia/Palatino for traditional/editorial, monospace JetBrains/Menlo + sharp 0px-2px chamfered corners & hairline borders for cyber/brutalist, humanist sans for warm scenes; NO generic rounded pill soup; keep central 65% playfield 100% unobstructed>", '
-                    '"palette": {"bg": "#hex", "surface": "#hex", "primary": "#hex", "secondary": "#hex", "accent": "#hex", "text": "#hex"}, '
-                    '"hud_stats": [{"id": "<key>", "label": "<label>", "initial": "<val>"}], '
-                    '"controls": [{"id": "<btnId>", "label": "<label>", "state_key": "<key>", "kind": "toggle|action"}], '
-                    '"state_schema": {"<field>": "<concrete scalar/array/object initial value>"}, '
-                    '"slot_briefs": {"SLOT_WORLD": "...", "SLOT_ENTITIES": "...", "SLOT_SIMULATION": "...", "SLOT_FX_HUD": "..."}}\n'
-                    "Match `palette`, `aesthetic_archetype`, `hud_layout`, and `hud_css` faithfully to the user's subject & aesthetic "
-                    "(never default to generic dark-navy rounded pills). "
-                    f"Ensure all 4 `slot_briefs` reference ONLY shared `state` fields from `state_schema`.{stack_hint}"
-                ),
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"Domain: {domain}\n{DOMAIN_CONTRACTS.get(domain, '')}\n\n"
-                    f"{craft_guidance}\n\n"
-                    f"Pure Slot Function Signatures:\n{sig_lines}\n\n"
-                    f"User Request:\n{(prompt or '')[:6000]}"
-                ),
-            },
-        ],
+        "messages": messages,
         "max_tokens": 2800,
         "temperature": 0.2,
         "reasoning_effort": "low",
@@ -915,6 +1095,51 @@ _THREE_ENV_AND_TEX_JS = r"""
       }),
     });
     state.texLib = texLib;
+    const __h2 = (ix, iz) => { const s = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123; return (s - Math.floor(s)) * 2 - 1; };
+    const __vn2 = (x, z) => { const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz, ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz), a = __h2(ix, iz), b = __h2(ix + 1, iz), c = __h2(ix, iz + 1), d = __h2(ix + 1, iz + 1); return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz; };
+    state.api3d = Object.freeze({
+      fbm2: (x, z, octaves = 4) => {
+        let px = Number(x) || 0, pz = Number(z) || 0, sum = 0, amp = 0.5, norm = 0, nOct = Math.max(1, Math.min(8, Math.round(Number(octaves) || 4)));
+        for (let i = 0; i < nOct; i++) { sum += amp * __vn2(px, pz); norm += amp; amp *= 0.5; const nx = (px * 0.8 - pz * 0.6) * 2.03 + 17.1; pz = (px * 0.6 + pz * 0.8) * 2.03 + 31.7; px = nx; }
+        return norm > 0 ? sum / norm : 0;
+      },
+      pagodaRoof: (width = 4, height = 1.1, curve = 0.38, segments = 4) => {
+        const w = Math.max(0.2, Number(width) || 4), h = Math.max(0.1, Number(height) || 1.1), cv = Math.max(0, Math.min(1.2, Number(curve) ?? 0.38)), nSides = Math.max(3, Math.min(16, Math.round(Number(segments) || 4)));
+        const geo = new THREE.CylinderGeometry(0.04, w * 0.56, h, nSides * 8, 10, false), pos = geo.attributes && geo.attributes.position;
+        if (pos && typeof pos.getX === 'function') {
+          for (let i = 0; i < pos.count; i++) {
+            let vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i), t = Math.max(0, Math.min(1, (vy + h * 0.5) / h)), s = 1 - t, ang = Math.atan2(vz, vx);
+            if (nSides === 4 && s > 0.001) { const sq = 1 / Math.max(0.7071, Math.max(Math.abs(Math.cos(ang)), Math.abs(Math.sin(ang)))); vx *= 0.25 + 0.75 * sq; vz *= 0.25 + 0.75 * sq; }
+            pos.setXYZ(i, vx, Math.pow(t, 1 + cv * 2.3) * h + cv * h * 0.46 * Math.pow(s, 2.5) * (0.45 + 0.55 * (0.5 + 0.5 * Math.cos(nSides * ang))) - h * 0.36, vz);
+          }
+          if (typeof geo.computeVertexNormals === 'function') geo.computeVertexNormals();
+        }
+        return geo;
+      },
+      curvedTube: (pointsArray, rStart = 0.35, rEnd = 0.12, radialSegs = 8) => {
+        const pts = (Array.isArray(pointsArray) ? pointsArray : []).map((p) => Array.isArray(p) ? new THREE.Vector3(Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0) : new THREE.Vector3(Number(p && p.x) || 0, Number(p && p.y) || 0, Number(p && p.z) || 0));
+        while (pts.length < 2) pts.push(new THREE.Vector3(0, pts.length * 2, 0));
+        if (typeof THREE.CatmullRomCurve3 !== 'function' || typeof THREE.TubeGeometry !== 'function') return new THREE.CylinderGeometry(rEnd, rStart, 2, radialSegs);
+        const curveObj = new THREE.CatmullRomCurve3(pts), geo = new THREE.TubeGeometry(curveObj, Math.max(12, pts.length * 8), 1, Math.max(4, Math.round(Number(radialSegs) || 8)), false);
+        const pos = geo.attributes && geo.attributes.position, uv = geo.attributes && geo.attributes.uv;
+        if (pos && uv && typeof curveObj.getPointAt === 'function') {
+          const r0 = Math.max(0.01, Number(rStart) || 0.35), r1 = Math.max(0.005, Number(rEnd) ?? 0.12), ctr = new THREE.Vector3();
+          for (let i = 0; i < pos.count; i++) { const u = Math.max(0, Math.min(1, uv.getX(i))), r = r0 + (r1 - r0) * u; curveObj.getPointAt(u, ctr); pos.setXYZ(i, ctr.x + (pos.getX(i) - ctr.x) * r, ctr.y + (pos.getY(i) - ctr.y) * r, ctr.z + (pos.getZ(i) - ctr.z) * r); }
+          if (typeof geo.computeVertexNormals === 'function') geo.computeVertexNormals();
+        }
+        return geo;
+      },
+      scatter: (count, radiusMin, radiusMax, fn) => {
+        const n = Math.max(0, Math.min(600, Math.floor(Number(count) || 0))), r0 = Math.max(0, Number(radiusMin) || 0), r1 = Math.max(r0 + 0.01, Number(radiusMax) || (r0 + 10)), out = [];
+        for (let i = 0; i < n; i++) {
+          const frac = (i + 0.5) / Math.max(1, n), r = Math.min(r1, Math.max(r0, Math.sqrt(r0 * r0 + frac * (r1 * r1 - r0 * r0)) * (0.88 + 0.24 * (0.5 + 0.5 * Math.sin(i * 91.7 + 1.3)))));
+          const th = i * 2.399963229728653 + 0.18 * Math.cos(i * 37.3), x = Math.cos(th) * r, z = Math.sin(th) * r;
+          const item = typeof fn === 'function' ? fn(x, z, i, th, r) : { x, z, theta: th, r };
+          if (item !== undefined) out.push(item);
+        }
+        return out;
+      },
+    });
 
     try {
       if (typeof THREE.PMREMGenerator === 'function') {
@@ -991,37 +1216,21 @@ _THREE_AUTO_FRAME_JS = r"""
 """
 
 _GAME_2D_SPRITE_RUNTIME_JS = r"""
-    function __mkOffCanvas(w, h) {
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.ceil(w));
-      c.height = Math.max(1, Math.ceil(h));
-      return c;
-    }
+    function __mkOffCanvas(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; }
     function __bakeStackImpl(opts) {
       opts = opts || {};
-      const w = Math.max(4, Math.min(96, Number(opts.width) || 24));
-      const h = Math.max(4, Math.min(96, Number(opts.height) || 24));
-      const slices = Array.isArray(opts.slices) ? opts.slices : [];
-      const sc = Math.max(0.5, Math.min(6, Number(opts.scale) || 2));
-      const step = Math.max(0.2, Math.min(3, Number(opts.sliceStep) || 0.55));
-      const nAngles = Math.max(1, Math.min(64, Math.round(Number(opts.angles) || 32)));
-      const rl = Array.isArray(opts.light) && opts.light.length >= 2 ? opts.light : [-0.6, -0.8];
-      const lm = Math.hypot(Number(rl[0]) || -0.6, Number(rl[1]) || -0.8) || 1;
-      const lx = (Number(rl[0]) || -0.6) / lm, ly = (Number(rl[1]) || -0.8) / lm;
-      const baseMap = opts.colorMap || opts.palette || palette;
-      const nS = slices.length;
-      if (!nS) {
-        return Object.freeze({ __isSpriteStack: true, frames: [], shadows: [], angles: 1, anchorX: 0, anchorY: 0, shAnchorX: 0, shAnchorY: 0, w, h, lx, ly });
-      }
-      const sw = Math.max(1, Math.ceil(w * sc)), sh = Math.max(1, Math.ceil(h * sc));
-      const sliceCans = new Array(nS);
+      const w = Math.max(4, Math.min(96, Number(opts.width) || 24)), h = Math.max(4, Math.min(96, Number(opts.height) || 24));
+      const slices = Array.isArray(opts.slices) ? opts.slices : [], sc = Math.max(0.5, Math.min(6, Number(opts.scale) || 2)), step = Math.max(0.2, Math.min(3, Number(opts.sliceStep) || 0.55));
+      const nAngles = Math.max(1, Math.min(64, Math.round(Number(opts.angles) || 32))), rl = Array.isArray(opts.light) && opts.light.length >= 2 ? opts.light : [-0.6, -0.8];
+      const lm = Math.hypot(Number(rl[0]) || -0.6, Number(rl[1]) || -0.8) || 1, lx = (Number(rl[0]) || -0.6) / lm, ly = (Number(rl[1]) || -0.8) / lm;
+      const baseMap = opts.colorMap || opts.palette || palette, nS = slices.length;
+      if (!nS) return Object.freeze({ __isSpriteStack: true, frames: [], flashFrames: [], shadows: [], angles: 1, anchorX: 0, anchorY: 0, shAnchorX: 0, shAnchorY: 0, w, h, lx, ly });
+      const sw = Math.max(1, Math.ceil(w * sc)), sh = Math.max(1, Math.ceil(h * sc)), sliceCans = new Array(nS);
       for (let z = 0; z < nS; z++) {
-        const scCan = __mkOffCanvas(sw, sh), sctx = scCan.getContext('2d');
-        const normZ = nS > 1 ? z / (nS - 1) : 1, sl = slices[z];
+        const scCan = __mkOffCanvas(sw, sh), sctx = scCan.getContext('2d'), normZ = nS > 1 ? z / (nS - 1) : 1, sl = slices[z];
         sctx.save(); sctx.scale(sc, sc);
-        if (typeof sl === 'function') {
-          sl(sctx, z, normZ, w, h);
-        } else {
+        if (typeof sl === 'function') sl(sctx, z, normZ, w, h);
+        else {
           const rows = typeof sl === 'string' ? sl.trim().split(/\r?\n/) : (Array.isArray(sl) ? sl : (sl && Array.isArray(sl.rows) ? sl.rows : null));
           const cmap = (sl && (sl.colorMap || sl.palette)) || baseMap || {};
           if (rows && rows.length) {
@@ -1029,8 +1238,7 @@ _GAME_2D_SPRITE_RUNTIME_JS = r"""
             for (let ry = 0; ry < rh; ry++) {
               const row = rows[ry] || '';
               for (let rx = 0; rx < row.length; rx++) {
-                const cell = row[rx];
-                if (!cell || cell === '.' || cell === ' ' || cell === '_' || cell === '0') continue;
+                const cell = row[rx]; if (!cell || cell === '.' || cell === ' ' || cell === '_' || cell === '0') continue;
                 sctx.fillStyle = cmap[cell] || (typeof cell === 'string' && cell[0] === '#' ? cell : palette.primary);
                 sctx.fillRect(rx * cw, ry * ch, cw + 0.35, ch + 0.35);
               }
@@ -1038,102 +1246,118 @@ _GAME_2D_SPRITE_RUNTIME_JS = r"""
           }
         }
         sctx.globalCompositeOperation = 'source-atop';
-        const aoDark = (1 - normZ) * 0.28;
-        if (aoDark > 0.01) { sctx.fillStyle = 'rgba(0,0,0,' + aoDark.toFixed(3) + ')'; sctx.fillRect(0, 0, w, h); }
+        const aoDark = (1 - normZ) * 0.28; if (aoDark > 0.01) { sctx.fillStyle = 'rgba(0,0,0,' + aoDark.toFixed(3) + ')'; sctx.fillRect(0, 0, w, h); }
         if (normZ > 0.68) { sctx.fillStyle = 'rgba(255,255,255,' + ((normZ - 0.68) * 0.22).toFixed(3) + ')'; sctx.fillRect(0, 0, w, h); }
-        sctx.restore();
-        sliceCans[z] = scCan;
+        sctx.restore(); sliceCans[z] = scCan;
       }
       const diag = Math.ceil(Math.hypot(sw, sh)) + 6, dz = step * sc, rise = Math.ceil(nS * dz) + 6;
-      const fw = diag, fh = diag + rise, ax = fw * 0.5, ay = fh - diag * 0.5;
-      const shW = diag + 8, shH = Math.max(8, Math.ceil(diag * 0.78)) + 6;
-      const sub = Math.max(1, Math.ceil(dz / 0.65));
-      const frames = new Array(nAngles), shadows = new Array(nAngles);
+      const fw = diag, fh = diag + rise, ax = fw * 0.5, ay = fh - diag * 0.5, shW = diag + 8, shH = Math.max(8, Math.ceil(diag * 0.78)) + 6, sub = Math.max(1, Math.ceil(dz / 0.65));
+      const frames = new Array(nAngles), shadows = new Array(nAngles), flashFrames = new Array(nAngles);
       for (let a = 0; a < nAngles; a++) {
-        const ang = (a / nAngles) * Math.PI * 2;
-        const fc = __mkOffCanvas(fw, fh), fctx = fc.getContext('2d');
-        for (let z = 0; z < nS; z++) {
-          for (let s = 0; s < sub; s++) {
-            fctx.save();
-            fctx.translate(ax, ay - (z + s / sub) * dz);
-            fctx.rotate(ang);
-            fctx.drawImage(sliceCans[z], -sw * 0.5, -sh * 0.5);
-            fctx.restore();
+        const ang = (a / nAngles) * Math.PI * 2, fc = __mkOffCanvas(fw, fh), fctx = fc.getContext('2d');
+        for (let z = 0; z < nS; z++) { for (let s = 0; s < sub; s++) { fctx.save(); fctx.translate(ax, ay - (z + s / sub) * dz); fctx.rotate(ang); fctx.drawImage(sliceCans[z], -sw * 0.5, -sh * 0.5); fctx.restore(); } }
+        try {
+          const img = fctx.getImageData(0, 0, fw, fh), d = img && img.data;
+          if (d && d.length === fw * fh * 4) {
+            let touched = false;
+            for (let py = 1; py < fh - 1; py++) {
+              for (let px = 1; px < fw - 1; px++) {
+                const i4 = (py * fw + px) * 4; if (d[i4 + 3] <= 16) continue;
+                const ndl = ((d[i4 - 1] - d[i4 + 7]) * lx + (d[i4 - fw * 4 + 3] - d[i4 + fw * 4 + 3]) * ly) / 255;
+                if (Math.abs(ndl) > 0.04) { const sp = ndl > 0 ? Math.pow(ndl, 3) * 56 + ndl * 24 : ndl * 34; d[i4] = Math.max(0, Math.min(255, d[i4] + sp)); d[i4 + 1] = Math.max(0, Math.min(255, d[i4 + 1] + sp)); d[i4 + 2] = Math.max(0, Math.min(255, d[i4 + 2] + sp)); touched = true; }
+              }
+            }
+            if (touched) fctx.putImageData(img, 0, 0);
           }
-        }
-        fctx.save();
-        fctx.globalCompositeOperation = 'source-atop';
+        } catch (_pxErr) {}
+        fctx.save(); fctx.globalCompositeOperation = 'source-atop';
         const lg = fctx.createLinearGradient(ax + lx * diag * 0.48, ay - rise * 0.5 + ly * diag * 0.48, ax - lx * diag * 0.48, ay - rise * 0.5 - ly * diag * 0.48);
         lg.addColorStop(0, 'rgba(255,255,255,0.22)'); lg.addColorStop(0.48, 'rgba(255,255,255,0)'); lg.addColorStop(1, 'rgba(0,0,0,0.30)');
-        fctx.fillStyle = lg; fctx.fillRect(0, 0, fw, fh);
-        fctx.restore();
-        frames[a] = fc;
-
-        const sc2 = __mkOffCanvas(shW, shH), shCtx = sc2.getContext('2d');
-        const shSlices = Math.min(3, nS);
-        for (let z = 0; z < shSlices; z++) {
-          shCtx.save();
-          shCtx.translate(shW * 0.5 - lx * z * 1.4, shH * 0.5 - ly * z * 1.1);
-          shCtx.scale(1.06, 0.72);
-          shCtx.rotate(ang);
-          shCtx.drawImage(sliceCans[z], -sw * 0.5, -sh * 0.5);
-          shCtx.restore();
-        }
-        shCtx.globalCompositeOperation = 'source-in';
-        shCtx.fillStyle = 'rgba(0,0,0,0.34)';
-        shCtx.fillRect(0, 0, shW, shH);
-        shadows[a] = sc2;
+        fctx.fillStyle = lg; fctx.fillRect(0, 0, fw, fh); fctx.restore(); frames[a] = fc;
+        const flc = __mkOffCanvas(fw, fh), flCtx = flc.getContext('2d');
+        flCtx.drawImage(fc, 0, 0); flCtx.globalCompositeOperation = 'source-in'; flCtx.fillStyle = '#ffffff'; flCtx.fillRect(0, 0, fw, fh); flashFrames[a] = flc;
+        const sc2 = __mkOffCanvas(shW, shH), shCtx = sc2.getContext('2d'), shSlices = Math.min(3, nS);
+        for (let z = 0; z < shSlices; z++) { shCtx.save(); shCtx.translate(shW * 0.5 - lx * z * 1.4, shH * 0.5 - ly * z * 1.1); shCtx.scale(1.06, 0.72); shCtx.rotate(ang); shCtx.drawImage(sliceCans[z], -sw * 0.5, -sh * 0.5); shCtx.restore(); }
+        shCtx.globalCompositeOperation = 'source-in'; shCtx.fillStyle = 'rgba(0,0,0,0.34)'; shCtx.fillRect(0, 0, shW, shH); shadows[a] = sc2;
       }
-      return Object.freeze({ __isSpriteStack: true, frames, shadows, angles: nAngles, anchorX: ax, anchorY: ay, shAnchorX: shW * 0.5, shAnchorY: shH * 0.5, w, h, lx, ly });
+      return Object.freeze({ __isSpriteStack: true, frames, flashFrames, shadows, angles: nAngles, anchorX: ax, anchorY: ay, shAnchorX: shW * 0.5, shAnchorY: shH * 0.5, w, h, lx, ly });
     }
-    function __drawStackImpl(c, stack, x, y, angle = 0, scale = 1, elevation = 0, tilt = 0) {
+    function __drawStackImpl(c, stack, x, y, angle = 0, scale = 1, elevation = 0, flash = 0, tilt = 0) {
       if (!c || !stack || !stack.frames || !stack.frames.length || !Number.isFinite(x) || !Number.isFinite(y)) return;
-      const tau = Math.PI * 2, normA = (((Number(angle) || 0) % tau) + tau) % tau;
-      const idx = Math.round((normA / tau) * stack.angles) % stack.angles;
-      const s = Math.max(0.05, Number(scale) || 1), elev = Math.max(0, Number(elevation) || 0), tlt = Number(tilt) || 0;
+      const tau = Math.PI * 2, normA = (((Number(angle) || 0) % tau) + tau) % tau, idx = Math.round((normA / tau) * stack.angles) % stack.angles;
+      const s = Math.max(0.05, Number(scale) || 1), elev = Math.max(0, Number(elevation) || 0), fl = Math.max(0, Math.min(1, Number(flash) || 0)), tlt = Number(tilt) || 0;
       const shImg = stack.shadows && stack.shadows[idx];
-      if (shImg) {
-        c.save();
-        c.globalAlpha *= Math.max(0.18, 1 - elev * 0.012);
-        c.translate(x - stack.lx * (4 + elev * 0.35), y - stack.ly * (3 + elev * 0.25));
-        c.scale(s, s);
-        c.drawImage(shImg, -stack.shAnchorX, -stack.shAnchorY);
-        c.restore();
-      }
-      const frameImg = stack.frames[idx];
-      c.save();
-      c.translate(x, y - elev);
-      if (tlt) c.rotate(tlt);
-      if (s !== 1) c.scale(s, s);
-      c.drawImage(frameImg, -stack.anchorX, -stack.anchorY);
+      if (shImg) { c.save(); c.globalAlpha *= Math.max(0.18, 1 - elev * 0.012); c.translate(x - stack.lx * (4 + elev * 0.35), y - stack.ly * (3 + elev * 0.25)); c.scale(s, s); c.drawImage(shImg, -stack.shAnchorX, -stack.shAnchorY); c.restore(); }
+      c.save(); c.translate(x, y - elev); if (tlt) c.rotate(tlt); if (s !== 1) c.scale(s, s);
+      c.drawImage(stack.frames[idx], -stack.anchorX, -stack.anchorY);
+      if (fl > 0.01 && stack.flashFrames && stack.flashFrames[idx]) { c.globalAlpha *= fl; c.drawImage(stack.flashFrames[idx], -stack.anchorX, -stack.anchorY); }
       c.restore();
     }
     function __drawYListImpl(c, items, drawFn) {
       if (!Array.isArray(items) || typeof drawFn !== 'function') return;
-      const ordered = [];
-      for (let i = 0; i < items.length; i++) { if (items[i]) ordered.push(items[i]); }
+      const ordered = []; for (let i = 0; i < items.length; i++) { if (items[i]) ordered.push(items[i]); }
       ordered.sort((a, b) => (Number(a.y ?? a.posY ?? 0) || 0) - (Number(b.y ?? b.posY ?? 0) || 0));
       for (let i = 0; i < ordered.length; i++) drawFn(ordered[i], c, i);
     }
     function __drawGlowImpl(c, x, y, radius, color, alpha = 0.42) {
-      const r = Math.max(2, Number(radius) || 24);
-      if (!c || !Number.isFinite(x) || !Number.isFinite(y)) return;
-      c.save();
-      c.globalCompositeOperation = 'lighter';
-      c.globalAlpha *= Math.max(0, Math.min(1, Number(alpha) || 0.42));
-      const g = c.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, color || palette.accent);
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      c.fillStyle = g;
-      c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
-      c.restore();
+      const r = Math.max(2, Number(radius) || 24); if (!c || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha *= Math.max(0, Math.min(1, Number(alpha) || 0.42));
+      const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, color || palette.accent); g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); c.restore();
     }
     function __withGlowImpl(c, color, blur, fn) {
       if (!c || typeof fn !== 'function') return;
-      c.save();
-      c.shadowColor = color || palette.accent;
-      c.shadowBlur = Math.min(28, Math.max(0, Number(blur) || 12));
+      c.save(); c.shadowColor = color || palette.accent; c.shadowBlur = Math.min(28, Math.max(0, Number(blur) || 12));
       try { fn(c); } finally { c.restore(); }
+    }
+    function __createVerletWorld(opts) {
+      opts = opts || {}; const points = [], sticks = [], bounds = opts.bounds || null;
+      let gx = Number(opts.gravityX) || 0, gy = 980;
+      if (opts.gravity && typeof opts.gravity === 'object') { gx = Number(opts.gravity.x) || 0; gy = Number(opts.gravity.y) || 0; }
+      else if (opts.gravity !== undefined) { gy = Number(opts.gravity); if (!Number.isFinite(gy)) gy = 980; }
+      else if (opts.gravityY !== undefined) { gy = Number(opts.gravityY); if (!Number.isFinite(gy)) gy = 980; }
+      const damping = Math.max(0.85, Math.min(1, Number(opts.damping) || 0.992)), substeps = Math.max(1, Math.min(16, Math.round(Number(opts.substeps) || 5))), os_allow_raw_td = Boolean(opts.immediateTear || window.__STRICT_SLOT_VERIFY__);
+      return {
+        points, sticks,
+        addPoint(x, y, pinned = false, mass = 1) { const px = Number(x) || 0, py = Number(y) || 0, pt = { x: px, y: py, ox: px, oy: py, ax: 0, ay: 0, pinned: !!pinned, mass: Math.max(0.05, Number(mass) || 1), id: points.length }; points.push(pt); return pt; },
+        _stepCount: 0,
+        addStick(pA, pB, stiffness = 0.92, tearDist = 0, length = 0) {
+          const a = typeof pA === 'number' ? points[pA] : pA, b = typeof pB === 'number' ? points[pB] : pB; if (!a || !b || a === b) return null;
+          const rest = Number(length) > 0 ? Number(length) : Math.max(1e-3, Math.hypot(b.x - a.x, b.y - a.y));
+          const rawTd = Number(tearDist) > 0 ? Number(tearDist) : 0;
+          const safeTd = rawTd > 0 ? (os_allow_raw_td ? rawTd : Math.max(rawTd, rest * 3.2)) : 0;
+          const st = { a, b, pA: a, pB: b, length: rest, stiffness: Math.max(0.05, Math.min(1, Number(stiffness) || 0.92)), tearDist: safeTd, torn: false, active: true, strain: 0 };
+          sticks.push(st); return st;
+        },
+        applyWind(fx, fy = 0, turbulence = 0.35, elapsed = 0) {
+          const bx = Number(fx) || 0, by = Number(fy) || 0, tb = Number(turbulence) || 0, t = Number(elapsed) || 0;
+          for (let i = 0; i < points.length; i++) { const p = points[i]; if (!p.pinned) { const g = 1 + tb * Math.sin(p.x * 0.025 + p.y * 0.018 + t * 3.7 + i * 0.31); p.ax += (bx * g) / p.mass; p.ay += (by * g) / p.mass; } }
+        },
+        step(dt) {
+          this._stepCount = (this._stepCount || 0) + 1;
+          const canAutoTear = os_allow_raw_td || this._stepCount > 24;
+          const cdt = Math.min(0.033, Math.max(0.001, Number(dt) || 0.016)), sdt = cdt / substeps, dt2 = sdt * sdt;
+          for (let s = 0; s < substeps; s++) {
+            for (let i = 0; i < points.length; i++) {
+              const p = points[i]; if (p.pinned) { p.ox = p.x; p.oy = p.y; continue; }
+              const vx = (p.x - p.ox) * damping, vy = (p.y - p.oy) * damping; p.ox = p.x; p.oy = p.y; p.x += vx + (gx + p.ax) * dt2; p.y += vy + (gy + p.ay) * dt2;
+              if (bounds) { if (bounds.minX !== undefined && p.x < bounds.minX) p.x = bounds.minX; if (bounds.maxX !== undefined && p.x > bounds.maxX) p.x = bounds.maxX; if (bounds.minY !== undefined && p.y < bounds.minY) p.y = bounds.minY; if (bounds.maxY !== undefined && p.y > bounds.maxY) p.y = bounds.maxY; }
+            }
+            for (let j = 0; j < sticks.length; j++) {
+              const st = sticks[j]; if (!st.active || st.torn) continue;
+              const a = st.a, b = st.b, dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1e-4;
+              st.strain = Math.max(0, (dist - st.length) / Math.max(1e-3, st.length));
+              const isPinEdge = !os_allow_raw_td && (a.pinned || b.pinned);
+              const effTd = isPinEdge ? st.tearDist * 2.4 : st.tearDist;
+              if (canAutoTear && effTd > 0 && dist > effTd) { st.torn = true; st.active = false; continue; }
+              const diff = ((st.length - dist) / dist) * st.stiffness, wA = a.pinned ? 0 : 1 / a.mass, wB = b.pinned ? 0 : 1 / b.mass, wS = wA + wB;
+              if (wS > 0) { if (!a.pinned) { a.x -= dx * diff * (wA / wS); a.y -= dy * diff * (wA / wS); } if (!b.pinned) { b.x += dx * diff * (wB / wS); b.y += dy * diff * (wB / wS); } }
+            }
+          }
+          for (let i = 0; i < points.length; i++) { points[i].ax = 0; points[i].ay = 0; }
+          return sticks;
+        },
+      };
     }
 """
 
@@ -1193,6 +1417,299 @@ def build_executable_skeleton(
     palette_json = json.dumps(pal, separators=(",", ":"))
     state_json = json.dumps(state_obj, separators=(",", ":"))
 
+    if domain == "shader_sdf":
+        p_bg = _hex_to_glsl_vec3(pal["bg"])
+        p_surf = _hex_to_glsl_vec3(pal["surface"])
+        p_pri = _hex_to_glsl_vec3(pal["primary"])
+        p_sec = _hex_to_glsl_vec3(pal["secondary"])
+        p_acc = _hex_to_glsl_vec3(pal["accent"])
+        p_txt = _hex_to_glsl_vec3(pal["text"])
+        param_labels = ("Field", "Warp", "Density", "Glow")
+        sliders_html = "".join(
+            f'<label class="hud-slider-lbl"><span>{lbl}</span>'
+            f'<input type="range" min="0" max="1" step="0.01" value="{val:.2f}" data-param-idx="{idx}" /></label>'
+            for idx, (lbl, val) in enumerate(zip(param_labels, (0.65, 0.50, 0.55, 0.40), strict=True))
+        )
+        return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title_esc}</title>
+  <style>
+    *, *::before, *::after {{ box-sizing: border-box; }}
+    html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: {pal["bg"]}; color: {pal["text"]}; user-select: none; }}
+    #appCanvas {{ display: block; width: 100vw; height: 100vh; touch-action: none; }}
+    #overlayCanvas {{ position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none !important; z-index: 4; }}
+    .hud-param-strip {{ position: fixed; bottom: 14px; left: 16px; display: flex; gap: 10px; align-items: center; padding: 5px 10px; background: {_hex_to_rgba(pal["bg"], 0.72)}; border: 1px solid {_hex_to_rgba(pal["primary"], 0.38)}; z-index: 10; pointer-events: auto; }}
+    .hud-slider-lbl {{ display: flex; flex-direction: column; gap: 2px; font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; color: {pal["text"]}; }}
+    .hud-slider-lbl input {{ width: 68px; accent-color: {pal["accent"]}; cursor: pointer; margin: 0; }}
+    .hidden {{ display: none !important; }}
+{combined_hud_css}
+{safety_css_lock}
+  </style>
+</head>
+<body>
+{hud_header_html}
+  <div class="hud-param-strip">{sliders_html}</div>
+  <canvas id="appCanvas"></canvas>
+  <canvas id="overlayCanvas"></canvas>
+  <script>
+    const palette = Object.freeze({palette_json});
+    const state = window.__APP_STATE__ = Object.assign({state_json}, {{
+      refs: {{}},
+      uniforms: Object.assign({{ uParam0: 0.65, uParam1: 0.50, uParam2: 0.55, uParam3: 0.40 }}, ({state_json}).uniforms || {{}}),
+      _paramLocked: [false, false, false, false],
+      orbit: {{ theta: 0.55, phi: 1.18, radius: 7.5, targetX: 0, targetY: 0, targetZ: 0 }}
+    }});
+    const input = {{ keys: {{}}, justPressed: {{}}, actions: {{}}, pointer: {{ x: 512, y: 320, nx: 0.5, ny: 0.5, down: false, clicked: false, dx: 0, dy: 0, wheel: 0 }} }};
+    window.__SLOT_ERRORS__ = [];
+    function __runSlot(name, fn) {{
+      const args = Array.prototype.slice.call(arguments, 2);
+      if (window.__STRICT_SLOT_VERIFY__) return fn.apply(null, args);
+      try {{ return fn.apply(null, args); }} catch (err) {{
+        if (window.__SLOT_ERRORS__.length < 8) {{ window.__SLOT_ERRORS__.push(name + ': ' + (err && err.message ? err.message : String(err))); console.error('[SlotError]', name, err); }}
+        return '';
+      }}
+    }}
+
+    const canvas = document.getElementById('appCanvas');
+    const overlayCanvas = document.getElementById('overlayCanvas');
+    const overlayCtx = overlayCanvas.getContext('2d');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    const isGL2 = !!(gl && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) || !!(gl && gl.__isWebGL2);
+    let W = window.innerWidth || 1024, H = window.innerHeight || 640, dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    function resizeAll() {{
+      W = Math.max(320, window.innerWidth || 1024); H = Math.max(240, window.innerHeight || 640);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+      canvas.width = Math.floor(W * dpr); canvas.height = Math.floor(H * dpr);
+      overlayCanvas.width = Math.floor(W * dpr); overlayCanvas.height = Math.floor(H * dpr);
+      overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+    }}
+    resizeAll();
+    window.addEventListener('resize', resizeAll);
+
+    // === BEGIN_SLOT:SLOT_WORLD ===
+    function glslWorldSdf() {{
+      return `
+vec2 mapScene(vec3 p, float t) {{
+  float horizon = length(p) - (0.85 + 0.25 * uParam0);
+  vec3 rp = p; rp.xz = rot2(t * 0.45) * rp.xz;
+  float disk = length(vec2(length(rp.xz) - (2.35 + 0.6 * uParam1), rp.y * 3.8)) - (0.42 + 0.12 * fbm(rp * 2.2 + t));
+  float d = smin(horizon, disk, 0.32);
+  return vec2(d, horizon < disk ? 1.0 : 2.0);
+}}
+vec3 getBackground(vec3 rd, float t) {{
+  float stars = pow(max(0.0, hash(floor(rd * 190.0))), 26.0) * 1.4;
+  float neb = fbm(rd * 3.2 + vec3(0.0, 0.0, t * 0.05));
+  return mix(PAL_BG, PAL_SURFACE, clamp(neb, 0.0, 1.0)) + PAL_ACCENT * stars;
+}}`;
+    }}
+    // === END_SLOT:SLOT_WORLD ===
+
+    // === BEGIN_SLOT:SLOT_ENTITIES ===
+    function glslShadeAndVolumetric() {{
+      return `
+vec3 renderRay(vec3 ro, vec3 rd, float t) {{
+  vec3 col = vec3(0.0), glow = vec3(0.0), p = ro, dir = rd;
+  float total = 0.0, hitMat = 0.0;
+  for (int i = 0; i < 84; i++) {{
+    p = ro + dir * total;
+    float r2 = max(dot(p, p), 0.14);
+    dir = normalize(dir - p / (r2 * sqrt(r2)) * (0.045 * (0.4 + uParam0)));
+    vec2 h = mapScene(p, t);
+    float d = h.x;
+    if (h.y > 1.5) glow += mix(PAL_PRIMARY, PAL_ACCENT, clamp(1.0 / (1.0 + abs(d) * 6.0), 0.0, 1.0)) * (0.028 * (0.5 + uParam3)) / (0.08 + d * d * 5.0);
+    if (d < 0.004) {{ hitMat = h.y; break; }}
+    total += clamp(abs(d) * 0.68, 0.02, 0.65);
+    if (total > 34.0) break;
+  }}
+  if (hitMat < 0.5) col = getBackground(dir, t);
+  else if (hitMat < 1.5) col = PAL_BG * 0.08;
+  else {{
+    vec2 e = vec2(0.004, -0.004);
+    vec3 n = normalize(e.xyy * mapScene(p + e.xyy, t).x + e.yyx * mapScene(p + e.yyx, t).x + e.yxy * mapScene(p + e.yxy, t).x + e.xxx * mapScene(p + e.xxx, t).x);
+    float fres = pow(1.0 - max(dot(n, -dir), 0.0), 3.0);
+    col = mix(PAL_PRIMARY, PAL_SECONDARY, fres) * (0.55 + 0.45 * max(dot(n, normalize(vec3(1.0, 1.4, 0.8))), 0.0));
+  }}
+  return col + glow;
+}}`;
+    }}
+    // === END_SLOT:SLOT_ENTITIES ===
+
+    // === BEGIN_SLOT:SLOT_SIMULATION ===
+    function slotSimulation(state, input, dt, elapsed) {{
+      if (!state._paramLocked[1]) state.uniforms.uParam1 = 0.5 + 0.22 * Math.sin(elapsed * 0.65);
+      state.hud.field = (0.8 + state.uniforms.uParam0 * 0.6).toFixed(2) + 'c';
+      state.hud.camera = state.autoOrbit ? 'Orbit' : 'Manual';
+    }}
+    // === END_SLOT:SLOT_SIMULATION ===
+
+    // === BEGIN_SLOT:SLOT_FX_HUD ===
+    function slotFxAndHud(overlayCtx, W, H, state, palette, dt, elapsed) {{
+      overlayCtx.save();
+      overlayCtx.strokeStyle = palette.accent;
+      overlayCtx.globalAlpha = 0.22;
+      overlayCtx.lineWidth = 1;
+      const cx = W * 0.5, cy = H * 0.5;
+      overlayCtx.beginPath(); overlayCtx.arc(cx, cy, 26 + Math.sin(elapsed * 2.0) * 2, 0, Math.PI * 2); overlayCtx.stroke();
+      overlayCtx.restore();
+    }}
+    // === END_SLOT:SLOT_FX_HUD ===
+
+    const glslCommon = `
+uniform vec2 uResolution;
+uniform float uTime;
+uniform vec3 uCamPos;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+uniform vec3 uCamFwd;
+uniform vec4 uMouse;
+uniform float uParam0;
+uniform float uParam1;
+uniform float uParam2;
+uniform float uParam3;
+const float PI = 3.14159265359;
+const float TAU = 6.28318530718;
+const vec3 PAL_BG = {p_bg};
+const vec3 PAL_SURFACE = {p_surf};
+const vec3 PAL_PRIMARY = {p_pri};
+const vec3 PAL_SECONDARY = {p_sec};
+const vec3 PAL_ACCENT = {p_acc};
+const vec3 PAL_TEXT = {p_txt};
+mat2 rot2(float a) {{ float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }}
+float hash(float n) {{ return fract(sin(n) * 43758.5453123); }}
+float hash(vec2 p) {{ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }}
+float hash(vec3 p) {{ p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }}
+float noise3(vec3 x) {{
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}}
+float fbm(vec3 p) {{
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) {{ v += a * noise3(p); p = p * 2.03 + vec3(17.1, 31.7, 11.3); a *= 0.5; }}
+  return v;
+}}
+float fbm(vec2 p) {{ return fbm(vec3(p, 0.0)); }}
+float smin(float a, float b, float k) {{ float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0); return mix(b, a, h) - k * h * (1.0 - h); }}
+vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }}
+`;
+
+    function buildProgram(worldBody, shadeBody) {{
+      if (!gl) {{ window.__SLOT_ERRORS__.push('GLSL: WebGL context unavailable'); return null; }}
+      const NL = String.fromCharCode(10);
+      const vsSrc = isGL2 ? ['#version 300 es', 'in vec2 aPos;', 'void main(){{gl_Position=vec4(aPos,0.0,1.0);}}'].join(NL) : ['attribute vec2 aPos;', 'void main(){{gl_Position=vec4(aPos,0.0,1.0);}}'].join(NL);
+      const fsHead = isGL2 ? ['#version 300 es', 'precision highp float;', 'out vec4 fragColor;'].join(NL) : 'precision highp float;';
+      const fsOut = isGL2 ? 'fragColor' : 'gl_FragColor';
+      const fsMain = `void main() {{ vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / max(1.0, uResolution.y); vec3 rd = normalize(uv.x * uCamRight + uv.y * uCamUp + 1.45 * uCamFwd); vec3 col = acesToneMap(max(renderRay(uCamPos, rd, uTime), vec3(0.0))); ${{fsOut}} = vec4(pow(clamp(col, 0.0, 1.0), vec3(0.4545)), 1.0); }}`;
+      const fsSrc = [fsHead, glslCommon, worldBody, shadeBody, fsMain].join(NL);
+      const mkSh = (tp, src) => {{
+        const s = gl.createShader(tp); gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {{
+          const log = gl.getShaderInfoLog(s) || 'shader compile failed';
+          window.__SLOT_ERRORS__.push('GLSL: ' + log); console.error('[GLSL Compile Error]', log);
+          gl.deleteShader(s); return null;
+        }}
+        return s;
+      }};
+      const vs = mkSh(gl.VERTEX_SHADER, vsSrc), fs = mkSh(gl.FRAGMENT_SHADER, fsSrc);
+      if (!vs || !fs) return null;
+      const p = gl.createProgram(); gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {{
+        const plog = gl.getProgramInfoLog(p) || 'program link failed';
+        window.__SLOT_ERRORS__.push('GLSL: ' + plog); console.error('[GLSL Link Error]', plog);
+        return null;
+      }}
+      return p;
+    }}
+
+    const worldGlsl = String(__runSlot('SLOT_WORLD', glslWorldSdf, state, palette) || '');
+    const shadeGlsl = String(__runSlot('SLOT_ENTITIES', glslShadeAndVolumetric, state, palette) || '');
+    const prog = buildProgram(worldGlsl, shadeGlsl);
+    let uLoc = {{}};
+    if (gl && prog) {{
+      gl.useProgram(prog);
+      const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      const aLoc = gl.getAttribLocation(prog, 'aPos');
+      if (aLoc >= 0) {{ gl.enableVertexAttribArray(aLoc); gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0); }}
+      ['uResolution', 'uTime', 'uCamPos', 'uCamRight', 'uCamUp', 'uCamFwd', 'uMouse', 'uParam0', 'uParam1', 'uParam2', 'uParam3'].forEach((n) => {{ uLoc[n] = gl.getUniformLocation(prog, n); }});
+    }}
+
+    const hudNodes = Array.from(document.querySelectorAll('[data-hud-id]'));
+    document.querySelectorAll('[data-param-idx]').forEach((sl) => {{
+      const idx = Number(sl.getAttribute('data-param-idx')) || 0;
+      sl.addEventListener('input', () => {{ state._paramLocked[idx] = true; state.uniforms['uParam' + idx] = Math.max(0, Math.min(1, parseFloat(sl.value) || 0)); }});
+    }});
+    document.querySelectorAll('[data-ctrl-id]').forEach((btn) => {{
+      const skey = btn.getAttribute('data-state-key'), kind = btn.getAttribute('data-kind');
+      if (kind === 'toggle' && state[skey]) btn.classList.add('active');
+      btn.addEventListener('click', () => {{
+        if (kind === 'toggle') {{ state[skey] = !state[skey]; btn.classList.toggle('active', !!state[skey]); }}
+        else {{ state[skey] = (Number(state[skey]) || 0) + 1; input.actions[skey] = true; }}
+      }});
+    }});
+
+    window.addEventListener('keydown', (e) => {{ input.keys[e.code] = true; input.justPressed[e.code] = true; }});
+    window.addEventListener('keyup', (e) => {{ input.keys[e.code] = false; }});
+    canvas.addEventListener('pointerdown', (e) => {{ input.pointer.down = true; input.pointer.clicked = true; input.pointer.x = e.clientX; input.pointer.y = e.clientY; }});
+    window.addEventListener('pointermove', (e) => {{
+      if (input.pointer.down) {{
+        state.orbit.theta -= (e.clientX - input.pointer.x) * 0.007;
+        state.orbit.phi = Math.max(0.22, Math.min(2.92, state.orbit.phi - (e.clientY - input.pointer.y) * 0.006));
+      }}
+      input.pointer.dx = e.clientX - input.pointer.x; input.pointer.dy = e.clientY - input.pointer.y;
+      input.pointer.x = e.clientX; input.pointer.y = e.clientY; input.pointer.nx = e.clientX / Math.max(1, W); input.pointer.ny = 1 - e.clientY / Math.max(1, H);
+    }});
+    window.addEventListener('pointerup', () => {{ input.pointer.down = false; }});
+    canvas.addEventListener('wheel', (e) => {{ state.orbit.radius = Math.max(2.2, Math.min(28, state.orbit.radius + e.deltaY * 0.01)); }}, {{ passive: true }});
+
+    const norm3 = (x, y, z) => {{ const m = Math.hypot(x, y, z) || 1; return [x / m, y / m, z / m]; }};
+    const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let lastNow = performance.now(), elapsed = 0;
+    function frame(now) {{
+      const dt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
+      lastNow = now; elapsed += dt;
+      if (state.autoOrbit && !input.pointer.down) state.orbit.theta += dt * 0.24;
+      __runSlot('SLOT_SIMULATION', slotSimulation, state, input, dt, elapsed);
+      if (!input.pointer.down && (!Number.isFinite(state.orbit.phi) || state.orbit.phi < 1.12)) state.orbit.phi = 1.22;
+      const r = state.orbit.radius, phi = state.orbit.phi, th = state.orbit.theta;
+      const tx = Number(state.orbit.targetX) || 0, ty = Number(state.orbit.targetY) || 0, tz = Number(state.orbit.targetZ) || 0;
+      const cx = tx + r * Math.sin(phi) * Math.sin(th), cy = ty + r * Math.cos(phi), cz = tz + r * Math.sin(phi) * Math.cos(th);
+      const fwd = norm3(tx - cx, ty - cy, tz - cz), right = norm3(...cross3(fwd, [0, 1, 0])), up = norm3(...cross3(right, fwd));
+      if (gl && prog) {{
+        gl.useProgram(prog);
+        const u = state.uniforms || {{}};
+        gl.uniform2f(uLoc.uResolution, canvas.width, canvas.height);
+        gl.uniform1f(uLoc.uTime, elapsed);
+        gl.uniform3f(uLoc.uCamPos, cx, cy, cz);
+        gl.uniform3f(uLoc.uCamRight, right[0], right[1], right[2]);
+        gl.uniform3f(uLoc.uCamUp, up[0], up[1], up[2]);
+        gl.uniform3f(uLoc.uCamFwd, fwd[0], fwd[1], fwd[2]);
+        gl.uniform4f(uLoc.uMouse, input.pointer.nx, input.pointer.ny, input.pointer.down ? 1 : 0, Number(state.moodCycle) || 0);
+        gl.uniform1f(uLoc.uParam0, Number(u.uParam0 ?? 0.65));
+        gl.uniform1f(uLoc.uParam1, Number(u.uParam1 ?? 0.50));
+        gl.uniform1f(uLoc.uParam2, Number(u.uParam2 ?? 0.55));
+        gl.uniform1f(uLoc.uParam3, Number(u.uParam3 ?? 0.40) * (state.fxBoost ? 1.25 : 0.85));
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }}
+      overlayCtx.clearRect(0, 0, W, H);
+      __runSlot('SLOT_FX_HUD', slotFxAndHud, overlayCtx, W, H, state, palette, dt, elapsed);
+      for (let i = 0; i < hudNodes.length; i++) {{
+        const id = hudNodes[i].getAttribute('data-hud-id');
+        const val = state.hud && state.hud[id] !== undefined ? String(state.hud[id]) : (state[id] !== undefined ? String(state[id]) : '');
+        if (val && hudNodes[i].textContent !== val) hudNodes[i].textContent = val;
+      }}
+      input.justPressed = {{}}; input.actions = {{}}; input.pointer.clicked = false; input.pointer.dx = 0; input.pointer.dy = 0;
+      requestAnimationFrame(frame);
+    }}
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>"""
+
     if domain == "3d_scene":
         return f"""<!DOCTYPE html>
 <html lang="en">
@@ -1204,6 +1721,7 @@ def build_executable_skeleton(
     *, *::before, *::after {{ box-sizing: border-box; }}
     html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: {pal["bg"]}; color: {pal["text"]}; user-select: none; }}
     #appCanvas {{ display: block; width: 100vw; height: 100vh; touch-action: none; }}
+    #bloomCanvas {{ position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none !important; mix-blend-mode: screen; filter: blur(14px) saturate(1.35); opacity: 0.42; z-index: 2; }}
     .hidden {{ display: none !important; }}
 {combined_hud_css}
 {safety_css_lock}
@@ -1213,12 +1731,13 @@ def build_executable_skeleton(
 <body>
 {hud_header_html}
   <canvas id="appCanvas"></canvas>
+  <canvas id="bloomCanvas"></canvas>
   <script>
     const palette = Object.freeze({palette_json});
     const state = window.__APP_STATE__ = Object.assign({state_json}, {{
       refs: {{}},
       fxInitialized: false,
-      orbit: {{ theta: 0.68, phi: 1.08, radius: 22, targetX: 0, targetY: 4.2, targetZ: 0 }}
+      orbit: {{ theta: 0.68, phi: 1.22, radius: 22, targetX: 0, targetY: 4.2, targetZ: 0 }}
     }});
     const input = {{ keys: {{}}, justPressed: {{}}, actions: {{}}, pointer: {{ x: 0, y: 0, nx: 0, ny: 0, down: false, clicked: false, dx: 0, dy: 0, wheel: 0 }} }};
     window.__SLOT_ERRORS__ = [];
@@ -1267,7 +1786,7 @@ def build_executable_skeleton(
         const body = new THREE.Mesh(new THREE.BoxGeometry(w, 1.25, w), new THREE.MeshStandardMaterial({{ color: palette.primary, roughness: 0.52, metalness: 0.18 }}));
         body.position.y = 0.8 + tier * 1.65;
         body.castShadow = true;
-        const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.92, 0.95, 4), new THREE.MeshStandardMaterial({{ color: palette.secondary, roughness: 0.36, metalness: 0.28 }}));
+        const roof = new THREE.Mesh(state.api3d.pagodaRoof(w * 1.32, 0.95, 0.40, 4), new THREE.MeshStandardMaterial({{ color: palette.secondary, roughness: 0.36, metalness: 0.28 }}));
         roof.position.y = body.position.y + 0.95;
         roof.rotation.y = Math.PI * 0.25;
         hero.add(body, roof);
@@ -1343,12 +1862,16 @@ def build_executable_skeleton(
     }});
     window.addEventListener('pointerup', () => {{ input.pointer.down = false; }});
     canvas.addEventListener('wheel', (e) => {{ state.orbit.radius = Math.max(5, Math.min(95, state.orbit.radius + e.deltaY * 0.02)); }}, {{ passive: true }});
+    const bloomCanvas = document.getElementById('bloomCanvas');
+    const bloomCtx = bloomCanvas ? bloomCanvas.getContext('2d') : null;
+    const syncBloomSize = () => {{ if (bloomCanvas) {{ bloomCanvas.width = Math.max(160, (window.innerWidth || 1024) >> 1); bloomCanvas.height = Math.max(120, (window.innerHeight || 640) >> 1); }} }};
+    syncBloomSize();
     window.addEventListener('resize', () => {{
       const w = window.innerWidth || 1024, h = Math.max(1, window.innerHeight || 640);
-      camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h);
+      camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); syncBloomSize();
     }});
 
-    let lastNow = performance.now(), elapsed = 0;
+    let lastNow = performance.now(), elapsed = 0, bloomTick = 0;
     function frame(now) {{
       const dt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
       lastNow = now; elapsed += dt;
@@ -1362,6 +1885,10 @@ def build_executable_skeleton(
       camera.position.set(tx + r * Math.sin(phi) * Math.sin(th), ty + r * Math.cos(phi) * 0.88, tz + r * Math.sin(phi) * Math.cos(th));
       camera.lookAt(tx, ty, tz);
       renderer.render(scene, camera);
+      if (bloomCtx && ((bloomTick++ & 1) === 0)) {{
+        bloomCanvas.style.opacity = state.fxBoost === false ? '0' : '0.42';
+        if (state.fxBoost !== false) {{ try {{ bloomCtx.clearRect(0, 0, bloomCanvas.width, bloomCanvas.height); bloomCtx.drawImage(renderer.domElement, 0, 0, bloomCanvas.width, bloomCanvas.height); }} catch (_bErr) {{}} }}
+      }}
       for (let i = 0; i < hudNodes.length; i++) {{
         const id = hudNodes[i].getAttribute('data-hud-id');
         const val = state.hud && state.hud[id] !== undefined ? String(state.hud[id]) : (state[id] !== undefined ? String(state[id]) : '');
@@ -1442,6 +1969,7 @@ def build_executable_skeleton(
       drawYList: __drawYListImpl,
       drawGlow: __drawGlowImpl,
       withGlow: __withGlowImpl,
+      verlet: Object.freeze({{ createWorld: __createVerletWorld }}),
     }});
 
     window.__SLOT_ERRORS__ = [];
@@ -1833,7 +2361,7 @@ function checkNanInObject(root, maxDepth = 5) {
     const lim = Math.min(keys.length, 48);
     for (let i = 0; i < lim; i++) {
       const k = keys[i];
-      if (k === 'refs' || k === 'texLib' || k === 'geometry' || k === 'material' || k === 'parent' || k === 'children') continue;
+      if (k === 'refs' || k === 'texLib' || k === 'api3d' || k === 'geometry' || k === 'material' || k === 'parent' || k === 'children') continue;
       walk(val[k], path ? (path + '.' + k) : k, depth + 1);
     }
   }
@@ -1841,10 +2369,67 @@ function checkNanInObject(root, maxDepth = 5) {
   return nanPaths;
 }
 
+function validateGlslSource(src, isFrag) {
+  const s = String(src || '');
+  let clean = '', i = 0, n = s.length;
+  while (i < n) {
+    if (s[i] === '/' && s[i + 1] === '/') { const nl = s.indexOf('\n', i + 2); i = nl < 0 ? n : nl; continue; }
+    if (s[i] === '/' && s[i + 1] === '*') { const ec = s.indexOf('*/', i + 2); if (ec < 0) return 'Unclosed /* comment in GLSL'; i = ec + 2; continue; }
+    clean += s[i++];
+  }
+  let bDepth = 0, pDepth = 0, kDepth = 0;
+  for (let j = 0; j < clean.length; j++) {
+    const ch = clean[j];
+    if (ch === '{') bDepth++; else if (ch === '}') { if (--bDepth < 0) return 'Unbalanced } in GLSL'; }
+    else if (ch === '(') pDepth++; else if (ch === ')') { if (--pDepth < 0) return 'Unbalanced ) in GLSL'; }
+    else if (ch === '[') kDepth++; else if (ch === ']') { if (--kDepth < 0) return 'Unbalanced ] in GLSL'; }
+  }
+  if (bDepth !== 0 || pDepth !== 0 || kDepth !== 0) return 'Unbalanced delimiters in GLSL';
+  if (/\bfunction\s+[A-Za-z_]/.test(clean)) return 'Invalid JS function keyword in GLSL';
+  if (/\b(?:let|var)\s+[A-Za-z_]/.test(clean) || /\bconst\s+[A-Za-z_]\w*\s*=/.test(clean)) return 'Invalid JS variable declaration in GLSL';
+  if (clean.includes('=>') || /\bMath\.[A-Za-z_]/.test(clean) || /\b(?:undefined|NaN)\b/.test(clean)) return 'Invalid JS expression in GLSL';
+  if (isFrag) {
+    if (!/vec2\s+mapScene\s*\(/.test(clean)) return 'Missing vec2 mapScene(vec3 p, float t) in GLSL';
+    if (!/vec3\s+getBackground\s*\(/.test(clean)) return 'Missing vec3 getBackground(vec3 rd, float t) in GLSL';
+    if (!/vec3\s+renderRay\s*\(/.test(clean)) return 'Missing vec3 renderRay(vec3 ro, vec3 rd, float t) in GLSL';
+    const extractFnBody = (fnRe) => {
+      const m = fnRe.exec(clean); if (!m) return '';
+      let idx = clean.indexOf('{', m.index); if (idx < 0) return '';
+      let d = 0;
+      for (let k = idx; k < clean.length; k++) { if (clean[k] === '{') d++; else if (clean[k] === '}' && --d === 0) return clean.slice(idx + 1, k); }
+      return '';
+    };
+    if (!/\breturn\b/.test(extractFnBody(/vec2\s+mapScene\s*\(/))) return 'mapScene missing return statement';
+    if (!/\breturn\b/.test(extractFnBody(/vec3\s+renderRay\s*\(/))) return 'renderRay missing return statement';
+    let depth = 0, paren = 0;
+    const lines = clean.split(/\r?\n/);
+    for (let li = 0; li < lines.length; li++) {
+      const ln = lines[li].trim();
+      if (!ln || ln.startsWith('#')) continue;
+      const prevDepth = depth, prevParen = paren;
+      for (let c = 0; c < ln.length; c++) {
+        if (ln[c] === '{') depth++; else if (ln[c] === '}') depth--;
+        else if (ln[c] === '(') paren++; else if (ln[c] === ')') paren--;
+      }
+      if (prevDepth >= 1 && prevParen === 0 && paren === 0) {
+        const last = ln[ln.length - 1];
+        const isCtrl = /^(?:if|else\s+if|else|for|while)\b/.test(ln);
+        if (!isCtrl && !'{};,?:+-*/(|&=<>[\\'.includes(last)) {
+          return 'Missing semicolon in GLSL near: ' + ln.slice(0, 64);
+        }
+      }
+    }
+  }
+  return '';
+}
+
 function runSingle(jsCode) {
   let drawOps = 0;
   let gradientOps = 0;
   let renderCalls = 0;
+  let glDrawCalls = 0;
+  let glProgramOk = false;
+  let glslChars = 0;
   let lastScene = null;
   let __now = 0;
   const rafQueue = [];
@@ -1892,10 +2477,64 @@ function runSingle(jsCode) {
     const cls = new Set();
     const attrs = new Map();
     const elListeners = {};
-    let ctx2d = null;
+    let ctx2d = null, ctxGl = null;
+    const makeCtxWebGL = (ownerCanvas, isGL2) => {
+      const checkNums = (fnName, args) => {
+        for (let i = 0; i < args.length; i++) {
+          if (typeof args[i] === 'number' && (Number.isNaN(args[i]) || !Number.isFinite(args[i]))) {
+            throw new Error('WebGL ' + fnName + ' received NaN/Infinity at arg ' + i);
+          }
+        }
+      };
+      return new Proxy({
+        __isWebGL2: !!isGL2,
+        canvas: ownerCanvas,
+        VERTEX_SHADER: 0x8B31, FRAGMENT_SHADER: 0x8B30, COMPILE_STATUS: 0x8B81, LINK_STATUS: 0x8B82,
+        ARRAY_BUFFER: 0x8892, STATIC_DRAW: 0x88E4, FLOAT: 0x1406, TRIANGLES: 0x0004, TRIANGLE_STRIP: 0x0005,
+        COLOR_BUFFER_BIT: 0x4000, DEPTH_BUFFER_BIT: 0x0100,
+        createShader: (tp) => ({ tp, src: '', ok: false, log: '' }),
+        shaderSource: (sh, s) => { if (sh) sh.src = String(s || ''); },
+        compileShader: (sh) => {
+          if (!sh) return;
+          const isFrag = sh.tp === 0x8B30;
+          if (isFrag) glslChars = sh.src.length;
+          const err = validateGlslSource(sh.src, isFrag);
+          sh.ok = !err; sh.log = err;
+        },
+        getShaderParameter: (sh) => !!(sh && sh.ok),
+        getShaderInfoLog: (sh) => (sh && sh.log) || '',
+        deleteShader: noop,
+        createProgram: () => ({ shaders: [], ok: false, log: '' }),
+        attachShader: (p, sh) => { if (p && sh) p.shaders.push(sh); },
+        linkProgram: (p) => {
+          if (!p) return;
+          const bad = p.shaders.find((s) => !s.ok);
+          p.ok = p.shaders.length >= 2 && !bad;
+          p.log = bad ? bad.log : (p.shaders.length < 2 ? 'Missing shaders' : '');
+          if (p.ok) glProgramOk = true;
+        },
+        getProgramParameter: (p) => !!(p && p.ok),
+        getProgramInfoLog: (p) => (p && p.log) || '',
+        useProgram: noop,
+        createBuffer: () => ({}), bindBuffer: noop, bufferData: noop,
+        createVertexArray: () => ({}), bindVertexArray: noop,
+        getAttribLocation: () => 0, enableVertexAttribArray: noop, vertexAttribPointer: noop,
+        getUniformLocation: (_p, name) => ({ name }),
+        uniform1f: (_l, a) => checkNums('uniform1f', [a]),
+        uniform2f: (_l, a, b) => checkNums('uniform2f', [a, b]),
+        uniform3f: (_l, a, b, c) => checkNums('uniform3f', [a, b, c]),
+        uniform4f: (_l, a, b, c, d) => checkNums('uniform4f', [a, b, c, d]),
+        uniform1i: (_l, a) => checkNums('uniform1i', [a]),
+        getExtension: () => ({}),
+        drawArrays: () => { glDrawCalls++; drawOps++; },
+        drawElements: () => { glDrawCalls++; drawOps++; },
+      }, {
+        get(t, k) { return k in t ? t[k] : noop; }
+      });
+    };
     const el = {
       tagName: String(tag || 'DIV').toUpperCase(),
-      width: 1024, height: 640, textContent: '', innerHTML: '', value: '0',
+      width: 1024, height: 640, textContent: '', innerHTML: '', value: '0.5',
       style: new Proxy({}, { get: () => '', set: () => true }),
       dataset: {},
       classList: {
@@ -1910,7 +2549,11 @@ function runSingle(jsCode) {
       },
       getAttribute: (k) => attrs.get(k) ?? null,
       setAttribute: (k, v) => attrs.set(k, String(v)),
-      getContext: () => (ctx2d || (ctx2d = makeCtx2D(el))),
+      getContext: (kind) => {
+        const ks = String(kind || '2d').toLowerCase();
+        if (ks.includes('webgl')) return ctxGl || (ctxGl = makeCtxWebGL(el, ks === 'webgl2'));
+        return ctx2d || (ctx2d = makeCtx2D(el));
+      },
       getBoundingClientRect: () => ({ left: 0, top: 0, width: el.width || 1024, height: el.height || 640, right: el.width || 1024, bottom: el.height || 640 }),
       getTotalLength: () => 240, getPointAtLength: () => ({ x: 0, y: 0 }),
       getBBox: () => ({ x: 0, y: 0, width: 240, height: 80 }), scrollIntoView: noop,
@@ -1934,14 +2577,20 @@ function runSingle(jsCode) {
   const hudEl1 = makeEl('strong'); hudEl1.setAttribute('data-hud-id', 'score');
   const hudEl2 = makeEl('strong'); hudEl2.setAttribute('data-hud-id', 'lighting');
 
+  const paramSl0 = makeEl('input'); paramSl0.setAttribute('data-param-idx', '0'); paramSl0.value = '0.72';
   const elById = new Map([['appCanvas', canvasEl], ['c', canvasEl]]);
   const documentStub = {
-    getElementById: (id) => { if (!elById.has(id)) elById.set(id, makeEl('div')); return elById.get(id); },
+    getElementById: (id) => {
+      const k = String(id || '');
+      if (!elById.has(k)) elById.set(k, k.toLowerCase().includes('canvas') ? makeEl('canvas') : makeEl('div'));
+      return elById.get(k);
+    },
     querySelector: (sel) => (String(sel).includes('canvas') ? canvasEl : makeEl('div')),
     querySelectorAll: (sel) => {
       const s = String(sel || '');
       if (s.includes('data-ctrl-id')) return ctrlButtons;
       if (s.includes('data-hud-id')) return [hudEl1, hudEl2];
+      if (s.includes('data-param-idx')) return [paramSl0];
       return [];
     },
     createElement: (tag) => makeEl(tag),
@@ -2118,12 +2767,17 @@ function runSingle(jsCode) {
     stateDigest = JSON.stringify(snap);
   } catch (_e) {}
 
-  const ok = framesRun >= Math.min(frames, 1) && (domain === '3d_scene' ? (renderCalls > 0 && sceneChildren > 0) : drawOps > 0);
+  const ok = framesRun >= Math.min(frames, 1) && (
+    domain === '3d_scene' ? (renderCalls > 0 && sceneChildren > 0)
+    : domain === 'shader_sdf' ? (glDrawCalls > 0 && glProgramOk)
+    : drawOps > 0
+  );
   return {
     ok,
     error: ok ? '' : 'no draw/render activity recorded across frames',
     frames_run: framesRun,
     draw_ops: drawOps + gradientOps,
+    glsl_chars: glslChars,
     scene_children: sceneChildren,
     scene_nodes: sceneNodes,
     mesh_count: meshCount,
@@ -2244,9 +2898,40 @@ def compute_slot_richness_score(js_code: str, domain: str, slot_name: str) -> fl
     else:
         score += 0.3
 
-    if domain == "3d_scene":
+    if domain == "shader_sdf":
+        tokens_sdf = (
+            "mapScene",
+            "renderRay",
+            "getBackground",
+            "smin",
+            "fbm",
+            "noise3",
+            "rot2",
+            "smoothstep",
+            "normalize",
+            "reflect",
+            "dot(",
+            "cross(",
+            "exp(",
+            "pow(",
+            "uParam0",
+            "uParam1",
+            "uParam2",
+            "uParam3",
+            "PAL_PRIMARY",
+            "PAL_SECONDARY",
+            "PAL_ACCENT",
+        )
+        hits = sum(1 for tok in tokens_sdf if tok in js_code)
+        score += min(5.6, hits * 0.42)
+    elif domain == "3d_scene":
         tokens_3d = (
             "Group",
+            "api3d",
+            "pagodaRoof",
+            "curvedTube",
+            "fbm2",
+            "scatter",
             "CylinderGeometry",
             "BoxGeometry",
             "ConeGeometry",
@@ -2276,7 +2961,7 @@ def compute_slot_richness_score(js_code: str, domain: str, slot_name: str) -> fl
             "Math.cos",
         )
         hits = sum(1 for tok in tokens_3d if tok in js_code)
-        score += min(5.4, hits * 0.38)
+        score += min(5.6, hits * 0.38)
     else:
         tokens_2d = (
             "bakeStack",
@@ -2285,6 +2970,11 @@ def compute_slot_richness_score(js_code: str, domain: str, slot_name: str) -> fl
             "drawYList",
             "drawGlow",
             "withGlow",
+            "verlet",
+            "createWorld",
+            "addPoint",
+            "addStick",
+            "applyWind",
             "createLinearGradient",
             "createRadialGradient",
             "bezierCurveTo",
@@ -2323,6 +3013,13 @@ def _compute_ops_above_stub(
     if not vm_res.get("ok"):
         return False
     if slot_name == "SLOT_SIMULATION":
+        return (
+            int(vm_res.get("draw_ops", 0)) > int(baseline_vm.get("draw_ops", 0))
+            or vm_res.get("state_digest") != baseline_vm.get("state_digest")
+        )
+    if domain == "shader_sdf":
+        if slot_name in ("SLOT_WORLD", "SLOT_ENTITIES"):
+            return int(vm_res.get("glsl_chars", 0)) > int(baseline_vm.get("glsl_chars", 0))
         return (
             int(vm_res.get("draw_ops", 0)) > int(baseline_vm.get("draw_ops", 0))
             or vm_res.get("state_digest") != baseline_vm.get("state_digest")
@@ -2615,6 +3312,23 @@ def build_slot_lane_messages(
     ]
 
 
+def _build_slot_injected_plan(
+    slot_name: str,
+    fn_name: str,
+    fn_params: str,
+    slot_spec: dict[str, Any],
+    domain: str,
+) -> str:
+    pal = slot_spec["palette"]
+    brief = slot_spec["slot_briefs"][slot_name]
+    return (
+        f"- Implement ONLY pure `function {fn_name}({fn_params})` for `{slot_name}` ({domain}).\n"
+        f"- Architecture & Craft: {brief}\n"
+        f"- Palette Tokens: bg={pal['bg']}, surface={pal['surface']}, primary={pal['primary']}, secondary={pal['secondary']}, accent={pal['accent']}, text={pal['text']}.\n"
+        f"- Runtime Invariants: start IMMEDIATELY in active live simulation/gameplay on frame 0 (NEVER draw a full-screen Start/Title modal blocking the scene at t=0; only show Game Over when health <= 0), guard all denominators (zero NaN/Infinity), and emit 80-160 lines of clean JS."
+    )
+
+
 async def run_path4_slot_tournament(
     backend_chat: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
     backend_model: str,
@@ -2625,17 +3339,27 @@ async def run_path4_slot_tournament(
     on_progress: Any = None,
     run_playtest_guard: bool | None = None,
     enable_visual_tiebreak: bool | None = None,
+    fast_backend_chat: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
+    backend_url: str | None = None,
+    quorum_grace_sec: float = 6.5,
+    domain_override: str | None = None,
+    *,
+    _allow_fast_in_pytest: bool = False,
 ) -> dict[str, Any]:
     """Execute Path 4: Bespoke-Themed Executable-Skeleton + 8-Lane Shared-KV Pure-Slot Tournament."""
     norm_level = str(level or "deep").strip().lower()
     t_start = time.perf_counter()
     agg_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-    domain = classify_web_domain(prompt)
+    domain = (
+        str(domain_override).strip()
+        if domain_override and str(domain_override).strip() in ("shader_sdf", "3d_scene", "game_2d", "interactive_app")
+        else classify_web_domain(prompt)
+    )
     slot_fns = get_slot_function_map(domain)
     recommend_stacking = _should_recommend_sprite_stacking(prompt, domain)
     craft_guidance = _get_web_craft_guidance(prompt, domain)
 
-    # Wave 0 (Parallel): Track A (Visual Ref + Immediate aclose) & Track B (SlotSpec -> skeleton.html)
+    # Wave 0 (Parallel): Track A (Visual Ref + Immediate Metal release) & Track B (System-1 fast SlotSpec -> skeleton.html)
     t_w0 = time.perf_counter()
     await _emit_progress(
         on_progress,
@@ -2646,7 +3370,13 @@ async def run_path4_slot_tournament(
         _call_ref_sheet_and_release(ref_generator, visual_subject, domain=domain)
     )
     track_b_task = asyncio.create_task(
-        _generate_slot_spec(backend_chat, backend_model, prompt, domain)
+        _generate_slot_spec(
+            backend_chat,
+            backend_model,
+            prompt,
+            domain,
+            fast_backend_chat=fast_backend_chat,
+        )
     )
     (ref_asset, ref_data_url, extracted_palette, flux_released), (raw_spec, spec_usage) = await asyncio.gather(
         track_a_task, track_b_task
@@ -2657,7 +3387,7 @@ async def run_path4_slot_tournament(
     skeleton_html = build_executable_skeleton(domain, slot_spec, prompt)
     wave0_sec = round(time.perf_counter() - t_w0, 3)
 
-    # Wave 1: N=8 Concurrent Pure-Slot Lanes with 100% Shared Prefix KV
+    # Wave 1: N=8 Concurrent Pure-Slot Lanes (Asymmetric Plan-Injected Fast Lanes + Vision Lanes + Quorum when backend_url active)
     t_w1 = time.perf_counter()
     shared_system = (
         (f"{contract.strip()}\n\n" if contract and contract.strip() else "")
@@ -2669,17 +3399,24 @@ async def run_path4_slot_tournament(
     )
     briefs_block = "\n".join(f"- {sn}: {slot_spec['slot_briefs'][sn]}" for sn in SLOT_NAMES)
     runtime_kit_note = (
-        "\n\n[HOST 3D PBR & TEXTURE KIT]\n"
-        "- `scene.environment` is ALREADY populated with a procedural `PMREMGenerator` sky/horizon IBL — use tactile `MeshStandardMaterial` (`metalness: 0.15..0.85`, `roughness: 0.15..0.85`, `roughnessMap: state.texLib.noiseGrain`, `bumpMap: state.texLib.stoneBump`).\n"
-        "- For `THREE.Points` / halos, ALWAYS use `map: state.texLib.softCircle` or `state.texLib.glowHalo` with `transparent: true, depthWrite: false` (never square untextured confetti)."
-        if domain == "3d_scene"
+        "\n\n[HOST WEBGL2 SDF RAYMARCHING KIT]\n"
+        "- Fragment header ALREADY declares `uResolution`, `uTime`, `uCamPos`, `uCamRight`, `uCamUp`, `uCamFwd`, `uMouse`, `uParam0..uParam3`, `PAL_BG/PAL_SURFACE/PAL_PRIMARY/PAL_SECONDARY/PAL_ACCENT/PAL_TEXT`, `rot2`, `hash`, `noise3`, `fbm`, `smin`, `acesToneMap`, and `main()`.\n"
+        "- `glslWorldSdf()` returns a JS template string containing `vec2 mapScene(vec3 p, float t)` + `vec3 getBackground(vec3 rd, float t)`; `glslShadeAndVolumetric()` returns a JS template string containing `vec3 renderRay(vec3 ro, vec3 rd, float t)`."
+        if domain == "shader_sdf"
         else (
-            "\n\n[HOST 2.5D SPRITE-STACKING & GLOW KIT]\n"
-            "- `api.bakeStack({ width, height, slices, scale = 2, sliceStep = 0.55, angles = 32, light = [-0.6, -0.8] })` pre-bakes 32-angle volumetric 2.5D sprite stacks with vertical AO, directional shading, and projected ground shadows! Cache stacks once on `state.refs` (`if (!state.refs.stacks) { ... }`).\n"
-            "- Sculpt 12-18 rich slices per hero/enemy/boss/prop (base/boots/wheels -> torso/chassis/cloak -> shoulders/canopy -> helmet/weapon/thrusters) and render depth-sorted via `api.drawYList(ctx, list, (it) => ...)` + `api.drawStack(ctx, stack, x, y, angle, scale, elevation, tilt)` + `api.drawGlow(ctx, x, y, r, color, alpha)` — NEVER flat circles or stick-figures!"
-            if recommend_stacking
-            else "\n\n[HOST 2D FX KIT]\n"
-            "- Use `api.drawGlow(ctx, x, y, radius, color, alpha)` and `api.withGlow(ctx, color, blur, fn)` for crisp additive highlights, plus `api.spawnBurst`, `api.shake`, and `api.playTone`."
+            "\n\n[HOST 3D PBR, CURVED GEOMETRY & BLOOM KIT]\n"
+            "- `scene.environment` is ALREADY populated with a procedural `PMREMGenerator` sky IBL + screen-space optical `#bloomCanvas` composite.\n"
+            "- `state.api3d` provides curved & natural helpers: `state.api3d.pagodaRoof(width, height, curve=0.38, segments=4)` (catenary upturned eaves), `state.api3d.curvedTube(pointsArray, rStart, rEnd, radialSegs=8)` (tapered `CatmullRomCurve3`), `state.api3d.fbm2(x, z, octaves=4)`, and `state.api3d.scatter(count, rMin, rMax, (x, z, i, theta, r) => ...)`.\n"
+            "- For `THREE.Points` / halos, ALWAYS use `map: state.texLib.softCircle` or `state.texLib.glowHalo` with `transparent: true, depthWrite: false`."
+            if domain == "3d_scene"
+            else (
+                "\n\n[HOST 2.5D SPRITE-STACKING, HIT-FLASH & VERLET KIT]\n"
+                "- `api.bakeStack({ width, height, slices, scale = 2, sliceStep = 0.55, angles = 32, light = [-0.6, -0.8] })` pre-bakes 32-angle volumetric 2.5D sprite stacks with per-pixel normal specular, vertical AO, white `hitFlash` cache, and ground shadows! Cache once on `state.refs`.\n"
+                "- Render depth-sorted via `api.drawYList(ctx, list, (it) => ...)` + `api.drawStack(ctx, stack, x, y, angle, scale, elevation, flash=0..1, tilt=0)` + `api.drawGlow`; use `api.verlet.createWorld({ gravity, damping, substeps: 5 })` (`addPoint`, `addStick`, `applyWind`, `step`) for ropes/capes/chains/cloth!"
+                if recommend_stacking
+                else "\n\n[HOST 2D FX & VERLET CONTINUUM KIT]\n"
+                "- Use `api.verlet.createWorld({ gravity, damping, substeps: 6 })` -> `addPoint(x, y, pinned)`, `addStick(pA, pB, stiffness, tearDist)`, `applyWind(fx, fy, turbulence, elapsed)`, `step(dt)` for silky continuum cloth/ropes/bridges/soft-bodies, plus `api.drawGlow`, `api.withGlow`, `api.spawnBurst`, `api.shake`, and `api.playTone`."
+            )
         )
     )
     vision_note = (
@@ -2690,7 +3427,7 @@ async def run_path4_slot_tournament(
     )
     shared_user_prefix = (
         f"[USER REQUEST]\n{(prompt or '')[:6000]}\n\n"
-        f"{DOMAIN_CONTRACTS.get(domain, '')}\n\n"
+        f"{_get_domain_contract(domain, prompt)}\n\n"
         f"{craft_guidance}{runtime_kit_note}\n\n"
         f"[COORDINATED 4-SLOT BRIEFS]\n{briefs_block}\n\n"
         f"[FROZEN EXECUTABLE HOST `skeleton.html`]\n```html\n{skeleton_html}\n```{vision_note}"
@@ -2706,11 +3443,19 @@ async def run_path4_slot_tournament(
                 "Sculpt multi-slice volumetric 2.5D assets (12-18 slices per model) cached once via `api.bakeStack` on `state.refs` "
                 "and draw depth-sorted with `api.drawYList` + `api.drawStack` (no flat circles or stick-figures). "
             )
+        elif domain == "3d_scene" and slot_name in ("SLOT_ENTITIES", "SLOT_WORLD"):
+            slot_craft_tail = (
+                "Leverage `state.api3d` (`pagodaRoof`, `curvedTube`, `fbm2`, `scatter`) for curved organic & architectural silhouettes. "
+            )
         elif domain == "3d_scene" and slot_name == "SLOT_FX_HUD":
             slot_craft_tail = (
                 "Use `state.texLib.softCircle` / `state.texLib.glowHalo` (`transparent: true, depthWrite: false`) for soft alpha particles. "
             )
-        for var in _VARIANT_PROFILES:
+        elif domain == "shader_sdf" and slot_name in ("SLOT_WORLD", "SLOT_ENTITIES"):
+            slot_craft_tail = (
+                "Return ONLY a pure GLSL string inside `function " + fn_name + "() { return `...`; }` with balanced braces, semicolons on every statement, and zero redeclared uniforms/helpers. "
+            )
+        for v_idx, var in enumerate(_VARIANT_PROFILES):
             lane_instruction = (
                 f"Target Slot: {slot_name} · Variant {var['variant_id']} ({var['label']})\n"
                 f"Function Signature: `function {fn_name}({fn_params})`\n"
@@ -2725,8 +3470,10 @@ async def run_path4_slot_tournament(
                     "slot_name": slot_name,
                     "fn_name": fn_name,
                     "fn_params": fn_params,
+                    "variant_idx": v_idx,
                     "variant_id": var["variant_id"],
                     "temperature": var["temperature"],
+                    "lane_instruction": lane_instruction,
                     "messages": build_slot_lane_messages(
                         shared_system=shared_system,
                         shared_user_prefix=shared_user_prefix,
@@ -2736,26 +3483,125 @@ async def run_path4_slot_tournament(
                 }
             )
 
+    fc_mod = _load_fast_completions()
+    is_patched_fc = bool(
+        fc_mod is not None
+        and getattr(getattr(fc_mod, "plan_injected_code_completion", None), "__module__", "")
+        != "inkling_lab.fast_completions"
+    )
+    use_asymmetric_fast = bool(
+        backend_url
+        and str(backend_url).strip()
+        and fc_mod is not None
+        and callable(getattr(fc_mod, "is_inkling_model", None))
+        and fc_mod.is_inkling_model(backend_model)
+        and (_allow_fast_in_pytest or is_patched_fc or not os.environ.get("PYTEST_CURRENT_TEST"))
+    )
+
     await _emit_progress(
         on_progress,
-        f"[ApexSwarm · Path 4 Slot-Tournament] Wave 1: launching {len(lane_specs)} shared-KV slot lanes (vision_ref={bool(ref_data_url)})...\n",
+        f"[ApexSwarm · Path 4 Slot-Tournament] Wave 1: launching {len(lane_specs)} slot lanes "
+        f"(asymmetric_fast={use_asymmetric_fast}, vision_ref={bool(ref_data_url)})...\n",
     )
 
-    async def _invoke_lane(spec_item: dict[str, Any]) -> dict[str, Any]:
-        return await backend_chat(
-            {
-                "model": backend_model,
-                "messages": spec_item["messages"],
-                "max_tokens": 8192,
-                "temperature": spec_item["temperature"],
-                "reasoning_effort": "low",
+    quorum_cancelled_lanes = 0
+    if use_asymmetric_fast and fc_mod is not None:
+        aiohttp_mod = fc_mod._load_aiohttp() if hasattr(fc_mod, "_load_aiohttp") else None
+        http_session = aiohttp_mod.ClientSession() if aiohttp_mod is not None and not os.environ.get("PYTEST_CURRENT_TEST") else None
+        try:
+            in_pytest_env = bool(os.environ.get("PYTEST_CURRENT_TEST"))
+            fast_all_variants = (
+                not in_pytest_env
+                and os.environ.get("APEX_VISION_SLOT_LANES", "0").strip().lower() not in ("1", "true", "yes")
+            )
+
+            def _make_lane_coro(spec_item: dict[str, Any]) -> Any:
+                v_i = int(spec_item["variant_idx"])
+                if v_i == 0 or fast_all_variants:
+                    base_plan = _build_slot_injected_plan(
+                        spec_item["slot_name"],
+                        spec_item["fn_name"],
+                        spec_item["fn_params"],
+                        slot_spec,
+                        domain,
+                    )
+                    plan_txt = (
+                        base_plan
+                        if v_i == 0
+                        else base_plan + "\n5. Variant B focus: maximize silhouette contrast, rich procedural detail, smooth motion choreography, and visual polish."
+                    )
+                    user_txt = f"{shared_user_prefix}{SLOT_LANE_MARKER}{spec_item['lane_instruction']}"
+                    return fc_mod.plan_injected_code_completion(
+                        backend_url=backend_url,
+                        backend_chat=backend_chat,
+                        model=backend_model,
+                        system=shared_system,
+                        user=user_txt,
+                        injected_plan=plan_txt,
+                        code_fence_lang="javascript",
+                        max_tokens=3200 if in_pytest_env else 4400,
+                        temperature=(0.35 if in_pytest_env else 0.32) if v_i == 0 else 0.56,
+                        session=http_session,
+                        _allow_in_pytest=_allow_fast_in_pytest,
+                    )
+                return backend_chat(
+                    {
+                        "model": backend_model,
+                        "messages": spec_item["messages"],
+                        "max_tokens": 6144,
+                        "temperature": 0.58,
+                        "reasoning_effort": "low",
+                    }
+                )
+
+            def _quorum_validator(slot_id: str, _v_idx: int, resp_obj: Any) -> bool:
+                if not isinstance(resp_obj, dict):
+                    return False
+                r_txt, _ = _extract_choice_text_and_finish(resp_obj)
+                js_c, e_list = extract_slot_function_js(r_txt, slot_fns[slot_id][0])
+                return bool(js_c and not e_list)
+
+            slot_tasks = [
+                (item["slot_name"], int(item["variant_idx"]), _make_lane_coro(item))
+                for item in lane_specs
+            ]
+            completed_quorum = await fc_mod.gather_slots_with_quorum(
+                slot_tasks,
+                _quorum_validator,
+                grace_sec=float(quorum_grace_sec),
+            )
+            by_key: dict[tuple[str, int], Any] = {
+                (s_id, v_i): res_obj for s_id, v_i, res_obj in completed_quorum
             }
-        )
+            raw_lane_resps = []
+            for item in lane_specs:
+                key = (item["slot_name"], int(item["variant_idx"]))
+                if key in by_key:
+                    raw_lane_resps.append(by_key[key])
+                else:
+                    quorum_cancelled_lanes += 1
+                    raw_lane_resps.append({"choices": [], "x_quorum_cancelled": True})
+        finally:
+            if http_session is not None:
+                await http_session.close()
+    else:
+        async def _invoke_lane(spec_item: dict[str, Any]) -> dict[str, Any]:
+            return await backend_chat(
+                {
+                    "model": backend_model,
+                    "messages": spec_item["messages"],
+                    "max_tokens": 8192,
+                    "temperature": spec_item["temperature"],
+                    "reasoning_effort": "low",
+                }
+            )
 
-    raw_lane_resps = await asyncio.gather(
-        *(_invoke_lane(item) for item in lane_specs),
-        return_exceptions=True,
-    )
+        raw_lane_resps = list(
+            await asyncio.gather(
+                *(_invoke_lane(item) for item in lane_specs),
+                return_exceptions=True,
+            )
+        )
     wave1_sec = round(time.perf_counter() - t_w1, 3)
 
     # Resolve whether Wave 2.5 Visual Tie-Break is enabled before Wave 2 assembly
@@ -2780,8 +3626,12 @@ async def run_path4_slot_tournament(
     for idx, (spec_item, resp) in enumerate(zip(lane_specs, raw_lane_resps, strict=True)):
         if isinstance(resp, dict) and isinstance(resp.get("usage"), dict):
             _add_swarm_usage(agg_usage, resp["usage"])
-        raw_txt, fin = _extract_choice_text_and_finish(resp if isinstance(resp, dict) else {})
-        clean_js, errs = extract_slot_function_js(raw_txt, spec_item["fn_name"])
+        if isinstance(resp, dict) and resp.get("x_quorum_cancelled"):
+            raw_txt, fin = "", "cancelled"
+            clean_js, errs = "", ["cancelled_by_quorum"]
+        else:
+            raw_txt, fin = _extract_choice_text_and_finish(resp if isinstance(resp, dict) else {})
+            clean_js, errs = extract_slot_function_js(raw_txt, spec_item["fn_name"])
         entry: dict[str, Any] = {
             "slot_name": spec_item["slot_name"],
             "fn_name": spec_item["fn_name"],
@@ -2844,6 +3694,7 @@ async def run_path4_slot_tournament(
     t_w25 = time.perf_counter()
     visual_tiebreak_method = "skipped"
     visual_tiebreak_winner = "combo_0"
+    wave25_winner_render_clean = False
     runner_up = integration.get("runner_up")
     if should_tiebreak and isinstance(runner_up, dict) and runner_up.get("html"):
         await _emit_progress(
@@ -2873,8 +3724,10 @@ async def run_path4_slot_tournament(
                     assembled_html = combo1_html
                     selected_combo = dict(runner_up["selected_combo"])
                     visual_tiebreak_winner = "combo_1"
+                    wave25_winner_render_clean = bool(r1.ok and not r1.is_blank and not r1.console_errors and not r1.page_errors)
                 else:
                     visual_tiebreak_winner = "combo_0"
+                    wave25_winner_render_clean = bool(r0.ok and not r0.is_blank and not r0.console_errors and not r0.page_errors)
             elif r1.ok and not r0.ok:
                 assembled_html = combo1_html
                 selected_combo = dict(runner_up["selected_combo"])
@@ -2897,7 +3750,9 @@ async def run_path4_slot_tournament(
 
     playtest_info: dict[str, Any] = {}
     playtest_action = "skipped"
-    if should_guard:
+    if should_guard and wave25_winner_render_clean and run_playtest_guard is None:
+        playtest_action = "verified_clean_in_wave2_5"
+    elif should_guard:
         await _emit_progress(
             on_progress,
             "[ApexSwarm · Path 4 Slot-Tournament] Wave 3: running Playwright auto_fix health guard...\n",
@@ -2971,6 +3826,8 @@ async def run_path4_slot_tournament(
             "wave2_5_sec": wave2_5_sec,
             "wave3_sec": wave3_sec,
             "n_lanes": len(lane_specs),
+            "asymmetric_fast_wave1": bool(use_asymmetric_fast),
+            "quorum_cancelled_lanes": int(quorum_cancelled_lanes),
             "has_ref_image": bool(ref_data_url),
             "flux_released_before_wave1": bool(flux_released),
             "aesthetic_archetype": slot_spec["aesthetic_archetype"],

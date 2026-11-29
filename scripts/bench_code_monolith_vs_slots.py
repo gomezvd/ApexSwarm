@@ -1018,6 +1018,7 @@ async def _evaluate_cell(
     lanes: int,
     reasoning_effort: str,
     out_dir: Path,
+    backend_url: str | None = None,
 ) -> dict[str, Any]:
     prompt = task_spec["prompt"]
     hidden_tests = task_spec["hidden_tests"]
@@ -1040,6 +1041,7 @@ async def _evaluate_cell(
     elif method == "component_swarm_8lanes":
         swarm = ComponentSwarm(
             backend_chat=backend_chat,
+            backend_url=backend_url,
             model=model,
             lanes=lanes,
             reasoning_effort=reasoning_effort,
@@ -1222,6 +1224,7 @@ async def async_main(args: argparse.Namespace) -> dict[str, Any]:
                         lanes=args.lanes,
                         reasoning_effort=args.reasoning_effort,
                         out_dir=out_dir,
+                        backend_url=args.backend_url,
                     )
                     results.append(row)
                     print(

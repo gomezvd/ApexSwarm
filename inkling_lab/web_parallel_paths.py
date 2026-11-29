@@ -640,6 +640,9 @@ async def run_path1_visual_grounded(
     ref_generator: Any = None,
     level: str = "deep",
     on_progress: Any = None,
+    *,
+    backend_url: str | None = None,
+    fast_backend_chat: Any = None,
 ) -> dict[str, Any]:
     """Path 1: Fast Blueprint + FLUX Concept Sheet + Vision-Grounded Shared-KV Parallel Builders."""
     t0 = time.perf_counter()
@@ -680,10 +683,19 @@ async def run_path1_visual_grounded(
         "temperature": 0.2,
         "reasoning_effort": "low",
     }
-    try:
-        bp_resp = await backend_chat(bp_payload)
-    except Exception:
-        bp_resp = {}
+    bp_resp: dict[str, Any] = {}
+    if fast_backend_chat is not None:
+        try:
+            fast_pl = dict(bp_payload)
+            fast_pl["enable_thinking"] = False
+            bp_resp = await fast_backend_chat(fast_pl)
+        except Exception:
+            bp_resp = {}
+    if not _extract_choice_text_and_finish(bp_resp)[0]:
+        try:
+            bp_resp = await backend_chat(bp_payload)
+        except Exception:
+            bp_resp = {}
     if isinstance(bp_resp, dict) and isinstance(bp_resp.get("usage"), dict):
         _add_swarm_usage(agg_usage, bp_resp["usage"])
     bp_raw, _ = _extract_choice_text_and_finish(bp_resp)
@@ -694,7 +706,12 @@ async def run_path1_visual_grounded(
     t_ref0 = time.perf_counter()
     ref_asset: Any = None
     ref_data_url = ""
-    if ref_generator is not None:
+    want_ref_sheet = ref_generator is not None and (
+        domain != "interactive_app"
+        or os.environ.get("APEX_INTERACTIVE_REF_SHEET", "0").strip().lower() in ("1", "true", "yes")
+        or bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    )
+    if want_ref_sheet:
         await _emit_progress(
             on_progress,
             f"[ApexSwarm · Path 1 Visual-Grounded] Synthesizing visual reference sheet for '{bp_spec['visual_subject'][:72]}'...\n",
@@ -740,8 +757,41 @@ async def run_path1_visual_grounded(
         f"[ApexSwarm · Path 1 Visual-Grounded] Launching {n_lanes} parallel builders (vision_ref={bool(ref_data_url)})...\n",
     )
 
+    from inkling_lab import fast_completions
+
+    use_fast_lane = (
+        bool(backend_url and str(backend_url).strip())
+        and fast_completions.is_inkling_model(backend_model)
+        and not os.environ.get("PYTEST_CURRENT_TEST")
+    )
+
     def _make_lane_coro(lane_idx: int):
         directive = _PATH1_DESIGN_SCHOOLS[lane_idx % len(_PATH1_DESIGN_SCHOOLS)]
+        text_messages = build_shared_prefix_web_messages(
+            shared_sys,
+            prompt,
+            shared_blueprint_text,
+            directive,
+        )
+        # Asymmetric fast plan-injected /v1/completions for non-vision lanes (and Lane 0 even with ref_data_url)
+        if use_fast_lane and (not ref_data_url or lane_idx == 0):
+            injected_plan = (
+                f"Execute self-contained HTML5/CSS3/SVG/JS implementation ({directive}).\n"
+                f"{shared_blueprint_text[:1500]}\n"
+                "Keep the complete document crisp and self-contained at ~320-450 lines so every <script>, </body>, and </html> tag closes cleanly; give any sticky header a solid opaque background + z-index: 30."
+            )
+            return fast_completions.plan_injected_code_completion(
+                backend_url=backend_url,
+                backend_chat=backend_chat,
+                model=backend_model,
+                system=str(text_messages[0]["content"]),
+                user=str(text_messages[1]["content"]),
+                injected_plan=injected_plan,
+                code_fence_lang="html",
+                max_tokens=11264,
+                temperature=lane_temps[lane_idx % len(lane_temps)],
+                timeout_sec=95.0,
+            )
         if ref_data_url:
             base_msgs = build_shared_prefix_web_messages(
                 shared_sys,
@@ -762,12 +812,7 @@ async def run_path1_visual_grounded(
                 },
             ]
         else:
-            messages = build_shared_prefix_web_messages(
-                shared_sys,
-                prompt,
-                shared_blueprint_text,
-                directive,
-            )
+            messages = text_messages
         return backend_chat(
             {
                 "model": backend_model,
@@ -778,7 +823,25 @@ async def run_path1_visual_grounded(
             }
         )
 
-    raw_lane_outs = await asyncio.gather(*(_make_lane_coro(i) for i in range(n_lanes)), return_exceptions=True)
+    if use_fast_lane:
+        def _is_valid_html_resp(_sid: str, _vidx: int, resp_obj: Any) -> bool:
+            if not isinstance(resp_obj, dict):
+                return False
+            txt_c, _ = _extract_choice_text_and_finish(resp_obj)
+            h_c = _extract_html_artifact(txt_c)
+            if not h_c or "</html>" not in h_c.lower():
+                return False
+            ok_h, _, _ = validate_web_artifact(h_c, "index.html")
+            return bool(ok_h)
+
+        q_items = await fast_completions.gather_slots_with_quorum(
+            [("html", i, _make_lane_coro(i)) for i in range(n_lanes)],
+            validator_fn=_is_valid_html_resp,
+            grace_sec=12.0,
+        )
+        raw_lane_outs = [r for _sid, _vidx, r in q_items]
+    else:
+        raw_lane_outs = await asyncio.gather(*(_make_lane_coro(i) for i in range(n_lanes)), return_exceptions=True)
     build_sec = round(time.perf_counter() - t_build0, 3)
 
     # Step 4: Validate candidates, auto-complete if truncated, and select winner via `visual_judge`

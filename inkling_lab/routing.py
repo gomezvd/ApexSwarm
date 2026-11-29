@@ -251,19 +251,39 @@ const makeCtx = () => new Proxy({
 });
 const makeEl = () => {
   const cls = new Set();
+  const kids = [];
+  let _html = "";
   const el = {
-    width: 800, height: 600, value: "600", textContent: "", innerHTML: "",
+    width: 800, height: 600, clientWidth: 800, clientHeight: 600, offsetWidth: 800, offsetHeight: 600,
+    value: "600", textContent: "",
+    get innerHTML() { return _html; },
+    set innerHTML(v) { _html = String(v ?? ""); if (!_html) kids.length = 0; },
+    children: kids, childNodes: kids, rows: kids, cells: kids, tBodies: kids, options: kids,
+    firstElementChild: null, lastElementChild: null, parentElement: null, parentNode: null,
     style: new Proxy({}, { get: () => "", set: () => true }),
-    classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), toggle: (c) => cls.has(c) ? (cls.delete(c), false) : (cls.add(c), true), contains: (c) => cls.has(c) },
+    classList: {
+      add: (...cs) => cs.forEach((c) => cls.add(c)),
+      remove: (...cs) => cs.forEach((c) => cls.delete(c)),
+      toggle: (c, force) => (force === undefined ? (cls.has(c) ? (cls.delete(c), false) : (cls.add(c), true)) : (force ? (cls.add(c), true) : (cls.delete(c), false))),
+      contains: (c) => cls.has(c),
+      [Symbol.iterator]: () => cls.values(),
+    },
     dataset: {},
     getContext: () => makeCtx(),
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600 }),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600, x: 0, y: 0 }),
     getTotalLength: () => 240, getPointAtLength: () => ({ x: 0, y: 0 }),
     getBBox: () => ({ x: 0, y: 0, width: 240, height: 80 }),
     createSVGPoint: () => ({ x: 0, y: 0, matrixTransform: () => ({ x: 0, y: 0 }) }),
     getScreenCTM: () => ({ inverse: () => ({}) }), scrollIntoView: () => {},
-    addEventListener: noop, removeEventListener: noop, appendChild: (c) => c, setAttribute: noop, focus: noop,
-    querySelector: () => makeEl(), querySelectorAll: () => [],
+    addEventListener: noop, removeEventListener: noop, dispatchEvent: () => true,
+    appendChild: (c) => { if (c && typeof c === "object") { kids.push(c); el.firstElementChild = kids[0] || null; el.lastElementChild = kids[kids.length - 1] || null; } return c; },
+    removeChild: (c) => { const idx = kids.indexOf(c); if (idx >= 0) kids.splice(idx, 1); return c; },
+    insertBefore: (c) => { if (c && typeof c === "object") kids.push(c); return c; },
+    replaceChildren: (...cs) => { kids.length = 0; cs.forEach((c) => { if (c && typeof c === "object") kids.push(c); }); },
+    remove: noop, closest: () => makeEl(), matches: () => false,
+    setAttribute: noop, setAttributeNS: noop, getAttribute: () => "", getAttributeNS: () => "", removeAttribute: noop, hasAttribute: () => false, focus: noop, blur: noop, click: noop,
+    setPointerCapture: noop, releasePointerCapture: noop,
+    querySelector: () => makeEl(), querySelectorAll: () => [], getElementsByTagName: () => [], getElementsByClassName: () => [],
   };
   return el;
 };
@@ -282,13 +302,22 @@ globalThis.localStorage = { getItem: () => null, setItem: noop, removeItem: noop
 globalThis.matchMedia = (q) => ({ matches: false, media: String(q || ''), addListener: noop, removeListener: noop, addEventListener: noop, removeEventListener: noop });
 globalThis.ResizeObserver = class { observe(){} unobserve(){} disconnect(){} };
 globalThis.IntersectionObserver = class { observe(){} unobserve(){} disconnect(){} };
+globalThis.MutationObserver = class { observe(){} disconnect(){} takeRecords(){ return []; } };
+globalThis.getComputedStyle = () => new Proxy({}, { get: (_t, k) => k === "getPropertyValue" ? (() => "") : "" });
 globalThis.document = {
   getElementById: getEl,
   querySelector: getEl,
   querySelectorAll: () => [],
+  getElementsByTagName: () => [],
+  getElementsByClassName: () => [],
   createElement: () => makeEl(),
+  createElementNS: () => makeEl(),
+  createDocumentFragment: () => makeEl(),
+  createTextNode: () => makeEl(),
   body: makeEl(),
+  head: makeEl(),
   documentElement: makeEl(),
+  readyState: "complete",
   addEventListener: noop,
   removeEventListener: noop,
 };

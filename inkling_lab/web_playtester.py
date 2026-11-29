@@ -12,6 +12,8 @@ Provides:
 
 from __future__ import annotations
 
+import sys
+
 import asyncio
 import base64
 from collections.abc import Awaitable, Callable
@@ -438,7 +440,7 @@ async def interactive_playtest(
     async def _run() -> PlaytestReport:
         pw = await async_playwright().start()
         resources["pw"] = pw
-        browser = await pw.chromium.launch(headless=True)
+        browser = await pw.chromium.launch(headless=True, args=(["--use-gl=angle", "--use-angle=metal", "--enable-webgl", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"] if sys.platform == "darwin" else ["--enable-webgl", "--ignore-gpu-blocklist"]))
         resources["browser"] = browser
         context = await browser.new_context(
             viewport={"width": width, "height": height},

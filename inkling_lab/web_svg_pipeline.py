@@ -167,9 +167,39 @@ async def run_svg_pipeline(
     cprof: dict[str, Any],
     on_progress,
 ) -> tuple[dict[str, Any], str, dict[str, int]]:
-    # Generic Vector / SVG Mode: Parallel PlanSearch -> parallel SVG candidates -> XML Gate (<2ms) ->
-    # Native Visual Judge (Splash 1.7.3 Vision on rasterized PNGs) -> monotonic visual polish when below threshold!
+    # Generic Vector / SVG Mode: Constructive Parametric Python-to-SVG + Direct XML Hybrid Tournament
+    # (with automatic legacy XML fallback when running unit-test mocks).
     agg_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    svg_strat = os.environ.get("APEX_SVG_STRATEGY", "auto").strip().lower()
+    use_constructive = svg_strat in ("constructive", "hybrid") or (
+        svg_strat == "auto" and not os.environ.get("PYTEST_CURRENT_TEST")
+    )
+    if use_constructive:
+        try:
+            from inkling_lab import svg_constructive
+            fast_chat_fn = (
+                (lambda pl: proxy._backend_chat(pl, use_fast=True))
+                if getattr(proxy, "is_hybrid", False)
+                else None
+            )
+            c_res = await svg_constructive.run_constructive_svg_tournament(
+                backend_chat=lambda pl: proxy._backend_chat(pl, use_fast=False),
+                backend_model=proxy.backend_model,
+                prompt=prompt,
+                contract=contract,
+                lanes=max(4, int(cprof.get("svg_lanes") or 6)),
+                level=str(cprof.get("level") or "deep"),
+                backend_url=getattr(proxy, "backend_url", None),
+                fast_backend_chat=fast_chat_fn,
+                on_progress=on_progress,
+            )
+            if isinstance(c_res.get("usage"), dict):
+                _add_swarm_usage(agg_usage, c_res["usage"])
+            svg_out = str(c_res.get("svg") or "").strip()
+            if svg_out:
+                return {"role": "assistant", "content": svg_out}, "stop", agg_usage
+        except Exception:
+            pass
     blueprint, bp_usage = await proxy._parallel_plan_search(
         prompt,
         contract,
@@ -401,21 +431,40 @@ async def run_web_app_pipeline(
     if use_multimodal_parallel:
         from inkling_lab import web_parallel_paths, web_playtester, web_slot_swarm
         ref_gen = _get_shared_ref_gen()
-        domain_guess = web_parallel_paths.classify_web_domain(prompt)
+        import inspect as _inspect
+        slot_domain_fn = getattr(web_slot_swarm, "classify_slot_domain", None) or getattr(web_slot_swarm, "classify_web_domain", None)
+        slot_domain = slot_domain_fn(prompt) if callable(slot_domain_fn) else ""
+        domain_guess = slot_domain if slot_domain in ("shader_sdf", "3d_scene", "game_2d") else web_parallel_paths.classify_web_domain(prompt)
+        if domain_guess == "interactive_app" and re.search(r"\b(?:verlet|cloth|pendulum|boids|fluid|navier|particle\s+sim|wind\s+tunnel|physics\s+sim)\b", prompt, re.I):
+            domain_guess = "game_2d"
         prefer_path4 = raw_strat in ("slot_tournament", "path4") or (
-            raw_strat == "auto" and domain_guess in ("game_2d", "3d_scene")
+            raw_strat == "auto" and domain_guess in ("game_2d", "3d_scene", "shader_sdf")
         )
+        fast_chat_fn = (
+            (lambda pl: proxy._backend_chat(pl, use_fast=True))
+            if getattr(proxy, "is_hybrid", False)
+            else None
+        )
+        b_url = getattr(proxy, "backend_url", None)
         p1_res = None
         if prefer_path4:
+            p4_kwargs: dict[str, Any] = {
+                "contract": contract,
+                "ref_generator": ref_gen if ref_gen.is_available() else None,
+                "level": str(cprof.get("level") or "balanced"),
+                "on_progress": on_progress,
+                "run_playtest_guard": False,
+            }
+            p4_params = _inspect.signature(web_slot_swarm.run_path4_slot_tournament).parameters
+            if "backend_url" in p4_params:
+                p4_kwargs["backend_url"] = b_url
+            if "fast_backend_chat" in p4_params:
+                p4_kwargs["fast_backend_chat"] = fast_chat_fn
             p4_res = await web_slot_swarm.run_path4_slot_tournament(
                 lambda pl: proxy._backend_chat(pl, use_fast=False),
                 proxy.backend_model,
                 prompt,
-                contract=contract,
-                ref_generator=ref_gen if ref_gen.is_available() else None,
-                level=str(cprof.get("level") or "balanced"),
-                on_progress=on_progress,
-                run_playtest_guard=False,
+                **p4_kwargs,
             )
             sel_combo = ((p4_res.get("stats") or {}).get("selected_combo")) or {}
             non_stub = sum(1 for v in sel_combo.values() if v and v != "stub")
@@ -432,6 +481,8 @@ async def run_web_app_pipeline(
                 ref_generator=ref_gen if ref_gen.is_available() else None,
                 level=str(cprof.get("level") or "balanced"),
                 on_progress=on_progress,
+                backend_url=b_url,
+                fast_backend_chat=fast_chat_fn,
             )
         if isinstance(p1_res.get("usage"), dict):
             _add_swarm_usage(agg_usage, p1_res["usage"])

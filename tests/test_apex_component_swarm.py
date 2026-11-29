@@ -985,3 +985,371 @@ def check_spec_02_zero_weight():
     assert res.wave_stats["spec_crashes"] == 0
     assert res.wave_stats["spec_checks_passed"] == 2
 
+
+def test_backend_url_defaults_and_extract_4line_plan() -> None:
+    """Verify `backend_url` defaults (`endpoint` when `backend_chat is None`, else `None`) and 4-line plan extraction."""
+    s_default = acs.ComponentSwarm(endpoint="http://127.0.0.1:18888/")
+    assert s_default.backend_url == "http://127.0.0.1:18888"
+    assert s_default.quorum_grace_sec == 12.0
+
+    async def dummy_chat(payload: dict[str, Any]) -> dict[str, Any]:
+        return _wrap_resp("")
+
+    s_mock = acs.ComponentSwarm(backend_chat=dummy_chat)
+    assert s_mock.backend_url is None
+
+    s_explicit = acs.ComponentSwarm(backend_chat=dummy_chat, backend_url="http://127.0.0.1:18888/")
+    assert s_explicit.backend_url == "http://127.0.0.1:18888"
+
+    slots = acs.parse_skeleton_slots(
+        "# === BEGIN_COMPONENT:COMP_SQL ===\n"
+        "def tokenize_sql(src: str) -> list[str]:\n"
+        '    """Tokenize SQL literals and identifiers preserving doubled single quotes."""\n'
+        "    raise NotImplementedError\n"
+        "# === END_COMPONENT:COMP_SQL ===\n"
+    )
+    assert len(slots) == 1
+    plan = acs.extract_component_4line_plan(slots[0])
+    plan_lines = plan.splitlines()
+    assert len(plan_lines) == 4
+    assert "COMP_SQL" in plan_lines[0] and "tokenize_sql" in plan_lines[0]
+    assert "def tokenize_sql(src: str)" in plan_lines[1]
+    assert "doubled single quotes" in plan_lines[2]
+
+
+def test_asymmetric_wave1_plan_injected_v0_and_per_slot_quorum(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify Wave 1 runs v0 via `plan_injected_code_completion` (python, 3600, 0.25), v1+ via `backend_chat`
+    (temp=0.5), and cancels slow deep stragglers cleanly after per-component quorum + grace."""
+    import time as time_mod
+    from inkling_lab import fast_completions
+
+    unit_tests = {
+        "COMP_A": "assert parse_records('a:10:2') == [SampleRecord('a', 10, 2)]",
+        "COMP_B": "assert weighted_scores([SampleRecord('a', 10, 2)]) == {'a': 10.0}",
+        "COMP_C": "assert format_leaderboard({'a': 10.0}) == ['a=10.00']",
+    }
+    integ_tests = "assert run_pipeline('a:10:2\\nb:4:1') == ['a=10.00', 'b=4.00']"
+
+    comp_code = {
+        "COMP_A": (
+            "```python\n"
+            "def parse_records(raw: str) -> list[SampleRecord]:\n"
+            "    return [SampleRecord(k.strip(), int(v), int(w)) for k, v, w in (ln.split(':') for ln in raw.splitlines() if ln.strip())]\n"
+            "```"
+        ),
+        "COMP_B": (
+            "```python\n"
+            "def weighted_scores(records: list[SampleRecord]) -> dict[str, float]:\n"
+            "    num: dict[str, int] = {}\n"
+            "    den: dict[str, int] = {}\n"
+            "    for r in records:\n"
+            "        num[r.key] = num.get(r.key, 0) + r.value * r.weight\n"
+            "        den[r.key] = den.get(r.key, 0) + r.weight\n"
+            "    return {k: (num[k] / den[k] if den[k] else 0.0) for k in num}\n"
+            "```"
+        ),
+        "COMP_C": (
+            "```python\n"
+            "def format_leaderboard(scores: dict[str, float]) -> list[str]:\n"
+            "    return [f'{k}={v:.2f}' for k, v in sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))]\n"
+            "```"
+        ),
+    }
+
+    fast_comp_calls: list[dict[str, Any]] = []
+    deep_chat_temps: list[float] = []
+    cancelled_stragglers: list[str] = []
+
+    async def fake_plan_injected_code_completion(**kwargs: Any) -> dict[str, Any]:
+        user_txt = str(kwargs.get("user") or "")
+        code_fence = str(kwargs.get("code_fence_lang") or "")
+        if code_fence == "":
+            return _wrap_resp(_architect_payload_text(SAMPLE_SKELETON, unit_tests, integ_tests))
+        if "[SPEC VERIFIER ASSIGNMENT:" in user_txt:
+            return _wrap_resp("```python\n# clean spec check\n```")
+        fast_comp_calls.append(kwargs)
+        for cid, snippet in comp_code.items():
+            if f"[COMPONENT ASSIGNMENT: {cid}]" in user_txt:
+                return _wrap_resp(snippet, prompt_toks=120, comp_toks=60)
+        raise AssertionError(f"Unexpected fast completion user prompt: {user_txt[:80]}")
+
+    async def mock_deep_backend(payload: dict[str, Any]) -> dict[str, Any]:
+        usr_txt = payload["messages"][1]["content"]
+        deep_chat_temps.append(float(payload["temperature"]))
+        assert payload["max_tokens"] == 8192
+        if "[COMPONENT ASSIGNMENT: COMP_A]" in usr_txt:
+            await asyncio.sleep(0.01)
+            return _wrap_resp(comp_code["COMP_A"], prompt_toks=150, comp_toks=90)
+        cid = "COMP_B" if "[COMPONENT ASSIGNMENT: COMP_B]" in usr_txt else "COMP_C"
+        try:
+            await asyncio.sleep(5.0)
+        except asyncio.CancelledError:
+            cancelled_stragglers.append(cid)
+            raise
+        return _wrap_resp(comp_code[cid])
+
+    monkeypatch.setattr(fast_completions, "plan_injected_code_completion", fake_plan_injected_code_completion)
+    monkeypatch.setattr(fast_completions, "is_inkling_model", lambda _m: True)
+
+    swarm = acs.ComponentSwarm(
+        backend_chat=mock_deep_backend,
+        backend_url="http://127.0.0.1:18888",
+        model="thinkingmachines/Inkling-2-Mini",
+        lanes=6,
+        component_max_tokens=8192,
+        quorum_grace_sec=0.06,
+    )
+    t0 = time_mod.perf_counter()
+    res = asyncio.run(swarm.solve_detailed("Build fast asymmetric leaderboard pipeline."))
+    elapsed = time_mod.perf_counter() - t0
+
+    assert elapsed < 2.5, f"Expected stragglers cancelled after 0.06s grace, took {elapsed:.2f}s"
+    assert res.integration_perfect is True
+    assert len(fast_comp_calls) == 3
+    for call in fast_comp_calls:
+        assert call["code_fence_lang"] == "python"
+        assert call["max_tokens"] == 5800
+        assert call["temperature"] == 0.25
+        assert len(str(call["injected_plan"]).splitlines()) == 4
+    assert deep_chat_temps and all(t == 0.5 for t in deep_chat_temps)
+    assert set(cancelled_stragglers) == {"COMP_B", "COMP_C"}
+    # COMP_A finished within grace so it has 2 variants; COMP_B and COMP_C have 1 (v0)
+    unit_scores = res.wave_stats["per_component_unit_scores"]
+    assert len(unit_scores["COMP_A"]) == 2
+    assert len(unit_scores["COMP_B"]) == 1
+    assert len(unit_scores["COMP_C"]) == 1
+
+
+def test_make_http_backend_chat_retries_http_503_exponential_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify `make_http_backend_chat` retries HTTP 503 (`engine_recovering`) with `(2, 4, 6, 8)`s backoff."""
+    slept: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        slept.append(float(delay))
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    class _FakeResp:
+        def __init__(self, status: int, payload: dict[str, Any] | None = None, body: str = "") -> None:
+            self.status = status
+            self._payload = payload or {}
+            self._body = body
+
+        async def __aenter__(self) -> _FakeResp:
+            return self
+
+        async def __aexit__(self, *_: Any) -> None:
+            return None
+
+        async def text(self) -> str:
+            return self._body
+
+        async def json(self) -> dict[str, Any]:
+            return self._payload
+
+    class _FakeSession:
+        def __init__(self, responses: list[_FakeResp]) -> None:
+            self._responses = list(responses)
+            self.calls = 0
+
+        def post(self, _url: str, json: dict[str, Any]) -> _FakeResp:  # noqa: A002
+            idx = self.calls
+            self.calls += 1
+            return self._responses[idx]
+
+    # Case 1: 4 transient 503s followed by 200 OK succeeds!
+    sess_ok = _FakeSession(
+        [
+            _FakeResp(503, body='{"error":"engine_recovering"}'),
+            _FakeResp(503, body='{"error":"engine_recovering"}'),
+            _FakeResp(503, body='{"error":"engine_recovering"}'),
+            _FakeResp(503, body='{"error":"engine_recovering"}'),
+            _FakeResp(200, payload={"choices": [{"message": {"content": "ok"}}]}),
+        ]
+    )
+    chat_ok = acs.make_http_backend_chat("http://127.0.0.1:18888", session=sess_ok)
+    out = asyncio.run(chat_ok({"model": "test", "messages": []}))
+    assert out["choices"][0]["message"]["content"] == "ok"
+    assert sess_ok.calls == 5
+    assert slept == [2.0, 4.0, 6.0, 8.0]
+
+    # Case 2: 5 consecutive 503s exhausts the 4 retries and raises RuntimeError
+    slept.clear()
+    sess_fail = _FakeSession([_FakeResp(503, body="engine_recovering") for _ in range(5)])
+    chat_fail = acs.make_http_backend_chat("http://127.0.0.1:18888", session=sess_fail)
+    with pytest.raises(RuntimeError, match="HTTP 503: engine_recovering"):
+        asyncio.run(chat_fail({"model": "test", "messages": []}))
+    assert sess_fail.calls == 5
+    assert slept == [2.0, 4.0, 6.0, 8.0]
+
+
+def test_bench_hydrogen_challenge_dry_run_all_6_genres(tmp_path: Path) -> None:
+    """Verify `bench_hydrogen_challenge.py --dry-run` executes all 6 Hydrogen genres offline and writes artifacts."""
+    import bench_hydrogen_challenge as bhc
+
+    out_dir = tmp_path / "hydrogen_v6_dry"
+    rc = bhc.main(["--dry-run", "--quiet", "--out-dir", str(out_dir)])
+    assert rc == 0
+
+    summary_file = out_dir / "summary.json"
+    leaderboard_file = out_dir / "leaderboard.md"
+    assert summary_file.is_file()
+    assert leaderboard_file.is_file()
+
+    summary = json.loads(summary_file.read_text(encoding="utf-8"))
+    expected_cases = [
+        "pagoda_3d_pbr",
+        "cyber_ronin_25d",
+        "black_hole_sdf",
+        "verlet_cloth_tunnel",
+        "pelican_bicycle_svg",
+        "editorial_silicon_atlas",
+    ]
+    assert summary["cases"] == expected_cases
+    assert summary["viewport"] == [1280, 800]
+    assert summary["aggregate"]["cases"] == 6
+    assert summary["aggregate"]["valid_count"] == 6
+    assert summary["aggregate"]["console_errors_total"] == 0
+
+    for row in summary["results"]:
+        assert row["valid"] is True
+        assert Path(row["artifact_path"]).is_file()
+        assert Path(row["preview_t0_path"]).is_file()
+        assert Path(row["preview_t1_path"]).is_file()
+        if row["case"] == "pelican_bicycle_svg":
+            assert row["artifact_path"].endswith("artifact.svg")
+        else:
+            assert row["artifact_path"].endswith("artifact.html")
+
+    md = leaderboard_file.read_text(encoding="utf-8")
+    for cid in expected_cases:
+        assert f"`{cid}`" in md
+
+
+def test_bench_hydrogen_challenge_live_dispatch_and_1280x800_capture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify live-mode routing to `path4`, `svg_constructive`, and `path1` + `1280x800` preview capture."""
+    import base64 as b64_mod
+    import bench_hydrogen_challenge as bhc
+    from inkling_lab import svg_constructive, visual_judge, web_parallel_paths, web_playtester, web_slot_swarm
+
+    tiny_jpeg_b64 = (
+        "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////"
+        "////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAA"
+        "AAAAAAAAAAAAAP/aAAgBAQABPxA="
+    )
+    dispatched: list[tuple[str, dict[str, Any]]] = []
+    captured_viewports: list[tuple[str, tuple[int, int]]] = []
+
+    async def fake_path4(
+        backend_chat: Any,
+        backend_model: str,
+        prompt: str,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        dispatched.append(("path4", kwargs))
+        return {
+            "html": "<!DOCTYPE html><html><head><title>P4</title></head><body><canvas id='c'></canvas><script>const x=1;</script></body></html>",
+            "usage": {"prompt_tokens": 100, "completion_tokens": 200, "total_tokens": 300},
+        }
+
+    async def fake_svg_tournament(**kwargs: Any) -> dict[str, Any]:
+        dispatched.append(("svg_constructive", kwargs))
+        return {
+            "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700"><circle cx="500" cy="350" r="120" fill="#e63946"/></svg>',
+            "method": "constructive_py",
+            "usage": {"prompt_tokens": 80, "completion_tokens": 140, "total_tokens": 220},
+        }
+
+    async def fake_path1(
+        backend_chat: Any,
+        backend_model: str,
+        prompt: str,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        dispatched.append(("path1", kwargs))
+        return {
+            "html": "<!DOCTYPE html><html><head><title>Atlas</title></head><body><main><h1>CUADERNO</h1></main><script>const y=2;</script></body></html>",
+            "usage": {"prompt_tokens": 90, "completion_tokens": 160, "total_tokens": 250},
+        }
+
+    async def fake_playtest(
+        artifact: str,
+        kind: str = "web_app",
+        timeout_sec: float = 10.0,
+        viewport: tuple[int, int] = (1024, 640),
+    ) -> web_playtester.PlaytestReport:
+        captured_viewports.append(("playtest", viewport))
+        return web_playtester.PlaytestReport(
+            ok=True,
+            is_blank=False,
+            frame_delta=5.4,
+            color_std=41.2,
+            hud_overlap_ratio=0.012,
+            frame_t0_b64=tiny_jpeg_b64,
+            frame_t1_b64=tiny_jpeg_b64,
+        )
+
+    async def fake_render_preview(
+        artifact: str,
+        kind: str = "web_app",
+        timeout_sec: float = 8.0,
+        viewport: tuple[int, int] = (1024, 640),
+    ) -> visual_judge.VisualRenderResult:
+        captured_viewports.append((f"render_{kind}", viewport))
+        return visual_judge.VisualRenderResult(
+            ok=True,
+            png_b64=tiny_jpeg_b64,
+            is_blank=False,
+            color_std=44.8,
+        )
+
+    monkeypatch.setattr(web_slot_swarm, "run_path4_slot_tournament", fake_path4)
+    monkeypatch.setattr(svg_constructive, "run_constructive_svg_tournament", fake_svg_tournament)
+    monkeypatch.setattr(web_parallel_paths, "run_path1_visual_grounded", fake_path1)
+    monkeypatch.setattr(bhc, "interactive_playtest", fake_playtest)
+    monkeypatch.setattr(visual_judge, "render_artifact_preview", fake_render_preview)
+
+    async def dummy_primary(p: dict[str, Any]) -> dict[str, Any]:
+        return _wrap_resp("")
+
+    async def dummy_fast(p: dict[str, Any]) -> dict[str, Any]:
+        return _wrap_resp("")
+
+    subset = ["pagoda_3d_pbr", "black_hole_sdf", "pelican_bicycle_svg", "editorial_silicon_atlas"]
+    rows = []
+    for i, cid in enumerate(subset):
+        row = asyncio.run(
+            bhc.run_single_hydrogen_case(
+                case_id=cid,
+                case_spec=bhc.HYDROGEN_CHALLENGES[cid],
+                case_index=i,
+                out_dir=tmp_path / "live_mock",
+                backend_url="http://127.0.0.1:18888",
+                backend_model="thinkingmachines/Inkling-2-Mini",
+                backend_chat=dummy_primary,
+                fast_backend_chat=dummy_fast,
+                enable_flux=False,
+                level="deep",
+                playtest_timeout=5.0,
+                dry_run=False,
+                verbose=False,
+            )
+        )
+        rows.append(row)
+
+    assert [name for name, _ in dispatched] == ["path4", "path4", "svg_constructive", "path1"]
+    for _name, kw in dispatched:
+        assert kw["backend_url"] == "http://127.0.0.1:18888"
+        assert kw["fast_backend_chat"] is dummy_fast
+    assert captured_viewports == [
+        ("playtest", (1280, 800)),
+        ("playtest", (1280, 800)),
+        ("render_svg", (1280, 800)),
+        ("playtest", (1280, 800)),
+    ]
+    assert all(r["valid"] is True for r in rows)
+    assert rows[2]["total_tokens"] == 220
+    assert Path(rows[2]["preview_t0_path"]).read_bytes() == b64_mod.b64decode(tiny_jpeg_b64)

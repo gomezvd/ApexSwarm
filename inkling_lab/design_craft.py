@@ -26,7 +26,10 @@ __all__ = [
     "DesignDirection",
     "SPRITE_STACKING_CRAFT_GUIDE",
     "THREEJS_PBR_CRAFT_GUIDE",
+    "VERLET_CONTINUUM_CRAFT_GUIDE",
+    "WEBGL_SDF_CRAFT_GUIDE",
     "build_web_craft_guidance",
+    "classify_web_domain",
     "extract_active_user_prompt",
     "has_explicit_user_aesthetic",
     "infer_frontend_domain",
@@ -192,23 +195,37 @@ SPRITE_STACKING_CRAFT_GUIDE: str = (
     "2.5D SPRITE-STACKING CRAFT (VOXEL SLICE EXTRUSION):\n"
     "- Slice Stacks: render heroes, vehicles, enemies, turrets, trees, and props as vertical stacks of 10-20 horizontal 2D slices (`z = 0..H-1`) — NEVER flat `ctx.arc`/`ctx.lineTo` stick-figures.\n"
     "- Subpixel Extrusion: step slices by `sliceStep = 0.55 * scale` (stamping twice or at subpixel vertical offset `-z * sliceStep`) for solid silhouettes with zero 'sliced bread' gaps.\n"
-    "- Bake-Time Normal Rim-Light + AO: darken lower slices (`ao = 0.68 + 0.32 * (z / totalSlices)`) and rim-shade along light `(lx, ly)` via 2D alpha neighbor diffs (`alpha(x-1,y) - alpha(x+1,y)`).\n"
+    "- Bake-Time Normal Rim-Light + AO: darken lower slices (`ao = 0.68 + 0.32 * (z / totalSlices)`) and rim-shade along light `(lx, ly)` via 2D alpha neighbor diffs (`alpha(x-1,y) - alpha(x+1,y)`), plus crisp white `hitFlash` (`flash = 0..1`) on damage.\n"
     "- OffscreenCanvas 32-Angle Cache (`angleCache[0..31]`): pre-bake rotated stacks at boot (<15ms) so runtime costs 1 `ctx.drawImage()` per entity at 60 FPS.\n"
     "- Ground Shadow + Global Y-Sort: stamp a skewed dark `z=0` silhouette offset by `(lightX, lightY)` BEFORE Y-sorting all entities by base `y` (Painter's Algorithm)."
 )
 
 THREEJS_PBR_CRAFT_GUIDE: str = (
-    "3D PBR & LIGHTING CRAFT (THREE.JS):\n"
+    "3D PBR, CURVED GEOMETRY & LIGHTING CRAFT (THREE.JS):\n"
     "- Procedural Sky/Env IBL: generate an env map via `THREE.PMREMGenerator` -> `scene.environment` (with `ACESFilmicToneMapping`) so metallic/lacquered/water `MeshStandardMaterial` surfaces reflect sky & warm light instead of rendering pitch-black.\n"
+    "- Curved Parametric Silhouettes: sculpt upturned catenary eaves (`state.api3d.pagodaRoof`), tapered `CatmullRomCurve3` trunks/arches (`curvedTube`), FBM-displaced terrain (`fbm2`), and golden-angle `scatter` — NEVER boxy stacked primitives on rigid grids.\n"
     "- Soft Radial-Alpha Particles: use a procedural `THREE.CanvasTexture` (`ctx.createRadialGradient` fading to `rgba(...,0)`) on `THREE.PointsMaterial` (`transparent: true, depthWrite: false`) for petals/sparks/lantern halos — NEVER untextured square pixel `PointsMaterial`.\n"
     "- Contact Shadows & 55-70% Framing: add grounded contact/cast shadows and auto-frame camera target + distance via `Box3` bounds so subjects fill 55-70% of the viewport without HUD occlusion."
+)
+
+VERLET_CONTINUUM_CRAFT_GUIDE: str = (
+    "2D VERLET CONTINUUM & SOFT-BODY PHYSICS CRAFT:\n"
+    "- Sub-Stepped Position-Based Verlet (`api.verlet.createWorld({ gravity, damping, substeps: 6 })`): integrate points and relax stick constraints (`addStick(pA, pB, stiffness, tearDist)`) across 5-8 substeps so cloth, suspension bridges, ropes, chains, and tentacles never explode or tunnel.\n"
+    "- Interactive Tearing, Wind & Strain Shading: apply turbulent wind (`applyWind(fx, fy, turbulence, elapsed)`), let pointer drag/slice pin or sever high-tension sticks (`tearDist`), and shade continuum ribbons/quads by strain tension and surface normal."
+)
+
+WEBGL_SDF_CRAFT_GUIDE: str = (
+    "WEBGL2 PROCEDURAL SDF RAYMARCHING & VOLUMETRIC SHADER CRAFT:\n"
+    "- Signed Distance Composition (`mapScene(p, t) -> vec2(dist, matId)`): blend primitives via polynomial smooth-min `smin(a, b, k)`, domain repetition/folding, `rot2` twists, and `fbm(p)` displacement — NEVER isolated unblended spheres.\n"
+    "- CRITICAL Volumetric Radiative Transfer (`renderRay(ro, rd, t)`): initialize `vec3 glow = vec3(0.0); float trans = 1.0;`; decay `trans` ONLY inside dense disk/nebula volume (`if (localDens > 0.001) { glow += trans * diskCol * localDens * stepLen; trans *= exp(-localDens * stepLen); }` — NEVER decay `trans` in empty vacuum!), break with `surfaceCol = vec3(0.0)` when `r < rHorizon`, and at the end `return surfaceCol * trans + glow;` (NEVER multiply `glow * trans` at the end, which would erase foreground disk glow over the black hole!). Tint accretion disks with Doppler shift (`mix(vec3(1.0, 0.38, 0.08), vec3(0.60, 0.86, 1.0), clamp(0.5 + 0.5 * doppler, 0.0, 1.0))`).\n"
+    "- Pinpoint Optical Stars & Filmic Stability: render stars via smooth sub-cell distance (`vec3 sc = floor(rd * 180.0); vec3 sf = fract(rd * 180.0) - 0.5; float st = smoothstep(0.14, 0.0, length(sf)) * step(0.986, hash(sc));` — NEVER blocky `floor(rd*N)` cubes!), bound loops (`i < 88`), guard denominators (`max(..., 1e-4)`), and tone-map via `acesToneMap`."
 )
 
 ANTI_AI_VISUAL_JUDGE_RUBRIC: str = (
     "Visual Craft & Anti-AI-Slop Rubric:\n"
     "- Penalize cookie-cutter AI tells: identical dark-navy rounded-pill top header bars, generic purple-blue SaaS gradients, emoji-as-icons, lorem/fake KPIs, and any overlapping HUD/text/controls.\n"
-    "- 2D/2.5D Games & Worlds: strongly prefer volumetric 2.5D sprite-stacked or richly shaded multi-part sprites with grounded cast shadows and Y-sorted depth over flat programmer-art `ctx.arc` circles, stick-figures, or bare rectangles (unless flat minimalism was requested).\n"
-    "- 3D Scenes: strongly prefer sky/IBL-lit (`PMREMGenerator` / `scene.environment`) PBR materials with readable specular highlights, soft radial-gradient particles, and framed 55-70% subject coverage over pitch-black unlit `MeshStandardMaterial` meshes or square untextured particle blocks.\n"
+    "- 2D/2.5D Games & Worlds: strongly prefer volumetric 2.5D sprite-stacked or richly shaded multi-part sprites with grounded cast shadows, Y-sorted depth, and sub-stepped Verlet continuum physics over flat programmer-art `ctx.arc` circles, stick-figures, or bare rectangles (unless flat minimalism was requested).\n"
+    "- 3D Scenes & Shaders: strongly prefer sky/IBL-lit (`PMREMGenerator` / `scene.environment`) PBR materials with curved parametric silhouettes, optical bloom, soft radial-gradient particles, and framed 55-70% subject coverage (or volumetric WebGL2 SDF raymarching with smooth `smin`/ACES glow) over pitch-black unlit `MeshStandardMaterial` meshes or square untextured particle blocks.\n"
     "- Editorial & UI: prefer bespoke typographic hierarchy, `tabular-nums` data alignment, intentional 4-layer surface tokens, and crisp interactive controls over generic template card grids."
 )
 
@@ -298,6 +315,7 @@ _FRONTEND_CONCEPT_RE = re.compile(
     r"|\bthree\.?js\b|\bwebgl2?\b|\bweb\s*(?:page|app|site|game|ui)\b|\bwebpage\b"
     r"|\blanding\s+page\b|\bmicrosite\b|\bfrontend\b|\bfront-end\b"
     r"|\bui\s+(?:component|design|layout|panel|kit)\b|\binteractive\s+(?:dashboard|simulation|canvas|game)\b"
+    r"|\b(?:glsl|raymarch(?:ing)?|mandelbulb|fragment\s+shader|signed\s+distance|black\s+hole|accretion\s+disk)\b"
     r"|\b(?:2d|2\.5d|3d|browser|arcade|canvas|isometric|top-down|top\s+down)\s+(?:game|racer|shooter|arena|scene|diorama)\b)",
     re.IGNORECASE,
 )
@@ -377,19 +395,108 @@ def has_explicit_user_aesthetic(prompt: str) -> bool:
     return bool(_HEX_COLOR_RE.search(text) or _EXPLICIT_AESTHETIC_RE.search(text))
 
 
+_EXPLICIT_POLYGON_3D_RE = re.compile(
+    r"(?:\bthree\.?js\b|\bbabylon\.?js\b|\bplaycanvas\b|\ba-frame\b"
+    r"|\bmeshstandardmaterial\b|\bpmremgenerator\b|\borbit\s*controls?\b"
+    r"|\bpolygon(?:al)?\s+(?:3d\s+)?scene\b|\bdiorama\b|\bpagoda\b|\bgalleon\b|\borrery\b)",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_2D_GAME_DOMAIN_RE = re.compile(
+    r"(?:\b2d\s+(?:game|canvas|arcade|shooter|platformer|arena)\b|\bcanvas\s*2d\b"
+    r"|\bhtml5?\s+canvas\s+game\b|\bsprite[\s_-]*stack(?:ing|ed|s)?\b|\b2\.5\s*d\b"
+    r"|\btetris\b|\barkanoid\b|\bbreakout\b|\bsnake\b|\bpong\b|\bpac-?man\b"
+    r"|\bflappy\b|\basteroids\b|\binvaders\b|\bgalaga\b|\bshmup\b|\bbullet\s*hell\b"
+    r"|\bplatformer\b|\broguelike\b|\btower\s*defense\b|\bminesweeper\b|\b2048\b"
+    r"|\btop[\s_-]*down\b|\btwin[\s_-]*stick\b)",
+    re.IGNORECASE,
+)
+
+_SHADER_SDF_RE = re.compile(
+    r"(?:\bblack\s*holes?\b|\bschwarzschild\b|\bkerr\s+(?:metric|black\s*hole)\b"
+    r"|\bevent\s+horizon\b|\bgravitational\s+lensing\b|\baccretion\s+disks?\b"
+    r"|\bray\s*march(?:ing|ed|er)?\b|\bsphere\s+trac(?:ing|er)\b"
+    r"|\bsdfs?\b|\bsigned\s+distance\s+(?:fields?|functions?)\b"
+    r"|\bmandelbulb\b|\bmandelbox\b|\bmenger\s+sponge\b|\bquaternion\s+julia\b"
+    r"|\b(?:glsl|webgl2?|shader|raymarched|volumetric|3d)\s+fractals?\b"
+    r"|\bfractals?\s+(?:shader|explorer|raymarcher|sdf|world)\b"
+    r"|\bmetaballs?\b|\bnebulae?\b|\bgalax(?:y|ies)\b"
+    r"|\b(?:ocean|water|sea)\s+caustics?(?:\s+shaders?)?\b|\bcaustics?\s+shaders?\b"
+    r"|\b(?:plasma|lava|magma)\s+shaders?\b"
+    r"|\bglsl\b|\bfragment\s+shaders?\b|\bshadertoy\b"
+    r"|\bshader\s+(?:worlds?|labs?|scenes?|art|sandbox|studio|visualizers?)\b)",
+    re.IGNORECASE,
+)
+
+_STRONG_3D_SCENE_RE = re.compile(
+    r"(?:\bthree\.?js\b|\bwebgl2?\b|\b3d\b|\bdiorama\b|\bpagoda\b|\bgalleon\b"
+    r"|\bpbr\b|\borbit\s*controls?\b|\bisometric\s+3d\b|\borrery\b"
+    r"|\b(?:vertex|fragment)\s+shader\b)",
+    re.IGNORECASE,
+)
+
+_VERLET_CONTINUUM_RE = re.compile(
+    r"(?:\bverlet\b|\bcloth\b|\bfabric\b|\bcurtain\b|\btearable\b"
+    r"|\bsuspension\s+bridge\b|\brope\s+(?:physics|simulation|bridge)\b"
+    r"|\bsoft[\s_-]*body\b|\btentacles?\b|\bchain\s+(?:physics|simulation)\b"
+    r"|\bpendulum\s+chain\b|\bspring[\s_-]*mass\b)",
+    re.IGNORECASE,
+)
+
+
+def _is_shader_sdf_prompt(text: str) -> bool:
+    if not text or _EXPLICIT_POLYGON_3D_RE.search(text) or _EXPLICIT_2D_GAME_DOMAIN_RE.search(text):
+        return False
+    if re.search(r"\bgame\b", text, re.IGNORECASE) and not re.search(
+        r"\b(?:not\s+a\s+game|ray\s*march(?:ing)?|glsl|sdf|fragment\s+shader)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return False
+    return bool(_SHADER_SDF_RE.search(text))
+
+
+def classify_web_domain(prompt: str) -> str:
+    """Classify a web synthesis prompt into `'shader_sdf'`, `'3d_scene'`, `'game_2d'`, or `'interactive_app'`."""
+    text = (prompt or "").strip()
+    if not text:
+        return "interactive_app"
+    if _is_shader_sdf_prompt(text):
+        return "shader_sdf"
+    if _STRONG_3D_SCENE_RE.search(text) or _EXPLICIT_3D_RE.search(text):
+        return "3d_scene"
+    if re.search(r"\bshaders?\b", text, re.IGNORECASE) and not _EXPLICIT_2D_GAME_DOMAIN_RE.search(text):
+        return "shader_sdf"
+    norm = _normalize_tokens(text)
+    if (
+        _EXPLICIT_2D_GAME_DOMAIN_RE.search(text)
+        or _STRONG_SPRITE_WORLD_RE.search(norm)
+        or _FLAT_MINIMAL_EXCLUSION_RE.search(norm)
+        or re.search(r"\b(?:arcade|gameplay|high\s*score|game\s*over|power-?ups?)\b", text, re.IGNORECASE)
+    ):
+        return "game_2d"
+    if re.search(r"\bgame\b", text, re.IGNORECASE) and not re.search(r"\bnot\s+a\s+game\b", text, re.IGNORECASE):
+        return "game_2d"
+    if re.search(r"\bscore\b", text, re.IGNORECASE) and re.search(
+        r"\b(?:lives|levels?|waves?|enemies|combos?)\b", text, re.IGNORECASE
+    ):
+        return "game_2d"
+    return "interactive_app"
+
+
 def should_recommend_sprite_stacking(prompt: str, domain: str = "") -> bool:
     """Return True for 2D/2.5D action, vehicle, character, isometric, or arcade world prompts.
 
-    Returns False for explicit Three.js/WebGL 3D scenes, SVGs, flat grid/board/card puzzles
+    Returns False for explicit Three.js/WebGL 3D scenes, WebGL2 SDF shaders, SVGs, flat grid/board/card puzzles
     (Tetris, Sudoku, 2048, Chess, Pong, etc.), and pure data dashboards / non-game UIs.
     """
     raw = (prompt or "").strip()
     if not raw:
         return False
     dom = (domain or "").strip().lower()
-    if dom in ("3d_scene", "svg"):
+    if dom in ("3d_scene", "shader_sdf", "svg"):
         return False
-    if _EXPLICIT_3D_RE.search(raw):
+    if _is_shader_sdf_prompt(raw) or _EXPLICIT_3D_RE.search(raw):
         return False
     if _EXPLICIT_SPRITE_STACK_RE.search(raw):
         return True
@@ -412,10 +519,12 @@ def should_recommend_sprite_stacking(prompt: str, domain: str = "") -> bool:
 
 
 def infer_frontend_domain(prompt: str) -> str:
-    """Infer `'3d_scene'`, `'game_2d'`, or `'interactive_app'` from a frontend prompt."""
+    """Infer `'shader_sdf'`, `'3d_scene'`, `'game_2d'`, or `'interactive_app'` from a frontend prompt."""
     raw = (prompt or "").strip()
     if not raw:
         return "interactive_app"
+    if _is_shader_sdf_prompt(raw):
+        return "shader_sdf"
     if _EXPLICIT_3D_RE.search(raw):
         return "3d_scene"
     norm = _normalize_tokens(raw)
@@ -441,7 +550,7 @@ def _editorial_or_app_craft_lines(prompt: str) -> str:
 
 
 def build_web_craft_guidance(prompt: str, domain: str = "interactive_app") -> str:
-    """Build a compact (~180-320 token) model-level visual & architectural craft block."""
+    """Build a compact (~180-340 token) model-level visual & architectural craft block."""
     raw = (prompt or "").strip()
     dom = (domain or "").strip().lower()
     effective_dom = infer_frontend_domain(raw) if not dom else dom
@@ -455,8 +564,12 @@ def build_web_craft_guidance(prompt: str, domain: str = "interactive_app") -> st
         else f"Palette seed (CSS vars, adapt if user specified colors): {palette_str}."
     )
 
-    if effective_dom == "3d_scene" or _EXPLICIT_3D_RE.search(raw):
+    if effective_dom == "shader_sdf":
+        domain_block = WEBGL_SDF_CRAFT_GUIDE
+    elif effective_dom == "3d_scene" or (_EXPLICIT_3D_RE.search(raw) and not _is_shader_sdf_prompt(raw)):
         domain_block = THREEJS_PBR_CRAFT_GUIDE
+    elif _VERLET_CONTINUUM_RE.search(raw):
+        domain_block = VERLET_CONTINUUM_CRAFT_GUIDE
     elif should_recommend_sprite_stacking(raw, effective_dom):
         domain_block = SPRITE_STACKING_CRAFT_GUIDE
     else:
@@ -466,7 +579,7 @@ def build_web_craft_guidance(prompt: str, domain: str = "interactive_app") -> st
         f"{CRAFT_HINT_HEADER} (DEFAULT DIRECTION — USER CONSTRAINTS ALWAYS OVERRIDE)\n"
         f"- Direction: {direction.name} (`{direction.key}`). {user_override_note}\n"
         f"- System & Type: 4-layer CSS-var palette (neutral surfaces, 1 budgeted accent, semantic tokens, state FX); "
-        f"6-8 type sizes, `tabular-nums` metrics, tracked caps labels ({direction.fonts}); {direction.composition}; real `:hover/:focus-visible/:active` states; zero HUD overlap.\n"
+        f"6-8 type sizes, `tabular-nums` metrics, tracked caps labels ({direction.fonts}); {direction.composition}; real `:hover/:focus-visible/:active` states; zero HUD overlap (sticky/fixed headers MUST have solid opaque background + z-index >= 20 so scrolled text never bleeds underneath).\n"
         f"- Ban AI Tells: NO dark-navy rounded-pill header bars, purple-blue SaaS gradients, emoji-as-icons, lorem/fake KPIs, or `ctx.arc` stick-figure art ({avoid_str}).\n"
         f"{domain_block}"
     )

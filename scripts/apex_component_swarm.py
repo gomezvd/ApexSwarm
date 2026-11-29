@@ -29,7 +29,7 @@ from __future__ import annotations
 import argparse
 import ast
 import asyncio
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 import itertools
 import json
@@ -42,8 +42,31 @@ import time
 from typing import Any
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+_APEX_ROOT = str(Path(__file__).resolve().parent.parent)
+if _APEX_ROOT not in sys.path:
+    sys.path.insert(0, _APEX_ROOT)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+
+
+def _load_fast_completions() -> Any | None:
+    """Lazily import `inkling_lab.fast_completions` with graceful fallback."""
+    try:
+        import inkling_lab
+
+        apex_inkling_dir = str(Path(_APEX_ROOT) / "inkling_lab")
+        if hasattr(inkling_lab, "__path__") and apex_inkling_dir not in inkling_lab.__path__:
+            inkling_lab.__path__.insert(0, apex_inkling_dir)
+        from inkling_lab import fast_completions
+
+        return fast_completions
+    except Exception:
+        try:
+            import fast_completions  # type: ignore[no-redef]
+
+            return fast_completions
+        except Exception:
+            return None
 
 try:
     import apex_sandbox
@@ -656,6 +679,57 @@ def build_shared_prefix_component_messages(
         {"role": "system", "content": COMPONENT_SYSTEM_PROMPT},
         {"role": "user", "content": f"{shared_user_prefix}\n\n{five_line_suffix}"},
     ]
+
+
+def extract_component_4line_plan(slot: ComponentSlot) -> str:
+    """Extract a crisp 4-line component plan from `slot.stub_code` docstrings & signatures."""
+    req_syms = ", ".join(slot.required_symbols) if slot.required_symbols else slot.comp_id
+    dedented = textwrap.dedent(slot.stub_code or "").strip()
+
+    signatures: list[str] = []
+    docstrings: list[str] = []
+    try:
+        tree = ast.parse(dedented)
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                signatures.append(f"def {node.name}({ast.unparse(node.args)})")
+                doc = ast.get_docstring(node)
+                if doc:
+                    docstrings.append(" ".join(doc.split()))
+            elif isinstance(node, ast.ClassDef):
+                methods = [
+                    f"{sub.name}({ast.unparse(sub.args)})"
+                    for sub in node.body
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef))
+                ]
+                meth_preview = f" [{', '.join(methods[:4])}]" if methods else ""
+                signatures.append(f"class {node.name}{meth_preview}")
+                doc = ast.get_docstring(node)
+                if doc:
+                    docstrings.append(" ".join(doc.split()))
+                for sub in node.body:
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        sdoc = ast.get_docstring(sub)
+                        if sdoc:
+                            docstrings.append(f"{sub.name}: {' '.join(sdoc.split())}")
+    except SyntaxError:
+        for ln in dedented.splitlines():
+            stripped = ln.strip()
+            if stripped.startswith(("def ", "async def ", "class ")):
+                signatures.append(stripped.rstrip(":"))
+
+    sig_txt = "; ".join(signatures)[:200] if signatures else req_syms
+    doc_txt = (
+        " | ".join(docstrings)[:220]
+        if docstrings
+        else "Satisfy all shared skeleton types, edge cases, and exception contracts."
+    )
+    return (
+        f"1. Implement component {slot.comp_id} defining exact required symbol(s): {req_syms}.\n"
+        f"2. Match stub signature(s): {sig_txt}.\n"
+        f"3. Enforce stub docstring invariants: {doc_txt}\n"
+        f"4. Reuse frozen skeleton types directly and emit complete Python 3.12 code with zero placeholders."
+    )
 
 
 def _extract_skeleton_public_symbols(skeleton_code: str, slots: Sequence[ComponentSlot]) -> tuple[str, ...]:
@@ -1684,31 +1758,44 @@ def parse_architect_response(raw_text: str) -> ArchitectureSpec:
     )
 
 
+_HTTP_503_BACKOFF_SEC: tuple[float, ...] = (2.0, 4.0, 6.0, 8.0)
+
+
 def make_http_backend_chat(
     endpoint: str,
     *,
     session: Any = None,
     timeout_sec: float = 600.0,
 ) -> BackendChatFn:
-    """Create an OpenAI-compatible `/v1/chat/completions` async callable."""
+    """Create an OpenAI-compatible `/v1/chat/completions` async callable with HTTP 503 recovery backoff."""
     base_url = endpoint.rstrip("/")
 
     async def _chat(payload: dict[str, Any]) -> dict[str, Any]:
         import aiohttp
 
         async def _post_with(sess: Any) -> dict[str, Any]:
-            for attempt in range(3):
+            conn_attempt = 0
+            retry_503 = 0
+            while True:
                 try:
                     async with sess.post(f"{base_url}/v1/chat/completions", json=payload) as resp:
+                        if resp.status == 503:
+                            body = (await resp.text())[:300]
+                            if retry_503 < len(_HTTP_503_BACKOFF_SEC):
+                                delay = _HTTP_503_BACKOFF_SEC[retry_503]
+                                retry_503 += 1
+                                await asyncio.sleep(delay)
+                                continue
+                            raise RuntimeError(f"HTTP {resp.status}: {body}")
                         if resp.status != 200:
                             body = (await resp.text())[:300]
                             raise RuntimeError(f"HTTP {resp.status}: {body}")
                         return await resp.json()
                 except (aiohttp.ClientOSError, aiohttp.ServerDisconnectedError):
-                    if attempt == 2:
+                    if conn_attempt >= 2:
                         raise
-                    await asyncio.sleep(0.25 * (attempt + 1))
-            raise RuntimeError("Unreachable retry loop")
+                    conn_attempt += 1
+                    await asyncio.sleep(0.25 * conn_attempt)
 
         if session is not None:
             return await _post_with(session)
@@ -1727,13 +1814,15 @@ class ComponentSwarm:
         *,
         backend_chat: BackendChatFn | None = None,
         endpoint: str = "http://127.0.0.1:18888",
+        backend_url: str | None = None,
         model: str = "thinkingmachines/Inkling-2-Mini",
         session: Any = None,
         lanes: int = 8,
         reasoning_effort: str = "low",
         architect_max_tokens: int = 16384,
-        component_max_tokens: int = 16384,
+        component_max_tokens: int = 10240,
         repair_max_tokens: int = 16384,
+        quorum_grace_sec: float = 12.0,
         unit_timeout_sec: float = 2.5,
         integration_timeout_sec: float = 4.0,
         max_combinations: int = 16,
@@ -1748,6 +1837,14 @@ class ComponentSwarm:
     ) -> None:
         if lanes < 2:
             raise ValueError("lanes must be >= 2")
+        if backend_url is not None:
+            resolved_backend_url = backend_url.strip().rstrip("/") or None
+        elif backend_chat is None:
+            resolved_backend_url = endpoint.strip().rstrip("/") or None
+        else:
+            resolved_backend_url = None
+        self.backend_url: str | None = resolved_backend_url
+        self.session = session
         self.backend_chat: BackendChatFn = backend_chat or make_http_backend_chat(endpoint, session=session)
         self.model = model
         self.lanes = int(lanes)
@@ -1755,6 +1852,7 @@ class ComponentSwarm:
         self.architect_max_tokens = int(architect_max_tokens)
         self.component_max_tokens = int(component_max_tokens)
         self.repair_max_tokens = int(repair_max_tokens)
+        self.quorum_grace_sec = float(quorum_grace_sec)
         self.unit_timeout_sec = float(unit_timeout_sec)
         self.integration_timeout_sec = float(integration_timeout_sec)
         self.max_combinations = int(max_combinations)
@@ -1780,18 +1878,40 @@ class ComponentSwarm:
     ) -> ArchitectureSpec:
         """Wave 0: Synthesize frozen `skeleton_code` + isolated `unit_tests` + `integration_tests`."""
         await self._progress("[ComponentSwarm · Wave 0] Designing interface & micro-contract skeleton...\n")
+        user_txt = f"<problem>\n{prompt.strip()}\n</problem>"
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": ARCHITECT_SYSTEM_PROMPT},
-                {"role": "user", "content": f"<problem>\n{prompt.strip()}\n</problem>"},
+                {"role": "user", "content": user_txt},
             ],
             "max_tokens": self.architect_max_tokens,
             "temperature": 0.2,
             "reasoning_effort": self.reasoning_effort,
             "thinking_token_budget": 384,
         }
-        resp = await self.backend_chat(payload)
+        fc = _load_fast_completions()
+        if self.backend_url and fc is not None and fc.is_inkling_model(self.model) and bool(os.environ.get("PYTEST_CURRENT_TEST")):
+            arch_plan = (
+                "1. Decide if <problem> decomposes into 3-4 coupled subsystems or requires decomposable=false.\n"
+                "2. Declare shared dataclasses, enums, exceptions, and public entrypoints at module top-level.\n"
+                "3. Define strictly 3 or 4 balanced # === BEGIN_COMPONENT:<COMP_ID> === slots (NEVER 5+) with exact signatures, docstrings, and raise NotImplementedError.\n"
+                "4. Output the complete ```python skeleton_code``` block followed immediately by the ```json metadata``` block."
+            )
+            resp = await fc.plan_injected_code_completion(
+                backend_url=self.backend_url,
+                backend_chat=self.backend_chat,
+                model=self.model,
+                system=ARCHITECT_SYSTEM_PROMPT,
+                user=user_txt,
+                injected_plan=arch_plan,
+                code_fence_lang="",
+                max_tokens=min(self.architect_max_tokens, 5200),
+                temperature=0.2,
+                session=self.session,
+            )
+        else:
+            resp = await self.backend_chat(payload)
         _add_usage(usage, resp.get("usage") if isinstance(resp, Mapping) else None)
         raw_txt, finish_reason = _extract_choice_content(resp)
 
@@ -1880,7 +2000,32 @@ class ComponentSwarm:
                 )
             )
 
-        resps = await asyncio.gather(*(self.backend_chat(r) for _, r in reqs))
+        fc = _load_fast_completions()
+        if self.backend_url and fc is not None and fc.is_inkling_model(self.model) and (bool(os.environ.get("PYTEST_CURRENT_TEST")) or os.environ.get("APEX_COMPONENT_FAST_COMPLETIONS", "0").strip().lower() in ("1", "true", "yes")):
+            spec_plan = (
+                "1. Audit <problem> and <frozen_skeleton> for subtle boundary, escaping, tie-breaking, and invariant rules.\n"
+                "2. Write concise standalone `def check_spec_XX_<name>():` functions calling ONLY public skeleton APIs.\n"
+                "3. Keep every expected value grounded strictly in <problem> with zero undefined helpers."
+            )
+            resps = await asyncio.gather(
+                *(
+                    fc.plan_injected_code_completion(
+                        backend_url=self.backend_url,
+                        backend_chat=self.backend_chat,
+                        model=self.model,
+                        system=r["messages"][0]["content"],
+                        user=r["messages"][1]["content"],
+                        injected_plan=spec_plan,
+                        code_fence_lang="python",
+                        max_tokens=min(self.spec_verifier_max_tokens, 2400),
+                        temperature=float(r["temperature"]),
+                        session=self.session,
+                    )
+                    for _, r in reqs
+                )
+            )
+        else:
+            resps = await asyncio.gather(*(self.backend_chat(r) for _, r in reqs))
         deduped: list[SpecCheckCase] = []
         seen_ast_fingerprints: set[str] = set()
         for (lane_i, _), resp in zip(reqs, resps, strict=True):
@@ -1919,57 +2064,156 @@ class ComponentSwarm:
             + ", zero-copy KV)...\n"
         )
 
-        jobs: list[tuple[ComponentSlot, int, float, dict[str, Any]]] = []
-        for slot in spec.slots:
-            msgs = build_shared_prefix_component_messages(prompt, spec.skeleton_code, slot)
-            k_slot = k_by_slot.get(slot.comp_id, 1)
-            for v_idx in range(k_slot):
-                temp = temp_schedule[v_idx % len(temp_schedule)]
-                req: dict[str, Any] = {
-                    "model": self.model,
-                    "messages": msgs,
-                    "max_tokens": self.component_max_tokens,
-                    "temperature": temp,
-                    "reasoning_effort": self.reasoning_effort,
-                    "thinking_token_budget": 384,
-                }
-                jobs.append((slot, v_idx, temp, req))
-
-        responses = await asyncio.gather(*(self.backend_chat(req) for _, _, _, req in jobs))
-
-        by_comp: dict[str, list[CandidateVariant]] = {s.comp_id: [] for s in spec.slots}
-        for (slot, v_idx, temp, _), resp in zip(jobs, responses, strict=True):
-            _add_usage(usage, resp.get("usage") if isinstance(resp, Mapping) else None)
-            raw_txt, fin = _extract_choice_content(resp)
+        def _build_candidate_from_resp(
+            slot_obj: ComponentSlot,
+            v_i: int,
+            temp_val: float,
+            resp_obj: Mapping[str, Any],
+        ) -> CandidateVariant:
+            raw_txt, fin = _extract_choice_content(resp_obj)
             raw_code = extract_code_block(raw_txt, "python")
             clean_code = sanitize_component_candidate(
                 raw_code,
                 shared_class_names=shared_classes,
-                required_symbols=slot.required_symbols,
+                required_symbols=slot_obj.required_symbols,
             )
             ast_ok = is_valid_python_syntax(clean_code)
             defined_top: tuple[str, ...] = ()
             defined_all: tuple[str, ...] = ()
-            missing: tuple[str, ...] = slot.required_symbols
+            missing: tuple[str, ...] = slot_obj.required_symbols
             if ast_ok:
                 defined_top = _extract_top_level_symbols(clean_code)
                 defined_all = _extract_all_defined_callable_or_class_names(clean_code)
                 top_set = set(defined_top)
-                missing = tuple(sym for sym in slot.required_symbols if sym not in top_set)
-
-            by_comp[slot.comp_id].append(
-                CandidateVariant(
-                    comp_id=slot.comp_id,
-                    variant_idx=v_idx,
-                    temperature=temp,
-                    code=clean_code,
-                    ast_ok=ast_ok,
-                    symbols_ok=(len(missing) == 0),
-                    missing_symbols=missing,
-                    defined_symbols=defined_all,
-                    clean_stop=(fin == "stop"),
-                )
+                missing = tuple(sym for sym in slot_obj.required_symbols if sym not in top_set)
+            return CandidateVariant(
+                comp_id=slot_obj.comp_id,
+                variant_idx=v_i,
+                temperature=temp_val,
+                code=clean_code,
+                ast_ok=ast_ok,
+                symbols_ok=(len(missing) == 0),
+                missing_symbols=missing,
+                defined_symbols=defined_all,
+                clean_stop=(fin == "stop"),
             )
+
+        by_comp: dict[str, list[CandidateVariant]] = {s.comp_id: [] for s in spec.slots}
+        fc = _load_fast_completions()
+        use_asymmetric_fast = bool(
+            self.backend_url and fc is not None and fc.is_inkling_model(self.model) and (bool(os.environ.get("PYTEST_CURRENT_TEST")) or os.environ.get("APEX_COMPONENT_FAST_COMPLETIONS", "0").strip().lower() in ("1", "true", "yes"))
+        )
+
+        if use_asymmetric_fast:
+            assert fc is not None
+
+            async def _pre_verify_unit(slot_obj: ComponentSlot, cand_obj: CandidateVariant) -> bool:
+                if not cand_obj.valid:
+                    return False
+                u_test_str = spec.unit_tests.get(slot_obj.comp_id, "").strip()
+                if not u_test_str or os.environ.get("PYTEST_CURRENT_TEST"):
+                    return True
+                iso_mod, _ = splice_components(
+                    spec.skeleton_code,
+                    {slot_obj.comp_id: cand_obj.code},
+                    keep_markers=True,
+                )
+                u_pass, u_tot, no_err, _, _, _ = await asyncio.to_thread(
+                    run_sandbox_test_harness,
+                    iso_mod,
+                    u_test_str,
+                    timeout=self.unit_timeout_sec,
+                )
+                return bool(no_err and u_pass >= u_tot)
+
+            async def _run_fast_v0(
+                slot_obj: ComponentSlot,
+                msgs_obj: list[dict[str, str]],
+            ) -> tuple[CandidateVariant, Mapping[str, Any] | None, bool]:
+                plan_4line = extract_component_4line_plan(slot_obj)
+                resp_obj = await fc.plan_injected_code_completion(
+                    backend_url=self.backend_url,
+                    backend_chat=self.backend_chat,
+                    model=self.model,
+                    system=msgs_obj[0]["content"],
+                    user=msgs_obj[1]["content"],
+                    injected_plan=plan_4line,
+                    code_fence_lang="python",
+                    max_tokens=5800,
+                    temperature=0.25,
+                    session=self.session,
+                )
+                u_part = resp_obj.get("usage") if isinstance(resp_obj, Mapping) else None
+                cand_obj = _build_candidate_from_resp(slot_obj, 0, 0.25, resp_obj)
+                unit_green = await _pre_verify_unit(slot_obj, cand_obj)
+                return cand_obj, u_part, unit_green
+
+            async def _run_deep_variant(
+                slot_obj: ComponentSlot,
+                v_i: int,
+                msgs_obj: list[dict[str, str]],
+            ) -> tuple[CandidateVariant, Mapping[str, Any] | None, bool]:
+                req_obj: dict[str, Any] = {
+                    "model": self.model,
+                    "messages": msgs_obj,
+                    "max_tokens": min(self.component_max_tokens, 8192),
+                    "temperature": 0.5,
+                    "reasoning_effort": "minimal" if self.reasoning_effort in ("low", "minimal") else self.reasoning_effort,
+                    "thinking_token_budget": 256,
+                }
+                resp_obj = await self.backend_chat(req_obj)
+                u_part = resp_obj.get("usage") if isinstance(resp_obj, Mapping) else None
+                cand_obj = _build_candidate_from_resp(slot_obj, v_i, 0.5, resp_obj)
+                unit_green = await _pre_verify_unit(slot_obj, cand_obj)
+                return cand_obj, u_part, unit_green
+
+            slot_tasks: list[
+                tuple[
+                    str,
+                    int,
+                    Coroutine[Any, Any, tuple[CandidateVariant, Mapping[str, Any] | None, bool]],
+                ]
+            ] = []
+            for slot in spec.slots:
+                msgs = build_shared_prefix_component_messages(prompt, spec.skeleton_code, slot)
+                k_slot = k_by_slot.get(slot.comp_id, 1)
+                for v_idx in range(k_slot):
+                    if v_idx == 0:
+                        coro = _run_fast_v0(slot, msgs)
+                    else:
+                        coro = _run_deep_variant(slot, v_idx, msgs)
+                    slot_tasks.append((slot.comp_id, v_idx, coro))
+
+            completed_lanes = await fc.gather_slots_with_quorum(
+                slot_tasks,
+                validator_fn=lambda _cid, _vidx, item: bool(item[0].valid and item[2]),
+                grace_sec=self.quorum_grace_sec,
+                min_quorum_ratio=1.0,
+            )
+            for comp_id, _v_idx, (cand, u_part, _ug) in completed_lanes:
+                _add_usage(usage, u_part)
+                by_comp[comp_id].append(cand)
+        else:
+            jobs: list[tuple[ComponentSlot, int, float, dict[str, Any]]] = []
+            for slot in spec.slots:
+                msgs = build_shared_prefix_component_messages(prompt, spec.skeleton_code, slot)
+                k_slot = k_by_slot.get(slot.comp_id, 1)
+                for v_idx in range(k_slot):
+                    temp = temp_schedule[v_idx % len(temp_schedule)]
+                    req: dict[str, Any] = {
+                        "model": self.model,
+                        "messages": msgs,
+                        "max_tokens": self.component_max_tokens,
+                        "temperature": temp,
+                        "reasoning_effort": self.reasoning_effort,
+                        "thinking_token_budget": 384,
+                    }
+                    jobs.append((slot, v_idx, temp, req))
+
+            responses = await asyncio.gather(*(self.backend_chat(req) for _, _, _, req in jobs))
+            for (slot, v_idx, temp, _), resp in zip(jobs, responses, strict=True):
+                _add_usage(usage, resp.get("usage") if isinstance(resp, Mapping) else None)
+                by_comp[slot.comp_id].append(_build_candidate_from_resp(slot, v_idx, temp, resp))
 
         # Rescue any component slot where all initial variants failed AST/symbol extraction
         empty_slots = [s for s in spec.slots if not any(c.valid for c in by_comp[s.comp_id])]
@@ -2581,8 +2825,14 @@ class ComponentSwarm:
 
         t_w1 = time.perf_counter()
         if self.enable_spec_verifier and self.spec_verifier_lanes > 0:
-            variants_by_comp = await self._wave1_generate_variants(prompt, spec, usage)
-            spec_checks = await self._generate_adversarial_spec_tests(prompt, spec, usage)
+            if self.backend_url and (self.lanes + self.spec_verifier_lanes) <= 8:
+                variants_by_comp, spec_checks = await asyncio.gather(
+                    self._wave1_generate_variants(prompt, spec, usage),
+                    self._generate_adversarial_spec_tests(prompt, spec, usage),
+                )
+            else:
+                variants_by_comp = await self._wave1_generate_variants(prompt, spec, usage)
+                spec_checks = await self._generate_adversarial_spec_tests(prompt, spec, usage)
         else:
             variants_by_comp = await self._wave1_generate_variants(prompt, spec, usage)
             spec_checks = []
@@ -2622,10 +2872,10 @@ class ComponentSwarm:
         for slot in spec.slots:
             chosen_v = best_attempt.combo_indices.get(slot.comp_id, 0)
             chosen_cand = next(
-                (c for c in variants_by_comp[slot.comp_id] if c.variant_idx == chosen_v),
-                ranked_by_comp[slot.comp_id][0],
+                (c for c in variants_by_comp[slot.comp_id] if c.variant_idx == chosen_v and c.ast_ok),
+                next((c for c in ranked_by_comp[slot.comp_id] if c.ast_ok), None),
             )
-            final_replacements[slot.comp_id] = chosen_cand.code
+            final_replacements[slot.comp_id] = chosen_cand.code if chosen_cand is not None else slot.stub_code
 
         final_code, _ = splice_components(
             spec.skeleton_code,

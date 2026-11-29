@@ -1021,12 +1021,11 @@ def _discover_repo_root() -> Path:
     return here.parents[2]
 
 
-_SPAWNED_PROCS: list[weakref.ReferenceType[subprocess.Popen[Any]]] = []
+_SPAWNED_PROCS: list[subprocess.Popen[Any]] = []
 
 
 def _cleanup_spawned_servers() -> None:
-    for ref in _SPAWNED_PROCS:
-        proc = ref()
+    for proc in list(_SPAWNED_PROCS):
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
@@ -1036,6 +1035,7 @@ def _cleanup_spawned_servers() -> None:
                     proc.kill()
                 except Exception:
                     pass
+    _SPAWNED_PROCS.clear()
 
 
 atexit.register(_cleanup_spawned_servers)
@@ -1073,6 +1073,7 @@ class VisualRefGenerator:
         self._gen_lock = asyncio.Lock()
         self._proc: subprocess.Popen[Any] | None = None
         self._log_handle: Any = None
+        self._ever_connected: bool = False
 
     @property
     def resolved_model(self) -> ResolvedImageModel:
@@ -1143,6 +1144,10 @@ class VisualRefGenerator:
             return True
         return self._flux_python_path().exists() and self._server_script_path().exists()
 
+    def _warm_daemon_enabled(self) -> bool:
+        flag = os.environ.get("APEX_FLUX_WARM_DAEMON", "1").strip().lower()
+        return flag not in _DISABLED_VALUES
+
     async def _probe_health(self, timeout_sec: float = 2.0) -> bool:
         aiohttp = _load_aiohttp()
         if aiohttp is None:
@@ -1154,7 +1159,13 @@ class VisualRefGenerator:
                     if resp.status != 200:
                         return False
                     payload = await resp.json()
-                    return bool(payload.get("ok") and payload.get("ready"))
+                    healthy = bool(
+                        payload.get("status") == "ok"
+                        or (payload.get("ok") and payload.get("ready"))
+                    )
+                    if healthy:
+                        self._ever_connected = True
+                    return healthy
         except Exception:
             return False
 
@@ -1216,7 +1227,8 @@ class VisualRefGenerator:
                         stderr=subprocess.STDOUT,
                         env=env,
                     )
-                    _SPAWNED_PROCS.append(weakref.ref(self._proc))
+                    _SPAWNED_PROCS.append(self._proc)
+                    self._ever_connected = True
                 except OSError:
                     self._proc = None
                     return False
@@ -1406,15 +1418,44 @@ class VisualRefGenerator:
         except Exception:
             return {}
 
+    async def release_metal_memory(self, timeout_sec: float = 3.0) -> bool:
+        """Unload Metal weights via `POST /unload` keeping Python warm; fallback to `aclose(force_kill=True)`."""
+        aiohttp = _load_aiohttp()
+        if aiohttp is not None:
+            timeout = aiohttp.ClientTimeout(total=timeout_sec)
+            try:
+                async with self._gen_lock:
+                    async with aiohttp.ClientSession(timeout=timeout) as session:
+                        async with session.post(
+                            f"{self.base_url}/unload",
+                            json={},
+                        ) as resp:
+                            if resp.status == 200:
+                                data = await resp.json()
+                                if (
+                                    data.get("status") == "unloaded"
+                                    or data.get("loaded") is False
+                                ):
+                                    return True
+            except Exception:
+                pass
+        await self.aclose(force_kill=True)
+        return False
+
     def close(self) -> None:
         """Terminate any child `mflux_server.py` spawned by this instance."""
         proc, self._proc = self._proc, None
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
+        if proc is not None:
             try:
-                proc.wait(timeout=5.0)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+                _SPAWNED_PROCS.remove(proc)
+            except ValueError:
+                pass
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
         if self._log_handle is not None:
             try:
                 self._log_handle.close()
@@ -1422,6 +1463,23 @@ class VisualRefGenerator:
                 pass
             self._log_handle = None
 
-    async def aclose(self) -> None:
-        """Async wrapper around `close()`."""
+    async def aclose(
+        self,
+        *,
+        force_kill: bool = False,
+        terminate: bool = False,
+    ) -> None:
+        """Release Metal weights (keeping warm daemon when `APEX_FLUX_WARM_DAEMON=1`) or terminate child server."""
+        if (
+            not force_kill
+            and not terminate
+            and self._warm_daemon_enabled()
+            and (
+                self._ever_connected
+                or self._has_explicit_url()
+                or (self._proc is not None and self._proc.poll() is None)
+            )
+        ):
+            await self.release_metal_memory()
+            return
         await asyncio.to_thread(self.close)
