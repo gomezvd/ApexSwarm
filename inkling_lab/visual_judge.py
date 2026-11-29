@@ -16,6 +16,11 @@ import re
 import time
 from typing import Any
 
+try:
+    from inkling_lab import design_craft
+except ModuleNotFoundError:
+    import design_craft  # type: ignore[no-redef]
+
 _BLANK_STDDEV_THRESHOLD = 4.5
 _BLANK_FALLBACK_BYTES = 4500
 _MIN_RICH_ARTIFACT_CHARS = 6000
@@ -710,7 +715,8 @@ async def visual_pairwise_judge(
         "Compare BOTH live rendered screenshots first, alongside their DOM summaries, runtime error counts, and compact code summaries. "
         "Prefer: (1) faithful fulfillment of the user's request and requested theme/palette, "
         "(2) crisp, visually rich, non-blank rendering with zero overlapping text/HUD/controls and strong visual hierarchy, "
-        "(3) zero runtime errors and responsive interactive controls. "
+        "(3) zero runtime errors and responsive interactive controls.\n"
+        f"{design_craft.ANTI_AI_VISUAL_JUDGE_RUBRIC}\n"
         "Start your reply immediately with ONLY one capital letter: A or B."
     )
 

@@ -551,9 +551,31 @@ async def default_playtest_and_fix(
 # ---------------------------------------------------------------------------
 
 
-def _build_path1_system_contract(contract: str, domain: str, level: str) -> str:
+def _load_web_craft_guidance(prompt: str, domain: str) -> str:
+    """Lazily load model-level anti-AI-slop & typography/2.5D/3D craft guidance from `design_craft`."""
+    try:
+        from inkling_lab import design_craft  # noqa: PLC0415
+
+        fn = getattr(design_craft, "build_web_craft_guidance", None)
+        if callable(fn):
+            guidance = str(fn(prompt, domain) or "").strip()
+            if guidance:
+                return guidance
+    except Exception:
+        pass
+    return (
+        "[DESIGN & VISUAL CRAFT] (DEFAULT DIRECTION — USER CONSTRAINTS ALWAYS OVERRIDE)\n"
+        "- Typography & Tokens: pair intentional display/body/mono font stacks (`tabular-nums` on metrics) "
+        "with a 4-layer surface token palette and 1 budgeted accent.\n"
+        "- Anti-AI-Slop Rules: NEVER output identical dark-navy rounded-pill header bars, purple-blue SaaS gradients, "
+        "emoji-as-icons, fake KPIs, overlapping HUD/controls, or `ctx.arc` stick-figure programmer art."
+    )
+
+
+def _build_path1_system_contract(contract: str, domain: str, level: str, prompt: str = "") -> str:
     base = (contract or "You are a principal creative technologist, graphics programmer, and UI/UX engineer.").strip()
     checklist = DOMAIN_CONTRACTS.get(domain, DOMAIN_CONTRACTS["interactive_app"])
+    craft_guidance = _load_web_craft_guidance(prompt, domain)
     scope_note = (
         "Write clean, modular CSS and JS (~350-650 lines) that completes cleanly through </html> without truncating."
         if str(level).lower() in ("fast", "balanced")
@@ -562,6 +584,7 @@ def _build_path1_system_contract(contract: str, domain: str, level: str) -> str:
     return (
         f"{base}\n\n"
         f"{checklist}\n\n"
+        f"{craft_guidance}\n\n"
         "Deliver ONE complete, self-contained, production-quality HTML5 file (inline <style> and <script>). "
         "Always define `.hidden { display: none !important; }` so hidden modals/overlays never block interaction. "
         f"{scope_note} "
@@ -623,6 +646,7 @@ async def run_path1_visual_grounded(
     agg_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     norm_level = str(level or "deep").strip().lower()
     domain = classify_web_domain(prompt)
+    craft_guidance = _load_web_craft_guidance(prompt, domain)
 
     # Step 1: Fast Blueprint + Art Spec (~2-3s)
     t_bp0 = time.perf_counter()
@@ -646,7 +670,10 @@ async def run_path1_visual_grounded(
             },
             {
                 "role": "user",
-                "content": f"Domain: {domain}\n{DOMAIN_CONTRACTS[domain]}\n\nUser Request:\n{prompt[:8000]}",
+                "content": (
+                    f"Domain: {domain}\n{DOMAIN_CONTRACTS[domain]}\n\n"
+                    f"{craft_guidance}\n\nUser Request:\n{prompt[:8000]}"
+                ),
             },
         ],
         "max_tokens": 1200,
@@ -691,7 +718,7 @@ async def run_path1_visual_grounded(
     # Step 3: Parallel Vision-Grounded Builders sharing an exact Zero-Copy KV prefix
     t_build0 = time.perf_counter()
     n_lanes = 3 if norm_level == "ultra" else 2
-    shared_sys = _build_path1_system_contract(contract, domain, norm_level)
+    shared_sys = _build_path1_system_contract(contract, domain, norm_level, prompt=prompt)
 
     bp_lines = [bp_spec["blueprint"], f"Palette: {bp_spec['palette']}"]
     if bp_spec["key_elements"]:
@@ -704,8 +731,8 @@ async def run_path1_visual_grounded(
         "color harmony, material richness, and key architectural/game elements faithfully."
     )
 
-    max_tok_lane = 16384 if norm_level in ("deep", "ultra") else 12288
-    lane_efforts = ("low", "medium", "medium") if norm_level in ("deep", "ultra") else ("minimal", "low", "low")
+    max_tok_lane = 20480 if norm_level in ("deep", "ultra") else 16384
+    lane_efforts = ("low", "low", "low") if norm_level in ("deep", "ultra") else ("minimal", "low", "low")
     lane_temps = (0.35, 0.50, 0.62)
 
     await _emit_progress(
@@ -821,7 +848,7 @@ async def run_path1_visual_grounded(
             cont_txt, _ = _extract_choice_text_and_finish(cont_resp)
             cont_clean = re.sub(r"^```(?:html|javascript|js)?\s*\n", "", cont_txt, flags=re.IGNORECASE)
             cont_clean = re.sub(r"\n```\s*$", "", cont_clean)
-            merged_html = best_partial + ("\n" if cont_clean and not best_partial.endswith("\n") else "") + cont_clean
+            merged_html = best_partial + ("\n" if (cont_clean and not best_partial.endswith("\n") and best_partial.rstrip().endswith((";", "}", ">"))) else "") + cont_clean
             ok_m, _errs_m, bonus_m = await asyncio.to_thread(validate_web_artifact, merged_html, "index.html")
             auto_completed = True
             if ok_m and "</html>" in merged_html.lower():

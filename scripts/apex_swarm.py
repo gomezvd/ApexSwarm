@@ -18,6 +18,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 import apex_brute_fuzzer
+import apex_component_swarm
 import apex_review
 import apex_sandbox
 import apex_verify_guards
@@ -2065,6 +2066,30 @@ class Swarm:
         return await self.code(plans)
 
     async def solve(self):
+        if self.lanes >= 6 and apex_component_swarm.should_use_component_swarm(self.p.prompt, self.p.kind):
+            comp_swarm = apex_component_swarm.ComponentSwarm(
+                endpoint=self.endpoint,
+                model=self.model,
+                session=self.session,
+                lanes=min(self.lanes, 10),
+                on_progress=self.on_progress,
+                skip_monolith_fallback=True,
+            )
+            comp_res = await comp_swarm.solve_detailed(self.p.prompt)
+            self.trace.append(
+                dict(
+                    stage="component_swarm",
+                    decomposable=comp_res.decomposable,
+                    components=comp_res.components,
+                    repaired_component=comp_res.repaired_component,
+                    usage=comp_res.usage,
+                    wall_sec=comp_res.wall_sec,
+                    finish="stop",
+                )
+            )
+            if comp_res.decomposable and comp_res.code.strip():
+                self.matrix.append(dict(stage="component_swarm", stats=comp_res.wave_stats))
+                return comp_res.code
         draft = await self.draft()
         await self._progress("[ApexSwarm · Wave 3] Running execution-grounded contract review...\n")
         return await apex_review.review(self, draft)

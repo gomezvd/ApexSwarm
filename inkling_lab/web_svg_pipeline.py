@@ -70,8 +70,26 @@ async def plan_search_blueprint(
     await on_progress(f"[ApexSwarm · PlanSearch] Generating {k_plans} parallel execution plans ({kind} · effort={plan_effort})...\n")
     plan_jobs = []
     max_plan_tok = 1024 if plan_effort == "minimal" else (2048 if plan_effort == "low" else 4096)
+    is_visual_kind = kind in ("web_app", "svg")
+    _general_plan_angles = (
+        "Core structure & first-principles decomposition: define the main sections/steps, key definitions, and logical flow.",
+        "Accuracy, edge cases & counter-arguments: surface subtle traps, exceptions, constraints, and verification points.",
+        "Trade-offs & concrete examples: identify comparisons, practical details, and clear formatting that maximize usefulness.",
+        "Completeness audit: map every explicit user requirement to a concrete section so nothing is omitted.",
+    )
+    plan_sys = (
+        "You are a principal designer and systems architect. Produce a concrete, high-craft execution blueprint "
+        "(300-600 words, crisp bullet points) specifying: (1) exact structure, 3D/2D geometry, coordinates/interfaces, shaders/lighting, and explicit part connections, "
+        "(2) disciplined Design Tokens (restrained tonal palette + 1 signature accent unless multicolor is requested, typography hierarchy, spacing & non-overlapping zones), "
+        "and (3) edge-case safeguards. Avoid generic AI clichés. Output ONLY the plan, no final code/artifact."
+        if is_visual_kind
+        else "You are a principal analyst and systems architect. Produce a concise, concrete execution plan "
+        "(200-450 words, crisp bullet points) specifying: (1) logical structure and key points to address, "
+        "(2) critical edge cases, constraints, or verification checks, and (3) exact formatting/tone requirements. "
+        "Output ONLY the plan, not the final answer."
+    )
     for idx in range(k_plans):
-        angle = _PLAN_ANGLES[idx % len(_PLAN_ANGLES)]
+        angle = (_PLAN_ANGLES if is_visual_kind else _general_plan_angles)[idx % 4]
         plan_jobs.append(
             proxy._backend_chat(
                 {
@@ -79,10 +97,7 @@ async def plan_search_blueprint(
                     "messages": [
                         {
                             "role": "system",
-                            "content": "You are a principal designer and systems architect. Produce a concrete, high-craft execution blueprint "
-                            "(300-600 words, crisp bullet points) specifying: (1) exact structure, 3D/2D geometry, coordinates/interfaces, shaders/lighting, and explicit part connections, "
-                            "(2) disciplined Design Tokens (restrained tonal palette + 1 signature accent unless multicolor is requested, typography hierarchy, spacing & non-overlapping zones), "
-                            "and (3) edge-case safeguards. Avoid generic AI clichés. Output ONLY the plan, no final code/artifact.",
+                            "content": plan_sys,
                         },
                         {
                             "role": "user",
@@ -118,9 +133,15 @@ async def plan_search_blueprint(
             "messages": [
                 {
                     "role": "system",
-                    "content": "Select and synthesize the single strongest, most concrete execution blueprint from the candidate plans. "
-                    "Keep exact coordinates, 3D/2D geometry, lighting/material specs, explicit part connections, invariants, and visual/structural rules in 300-650 words. "
-                    "Output ONLY the final unified blueprint.",
+                    "content": (
+                        "Select and synthesize the single strongest, most concrete execution blueprint from the candidate plans. "
+                        "Keep exact coordinates, 3D/2D geometry, lighting/material specs, explicit part connections, invariants, and visual/structural rules in 300-650 words. "
+                        "Output ONLY the final unified blueprint."
+                        if is_visual_kind
+                        else "Select and synthesize the single strongest, most concrete execution plan from the candidate plans "
+                        "in 250-500 words. Preserve all key structure, constraints, edge cases, and verification checks. "
+                        "Output ONLY the final unified plan."
+                    ),
                 },
                 {
                     "role": "user",
@@ -414,7 +435,7 @@ async def run_web_app_pipeline(
             )
         if isinstance(p1_res.get("usage"), dict):
             _add_swarm_usage(agg_usage, p1_res["usage"])
-        html_out = str(p1_res.get("html") or "").strip()
+        html_out = visual_judge._strip_code_fences(str(p1_res.get("html") or "").strip())
         ref_list = []
         for ra in (p1_res.get("reference_assets") or []):
             du = getattr(ra, "data_url", None) or (ra.get("data_url") if isinstance(ra, dict) else None)

@@ -113,7 +113,7 @@ def test_build_executable_skeleton_valid_and_passes_30_frame_vm(domain: str, pro
     skel = build_executable_skeleton(domain, spec, prompt)
     lines = skel.splitlines()
 
-    assert 160 <= len(lines) <= 220, f"Unexpected skeleton line count: {len(lines)}"
+    assert 240 <= len(lines) <= 390, f"Unexpected skeleton line count: {len(lines)}"
     assert "pointer-events: none" in skel
     assert ".hidden" in skel
     for sname in SLOT_NAMES:
@@ -669,3 +669,371 @@ def test_bench_path1_vs_path4_cli_and_case_specs() -> None:
     assert args.polish_v2 is True
     assert bench_path1_vs_path4.BENCHMARK_CASES["cyber_ronin"]["domain"] == "game_2d"
     assert bench_path1_vs_path4.BENCHMARK_CASES["pagoda"]["domain"] == "3d_scene"
+
+
+def test_bespoke_hud_css_archetypes_layouts_and_sanitizer() -> None:
+    ronin_spec = normalize_slot_spec(
+        {}, "game_2d", "Build a Neon Cyber Ronin HTML5 Canvas rooftop katana game."
+    )
+    pagoda_spec = normalize_slot_spec(
+        {}, "3d_scene", "Build a Three.js 3D five-story Kyoto pagoda diorama with lanterns."
+    )
+    assert ronin_spec["aesthetic_archetype"] == "diegetic_cyber_hud"
+    assert ronin_spec["hud_layout"] == "split_corners"
+    assert pagoda_spec["aesthetic_archetype"] == "editorial_serif_plaque"
+    assert pagoda_spec["hud_layout"] == "editorial_left_plaque"
+
+    ronin_skel = build_executable_skeleton("game_2d", ronin_spec, "Neon Cyber Ronin")
+    pagoda_skel = build_executable_skeleton("3d_scene", pagoda_spec, "Kyoto Pagoda")
+    assert "JetBrains Mono" in ronin_skel
+    assert "Palatino" in pagoda_skel
+    assert 'data-archetype="diegetic_cyber_hud"' in ronin_skel
+    assert 'data-archetype="editorial_serif_plaque"' in pagoda_skel
+    assert "border-radius: 999px" not in ronin_skel
+    assert "border-radius: 999px" not in pagoda_skel
+
+    # Test whitespace typo normalization ("brutalist_ sharp_grid") + custom `hud_css` + hostile injection stripping
+    custom_css = """```css
+    </style><script>window.__PWNED__ = true;</script>
+    @import url('https://evil.example/slop.css');
+    #appCanvas { display: none !important; }
+    .hud-root { border-bottom: 2px solid #39ff14; background: url(https://evil.example/bg.png); pointer-events: auto; }
+    .hud-title { font-family: 'Space Mono', monospace; font-size: 15px; letter-spacing: 0.16em; }
+    .hud-stat { border: 1px solid #f8fafc; padding: 4px 10px; border-radius: 0px; }
+    .hud-btn { border: 1px solid #39ff14; padding: 5px 12px; border-radius: 0px; }
+    .unclosed-broken-rule { color: red;
+    ```"""
+    spec_custom = normalize_slot_spec(
+        {
+            "aesthetic_archetype": "brutalist_ sharp_grid",
+            "hud_layout": "arcade_frame",
+            "hud_css": custom_css,
+        },
+        "game_2d",
+        "Brutalist industrial vector grid arena",
+    )
+    assert spec_custom["aesthetic_archetype"] == "brutalist_sharp_grid"
+    assert spec_custom["hud_layout"] == "arcade_frame"
+    assert "</style" not in spec_custom["hud_css"].lower()
+    assert "<script" not in spec_custom["hud_css"].lower()
+    assert "@import" not in spec_custom["hud_css"].lower()
+    assert "https://evil.example" not in spec_custom["hud_css"]
+    assert "#appCanvas" not in spec_custom["hud_css"]
+    assert "Space Mono" in spec_custom["hud_css"]
+
+    skel_custom = build_executable_skeleton("game_2d", spec_custom, "Brutalist arena")
+    assert ".hud-root { pointer-events: none !important;" in skel_custom
+    assert ".hud-btn { pointer-events: auto !important;" in skel_custom
+    ok_c, errs_c, _ = validate_web_artifact(skel_custom, "index.html")
+    assert ok_c is True, errs_c
+    vm_c = run_node_vm_harness(skel_custom, "game_2d", frames=30)
+    assert vm_c["ok"] is True
+
+
+def test_game_2d_sprite_stacking_callback_and_grid_slices_in_node_vm() -> None:
+    domain = "game_2d"
+    prompt = "Build a Neon Cyber Ronin 2.5D top-down katana slasher game"
+    skel = build_executable_skeleton(domain, normalize_slot_spec({}, domain, prompt), prompt)
+    base_vm = run_node_vm_harness(skel, domain, frames=30)
+
+    stacked_entities_js = """```javascript
+function slotEntities(ctx, W, H, state, palette, dt, elapsed, api) {
+  if (!state.refs.stacks) {
+    const heroSlices = [];
+    for (let z = 0; z < 14; z++) {
+      heroSlices.push((sctx, zi, normZ, sw, sh) => {
+        sctx.fillStyle = zi < 4 ? palette.surface : (zi < 10 ? palette.primary : palette.accent);
+        const rad = 8 - normZ * 2.5;
+        sctx.beginPath();
+        sctx.arc(sw * 0.5, sh * 0.5, Math.max(2, rad), 0, Math.PI * 2);
+        sctx.fill();
+        if (zi === 9) {
+          sctx.fillStyle = '#ffffff';
+          sctx.fillRect(sw * 0.5 + 2, sh * 0.5 - 1, 9, 2);
+        }
+      });
+    }
+    const gridRow = [
+      "..####..",
+      ".#oooo#.",
+      "#oooooo#",
+      "#oo##oo#",
+      "#oooooo#",
+      ".#oooo#.",
+      "..####.."
+    ];
+    const droneSlices = Array.from({ length: 12 }, (_, z) => ({
+      rows: gridRow,
+      colorMap: { "#": palette.secondary, "o": z > 8 ? palette.accent : palette.primary }
+    }));
+    const offTest = new OffscreenCanvas(16, 16);
+    offTest.getContext('2d').fillRect(0, 0, 4, 4);
+    state.refs.stacks = {
+      hero: api.bakeStack({ width: 24, height: 24, slices: heroSlices, scale: 2, sliceStep: 0.55, angles: 32, light: [-0.6, -0.8] }),
+      drone: api.bakeSpriteStack({ width: 16, height: 16, slices: droneSlices, scale: 2, sliceStep: 0.6, angles: 16 })
+    };
+  }
+  const p = state.player || { x: W * 0.5, y: 250, angle: 0 };
+  const renderItems = [
+    { kind: 'drone', x: 320, y: 410, angle: elapsed * 1.5 },
+    { kind: 'hero', x: p.x, y: 250, angle: elapsed * 2.2 },
+    { kind: 'drone', x: 180, y: 120, angle: -elapsed }
+  ];
+  const orderLog = [];
+  api.drawYList(ctx, renderItems, (it) => {
+    orderLog.push(Math.round(it.y));
+    if (it.kind === 'hero') {
+      api.drawGlow(ctx, it.x, it.y, 28, palette.accent, 0.35);
+      api.withGlow(ctx, palette.primary, 10, (c) => {
+        api.drawStack(c, state.refs.stacks.hero, it.x, it.y, it.angle, 1.1, 4, 0.06);
+      });
+    } else {
+      api.drawStack(ctx, state.refs.stacks.drone, it.x, it.y, it.angle, 1.0, 2, 0);
+    }
+  });
+  state.combo = orderLog[0] * 1000000 + orderLog[1] * 1000 + orderLog[2];
+}
+```"""
+
+    verified = verify_slot_candidate_isolated(
+        skel, "SLOT_ENTITIES", stacked_entities_js, domain, baseline_vm=base_vm, frames=30
+    )
+    assert verified["ok"] is True, verified["errors"]
+    assert verified["ops_above_stub"] is True
+    assert verified["vm"]["frames_run"] == 30
+    assert verified["vm"]["has_nan"] is False
+    # Verify Painter's Algorithm sorted items strictly by ascending y (120 -> 250 -> 410)
+    digest = json.loads(verified["vm"]["state_digest"])
+    assert digest["combo"] == 120250410
+
+
+def test_3d_scene_pmrem_texlib_and_focal_box3_auto_framing_in_three_r160_vm() -> None:
+    domain = "3d_scene"
+    prompt = "Build a Three.js 3D Kyoto pagoda shrine diorama on water with sakura petals"
+    skel = build_executable_skeleton(domain, normalize_slot_spec({}, domain, prompt), prompt)
+
+    world_js = """function slotWorld(THREE, scene, state, palette) {
+  const hugeSkyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(150, 16, 12),
+    new THREE.MeshBasicMaterial({ color: palette.bg, side: THREE.BackSide })
+  );
+  const wideWater = new THREE.Mesh(
+    new THREE.CylinderGeometry(48, 48, 0.25, 36),
+    new THREE.MeshStandardMaterial({ color: palette.bg, metalness: 0.85, roughness: 0.14 })
+  );
+  const island = new THREE.Mesh(
+    new THREE.CylinderGeometry(7, 8, 1.6, 32),
+    new THREE.MeshStandardMaterial({
+      color: palette.surface,
+      roughness: 0.78,
+      roughnessMap: state.texLib.noiseGrain,
+      bumpMap: state.texLib.stoneBump,
+      bumpScale: 0.06
+    })
+  );
+  island.position.set(14, -0.8, -9);
+  scene.add(hugeSkyDome, wideWater, island);
+}"""
+
+    entities_js = """function slotEntities(THREE, scene, state, palette) {
+  const pagoda = new THREE.Group();
+  pagoda.position.set(14, 0, -9);
+  for (let tier = 0; tier < 5; tier++) {
+    const w = 4.4 - tier * 0.6;
+    const wall = new THREE.Mesh(
+      new THREE.BoxGeometry(w, 1.3, w),
+      new THREE.MeshStandardMaterial({ color: palette.primary, metalness: 0.25, roughness: 0.48 })
+    );
+    wall.position.y = 0.7 + tier * 1.6;
+    pagoda.add(wall);
+  }
+  scene.add(pagoda);
+  state.refs.hero = pagoda;
+}"""
+
+    fx_js = """function slotFxAndLights(THREE, scene, state, palette, dt, elapsed) {
+  if (!state.fxInitialized) {
+    state.fxInitialized = true;
+    const key = new THREE.DirectionalLight('#ffe4b5', 2.2);
+    key.position.set(20, 26, 16);
+    const pts = new Float32Array(90 * 3);
+    for (let i = 0; i < 90; i++) {
+      pts[i * 3] = 14 + Math.sin(i) * 8;
+      pts[i * 3 + 1] = (i % 12) + 1;
+      pts[i * 3 + 2] = -9 + Math.cos(i) * 8;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const blossoms = new THREE.Points(geo, new THREE.PointsMaterial({
+      color: palette.secondary,
+      size: 0.35,
+      map: state.texLib.softCircle,
+      transparent: true,
+      depthWrite: false
+    }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: state.texLib.glowHalo,
+      color: palette.accent,
+      transparent: true
+    }));
+    halo.position.set(14, 9.2, -9);
+    scene.add(key, blossoms, halo);
+    state.refs.blossoms = blossoms;
+  }
+  if (state.refs.blossoms) state.refs.blossoms.rotation.y = elapsed * 0.2;
+}"""
+
+    sim_js = """function slotSimulation(THREE, scene, state, input, dt, elapsed) {
+  state.score = Math.round(state.orbit.targetX * 100) + Math.round(state.orbit.targetZ);
+}"""
+
+    assembled = web_slot_swarm.splice_slots_into_skeleton(
+        skel,
+        {
+            "SLOT_WORLD": world_js,
+            "SLOT_ENTITIES": entities_js,
+            "SLOT_FX_HUD": fx_js,
+            "SLOT_SIMULATION": sim_js,
+        },
+    )
+    ok_s, errs_s, _ = validate_web_artifact(assembled, "index.html")
+    assert ok_s is True, errs_s
+
+    vm = run_node_vm_harness(assembled, domain, frames=30)
+    assert vm["ok"] is True, vm
+    assert vm["frames_run"] == 30
+    assert vm["has_environment"] is True
+    assert vm["has_nan"] is False
+    # Verify sky dome (diameter 300 > 80) and wide water (diameter 96 > 80) were excluded, centering on (14, -9)
+    digest = json.loads(vm["state_digest"])
+    assert digest["score"] == 14 * 100 + (-9)
+
+
+def test_wave_2_5_visual_pairwise_tiebreak_selects_visual_winner(monkeypatch: pytest.MonkeyPatch) -> None:
+    from inkling_lab import visual_judge
+    from inkling_lab.visual_judge import VisualRenderResult
+
+    render_calls: list[str] = []
+
+    async def fake_render_preview(
+        artifact: str,
+        kind: str = "web_app",
+        timeout_sec: float = 6.0,
+        viewport: tuple[int, int] = (1024, 640),
+    ) -> VisualRenderResult:
+        _ = (kind, timeout_sec, viewport)
+        render_calls.append(artifact)
+        return VisualRenderResult(
+            ok=True,
+            png_b64="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            is_blank=False,
+            color_std=31.0,
+            dom_summary="canvas#appCanvas",
+        )
+
+    async def fake_pairwise_judge(
+        backend_chat_fn: Any,
+        backend_model: str,
+        user_prompt: str,
+        cand_a: dict[str, Any],
+        cand_b: dict[str, Any],
+    ) -> dict[str, Any]:
+        _ = (backend_chat_fn, backend_model, user_prompt)
+        assert "VARIANT_A_HERO" in cand_a["code"]
+        assert "VARIANT_B_HERO" in cand_b["code"]
+        return {
+            "winner": "B",
+            "method": "vision_symmetric",
+            "votes": [{"order": "AB", "vote": "B"}],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 8, "total_tokens": 128},
+        }
+
+    monkeypatch.setattr(visual_judge, "render_artifact_preview", fake_render_preview)
+    monkeypatch.setattr(visual_judge, "visual_pairwise_judge", fake_pairwise_judge)
+
+    async def mock_chat(payload: dict[str, Any]) -> dict[str, Any]:
+        msgs = payload["messages"]
+        sys_txt = str(msgs[0]["content"])
+        if "Output ONLY a compact valid JSON object" in sys_txt:
+            return _chat_resp("{}", prompt_tokens=120, completion_tokens=40)
+        tail_txt = str(msgs[1]["content"]).split(SLOT_LANE_MARKER)[-1]
+        if "SLOT_ENTITIES" in tail_txt and "Variant A" in tail_txt:
+            # Variant A has higher heuristic richness so it wins Wave 2 combo_0
+            return _chat_resp(
+                """```javascript
+function slotEntities(ctx, W, H, state, palette, dt, elapsed, api) {
+  const marker = "VARIANT_A_HERO";
+  const p = state.player || { x: 400, y: 300 };
+  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(Math.sin(elapsed));
+  const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 24);
+  g.addColorStop(0, palette.accent); g.addColorStop(1, palette.primary);
+  ctx.fillStyle = g;
+  for (let i = 0; i < 6; i++) {
+    ctx.beginPath(); ctx.ellipse(i * 3, 0, 14, 10, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  void marker;
+}
+```"""
+            )
+        if "SLOT_ENTITIES" in tail_txt and "Variant B" in tail_txt:
+            return _chat_resp(
+                """```javascript
+function slotEntities(ctx, W, H, state, palette, dt, elapsed, api) {
+  const marker = "VARIANT_B_HERO";
+  const p = state.player || { x: 400, y: 300 };
+  ctx.fillStyle = palette.secondary;
+  ctx.fillRect(p.x - 16, p.y - 16, 32, 32);
+  ctx.strokeRect(p.x - 18, p.y - 18, 36, 36);
+  void marker;
+}
+```"""
+            )
+        return _chat_resp("```javascript\n// use stub\n```")
+
+    res = asyncio.run(
+        run_path4_slot_tournament(
+            mock_chat,
+            "mock-model",
+            "Build a 2D Cyber Ronin action game",
+            run_playtest_guard=False,
+            enable_visual_tiebreak=True,
+        )
+    )
+    assert len(render_calls) == 2
+    assert "VARIANT_B_HERO" in res["html"]
+    assert res["stats"]["visual_tiebreak_winner"] == "combo_1"
+    assert res["stats"]["visual_tiebreak_method"] == "vision_symmetric"
+    assert res["slot_stats"]["SLOT_ENTITIES"]["selected_variant"] == "B"
+
+
+def test_design_craft_guidance_injected_into_path4_and_path1_interactive_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from inkling_lab import web_parallel_paths
+
+    monkeypatch.setenv("APEX_VISUAL_JUDGE", "0")
+    captured_path1_prompts: list[str] = []
+
+    async def mock_path1_chat(payload: dict[str, Any]) -> dict[str, Any]:
+        sys_txt = str(payload["messages"][0]["content"])
+        user_txt = str(payload["messages"][1]["content"])
+        captured_path1_prompts.append(sys_txt + "\n" + user_txt)
+        if "compact JSON object" in sys_txt:
+            return _chat_resp('{"blueprint":"Editorial layout","visual_subject":"editorial","palette":"#111,#eee"}')
+        return _chat_resp(
+            "<!DOCTYPE html><html><head><style>.hidden{display:none!important;}</style></head>"
+            "<body><main><h1>Monocle Journal</h1></main><script>const ok = 1;</script></body></html>"
+        )
+
+    res_p1 = asyncio.run(
+        web_parallel_paths.run_path1_visual_grounded(
+            mock_path1_chat,
+            "mock-model",
+            "Create an editorial magazine landing page and interactive architecture journal",
+            level="fast",
+        )
+    )
+    assert res_p1["domain"] == "interactive_app"
+    assert any("[DESIGN & VISUAL CRAFT]" in blob for blob in captured_path1_prompts)
+

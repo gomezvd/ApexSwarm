@@ -29,7 +29,7 @@ from __future__ import annotations
 import argparse
 import ast
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 import itertools
 import json
@@ -46,16 +46,16 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 try:
-    from scripts import apex_sandbox
-    from scripts.swarm_code_utils import (
+    import apex_sandbox
+    from swarm_code_utils import (
         _summarize_sandbox_error,
         extract_code_block,
         extract_json_object,
         is_valid_python_syntax,
     )
 except ImportError:
-    import apex_sandbox  # type: ignore[no-redef]
-    from swarm_code_utils import (  # type: ignore[no-redef]
+    from . import apex_sandbox  # type: ignore[no-redef]
+    from .swarm_code_utils import (  # type: ignore[no-redef]
         _summarize_sandbox_error,
         extract_code_block,
         extract_json_object,
@@ -77,25 +77,29 @@ _TRACEBACK_FRAME_RE = re.compile(
     r'File\s+"[^"]+",\s+line\s+(?P<lineno>\d+),\s+in\s+(?P<func>[A-Za-z0-9_<>]+)'
 )
 _TEST_RESULT_SENTINEL = "__APEX_COMP_TEST_JSON__:"
+_SPEC_RESULT_SENTINEL = "__APEX_SPEC_MATRIX_JSON__:"
 
 ARCHITECT_SYSTEM_PROMPT = (
     "You are a Principal Python Systems Architect designing strict, zero-ambiguity "
     "modular interfaces for parallel component synthesis.\n"
-    "Given <problem>, decide whether it decomposes cleanly into 3 or 4 coupled subsystems "
-    "(e.g. lexer + parser + evaluator + executor, or broadphase + narrowphase + solver, "
-    "or compiler + VM + garbage collector). Return decomposable=false ONLY for small "
+    "Given <problem>, decide whether it decomposes cleanly into 3 to 5 coupled subsystems "
+    "(e.g. lexer + parser + evaluator + executor, or broadphase + narrowphase + solver + world, "
+    "or lexer + parser + compiler + garbage-collected heap + VM). Return decomposable=false ONLY for small "
     "single-function or trivial tasks (<80 lines).\n\n"
+    "GRANULARITY GUARD: Never pack two complex subsystems (e.g. a Virtual Machine AND a Garbage Collector, "
+    "or a Narrowphase Collision Detector AND a Constraint Solver) into a single component slot; "
+    "prefer 4 balanced components (M = 4 so all 4 get 2x redundancy on 8 lanes), using M = 5 (3 <= M <= 5) ONLY when >=5 distinct heavy subsystems truly exist so every component is <=130 lines.\n\n"
     "When decomposable=true, emit EXACTLY TWO fenced blocks in this order:\n"
     "1. One ```python ... ``` block containing a complete, syntactically valid Contract Skeleton (`skeleton_code`):\n"
     "   - Standard library imports + ALL shared frozen/mutable `@dataclass`, `TypedDict`, `Enum`, "
     "exception classes, and constants at the TOP of the file with exact field names and types.\n"
-    "   - 3 or 4 component slots wrapped in EXACT markers at top-level:\n"
+    "   - 3 to 5 component slots (`3 <= M <= 5`) wrapped in EXACT markers at top-level:\n"
     "     `# === BEGIN_COMPONENT:COMP_ID ===`\n"
     "     ... exact `def` / `class` signatures, type annotations, concise 1-2 line docstring invariants, "
     "and `raise NotImplementedError` ...\n"
     "     `# === END_COMPONENT:COMP_ID ===`\n"
     "   - Exact public entrypoint classes/functions required by <problem> (either inside the final component "
-    "slot or as thin top-level glue wiring the components together).\n"
+    "slot or as thin top-level glue wiring the components together). All slots assemble into ONE single module.\n"
     "2. One ```json ... ``` metadata object:\n"
     "   {\n"
     '     "decomposable": true,\n'
@@ -105,22 +109,21 @@ ARCHITECT_SYSTEM_PROMPT = (
     "     },\n"
     '     "integration_tests": "end-to-end Python `assert` statements exercising the public API and cross-component edge cases"\n'
     "   }\n"
-    "Keep `skeleton_code` + JSON compact, self-contained (Python 3.12 stdlib only), and 100% faithful to every signature and rule in <problem>."
+    "Keep `skeleton_code` + JSON compact, self-contained (Python 3.12 stdlib only, zero imports from `skeleton_code`), and 100% faithful to every signature and rule in <problem>."
 )
 
 COMPONENT_SYSTEM_PROMPT = (
-    "You are an elite Python 3.12 systems engineer implementing one isolated organelle component "
-    "inside a frozen multi-component architecture. Follow every type signature, dataclass attribute, "
-    "exception rule, and edge-case invariant in <problem> and <frozen_skeleton> literally. "
-    "Keep internal reasoning strictly scoped ONLY to your assigned component (<=8 concise bullets); "
-    "do NOT analyze or design the other components."
+    "You are an elite Python 3.12 systems and verification engineer working inside a frozen "
+    "multi-component architecture. Follow every type signature, dataclass attribute, exception rule, "
+    "and edge-case invariant in <problem> and <frozen_skeleton> literally. "
+    "Keep internal reasoning strictly scoped ONLY to the final bracketed assignment (<=8 concise bullets)."
 )
 
 REPAIR_SYSTEM_PROMPT = (
     "You are an elite Python 3.12 debugging engineer performing a surgical single-component fix. "
-    "Fix ONLY the specified failing component so it satisfies <problem>, <frozen_skeleton>, and "
-    "the failing integration test traceback. Output a single ```python ... ``` block containing "
-    "ONLY the complete corrected implementation of that component."
+    "Verify each failing integration or spec test against <problem> and <frozen_skeleton>, then "
+    "fix ONLY the specified failing component without regressing any existing behavior or invariants. "
+    "Output a single ```python ... ``` block containing ONLY the complete corrected implementation of that component."
 )
 
 
@@ -183,6 +186,25 @@ class CandidateVariant:
         )
 
 
+@dataclass(frozen=True)
+class SpecCheckCase:
+    check_id: str
+    fn_name: str
+    source: str
+    lane_idx: int = 0
+
+
+@dataclass(frozen=True)
+class SpecCheckOutcome:
+    check_id: str
+    fn_name: str
+    passed: bool
+    kind: str  # "pass" | "assertion_error" | "runtime_crash" | "test_defect"
+    exc_type: str = ""
+    traceback: str = ""
+    innermost_lineno: int = 0
+
+
 @dataclass
 class IntegrationAttempt:
     combo_indices: dict[str, int]
@@ -196,11 +218,28 @@ class IntegrationAttempt:
     failing_expr: str = ""
     failing_comp_id: str | None = None
     runtime_ms: float = 0.0
+    spec_passed: int = 0
+    spec_total: int = 0
+    spec_consensus_passed: int = 0
+    spec_crashes: int = 0
+    failing_spec_cases: list[tuple[SpecCheckCase, SpecCheckOutcome, bool]] = field(default_factory=list)
 
-    def score_key(self) -> tuple[int, int, int, float]:
+    @property
+    def all_checks_green(self) -> bool:
+        return bool(
+            self.perfect
+            and self.spec_crashes == 0
+            and (self.spec_total == 0 or self.spec_passed >= self.spec_total)
+        )
+
+    def score_key(self) -> tuple[int, int, int, int, int, int, float]:
+        weighted_spec = self.spec_consensus_passed * 2 + self.spec_passed
         return (
+            int(self.all_checks_green),
             int(self.perfect),
             int(self.passed),
+            -int(self.spec_crashes),
+            int(weighted_spec),
             int(self.no_stderr),
             -round(self.runtime_ms, 2),
         )
@@ -379,6 +418,23 @@ def _extract_shared_class_names(skeleton_code: str, slots: Sequence[ComponentSlo
     return frozenset(shared)
 
 
+_BOGUS_SELF_MODULES = ("skeleton_code", "frozen_skeleton", "skeleton", "solution")
+_BOGUS_IMPORT_PAREN_RE = re.compile(
+    r"(?m)^[ \t]*from\s+(?:skeleton_code|frozen_skeleton|skeleton|solution)\s+import\s*\([^)]*\)[ \t]*\n?"
+)
+_BOGUS_IMPORT_LINE_RE = re.compile(
+    r"(?m)^[ \t]*(?:from\s+(?:skeleton_code|frozen_skeleton|skeleton|solution)\s+import\s+[^\n]+|import\s+(?:skeleton_code|frozen_skeleton|skeleton|solution)\b[^\n]*)[ \t]*\n?"
+)
+
+
+def _strip_bogus_skeleton_imports(code: str) -> str:
+    if not code:
+        return ""
+    out = _BOGUS_IMPORT_PAREN_RE.sub("", code)
+    out = _BOGUS_IMPORT_LINE_RE.sub("", out)
+    return out
+
+
 def sanitize_component_candidate(
     raw_code: str,
     *,
@@ -388,7 +444,8 @@ def sanitize_component_candidate(
     """Clean marker wrappers and accidental duplicate shared dataclass redefinitions from a lane's block."""
     if not raw_code or not raw_code.strip():
         return ""
-    lines = [ln for ln in raw_code.splitlines() if not _ANY_MARKER_LINE_RE.match(ln) and not ln.strip().startswith("from __future__ import")]
+    raw_no_self = _strip_bogus_skeleton_imports(raw_code)
+    lines = [ln for ln in raw_no_self.splitlines() if not _ANY_MARKER_LINE_RE.match(ln) and not ln.strip().startswith("from __future__ import")]
     cleaned = textwrap.dedent("\n".join(lines)).strip()
     if not cleaned:
         return cleaned
@@ -601,6 +658,311 @@ def build_shared_prefix_component_messages(
     ]
 
 
+def _extract_skeleton_public_symbols(skeleton_code: str, slots: Sequence[ComponentSlot]) -> tuple[str, ...]:
+    """Return ordered unique public top-level classes and functions declared across `skeleton_code`."""
+    names: list[str] = []
+    for sym in _extract_top_level_symbols(skeleton_code):
+        if not sym.startswith("_") and sym not in names:
+            names.append(sym)
+    for slot in slots:
+        for sym in slot.required_symbols:
+            if not sym.startswith("_") and sym not in names:
+                names.append(sym)
+    return tuple(names)
+
+
+def build_shared_prefix_spec_verifier_messages(
+    prompt: str,
+    skeleton_code: str,
+    public_symbols: Sequence[str],
+    lane_idx: int = 0,
+) -> list[dict[str, str]]:
+    """Construct Wave 1 `Spec-to-Tests` messages sharing 100% of `<problem> + <frozen_skeleton>` KV prefix."""
+    shared_user_prefix = (
+        f"<problem>\n{prompt.strip()}\n</problem>\n\n"
+        f"<frozen_skeleton>\n```python\n{skeleton_code.strip()}\n```\n</frozen_skeleton>"
+    )
+    pub_list = ", ".join(public_symbols) if public_symbols else "the public API in skeleton_code"
+    focus = (
+        "literal string/escaping rules (e.g. doubled quotes or escape sequences), parser/syntax edge cases, empty/NULL/boundary inputs, and required error/exception raises"
+        if lane_idx == 0
+        else "exact mathematical/physical/conservation/restitution formulas, multi-step state invariants, tie-breaking/ordering rules, and resource/GC/lifecycle semantics"
+    )
+    verifier_suffix = (
+        f"[SPEC VERIFIER ASSIGNMENT: LANE_{lane_idx}]\n"
+        f"Translate EVERY literal requirement, boundary case, exception rule, and invariant in <problem> into 10 to 14 standalone zero-argument Python test functions named `def check_spec_01_<descriptive_name>():` ... `def check_spec_12_<descriptive_name>():`.\n"
+        f"Pay special attention to {focus}.\n"
+        f"Strict soundness rules:\n"
+        f"- Call ONLY the public classes, functions, methods, and shared dataclasses declared in <frozen_skeleton> ({pub_list}); NEVER access private `_` helpers or import external modules (stdlib `math` inside functions is allowed).\n"
+        f"- Each `def check_spec_XX_...():` MUST be 100% self-contained (create fresh instances inside the function, take 0 arguments, and verify exact expected values or required exceptions via `try ... except ExpectedError: pass else: assert False`).\n"
+        f"- Hand-verify every expected number, float tolerance (`abs(a - b) < 1e-6`), and edge case directly against <problem>.\n"
+        f"Output a single ```python ... ``` block containing ONLY the `def check_spec_...():` functions."
+    )
+    return [
+        {"role": "system", "content": COMPONENT_SYSTEM_PROMPT},
+        {"role": "user", "content": f"{shared_user_prefix}\n\n{verifier_suffix}"},
+    ]
+
+
+_SAFE_SPEC_STDLIB_MODULES = frozenset(
+    {
+        "math",
+        "cmath",
+        "decimal",
+        "fractions",
+        "statistics",
+        "collections",
+        "itertools",
+        "functools",
+        "operator",
+        "re",
+        "copy",
+        "heapq",
+        "bisect",
+        "dataclasses",
+    }
+)
+_TOP_LEVEL_SPEC_DEF_RE = re.compile(
+    r"(?m)^def\s+(?:check_spec_|test_spec_|check_)[A-Za-z0-9_]*\s*\("
+)
+
+
+def _is_nontrivial_test_func(fn_node: ast.FunctionDef) -> bool:
+    """Return True if `fn_node` takes 0 required arguments and performs real checks beyond `pass`/`...`."""
+    if fn_node.args.posonlyargs or fn_node.args.args:
+        return False
+    if any(d is None for d in fn_node.args.kw_defaults):
+        return False
+    meaningful = 0
+    for stmt in fn_node.body:
+        if isinstance(stmt, ast.Pass):
+            continue
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, (str, type(...))):
+            continue
+        meaningful += 1
+    return meaningful > 0
+
+
+def _inject_safe_imports_into_func(fn_src: str, safe_import_lines: Sequence[str]) -> str:
+    if not safe_import_lines:
+        return fn_src
+    lines = fn_src.splitlines()
+    if len(lines) < 2:
+        return fn_src
+    body_indent = "    "
+    for ln in lines[1:]:
+        if ln.strip():
+            m = re.match(r"^([ \t]+)", ln)
+            if m:
+                body_indent = m.group(1)
+            break
+    injected = [lines[0]] + [body_indent + imp for imp in safe_import_lines] + lines[1:]
+    cand = "\n".join(injected)
+    return cand if is_valid_python_syntax(cand) else fn_src
+
+
+def extract_spec_check_functions(raw_text: str, *, lane_idx: int = 0) -> list[SpecCheckCase]:
+    """Parse individual `def check_spec_...():` functions via `ast.parse`, dropping any malformed function."""
+    clean = re.sub(r"<think>.*?</think>", "", raw_text or "", flags=re.S | re.I).strip()
+    if not clean:
+        return []
+    blk = extract_code_block(clean, "python")
+    code = _strip_bogus_skeleton_imports(blk if blk.strip() else clean)
+    code = re.sub(r"(?m)^[ \t]*import\s+pytest\b[^\n]*\n?", "", code).strip()
+    if not code:
+        return []
+
+    safe_imports: list[str] = []
+    for ln in code.splitlines():
+        s = ln.strip()
+        if s.startswith(("import ", "from ")) and not ln[:1].isspace():
+            try:
+                imp_tree = ast.parse(s)
+            except SyntaxError:
+                continue
+            if len(imp_tree.body) == 1:
+                stmt = imp_tree.body[0]
+                if isinstance(stmt, ast.Import) and all(
+                    alias.name.split(".")[0] in _SAFE_SPEC_STDLIB_MODULES for alias in stmt.names
+                ):
+                    if s not in safe_imports:
+                        safe_imports.append(s)
+                elif (
+                    isinstance(stmt, ast.ImportFrom)
+                    and stmt.module
+                    and stmt.module.split(".")[0] in _SAFE_SPEC_STDLIB_MODULES
+                ):
+                    if s not in safe_imports:
+                        safe_imports.append(s)
+
+    candidate_chunks: list[str] = []
+    try:
+        whole_tree = ast.parse(code)
+        for node in whole_tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name.startswith(("check_spec_", "test_spec_", "check_")):
+                seg = ast.get_source_segment(code, node)
+                if seg:
+                    candidate_chunks.append(textwrap.dedent(seg).strip())
+    except SyntaxError:
+        # Resilient per-function chunking so 1 truncated/broken function never discards valid sibling checks
+        lines = code.splitlines()
+        cur_buf: list[str] = []
+        in_spec_fn = False
+        for ln in lines:
+            is_top = bool(ln.strip()) and not ln[:1].isspace() and not ln.lstrip().startswith("#")
+            if is_top:
+                if in_spec_fn and cur_buf:
+                    candidate_chunks.append("\n".join(cur_buf).strip())
+                    cur_buf = []
+                in_spec_fn = bool(_TOP_LEVEL_SPEC_DEF_RE.match(ln))
+                if in_spec_fn:
+                    cur_buf = [ln]
+            elif in_spec_fn:
+                cur_buf.append(ln)
+        if in_spec_fn and cur_buf:
+            candidate_chunks.append("\n".join(cur_buf).strip())
+
+    extracted: list[SpecCheckCase] = []
+    seen_names: set[str] = set()
+    for chunk in candidate_chunks:
+        try:
+            fn_tree = ast.parse(chunk)
+        except SyntaxError:
+            continue
+        if len(fn_tree.body) != 1 or not isinstance(fn_tree.body[0], ast.FunctionDef):
+            continue
+        fn_node = fn_tree.body[0]
+        if not fn_node.name.startswith(("check_spec_", "test_spec_", "check_")):
+            continue
+        if not _is_nontrivial_test_func(fn_node):
+            continue
+        full_fn_src = _inject_safe_imports_into_func(chunk, safe_imports)
+        if not is_valid_python_syntax(full_fn_src):
+            continue
+        cid = f"L{lane_idx}_{fn_node.name}"
+        if cid in seen_names:
+            cid = f"L{lane_idx}_{len(extracted)}_{fn_node.name}"
+        seen_names.add(cid)
+        extracted.append(
+            SpecCheckCase(
+                check_id=cid,
+                fn_name=fn_node.name,
+                source=full_fn_src,
+                lane_idx=lane_idx,
+            )
+        )
+    return extracted
+
+
+_STDIO_CONTEST_CUE_RE = re.compile(
+    r"(?:"
+    r"\bsys\.stdin\b"
+    r"|\bsys\.stdout\b"
+    r"|\braw_input\s*\("
+    r"|\binput\s*\(\s*\)"
+    r"|\bstandard\s+input\b"
+    r"|\bstandard\s+output\b"
+    r"|\bsample\s+input\b"
+    r"|\bsample\s+output\b"
+    r"|\binput\s+format\b"
+    r"|\boutput\s+format\b"
+    r"|\bfirst\s+line\s+(?:of\s+input\s+)?contains\b"
+    r"|\bnumber\s+of\s+test\s+cases\b"
+    r"|\beach\s+test\s+case\b"
+    r"|\bprint\s+a\s+single\s+integer\b"
+    r"|\bmodulo\s+(?:10\^9\s*\+\s*7|998244353)\b"
+    r")",
+    flags=re.I,
+)
+_EXPLICIT_CLASS_DECL_RE = re.compile(r"\bclass\s+([A-Z][A-Za-z0-9_]+)\b")
+_BULLETED_CLASS_CTOR_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:[-*]|\d+\.)[ \t]*`?(?:class\s+)?([A-Z][A-Za-z0-9_]{2,})\s*\("
+)
+_METHOD_SPEC_RE = re.compile(
+    r"(?:\bdef\s+|`)([a-z_][a-z0-9_]*)\s*\([^`\n]{0,180}\)(?:\s*->[^`\n]+|`)"
+)
+_SUBSYSTEM_ROLE_TERMS: tuple[str, ...] = (
+    "lexer",
+    "tokenizer",
+    "parser",
+    "ast",
+    "compiler",
+    "bytecode",
+    "virtual machine",
+    "interpreter",
+    "evaluator",
+    "executor",
+    "garbage collector",
+    "planner",
+    "optimizer",
+    "scheduler",
+    "broadphase",
+    "narrowphase",
+    "solver",
+    "engine",
+    "storage",
+    "transaction",
+    "index",
+    "cache",
+    "protocol",
+    "router",
+    "pipeline",
+    "state machine",
+    "type checker",
+    "assembler",
+    "linker",
+    "simulation",
+)
+
+
+def should_use_component_swarm(prompt: str, kind: str) -> bool:
+    """Return True ONLY for multi-class / multi-subsystem Python specs (excluding `stdio`/LCB contest puzzles)."""
+    if os.environ.get("APEX_COMPONENT_SWARM", "1").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    if os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get(
+        "APEX_FORCE_COMPONENT_SWARM", ""
+    ).strip().lower() not in ("1", "true", "yes"):
+        return False
+    if kind != "python" or not prompt:
+        return False
+
+    clean = prompt.strip()
+    if len(clean) < 320:
+        return False
+    if "<<<<<<< SEARCH" in clean or "diff --git " in clean:
+        return False
+    if _STDIO_CONTEST_CUE_RE.search(clean):
+        return False
+
+    class_names = {
+        m.group(1)
+        for m in itertools.chain(
+            _EXPLICIT_CLASS_DECL_RE.finditer(clean),
+            _BULLETED_CLASS_CTOR_RE.finditer(clean),
+        )
+        if m.group(1) not in {"Any", "Optional", "Union", "List", "Dict", "Tuple", "Set", "Callable", "Sequence"}
+    }
+    non_solution_classes = class_names - {"Solution"}
+    if "Solution" in class_names and len(non_solution_classes) < 2:
+        return False
+
+    method_names = {
+        m.group(1)
+        for m in _METHOD_SPEC_RE.finditer(clean)
+        if m.group(1) not in {"__init__", "__repr__", "__str__", "__eq__"}
+    }
+    lowered = clean.lower()
+    subsystem_hits = sum(1 for term in _SUBSYSTEM_ROLE_TERMS if term in lowered)
+
+    if len(non_solution_classes) >= 3:
+        return True
+    if len(non_solution_classes) >= 1 and len(method_names) >= 3 and len(clean) >= 450:
+        return True
+    if len(clean) >= 900 and subsystem_hits >= 3 and (len(non_solution_classes) >= 1 or len(method_names) >= 3):
+        return True
+    return False
+
+
 def _build_counted_test_harness(module_code: str, test_code: str) -> str:
     """Append an AST-instrumented assertion runner after `module_code` without shifting its line numbers."""
     clean_test = textwrap.dedent(test_code or "").strip()
@@ -749,6 +1111,336 @@ def run_sandbox_test_harness(
     return passed, total, no_stderr, stderr_txt, failing_expr, dt_ms
 
 
+def _build_spec_matrix_harness(
+    assembled_code: str,
+    spec_checks: Sequence[SpecCheckCase],
+    *,
+    per_check_timeout: float = 0.45,
+) -> str:
+    """Append an isolated per-function `check_spec` runner after `assembled_code` without shifting line numbers."""
+    parts: list[str] = [
+        "import json as __apex_json, signal as __apex_sig, traceback as __apex_tb",
+        "__apex_spec_results = []",
+        "__apex_has_itimer = hasattr(__apex_sig, 'ITIMER_REAL') and hasattr(__apex_sig, 'setitimer')",
+        "def __apex_alarm_handler(_signum, _frame):",
+        "    raise TimeoutError('check_spec execution timed out')",
+        "if __apex_has_itimer:",
+        "    __apex_prev_handler = __apex_sig.signal(__apex_sig.SIGALRM, __apex_alarm_handler)",
+    ]
+    for idx, chk in enumerate(spec_checks):
+        alias_name = f"__apex_spec_fn_{idx}"
+        parts.append(chk.source.rstrip())
+        parts.append(f"{alias_name} = {chk.fn_name}")
+        parts.append("try:")
+        parts.append(f"    if __apex_has_itimer: __apex_sig.setitimer(__apex_sig.ITIMER_REAL, {per_check_timeout:.3f})")
+        parts.append(f"    {alias_name}()")
+        parts.append("    if __apex_has_itimer: __apex_sig.setitimer(__apex_sig.ITIMER_REAL, 0.0)")
+        parts.append(
+            f"    __apex_spec_results.append({{'check_id': {chk.check_id!r}, 'passed': True, 'exc_type': '', 'tb': ''}})"
+        )
+        parts.append("except BaseException as __apex_exc:")
+        parts.append("    if __apex_has_itimer: __apex_sig.setitimer(__apex_sig.ITIMER_REAL, 0.0)")
+        parts.append(
+            f"    __apex_spec_results.append({{'check_id': {chk.check_id!r}, 'passed': False, 'exc_type': type(__apex_exc).__name__, 'tb': __apex_tb.format_exc()[-1800:]}})"
+        )
+    parts.append("if __apex_has_itimer:")
+    parts.append("    __apex_sig.signal(__apex_sig.SIGALRM, __apex_prev_handler)")
+    parts.append(f'print("{_SPEC_RESULT_SENTINEL}" + __apex_json.dumps(__apex_spec_results))')
+    base = assembled_code if assembled_code.endswith("\n") else (assembled_code + "\n")
+    return base + "\n" + "\n".join(parts) + "\n"
+
+
+def _classify_spec_outcome(
+    chk: SpecCheckCase,
+    *,
+    passed: bool,
+    exc_type: str,
+    tb_txt: str,
+    assembled_line_limit: int,
+    skeleton_public_symbols: Collection[str],
+) -> SpecCheckOutcome:
+    if passed:
+        return SpecCheckOutcome(check_id=chk.check_id, fn_name=chk.fn_name, passed=True, kind="pass")
+
+    frames = list(_TRACEBACK_FRAME_RE.finditer(tb_txt or ""))
+    solution_linenos = [
+        int(m.group("lineno"))
+        for m in frames
+        if 1 <= int(m.group("lineno")) <= assembled_line_limit
+    ]
+    innermost_sol_line = solution_linenos[-1] if solution_linenos else 0
+
+    if exc_type == "AssertionError":
+        return SpecCheckOutcome(
+            check_id=chk.check_id,
+            fn_name=chk.fn_name,
+            passed=False,
+            kind="assertion_error",
+            exc_type=exc_type,
+            traceback=tb_txt,
+            innermost_lineno=innermost_sol_line,
+        )
+
+    # Non-AssertionError: distinguish runtime crash inside candidate solution vs broken test wrapper
+    missing_req_sym = exc_type in ("NameError", "AttributeError") and any(
+        re.search(rf"\b{re.escape(sym)}\b", tb_txt or "") for sym in skeleton_public_symbols
+    )
+    if solution_linenos or missing_req_sym or exc_type == "TimeoutError":
+        return SpecCheckOutcome(
+            check_id=chk.check_id,
+            fn_name=chk.fn_name,
+            passed=False,
+            kind="runtime_crash",
+            exc_type=exc_type or "RuntimeError",
+            traceback=tb_txt,
+            innermost_lineno=innermost_sol_line,
+        )
+
+    return SpecCheckOutcome(
+        check_id=chk.check_id,
+        fn_name=chk.fn_name,
+        passed=False,
+        kind="test_defect",
+        exc_type=exc_type,
+        traceback=tb_txt,
+        innermost_lineno=0,
+    )
+
+
+def run_spec_checks_in_sandbox(
+    assembled_code: str,
+    spec_checks: Sequence[SpecCheckCase],
+    *,
+    skeleton_public_symbols: Collection[str] = (),
+    timeout: float = 4.5,
+    per_check_timeout: float = 0.45,
+) -> list[SpecCheckOutcome]:
+    """Run all `spec_checks` individually in `apex_sandbox` (`0` LLM tokens) and classify each outcome."""
+    if not spec_checks:
+        return []
+    assembled_base = assembled_code if assembled_code.endswith("\n") else (assembled_code + "\n")
+    assembled_line_limit = len(assembled_base.splitlines())
+    harness = _build_spec_matrix_harness(
+        assembled_base,
+        spec_checks,
+        per_check_timeout=per_check_timeout,
+    )
+    proc = apex_sandbox.execute(harness, timeout=timeout)
+    raw_rows: list[dict[str, Any]] | None = None
+    for ln in reversed((proc.stdout or "").splitlines()):
+        if ln.startswith(_SPEC_RESULT_SENTINEL):
+            try:
+                parsed = json.loads(ln[len(_SPEC_RESULT_SENTINEL) :].strip())
+                if isinstance(parsed, list):
+                    raw_rows = parsed
+            except Exception:
+                raw_rows = None
+            break
+
+    if raw_rows is None:
+        # Fallback: isolate checks one-by-one if a check triggered hard interpreter exit/timeout
+        outcomes: list[SpecCheckOutcome] = []
+        for chk in spec_checks:
+            single_h = _build_spec_matrix_harness(assembled_base, [chk], per_check_timeout=per_check_timeout)
+            p1 = apex_sandbox.execute(single_h, timeout=max(1.0, per_check_timeout + 0.6))
+            row1: dict[str, Any] | None = None
+            for ln in reversed((p1.stdout or "").splitlines()):
+                if ln.startswith(_SPEC_RESULT_SENTINEL):
+                    try:
+                        arr = json.loads(ln[len(_SPEC_RESULT_SENTINEL) :].strip())
+                        if isinstance(arr, list) and arr:
+                            row1 = arr[0]
+                    except Exception:
+                        pass
+                    break
+            if row1 is not None:
+                outcomes.append(
+                    _classify_spec_outcome(
+                        chk,
+                        passed=bool(row1.get("passed")),
+                        exc_type=str(row1.get("exc_type") or ""),
+                        tb_txt=str(row1.get("tb") or ""),
+                        assembled_line_limit=assembled_line_limit,
+                        skeleton_public_symbols=skeleton_public_symbols,
+                    )
+                )
+            else:
+                outcomes.append(
+                    SpecCheckOutcome(
+                        check_id=chk.check_id,
+                        fn_name=chk.fn_name,
+                        passed=False,
+                        kind="runtime_crash",
+                        exc_type="TimeoutError" if p1.returncode == 124 else "RuntimeError",
+                        traceback=(p1.stderr or f"Sandbox exited with code {p1.returncode}"),
+                    )
+                )
+        return outcomes
+
+    by_id = {str(r.get("check_id")): r for r in raw_rows if isinstance(r, Mapping)}
+    outcomes = []
+    for chk in spec_checks:
+        r = by_id.get(chk.check_id)
+        if r is None:
+            outcomes.append(
+                SpecCheckOutcome(
+                    check_id=chk.check_id,
+                    fn_name=chk.fn_name,
+                    passed=False,
+                    kind="runtime_crash",
+                    exc_type="RuntimeError",
+                    traceback="Check did not complete",
+                )
+            )
+        else:
+            outcomes.append(
+                _classify_spec_outcome(
+                    chk,
+                    passed=bool(r.get("passed")),
+                    exc_type=str(r.get("exc_type") or ""),
+                    tb_txt=str(r.get("tb") or ""),
+                    assembled_line_limit=assembled_line_limit,
+                    skeleton_public_symbols=skeleton_public_symbols,
+                )
+            )
+    return outcomes
+
+
+def filter_and_score_spec_checks(
+    attempts: Sequence[IntegrationAttempt],
+    spec_checks: Sequence[SpecCheckCase],
+    outcomes_per_attempt: Sequence[Sequence[SpecCheckOutcome]],
+) -> tuple[list[SpecCheckCase], frozenset[str]]:
+    """Apply Smart Soundness + CodeT Consensus Filter across candidate assemblies (`0` LLM tokens).
+
+    - Drops checks whose own test body failed with `test_defect` (unless >=1 candidate passed it).
+    - Marks checks passing on >=1 candidate as `consensus` (weighted 2x in candidate ranking).
+    - Counts `runtime_crash` inside solution (`NameError`/`TypeError`/`ValueError`/etc.) as genuine bugs.
+    """
+    if not attempts or not spec_checks or not outcomes_per_attempt:
+        return [], frozenset()
+
+    outcome_maps: list[dict[str, SpecCheckOutcome]] = [
+        {o.check_id: o for o in outs} for outs in outcomes_per_attempt
+    ]
+    sound_checks: list[SpecCheckCase] = []
+    consensus_ids: set[str] = set()
+
+    for chk in spec_checks:
+        outs_for_chk = [m[chk.check_id] for m in outcome_maps if chk.check_id in m]
+        if not outs_for_chk:
+            continue
+        any_pass = any(o.passed for o in outs_for_chk)
+        any_defect = any(o.kind == "test_defect" for o in outs_for_chk)
+        if any_defect and not any_pass:
+            continue
+        sound_checks.append(chk)
+        if any_pass:
+            consensus_ids.add(chk.check_id)
+
+    consensus_frozen = frozenset(consensus_ids)
+    for att, out_map in zip(attempts, outcome_maps, strict=True):
+        s_pass = 0
+        s_cons_pass = 0
+        s_crashes = 0
+        failing: list[tuple[SpecCheckCase, SpecCheckOutcome, bool]] = []
+        for chk in sound_checks:
+            out = out_map.get(chk.check_id)
+            if out is None:
+                continue
+            has_cons = chk.check_id in consensus_frozen
+            if out.passed:
+                s_pass += 1
+                if has_cons:
+                    s_cons_pass += 1
+            else:
+                if out.kind == "runtime_crash":
+                    s_crashes += 1
+                failing.append((chk, out, has_cons))
+
+        # Order failing checks: runtime crashes first, then consensus assertion failures, then edge-case assertions
+        failing.sort(
+            key=lambda item: (
+                0 if item[1].kind == "runtime_crash" else (1 if item[2] else 2),
+                item[0].check_id,
+            )
+        )
+        att.spec_passed = s_pass
+        att.spec_total = len(sound_checks)
+        att.spec_consensus_passed = s_cons_pass
+        att.spec_crashes = s_crashes
+        att.failing_spec_cases = failing
+    return sound_checks, consensus_frozen
+
+
+def _is_strictly_better_repair(cur: IntegrationAttempt, cand: IntegrationAttempt) -> bool:
+    """Strict monotonic gate: never regress integration/consensus checks; require more passes or fewer crashes."""
+    if cand.passed < cur.passed:
+        return False
+    if cur.no_stderr and not cand.no_stderr:
+        return False
+    if cand.spec_crashes > cur.spec_crashes:
+        return False
+    if cand.spec_consensus_passed < cur.spec_consensus_passed:
+        return False
+
+    cur_total_passed = cur.passed + cur.spec_passed
+    cand_total_passed = cand.passed + cand.spec_passed
+
+    if cand.passed > cur.passed:
+        return True
+    if cand.passed == cur.passed and not cur.no_stderr and cand.no_stderr:
+        return True
+    if cand.spec_crashes < cur.spec_crashes and cand_total_passed >= cur_total_passed:
+        return True
+    if cand_total_passed > cur_total_passed:
+        return True
+    return False
+
+
+_DOMAIN_COMPONENT_CUES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("lex", "token", "scan"), ("quote", "escape", "string", "literal", "token", "lex", "char", "whitespace", "comment")),
+    (("parse", "ast", "grammar", "syntax"), ("parse", "syntax", "precedence", "parenthes", "clause", "select", "where", "join", "stmt", "expr")),
+    (("compil", "emit", "bytecode", "codegen"), ("compil", "bytecode", "opcode", "jump", "closure", "upvalue", "local")),
+    (("gc", "heap", "memory", "sweep"), ("gc", "garbage", "sweep", "mark", "cycle", "heap", "threshold", "memoryerror", "alloc")),
+    (("vm", "interp", "exec", "eval"), ("eval", "exec", "null", "three_valued", "group", "having", "aggregate", "stack", "call")),
+    (("broad", "grid", "hash", "spatial"), ("broadphase", "spatial", "cell", "pair", "cull")),
+    (("narrow", "collide", "manifold", "sat", "shape"), ("sat", "polygon", "circle", "aabb", "overlap", "penetration", "normal", "manifold")),
+    (("solv", "impulse", "constraint", "step", "world", "phys"), ("impulse", "restitution", "elastic", "velocity", "swap", "bounce", "friction", "mass", "static", "gravity")),
+)
+
+
+_GENERIC_DOC_WORDS = frozenset(
+    {
+        "the", "and", "for", "with", "from", "into", "return", "returns", "raise", "raises",
+        "list", "dict", "tuple", "set", "str", "int", "float", "bool", "none", "true", "false",
+        "def", "class", "self", "notimplementederror", "all", "any", "values", "order", "given",
+    }
+)
+
+
+def _score_component_semantic_match(slot: ComponentSlot, query_text: str) -> int:
+    q_low = query_text.lower()
+    slot_identity = f"{slot.comp_id} {' '.join(slot.required_symbols)}".lower()
+    score = 0
+    for sym in slot.required_symbols:
+        if re.search(rf"\b{re.escape(sym)}\b", query_text):
+            score += 2
+    for slot_cues, test_cues in _DOMAIN_COMPONENT_CUES:
+        if any(sc in slot_identity for sc in slot_cues):
+            hits = sum(1 for tc in test_cues if tc in q_low)
+            score += hits * 4
+    # Score specific invariant words documented in this slot's docstring/comments
+    stub_words = {
+        w for w in re.findall(r"[a-z]{4,}", slot.stub_code.lower()) if w not in _GENERIC_DOC_WORDS
+    }
+    query_words = set(re.findall(r"[a-z]{4,}", q_low))
+    for qw in query_words:
+        if any(qw == sw or qw.rstrip("s") == sw.rstrip("s") for sw in stub_words):
+            score += 2
+    return score
+
+
 def pinpoint_failing_component(
     *,
     assembled_code: str,
@@ -757,13 +1449,18 @@ def pinpoint_failing_component(
     selected_variants: Mapping[str, CandidateVariant],
     stderr: str,
     failing_expr: str = "",
+    check_source: str = "",
+    exclude_cids: Collection[str] = (),
 ) -> str | None:
-    """Pinpoint which `COMP_ID` caused an integration failure from traceback spans & call symbols."""
+    """Pinpoint which `COMP_ID` caused an integration or adversarial spec failure."""
     if not slots:
         return None
+    excluded = set(exclude_cids)
+    eligible_slots = [s for s in slots if s.comp_id not in excluded] or list(slots)
+    eligible_ids = {s.comp_id for s in eligible_slots}
     assembled_line_limit = len(assembled_code.splitlines())
 
-    # 1. Walk traceback frames from innermost frame inside `assembled_code` outward.
+    # 1. Walk traceback frames from innermost frame inside `assembled_code` outward (exact on crashes!).
     frames = list(_TRACEBACK_FRAME_RE.finditer(stderr or ""))
     comp_symbol_map: dict[str, set[str]] = {}
     for slot in slots:
@@ -778,37 +1475,93 @@ def pinpoint_failing_component(
         func_name = m.group("func")
         if lineno <= assembled_line_limit:
             for cid, (lo, hi) in slot_line_spans.items():
-                if lo <= lineno <= hi:
+                if lo <= lineno <= hi and cid in eligible_ids:
                     return cid
-        for slot in reversed(slots):
+        for slot in reversed(eligible_slots):
             if func_name in comp_symbol_map[slot.comp_id]:
                 return slot.comp_id
 
-    # 2. Check if the failing assertion or error text directly names a component's symbol.
-    haystack = f"{failing_expr}\n{stderr}"
-    for slot in reversed(slots):
-        for sym in slot.required_symbols:
-            if re.search(rf"\b{re.escape(sym)}\b", haystack):
-                return slot.comp_id
-
-    # 3. Prefer any component whose selected variant did not achieve 100% isolated unit pass.
-    for slot in slots:
-        cand = selected_variants.get(slot.comp_id)
-        if cand is not None and not cand.unit_all_passed:
-            return slot.comp_id
-
-    # 4. Run a fast (<30ms) call-trace probe on `failing_expr` in `apex_sandbox` to find the
-    #    last component function executed or raising before the assertion failed.
-    if failing_expr:
-        traced = _trace_last_called_component_in_sandbox(
+    # 2. For pure AssertionError failures, combine sandbox call-trace coverage with semantic/symbol cues
+    #    so inner components (e.g. COMP_LEXER on `'O''Reilly'` or COMP_SOLVER on restitution) beat thin outer glue!
+    query_blob = f"{failing_expr}\n{check_source}\n{stderr}".strip()
+    probe_snippet = check_source.strip() + f"\n{failing_expr}" if check_source.strip() else failing_expr
+    traced_counts: dict[str, int] = {}
+    if probe_snippet.strip():
+        traced_counts = _trace_called_components_in_sandbox(
             assembled_code=assembled_code,
             slot_line_spans=slot_line_spans,
-            failing_expr=failing_expr,
+            probe_code=probe_snippet,
         )
-        if traced:
-            return traced
 
-    return slots[-1].comp_id
+    best_cid: str | None = None
+    best_rank = (-1, -1, -1)
+    for idx, slot in enumerate(eligible_slots):
+        sem_score = _score_component_semantic_match(slot, query_blob)
+        was_called = int(traced_counts.get(slot.comp_id, 0) > 0) if traced_counts else 1
+        cand = selected_variants.get(slot.comp_id)
+        unit_incomplete = int(cand is not None and not cand.unit_all_passed)
+        # Prefer inner components when semantic score explicitly matches an inner subsystem
+        rank = (was_called * sem_score, unit_incomplete, idx if sem_score == 0 else -idx)
+        if rank > best_rank and (sem_score > 0 or unit_incomplete > 0):
+            best_rank = rank
+            best_cid = slot.comp_id
+    if best_cid is not None:
+        return best_cid
+
+    if traced_counts:
+        for slot in reversed(eligible_slots):
+            if traced_counts.get(slot.comp_id, 0) > 0:
+                return slot.comp_id
+
+    # 3. Direct symbol mention fallback
+    for slot in reversed(eligible_slots):
+        for sym in slot.required_symbols:
+            if re.search(rf"\b{re.escape(sym)}\b", query_blob):
+                return slot.comp_id
+
+    return eligible_slots[-1].comp_id
+
+
+def _trace_called_components_in_sandbox(
+    *,
+    assembled_code: str,
+    slot_line_spans: Mapping[str, tuple[int, int]],
+    probe_code: str,
+) -> dict[str, int]:
+    """Zero-token sandbox call profiler counting call/exception events inside each component's line span."""
+    spans_literal = repr(dict(slot_line_spans))
+    indented_probe = "\n".join("    " + ln for ln in probe_code.splitlines() if ln.strip()) or "    pass"
+    probe = (
+        assembled_code
+        + "\nimport json as __json, sys as __sys\n"
+        + f"__spans = {spans_literal}\n"
+        + "__counts = {cid: 0 for cid in __spans}\n"
+        + "def __prof(frame, event, arg):\n"
+        + "    if event in ('call', 'exception'):\n"
+        + "        ln = frame.f_lineno\n"
+        + "        for cid, (lo, hi) in __spans.items():\n"
+        + "            if lo <= ln <= hi:\n"
+        + "                __counts[cid] = __counts.get(cid, 0) + 1\n"
+        + "    return __prof\n"
+        + "__sys.setprofile(__prof)\n"
+        + "try:\n"
+        + f"{indented_probe}\n"
+        + "except BaseException:\n"
+        + "    pass\n"
+        + "finally:\n"
+        + "    __sys.setprofile(None)\n"
+        + "print('__APEX_TRACE_COUNTS__:' + __json.dumps(__counts))\n"
+    )
+    proc = apex_sandbox.execute(probe, timeout=1.5)
+    for ln in reversed((proc.stdout or "").splitlines()):
+        if ln.startswith("__APEX_TRACE_COUNTS__:"):
+            try:
+                data = json.loads(ln.split(":", 1)[1].strip())
+                if isinstance(data, dict):
+                    return {str(k): int(v) for k, v in data.items() if k in slot_line_spans}
+            except Exception:
+                pass
+    return {}
 
 
 def _trace_last_called_component_in_sandbox(
@@ -817,36 +1570,15 @@ def _trace_last_called_component_in_sandbox(
     slot_line_spans: Mapping[str, tuple[int, int]],
     failing_expr: str,
 ) -> str | None:
-    """Zero-token sandbox call profiler fallback when an `assert` fails with no stack frame inside components."""
-    spans_literal = repr(dict(slot_line_spans))
-    probe = (
-        assembled_code
-        + "\nimport sys as __sys\n"
-        + f"__spans = {spans_literal}\n"
-        + "__last_cid = ''\n"
-        + "def __prof(frame, event, arg):\n"
-        + "    global __last_cid\n"
-        + "    if event in ('call', 'return', 'exception'):\n"
-        + "        ln = frame.f_lineno\n"
-        + "        for cid, (lo, hi) in __spans.items():\n"
-        + "            if lo <= ln <= hi:\n"
-        + "                __last_cid = cid\n"
-        + "    return __prof\n"
-        + "__sys.setprofile(__prof)\n"
-        + "try:\n"
-        + f"    {failing_expr}\n"
-        + "except BaseException:\n"
-        + "    pass\n"
-        + "finally:\n"
-        + "    __sys.setprofile(None)\n"
-        + "print('__APEX_TRACE_CID__:' + __last_cid)\n"
+    """Backward-compatible wrapper returning a traced component ID for `failing_expr`."""
+    counts = _trace_called_components_in_sandbox(
+        assembled_code=assembled_code,
+        slot_line_spans=slot_line_spans,
+        probe_code=failing_expr,
     )
-    proc = apex_sandbox.execute(probe, timeout=1.5)
-    for ln in reversed((proc.stdout or "").splitlines()):
-        if ln.startswith("__APEX_TRACE_CID__:"):
-            cid = ln.split(":", 1)[1].strip()
-            if cid in slot_line_spans:
-                return cid
+    for cid in reversed(list(slot_line_spans.keys())):
+        if counts.get(cid, 0) > 0:
+            return cid
     return None
 
 
@@ -911,8 +1643,10 @@ def parse_architect_response(raw_text: str) -> ArchitectureSpec:
             reason="no valid skeleton_code with BEGIN_COMPONENT markers found",
         )
 
-    skeleton_code = strip_main_guard(skeleton_code)
+    skeleton_code = _strip_bogus_skeleton_imports(strip_main_guard(skeleton_code))
     slots = parse_skeleton_slots(skeleton_code)
+    if not (3 <= len(slots) <= 5):
+        raise ValueError(f"Expected 3 <= M <= 5 component slots, got M={len(slots)}")
     shared_header = extract_shared_header(skeleton_code)
 
     raw_unit = meta.get("unit_tests")
@@ -921,11 +1655,12 @@ def parse_architect_response(raw_text: str) -> ArchitectureSpec:
         for slot in slots:
             u_src = raw_unit.get(slot.comp_id)
             if isinstance(u_src, list):
-                unit_tests[slot.comp_id] = "\n".join(str(x) for x in u_src)
+                u_txt = "\n".join(str(x) for x in u_src)
             elif isinstance(u_src, str):
-                unit_tests[slot.comp_id] = u_src.strip()
+                u_txt = u_src.strip()
             else:
-                unit_tests[slot.comp_id] = ""
+                u_txt = ""
+            unit_tests[slot.comp_id] = _strip_bogus_skeleton_imports(u_txt).strip()
     else:
         for slot in slots:
             unit_tests[slot.comp_id] = ""
@@ -937,6 +1672,7 @@ def parse_architect_response(raw_text: str) -> ArchitectureSpec:
         integration_tests = raw_integ.strip()
     else:
         integration_tests = ""
+    integration_tests = _strip_bogus_skeleton_imports(integration_tests).strip()
 
     return ArchitectureSpec(
         decomposable=True,
@@ -1002,6 +1738,11 @@ class ComponentSwarm:
         integration_timeout_sec: float = 4.0,
         max_combinations: int = 16,
         enable_surgical_repair: bool = True,
+        max_repair_iterations: int = 2,
+        enable_spec_verifier: bool = True,
+        spec_verifier_lanes: int = 2,
+        spec_verifier_max_tokens: int = 4096,
+        skip_monolith_fallback: bool = False,
         strip_markers_in_final: bool = True,
         on_progress: Callable[[str], Any] | None = None,
     ) -> None:
@@ -1018,6 +1759,11 @@ class ComponentSwarm:
         self.integration_timeout_sec = float(integration_timeout_sec)
         self.max_combinations = int(max_combinations)
         self.enable_surgical_repair = bool(enable_surgical_repair)
+        self.max_repair_iterations = max(1, int(max_repair_iterations))
+        self.enable_spec_verifier = bool(enable_spec_verifier)
+        self.spec_verifier_lanes = max(0, int(spec_verifier_lanes))
+        self.spec_verifier_max_tokens = int(spec_verifier_max_tokens)
+        self.skip_monolith_fallback = bool(skip_monolith_fallback)
         self.strip_markers_in_final = bool(strip_markers_in_final)
         self.on_progress = on_progress
 
@@ -1069,27 +1815,115 @@ class ComponentSwarm:
         except ValueError as exc:
             return ArchitectureSpec(decomposable=False, reason=f"skeleton validation failed: {exc}")
 
+    @staticmethod
+    def _estimate_slot_complexity(slot_idx: int, slot: ComponentSlot) -> tuple[int, int, int]:
+        """Rank slot complexity so heavier subsystems receive `K=2` variants when `lanes < 2*M` (e.g. `M=5, lanes=8`)."""
+        meta = f"{slot.comp_id} {' '.join(slot.required_symbols)} {slot.stub_code}".lower()
+        heavy_weight = 0
+        if any(k in meta for k in ("vm", "gc", "heap", "solv", "impulse", "narrow", "eval", "exec", "compil", "join", "world", "engine")):
+            heavy_weight += 2
+        elif any(k in meta for k in ("parse", "broad", "ast", "plan")):
+            heavy_weight += 1
+        def_count = sum(1 for ln in slot.stub_code.splitlines() if ln.lstrip().startswith(("def ", "class ")))
+        return (heavy_weight, def_count, slot_idx)
+
+    def _allocate_variants_per_slot(self, slots: Sequence[ComponentSlot]) -> dict[str, int]:
+        """Allocate component variant counts across `3 <= M <= 5` slots keeping total component lanes <= `max(M, self.lanes)`."""
+        m_slots = len(slots)
+        if m_slots == 0:
+            return {}
+        if self.lanes < m_slots:
+            return {s.comp_id: 1 for s in slots}
+        base_k = self.lanes // m_slots
+        extra = self.lanes % m_slots
+        ranked_indices = sorted(
+            range(m_slots),
+            key=lambda i: self._estimate_slot_complexity(i, slots[i]),
+            reverse=True,
+        )
+        bonus_set = set(ranked_indices[:extra])
+        return {
+            s.comp_id: (base_k + 1 if idx in bonus_set else base_k)
+            for idx, s in enumerate(slots)
+        }
+
+    async def _generate_adversarial_spec_tests(
+        self,
+        prompt: str,
+        spec: ArchitectureSpec,
+        usage: dict[str, int],
+    ) -> list[SpecCheckCase]:
+        """Wave 1 (Parallel): Launch 2 `Spec-to-Tests` lanes sharing the exact `<problem> + <frozen_skeleton>` KV prefix."""
+        if not self.enable_spec_verifier or self.spec_verifier_lanes <= 0:
+            return []
+        pub_syms = _extract_skeleton_public_symbols(spec.skeleton_code, spec.slots)
+        temps = (0.2, 0.5)
+        reqs: list[tuple[int, dict[str, Any]]] = []
+        for lane_i in range(self.spec_verifier_lanes):
+            msgs = build_shared_prefix_spec_verifier_messages(
+                prompt,
+                spec.skeleton_code,
+                pub_syms,
+                lane_idx=lane_i,
+            )
+            reqs.append(
+                (
+                    lane_i,
+                    {
+                        "model": self.model,
+                        "messages": msgs,
+                        "max_tokens": self.spec_verifier_max_tokens,
+                        "temperature": temps[lane_i % len(temps)],
+                        "reasoning_effort": "low",
+                        "thinking_token_budget": 384,
+                    },
+                )
+            )
+
+        resps = await asyncio.gather(*(self.backend_chat(r) for _, r in reqs))
+        deduped: list[SpecCheckCase] = []
+        seen_ast_fingerprints: set[str] = set()
+        for (lane_i, _), resp in zip(reqs, resps, strict=True):
+            _add_usage(usage, resp.get("usage") if isinstance(resp, Mapping) else None)
+            raw_txt, _ = _extract_choice_content(resp)
+            cases = extract_spec_check_functions(raw_txt, lane_idx=lane_i)
+            for case in cases:
+                try:
+                    t = ast.parse(case.source)
+                    if t.body and isinstance(t.body[0], ast.FunctionDef):
+                        t.body[0].name = "_norm_spec_fn"
+                    fp = ast.dump(t, include_attributes=False)
+                except SyntaxError:
+                    continue
+                if fp not in seen_ast_fingerprints:
+                    seen_ast_fingerprints.add(fp)
+                    deduped.append(case)
+        return deduped
+
     async def _wave1_generate_variants(
         self,
         prompt: str,
         spec: ArchitectureSpec,
         usage: dict[str, int],
     ) -> dict[str, list[CandidateVariant]]:
-        """Wave 1: Launch `M * K` parallel component lanes sharing 100% Prefix KV."""
+        """Wave 1: Launch parallel component lanes sharing 100% Zero-Copy Prefix KV."""
         m_slots = len(spec.slots)
-        k_variants = max(2, self.lanes // m_slots)
+        k_by_slot = self._allocate_variants_per_slot(spec.slots)
+        total_comp_lanes = sum(k_by_slot.values())
         temp_schedule = (0.3, 0.6, 0.45, 0.7)
         shared_classes = _extract_shared_class_names(spec.skeleton_code, spec.slots)
 
         await self._progress(
-            f"[ComponentSwarm · Wave 1] Launching {m_slots} components × {k_variants} variants "
-            f"({m_slots * k_variants} parallel zero-copy KV lanes)...\n"
+            f"[ComponentSwarm · Wave 1] Launching {m_slots} components ({total_comp_lanes} component lanes"
+            + (f" + {self.spec_verifier_lanes} parallel spec-verifier lanes" if self.enable_spec_verifier else "")
+            + ", zero-copy KV)...\n"
         )
 
         jobs: list[tuple[ComponentSlot, int, float, dict[str, Any]]] = []
         for slot in spec.slots:
             msgs = build_shared_prefix_component_messages(prompt, spec.skeleton_code, slot)
-            for v_idx in range(k_variants):
+            k_slot = k_by_slot.get(slot.comp_id, 1)
+            for v_idx in range(k_slot):
                 temp = temp_schedule[v_idx % len(temp_schedule)]
                 req: dict[str, Any] = {
                     "model": self.model,
@@ -1148,10 +1982,11 @@ class ComponentSwarm:
                     {
                         "role": "user",
                         "content": (
-                            f"<problem>\n{prompt.strip()}\n</problem>\n\n" + f"<shared_types_and_header>\n```python\n{spec.shared_header.strip()}\n```\n</shared_types_and_header>\n\n"
-                            f"<component_contract>\n```python\n{slot.stub_code.strip()}\n```\n</component_contract>\n\n"
-                            f"Implement ONLY `{slot.comp_id}` ({req_syms}) concisely and completely. "
-                            f"Output a single ```python ... ``` block."
+                            f"<problem>\n{prompt.strip()}\n</problem>\n\n"
+                            f"<frozen_skeleton>\n```python\n{spec.skeleton_code.strip()}\n```\n</frozen_skeleton>\n\n"
+                            f"[URGENT RESCUE: {slot.comp_id}]\n"
+                            f"Previous attempt failed syntax or omitted required symbols ({req_syms}).\n"
+                            f"Emit a concise, complete, syntactically valid ```python ... ``` block implementing ONLY {slot.comp_id} ({req_syms})."
                         ),
                     },
                 ]
@@ -1161,9 +1996,10 @@ class ComponentSwarm:
                         {
                             "model": self.model,
                             "messages": rescue_msgs,
-                            "max_tokens": self.component_max_tokens,
+                            "max_tokens": max(self.component_max_tokens, 4096),
                             "temperature": 0.2,
                             "reasoning_effort": self.reasoning_effort,
+                            "thinking_token_budget": 256,
                         },
                     )
                 )
@@ -1171,24 +2007,24 @@ class ComponentSwarm:
             for (slot, _), r_resp in zip(rescue_jobs, rescue_resps, strict=True):
                 _add_usage(usage, r_resp.get("usage") if isinstance(r_resp, Mapping) else None)
                 r_txt, r_fin = _extract_choice_content(r_resp)
-                r_raw = extract_code_block(r_txt, "python")
                 r_clean = sanitize_component_candidate(
-                    r_raw, shared_class_names=shared_classes, required_symbols=slot.required_symbols
+                    extract_code_block(r_txt, "python"),
+                    shared_class_names=shared_classes,
+                    required_symbols=slot.required_symbols,
                 )
-                r_ast = is_valid_python_syntax(r_clean)
-                r_top = set(_extract_top_level_symbols(r_clean)) if r_ast else set()
-                r_miss = tuple(sym for sym in slot.required_symbols if sym not in r_top)
-                if r_ast and len(r_miss) == 0:
+                if is_valid_python_syntax(r_clean):
+                    defined_top = _extract_top_level_symbols(r_clean)
+                    missing = tuple(sym for sym in slot.required_symbols if sym not in set(defined_top))
                     by_comp[slot.comp_id].insert(
                         0,
                         CandidateVariant(
                             comp_id=slot.comp_id,
-                            variant_idx=99,
+                            variant_idx=len(by_comp[slot.comp_id]),
                             temperature=0.2,
                             code=r_clean,
                             ast_ok=True,
-                            symbols_ok=True,
-                            missing_symbols=(),
+                            symbols_ok=(len(missing) == 0),
+                            missing_symbols=missing,
                             defined_symbols=_extract_all_defined_callable_or_class_names(r_clean),
                             clean_stop=(r_fin == "stop"),
                         ),
@@ -1200,9 +2036,16 @@ class ComponentSwarm:
         prompt: str,
         spec: ArchitectureSpec,
         variants_by_comp: dict[str, list[CandidateVariant]],
-    ) -> tuple[IntegrationAttempt, list[IntegrationAttempt], dict[str, list[CandidateVariant]]]:
-        """Wave 2: Zero-token isolated unit checks in `apex_sandbox` + `K^M` combinatorial search."""
-        await self._progress("[ComponentSwarm · Wave 2] Running isolated sandbox checks + K^M integration...\n")
+        spec_checks: Sequence[SpecCheckCase] = (),
+    ) -> tuple[
+        IntegrationAttempt,
+        list[IntegrationAttempt],
+        dict[str, list[CandidateVariant]],
+        list[SpecCheckCase],
+        frozenset[str],
+    ]:
+        """Wave 2: Zero-token isolated unit checks + K^M assembly + Smart Consensus Spec Filter."""
+        await self._progress("[ComponentSwarm · Wave 2] Running isolated sandbox checks + K^M integration + spec verification...\n")
 
         # Step 2a: Parallel isolated component unit verification (`timeout=2.5s`)
         unit_tasks: list[tuple[CandidateVariant, Awaitable[tuple[int, int, bool, str, str, float]]]] = []
@@ -1251,20 +2094,17 @@ class ComponentSwarm:
                 if len(distinct_valid) >= per_slot_cap:
                     break
             if not distinct_valid:
-                # Fallback to best raw candidate or original slot stub so assembly never crashes with empty list
                 distinct_valid = [ordered[0]] if ordered else [
                     CandidateVariant(comp_id=slot.comp_id, variant_idx=0, temperature=0.0, code=slot.stub_code)
                 ]
             top_pools.append(distinct_valid)
 
-        # Combine architect integration tests + extracted public doctests/asserts from prompt
         prompt_asserts = extract_prompt_assertions(prompt)
         combined_integ_tests = "\n".join(
             part for part in (spec.integration_tests.strip(), prompt_asserts.strip()) if part
         )
 
         all_combos = list(itertools.product(*top_pools))
-        # Sort combinations by aggregate isolated unit score so (top1, top1, ...) is tested FIRST
         all_combos.sort(
             key=lambda combo: tuple(
                 sum(x)
@@ -1321,26 +2161,90 @@ class ComponentSwarm:
             )
 
         attempts: list[IntegrationAttempt] = []
-        # Fast path: test top-1 combination first (~40ms). Only expand K^M grid if top-1 isn't 100% perfect!
         first_attempt = await asyncio.to_thread(_eval_combo, capped_combos[0])
         attempts.append(first_attempt)
-        if first_attempt.perfect or len(capped_combos) == 1:
-            return first_attempt, attempts, ranked_by_comp
 
-        # Evaluate remaining combinations in small parallel batches, stopping early on first 100% pass
+        if not spec_checks:
+            if first_attempt.perfect or len(capped_combos) == 1:
+                return first_attempt, attempts, ranked_by_comp, [], frozenset()
+            batch_size = 4
+            for offset in range(1, len(capped_combos), batch_size):
+                batch = capped_combos[offset : offset + batch_size]
+                batch_attempts = await asyncio.gather(
+                    *(asyncio.to_thread(_eval_combo, combo) for combo in batch)
+                )
+                attempts.extend(batch_attempts)
+                for att in batch_attempts:
+                    if att.perfect:
+                        return att, attempts, ranked_by_comp, [], frozenset()
+            best_attempt = max(attempts, key=lambda a: a.score_key())
+            return best_attempt, attempts, ranked_by_comp, [], frozenset()
+
+        # When adversarial `spec_checks` are present, explore top K^M combinations (up to 6 if first passed
+        # soft integration tests, or all capped_combos until several pass) so CodeT bipartite agreement can
+        # select the strongest variant combination BEFORE Wave 3!
+        explore_limit = min(len(capped_combos), 6 if first_attempt.perfect else len(capped_combos))
         batch_size = 4
-        for offset in range(1, len(capped_combos), batch_size):
-            batch = capped_combos[offset : offset + batch_size]
+        perfect_found = int(first_attempt.perfect)
+        for offset in range(1, explore_limit, batch_size):
+            batch = capped_combos[offset : min(explore_limit, offset + batch_size)]
             batch_attempts = await asyncio.gather(
                 *(asyncio.to_thread(_eval_combo, combo) for combo in batch)
             )
             attempts.extend(batch_attempts)
-            for att in batch_attempts:
-                if att.perfect:
-                    return att, attempts, ranked_by_comp
+            perfect_found += sum(1 for a in batch_attempts if a.perfect)
+            if perfect_found >= 4:
+                break
 
-        best_attempt = max(attempts, key=lambda a: a.score_key())
-        return best_attempt, attempts, ranked_by_comp
+        # Evaluate `spec_checks` across top candidate assemblies (up to 4 valid assemblies) in parallel
+        valid_attempts = [a for a in attempts if a.stderr != "SyntaxError in assembled skeleton"]
+        ranked_for_spec = sorted(valid_attempts, key=lambda a: (int(a.perfect), a.passed, int(a.no_stderr), -a.runtime_ms), reverse=True)[:4]
+        if not ranked_for_spec:
+            best_attempt = max(attempts, key=lambda a: a.score_key())
+            return best_attempt, attempts, ranked_by_comp, [], frozenset()
+
+        pub_syms = _extract_skeleton_public_symbols(spec.skeleton_code, spec.slots)
+        spec_outcomes_matrix = await asyncio.gather(
+            *(
+                asyncio.to_thread(
+                    run_spec_checks_in_sandbox,
+                    att.assembled_code,
+                    spec_checks,
+                    skeleton_public_symbols=pub_syms,
+                    timeout=max(4.5, self.integration_timeout_sec),
+                )
+                for att in ranked_for_spec
+            )
+        )
+        sound_checks, consensus_ids = filter_and_score_spec_checks(
+            ranked_for_spec,
+            spec_checks,
+            spec_outcomes_matrix,
+        )
+
+        # Pinpoint failing component for any top candidate whose soft integration passed yet spec checks failed
+        for att in ranked_for_spec:
+            if att.failing_comp_id is None and att.failing_spec_cases:
+                top_chk, top_out, _ = att.failing_spec_cases[0]
+                cand_map = {
+                    s.comp_id: next(
+                        (c for c in variants_by_comp[s.comp_id] if c.variant_idx == att.combo_indices.get(s.comp_id, 0)),
+                        variants_by_comp[s.comp_id][0],
+                    )
+                    for s in spec.slots
+                }
+                att.failing_comp_id = pinpoint_failing_component(
+                    assembled_code=att.assembled_code,
+                    slot_line_spans=att.slot_line_spans,
+                    slots=spec.slots,
+                    selected_variants=cand_map,
+                    stderr=top_out.traceback,
+                    failing_expr=f"{top_chk.fn_name}()",
+                    check_source=top_chk.source,
+                )
+
+        best_attempt = max(ranked_for_spec, key=lambda a: a.score_key())
+        return best_attempt, attempts, ranked_by_comp, sound_checks, consensus_ids
 
     async def _wave3_surgical_repair(
         self,
@@ -1349,126 +2253,245 @@ class ComponentSwarm:
         best_attempt: IntegrationAttempt,
         variants_by_comp: dict[str, list[CandidateVariant]],
         usage: dict[str, int],
+        *,
+        sound_spec_checks: Sequence[SpecCheckCase] = (),
+        consensus_spec_ids: frozenset[str] = frozenset(),
     ) -> tuple[IntegrationAttempt, str | None]:
-        """Wave 3: Surgical 1-component repair (`max_tokens=1000`) when K^M integration fails."""
-        target_cid = best_attempt.failing_comp_id or (spec.slots[-1].comp_id if spec.slots else None)
-        if not target_cid:
+        """Wave 3: Up to `max_repair_iterations` strictly monotonic surgical single-component repairs."""
+        if not spec.slots:
             return best_attempt, None
 
+        cur_attempt = best_attempt
+        repaired_cids: list[str] = []
+        attempted_cids: set[str] = set()
         slot_map = {s.comp_id: s for s in spec.slots}
-        target_slot = slot_map[target_cid]
-        chosen_idx = best_attempt.combo_indices.get(target_cid, 0)
-        cur_cand = next(
-            (c for c in variants_by_comp[target_cid] if c.variant_idx == chosen_idx),
-            variants_by_comp[target_cid][0],
-        )
-
-        await self._progress(
-            f"[ComponentSwarm · Wave 3] Surgical 1-component repair on `{target_cid}` "
-            f"({_summarize_sandbox_error(best_attempt.stderr) or 'failed integration assert'})...\n"
-        )
-
         shared_classes = _extract_shared_class_names(spec.skeleton_code, spec.slots)
-        req_syms = ", ".join(target_slot.required_symbols) if target_slot.required_symbols else target_cid
-        err_excerpt = (best_attempt.stderr or "")[-1800:]
+        pub_syms = _extract_skeleton_public_symbols(spec.skeleton_code, spec.slots)
         prompt_asserts = extract_prompt_assertions(prompt)
         combined_integ_tests = "\n".join(
             part for part in (spec.integration_tests.strip(), prompt_asserts.strip()) if part
         )
 
-        repair_payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": REPAIR_SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": (
-                        f"<problem>\n{prompt.strip()}\n</problem>\n\n"
-                        f"<frozen_skeleton>\n```python\n{spec.skeleton_code.strip()}\n```\n</frozen_skeleton>\n\n"
-                        f"[FAILING COMPONENT: {target_cid} ({req_syms})]\n"
-                        f"Current buggy implementation of `{target_cid}`:\n"
-                        f"```python\n{cur_cand.code}\n```\n\n"
-                        f"Failing integration expression: `{best_attempt.failing_expr or 'integration_tests'}`\n"
-                        f"Sandbox Traceback:\n```\n{err_excerpt}\n```\n\n"
-                        f"Output a single ```python ... ``` block containing ONLY the fixed `{target_cid}` implementation."
-                    ),
-                },
-            ],
-            "max_tokens": self.repair_max_tokens,
-            "temperature": 0.2,
-            "reasoning_effort": self.reasoning_effort,
-            "thinking_token_budget": 256,
-        }
-        resp = await self.backend_chat(repair_payload)
-        _add_usage(usage, resp.get("usage") if isinstance(resp, Mapping) else None)
-        raw_txt, _ = _extract_choice_content(resp)
-        fixed_raw = extract_code_block(raw_txt, "python")
-        fixed_clean = sanitize_component_candidate(
-            fixed_raw,
-            shared_class_names=shared_classes,
-            required_symbols=target_slot.required_symbols,
-        )
-        if not is_valid_python_syntax(fixed_clean):
-            return best_attempt, None
+        for iter_idx in range(self.max_repair_iterations):
+            if cur_attempt.all_checks_green:
+                break
 
-        defined_top = set(_extract_top_level_symbols(fixed_clean))
-        if any(sym not in defined_top for sym in target_slot.required_symbols):
-            return best_attempt, None
-
-        rep_map: dict[str, str] = {}
-        for s in spec.slots:
-            if s.comp_id == target_cid:
-                rep_map[s.comp_id] = fixed_clean
-            else:
-                v_i = best_attempt.combo_indices.get(s.comp_id, 0)
-                v_cand = next(
-                    (c for c in variants_by_comp[s.comp_id] if c.variant_idx == v_i),
+            cand_map = {
+                s.comp_id: next(
+                    (c for c in variants_by_comp[s.comp_id] if c.variant_idx == cur_attempt.combo_indices.get(s.comp_id, 0)),
                     variants_by_comp[s.comp_id][0],
                 )
-                rep_map[s.comp_id] = v_cand.code
+                for s in spec.slots
+            }
 
-        repaired_assembled, repaired_spans = splice_components(
-            spec.skeleton_code,
-            rep_map,
-            keep_markers=True,
-        )
-        if not is_valid_python_syntax(repaired_assembled):
-            return best_attempt, None
-
-        p_cnt, t_cnt, no_err, err_txt, fail_expr, dt_ms = await asyncio.to_thread(
-            run_sandbox_test_harness,
-            repaired_assembled,
-            combined_integ_tests,
-            timeout=self.integration_timeout_sec,
-        )
-        repaired_attempt = IntegrationAttempt(
-            combo_indices={**best_attempt.combo_indices, target_cid: -1},
-            assembled_code=repaired_assembled,
-            slot_line_spans=repaired_spans,
-            passed=p_cnt,
-            total=t_cnt,
-            perfect=bool(no_err and p_cnt >= t_cnt and t_cnt >= 1),
-            no_stderr=no_err,
-            stderr=err_txt,
-            failing_expr=fail_expr,
-            failing_comp_id=None if (no_err and p_cnt >= t_cnt) else target_cid,
-            runtime_ms=dt_ms,
-        )
-        if repaired_attempt.score_key() > best_attempt.score_key():
-            # Persist repaired code under variant_idx=-1 so final marker-stripping re-splice can look it up
-            variants_by_comp[target_cid].append(
-                CandidateVariant(
-                    comp_id=target_cid,
-                    variant_idx=-1,
-                    temperature=0.2,
-                    code=fixed_clean,
-                    ast_ok=True,
-                    symbols_ok=True,
-                    clean_stop=True,
+            target_cid: str | None = None
+            if not cur_attempt.perfect and cur_attempt.failing_comp_id and cur_attempt.failing_comp_id not in attempted_cids:
+                target_cid = cur_attempt.failing_comp_id
+            elif not cur_attempt.perfect:
+                target_cid = pinpoint_failing_component(
+                    assembled_code=cur_attempt.assembled_code,
+                    slot_line_spans=cur_attempt.slot_line_spans,
+                    slots=spec.slots,
+                    selected_variants=cand_map,
+                    stderr=cur_attempt.stderr,
+                    failing_expr=cur_attempt.failing_expr,
+                    exclude_cids=attempted_cids,
                 )
+            elif cur_attempt.failing_spec_cases:
+                top_chk, top_out, _ = cur_attempt.failing_spec_cases[0]
+                target_cid = pinpoint_failing_component(
+                    assembled_code=cur_attempt.assembled_code,
+                    slot_line_spans=cur_attempt.slot_line_spans,
+                    slots=spec.slots,
+                    selected_variants=cand_map,
+                    stderr=top_out.traceback,
+                    failing_expr=f"{top_chk.fn_name}()",
+                    check_source=top_chk.source,
+                    exclude_cids=attempted_cids,
+                )
+
+            if not target_cid or target_cid in attempted_cids:
+                break
+            attempted_cids.add(target_cid)
+
+            target_slot = slot_map[target_cid]
+            cur_cand = cand_map[target_cid]
+            req_syms = ", ".join(target_slot.required_symbols) if target_slot.required_symbols else target_cid
+
+            # Build rich failure diagnostic section (integration failure + up to 3 failing spec checks)
+            diag_blocks: list[str] = []
+            summary_reason = "failed integration/spec check"
+            if not cur_attempt.perfect:
+                err_excerpt = (cur_attempt.stderr or "")[-1400:]
+                summary_reason = _summarize_sandbox_error(cur_attempt.stderr) or "failed integration assert"
+                diag_blocks.append(
+                    f"Failing integration expression: `{cur_attempt.failing_expr or 'integration_tests'}`\n"
+                    f"Sandbox Traceback:\n```\n{err_excerpt}\n```"
+                )
+
+            if cur_attempt.failing_spec_cases:
+                # Prioritize checks attributed to target_cid first, then top remaining failing checks
+                matching_specs: list[tuple[SpecCheckCase, SpecCheckOutcome, bool]] = []
+                other_specs: list[tuple[SpecCheckCase, SpecCheckOutcome, bool]] = []
+                for item in cur_attempt.failing_spec_cases:
+                    chk_i, out_i, _ = item
+                    attr_cid = pinpoint_failing_component(
+                        assembled_code=cur_attempt.assembled_code,
+                        slot_line_spans=cur_attempt.slot_line_spans,
+                        slots=spec.slots,
+                        selected_variants=cand_map,
+                        stderr=out_i.traceback,
+                        failing_expr=f"{chk_i.fn_name}()",
+                        check_source=chk_i.source,
+                    )
+                    if attr_cid == target_cid:
+                        matching_specs.append(item)
+                    else:
+                        other_specs.append(item)
+                chosen_specs = (matching_specs + other_specs)[:3]
+                if cur_attempt.perfect and chosen_specs:
+                    summary_reason = f"{chosen_specs[0][0].fn_name} ({chosen_specs[0][1].exc_type or 'AssertionError'})"
+                for chk_i, out_i, has_cons in chosen_specs:
+                    tag = "RUNTIME CRASH" if out_i.kind == "runtime_crash" else (
+                        "CONSENSUS SPEC CHECK" if has_cons else "ADVERSARIAL SPEC EDGE-CASE CHECK"
+                    )
+                    diag_blocks.append(
+                        f"[{tag}: `{chk_i.fn_name}`]\n"
+                        f"```python\n{chk_i.source}\n```\n"
+                        f"Traceback:\n```\n{(out_i.traceback or '')[-900:]}\n```"
+                    )
+
+            await self._progress(
+                f"[ComponentSwarm · Wave 3.{iter_idx + 1}] Surgical single-component repair on `{target_cid}` ({summary_reason})...\n"
             )
-            return repaired_attempt, target_cid
-        return best_attempt, None
+
+            diagnostics_text = "\n\n".join(diag_blocks)
+            repair_payload: dict[str, Any] = {
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": REPAIR_SYSTEM_PROMPT},
+                    {
+                        "role": "user",
+                        "content": (
+                            f"<problem>\n{prompt.strip()}\n</problem>\n\n"
+                            f"<frozen_skeleton>\n```python\n{spec.skeleton_code.strip()}\n```\n</frozen_skeleton>\n\n"
+                            f"[FAILING COMPONENT: {target_cid} ({req_syms})]\n"
+                            f"Current buggy implementation of `{target_cid}`:\n"
+                            f"```python\n{cur_cand.code}\n```\n\n"
+                            f"{diagnostics_text}\n\n"
+                            f"Output a single ```python ... ``` block containing ONLY the fixed `{target_cid}` implementation."
+                        ),
+                    },
+                ],
+                "max_tokens": self.repair_max_tokens,
+                "temperature": 0.2,
+                "reasoning_effort": self.reasoning_effort,
+                "thinking_token_budget": 256,
+            }
+            resp = await self.backend_chat(repair_payload)
+            _add_usage(usage, resp.get("usage") if isinstance(resp, Mapping) else None)
+            raw_txt, _ = _extract_choice_content(resp)
+            fixed_raw = extract_code_block(raw_txt, "python")
+            fixed_clean = sanitize_component_candidate(
+                fixed_raw,
+                shared_class_names=shared_classes,
+                required_symbols=target_slot.required_symbols,
+            )
+            if not is_valid_python_syntax(fixed_clean):
+                continue
+
+            defined_top = set(_extract_top_level_symbols(fixed_clean))
+            if any(sym not in defined_top for sym in target_slot.required_symbols):
+                continue
+
+            rep_map: dict[str, str] = {}
+            for s in spec.slots:
+                if s.comp_id == target_cid:
+                    rep_map[s.comp_id] = fixed_clean
+                else:
+                    rep_map[s.comp_id] = cand_map[s.comp_id].code
+
+            repaired_assembled, repaired_spans = splice_components(
+                spec.skeleton_code,
+                rep_map,
+                keep_markers=True,
+            )
+            if not is_valid_python_syntax(repaired_assembled):
+                continue
+
+            p_cnt, t_cnt, no_err, err_txt, fail_expr, dt_ms = await asyncio.to_thread(
+                run_sandbox_test_harness,
+                repaired_assembled,
+                combined_integ_tests,
+                timeout=self.integration_timeout_sec,
+            )
+            repair_v_idx = -(iter_idx + 1)
+            repaired_attempt = IntegrationAttempt(
+                combo_indices={**cur_attempt.combo_indices, target_cid: repair_v_idx},
+                assembled_code=repaired_assembled,
+                slot_line_spans=repaired_spans,
+                passed=p_cnt,
+                total=t_cnt,
+                perfect=bool(no_err and p_cnt >= t_cnt and t_cnt >= 1),
+                no_stderr=no_err,
+                stderr=err_txt,
+                failing_expr=fail_expr,
+                failing_comp_id=None if (no_err and p_cnt >= t_cnt) else target_cid,
+                runtime_ms=dt_ms,
+            )
+
+            if sound_spec_checks:
+                spec_outs = await asyncio.to_thread(
+                    run_spec_checks_in_sandbox,
+                    repaired_assembled,
+                    sound_spec_checks,
+                    skeleton_public_symbols=pub_syms,
+                    timeout=max(4.5, self.integration_timeout_sec),
+                )
+                s_pass = 0
+                s_cons_pass = 0
+                s_crashes = 0
+                rem_failing: list[tuple[SpecCheckCase, SpecCheckOutcome, bool]] = []
+                for chk_i, out_i in zip(sound_spec_checks, spec_outs, strict=True):
+                    has_cons = chk_i.check_id in consensus_spec_ids
+                    if out_i.passed:
+                        s_pass += 1
+                        if has_cons:
+                            s_cons_pass += 1
+                    else:
+                        if out_i.kind == "runtime_crash":
+                            s_crashes += 1
+                        rem_failing.append((chk_i, out_i, has_cons))
+                rem_failing.sort(
+                    key=lambda item: (
+                        0 if item[1].kind == "runtime_crash" else (1 if item[2] else 2),
+                        item[0].check_id,
+                    )
+                )
+                repaired_attempt.spec_passed = s_pass
+                repaired_attempt.spec_total = len(sound_spec_checks)
+                repaired_attempt.spec_consensus_passed = s_cons_pass
+                repaired_attempt.spec_crashes = s_crashes
+                repaired_attempt.failing_spec_cases = rem_failing
+
+            if _is_strictly_better_repair(cur_attempt, repaired_attempt):
+                variants_by_comp[target_cid].append(
+                    CandidateVariant(
+                        comp_id=target_cid,
+                        variant_idx=repair_v_idx,
+                        temperature=0.2,
+                        code=fixed_clean,
+                        ast_ok=True,
+                        symbols_ok=True,
+                        defined_symbols=_extract_all_defined_callable_or_class_names(fixed_clean),
+                        clean_stop=True,
+                    )
+                )
+                cur_attempt = repaired_attempt
+                repaired_cids.append(target_cid)
+
+        repaired_label = ",".join(repaired_cids) if repaired_cids else None
+        return cur_attempt, repaired_label
 
     async def _fallback_monolith(
         self,
@@ -1478,6 +2501,21 @@ class ComponentSwarm:
         reason: str,
     ) -> ComponentSwarmResult:
         """Fallback path when Wave 0 determines `decomposable=False`."""
+        if self.skip_monolith_fallback:
+            return ComponentSwarmResult(
+                code="",
+                decomposable=False,
+                components=[],
+                selected_variants={},
+                repaired_component=None,
+                integration_passed=0,
+                integration_total=0,
+                integration_perfect=False,
+                combinations_tested=0,
+                usage=usage,
+                wall_sec=round(time.perf_counter() - t0, 3),
+                wave_stats={"fallback_reason": reason, "skipped_monolith": True},
+            )
         n_fb = min(4, self.lanes)
         temps = (0.2, 0.4, 0.6, 0.7)
         reqs = [
@@ -1530,7 +2568,7 @@ class ComponentSwarm:
         )
 
     async def solve_detailed(self, prompt: str) -> ComponentSwarmResult:
-        """Run full Wave 0 -> Wave 1 -> Wave 2 -> [Wave 3] pipeline and return rich diagnostics."""
+        """Run full Wave 0 -> Wave 1 (+ parallel Spec-to-Tests) -> Wave 2 -> [Wave 3] pipeline."""
         t0 = time.perf_counter()
         usage = _new_usage()
 
@@ -1542,21 +2580,41 @@ class ComponentSwarm:
             return await self._fallback_monolith(prompt, usage, t0, spec.reason)
 
         t_w1 = time.perf_counter()
-        variants_by_comp = await self._wave1_generate_variants(prompt, spec, usage)
+        if self.enable_spec_verifier and self.spec_verifier_lanes > 0:
+            variants_by_comp = await self._wave1_generate_variants(prompt, spec, usage)
+            spec_checks = await self._generate_adversarial_spec_tests(prompt, spec, usage)
+        else:
+            variants_by_comp = await self._wave1_generate_variants(prompt, spec, usage)
+            spec_checks = []
         w1_sec = round(time.perf_counter() - t_w1, 3)
 
         t_w2 = time.perf_counter()
-        best_attempt, all_attempts, ranked_by_comp = await self._wave2_verify_and_assemble(
-            prompt, spec, variants_by_comp
+        (
+            best_attempt,
+            all_attempts,
+            ranked_by_comp,
+            sound_spec_checks,
+            consensus_spec_ids,
+        ) = await self._wave2_verify_and_assemble(
+            prompt,
+            spec,
+            variants_by_comp,
+            spec_checks,
         )
         w2_sec = round(time.perf_counter() - t_w2, 3)
 
         repaired_cid: str | None = None
         w3_sec = 0.0
-        if not best_attempt.perfect and self.enable_surgical_repair:
+        if not best_attempt.all_checks_green and self.enable_surgical_repair:
             t_w3 = time.perf_counter()
             best_attempt, repaired_cid = await self._wave3_surgical_repair(
-                prompt, spec, best_attempt, variants_by_comp, usage
+                prompt,
+                spec,
+                best_attempt,
+                variants_by_comp,
+                usage,
+                sound_spec_checks=sound_spec_checks,
+                consensus_spec_ids=consensus_spec_ids,
             )
             w3_sec = round(time.perf_counter() - t_w3, 3)
 
@@ -1575,15 +2633,18 @@ class ComponentSwarm:
             keep_markers=not self.strip_markers_in_final,
         )
 
+        total_passed = best_attempt.passed + best_attempt.spec_passed
+        total_checks = best_attempt.total + best_attempt.spec_total
+
         return ComponentSwarmResult(
             code=final_code,
             decomposable=True,
             components=[s.comp_id for s in spec.slots],
             selected_variants=dict(best_attempt.combo_indices),
             repaired_component=repaired_cid,
-            integration_passed=best_attempt.passed,
-            integration_total=best_attempt.total,
-            integration_perfect=best_attempt.perfect,
+            integration_passed=total_passed,
+            integration_total=total_checks,
+            integration_perfect=best_attempt.all_checks_green,
             combinations_tested=len(all_attempts),
             usage=usage,
             wall_sec=round(time.perf_counter() - t0, 3),
@@ -1592,6 +2653,11 @@ class ComponentSwarm:
                 "wave1_sec": w1_sec,
                 "wave2_sec": w2_sec,
                 "wave3_sec": w3_sec,
+                "spec_checks_extracted": len(spec_checks),
+                "spec_checks_sound": len(sound_spec_checks),
+                "spec_checks_consensus": len(consensus_spec_ids),
+                "spec_checks_passed": best_attempt.spec_passed,
+                "spec_crashes": best_attempt.spec_crashes,
                 "per_component_unit_scores": {
                     cid: [
                         {

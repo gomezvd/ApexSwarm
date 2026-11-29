@@ -23,7 +23,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 import apex_sandbox  # noqa: E402
 import apex_swarm  # noqa: E402
 from apex_utils import extract_code_block  # noqa: E402
-from inkling_lab import tool_opt  # noqa: E402
+from inkling_lab import design_craft, research_pipeline, tool_opt  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     _RUN_PYTHON_TOOL,
     _add_swarm_usage,
@@ -33,8 +33,76 @@ from inkling_lab.routing import (  # noqa: E402
     _last_user_text,
     _text_of,
     detect_death_spiral,
+    is_research_tool_session,
     validate_tool_calls,
 )
+
+
+def _maybe_inject_frontend_craft(body: dict[str, Any]) -> dict[str, Any]:
+    """Inject a shared-KV-prefix `[DESIGN & VISUAL CRAFT]` system/developer hint on frontend tool turns only."""
+    messages = body.get("messages") or []
+    tools = body.get("tools") or []
+    if not design_craft.is_frontend_tool_turn(messages, tools):
+        return body
+
+    for msg in messages:
+        if msg.get("role") in ("system", "developer") and design_craft.CRAFT_HINT_HEADER in _text_of(msg.get("content")):
+            return body
+
+    user_prompt = design_craft.extract_active_user_prompt(messages)
+    fe_domain = design_craft.infer_frontend_domain(user_prompt)
+    craft_hint = design_craft.build_web_craft_guidance(user_prompt, domain=fe_domain)
+
+    new_msgs = list(messages)
+    if new_msgs and new_msgs[0].get("role") in ("system", "developer"):
+        lead = dict(new_msgs[0])
+        lead_content = lead.get("content")
+        if isinstance(lead_content, str):
+            sep = "\n\n" if lead_content.strip() else ""
+            lead["content"] = lead_content.rstrip() + sep + craft_hint
+        elif isinstance(lead_content, list):
+            lead["content"] = list(lead_content) + [{"type": "text", "text": "\n\n" + craft_hint}]
+        else:
+            lead["content"] = craft_hint
+        new_msgs[0] = lead
+    else:
+        new_msgs.insert(0, {"role": "system", "content": craft_hint})
+
+    out = dict(body)
+    out["messages"] = new_msgs
+    return out
+
+
+def _maybe_inject_research_guidance(body: dict[str, Any]) -> dict[str, Any]:
+    """Inject a shared-KV-prefix `[DEEP RESEARCH METHODOLOGY]` hint on research harness tool turns only."""
+    messages = body.get("messages") or []
+    tools = body.get("tools") or []
+    if not is_research_tool_session(messages, tools):
+        return body
+
+    for msg in messages:
+        if msg.get("role") in ("system", "developer") and research_pipeline.RESEARCH_GUIDANCE_HEADER in _text_of(msg.get("content")):
+            return body
+
+    guidance = research_pipeline.RESEARCH_TOOL_GUIDANCE
+    new_msgs = list(messages)
+    if new_msgs and new_msgs[0].get("role") in ("system", "developer"):
+        lead = dict(new_msgs[0])
+        lead_content = lead.get("content")
+        if isinstance(lead_content, str):
+            sep = "\n\n" if lead_content.strip() else ""
+            lead["content"] = lead_content.rstrip() + sep + guidance
+        elif isinstance(lead_content, list):
+            lead["content"] = list(lead_content) + [{"type": "text", "text": "\n\n" + guidance}]
+        else:
+            lead["content"] = guidance
+        new_msgs[0] = lead
+    else:
+        new_msgs.insert(0, {"role": "system", "content": guidance})
+
+    out = dict(body)
+    out["messages"] = new_msgs
+    return out
 
 
 async def run_tool_swarm(
@@ -49,8 +117,9 @@ async def run_tool_swarm(
     tools = body.get("tools") or []
     max_tokens = int(body.get("max_tokens") or body.get("max_completion_tokens") or 4096)
 
+    base_body = _maybe_inject_research_guidance(_maybe_inject_frontend_craft(body))
     is_spiral, err_streak, err_excerpt = detect_death_spiral(messages)
-    rescue_body = _inject_death_spiral_backtrack(body, err_streak, err_excerpt) if is_spiral else body
+    rescue_body = _inject_death_spiral_backtrack(base_body, err_streak, err_excerpt) if is_spiral else base_body
     n_clean_rescue = max(1, lanes // 3) if (is_spiral and lanes >= 3) else 0
     if is_spiral:
         proxy.stats.death_spiral_rescues += 1
@@ -73,7 +142,7 @@ async def run_tool_swarm(
 
     async def _one_lane(idx: int):
         use_rescue = is_spiral and idx < (lanes - n_clean_rescue)
-        sub = dict(rescue_body if use_rescue else body)
+        sub = dict(rescue_body if use_rescue else base_body)
         sub["model"] = proxy.backend_model
         sub["stream"] = False
         sub["max_tokens"] = min(max_tokens, 24576)

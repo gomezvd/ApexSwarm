@@ -57,7 +57,9 @@ _ERROR_RE = re.compile(
 _HARD_PROMPT_RE = re.compile(
     r"(implement|algorithm|debug|fix\s+the\s+bug|refactor|architect|design|prove|compute|count\s+all|"
     r"combinator|dynamic programming|segment tree|graph|tarjan|regex|parser|rfc|sql|mvcc|deadlock|"
-    r"concurrency|search/replace|<<<<<<<\s*search|return\s+only\s+.*json|python\s+3|javascript|"
+    r"concurrency|search/replace|<<<<<<<\s*search|return\s+only\s+.*json|python\s+3|javascript|typescript|rust|golang|"
+    r"implementa(?:r)?|algoritmo|depura(?:r)?|refactoriza(?:r)?|arquitectura|diseñ(?:a|ar)|demuestra|calcula(?:r)?|"
+    r"analiza(?:r)?\s+(?:a\s+fondo|en\s+detalle|en\s+profundidad)|optimiza(?:r)?|concurrencia|audita(?:r)?|explica\s+en\s+detalle|"
     r"create\s+(?:a|an)\s+(?:interactive\s+)?(?:web|html|app|application|game|dashboard|tool|simulator|visualizer|editor|animation)|"
     r"build\s+(?:a|an)\s+(?:interactive\s+)?(?:web|html|app|application|game|dashboard|tool|simulator|visualizer|editor|animation))",
     re.I,
@@ -72,6 +74,33 @@ _WEB_APP_RE = re.compile(
 _SVG_RE = re.compile(
     r"(\bsvg\b|\bvector\s+(?:illustration|graphic|icon|logo|diagram|drawing|art)\b)",
     re.I,
+)
+_RESEARCH_RE = re.compile(
+    r"(?:^\s*/(?:research|investiga)\b|"
+    r"\b(?:deep\s+research|state\s+of\s+the\s+art|literature\s+review|systematic\s+review|"
+    r"comprehensive\s+(?:research|report|analysis|comparison|survey)|exhaustive\s+(?:analysis|comparison|report)|"
+    r"in-depth\s+(?:research|analysis|comparison|investigation|report)|due\s+diligence|"
+    r"comparative\s+(?:analysis|study|report)|research\s+report|"
+    r"investigaci[oó]n\s+profunda|investiga(?:r)?\s+(?:a\s+fondo|en\s+profundidad)|"
+    r"estado\s+del\s+arte|revisi[oó]n\s+bibliogr[aá]fica|informe\s+(?:exhaustivo|profundo|comparativo|detallado)|"
+    r"an[aá]lisis\s+(?:exhaustivo|profundo|comparativo|en\s+profundidad)|"
+    r"compara(?:r)?\s+(?:en\s+profundidad|a\s+fondo|exhaustivamente))\b)",
+    re.I,
+)
+_RESEARCH_TOOL_HINTS = (
+    "web_search",
+    "websearch",
+    "web_fetch",
+    "webfetch",
+    "search_web",
+    "fetch_url",
+    "browse",
+    "perplexity",
+    "tavily",
+    "exa",
+    "arxiv",
+    "wikipedia",
+    "research",
 )
 _NON_ENGLISH_HINT_RE = re.compile(
     r"([áéíóúüñ¿¡çàèìòùâêîôûäöß]|"
@@ -229,6 +258,10 @@ const makeEl = () => {
     dataset: {},
     getContext: () => makeCtx(),
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600 }),
+    getTotalLength: () => 240, getPointAtLength: () => ({ x: 0, y: 0 }),
+    getBBox: () => ({ x: 0, y: 0, width: 240, height: 80 }),
+    createSVGPoint: () => ({ x: 0, y: 0, matrixTransform: () => ({ x: 0, y: 0 }) }),
+    getScreenCTM: () => ({ inverse: () => ({}) }), scrollIntoView: () => {},
     addEventListener: noop, removeEventListener: noop, appendChild: (c) => c, setAttribute: noop, focus: noop,
     querySelector: () => makeEl(), querySelectorAll: () => [],
   };
@@ -508,9 +541,63 @@ class RouteDecision:
 _QUANT_REASONING_RE = re.compile(
     r"(\\boxed|\\frac|\\sum|\\prod|\b(integer|remainder|modulo|divisible|probability|expected value|"
     r"polynomial|triangle|circle|prime|combinator|permut|sum of all|find the value|compute|calculate|"
-    r"how many|equation|derivative|integral|matrix|eigenvalue|determinant|real numbers|positive integers)\b)",
+    r"how many|equation|derivative|integral|matrix|eigenvalue|determinant|real numbers|positive integers|"
+    r"calcula(?:r)?|probabilidad|ecuaci[oó]n|derivada|matriz|combinatoria|porcentaje|inter[eé]s\s+compuesto|"
+    r"desviaci[oó]n\s+est[aá]ndar|standard\s+deviation|regresi[oó]n|regression|correlaci[oó]n|correlation|"
+    r"varianza|variance|mediana|median|percentil|percentile|cagr|npv|irr|roi|van|tir|tasa\s+de\s+crecimiento)\b)",
     re.I,
 )
+
+_CREATIVE_OR_STYLE_PROSE_RE = re.compile(
+    r"\b(?:cuento|relato|poema|poes[ií]a|novela|guion|ensayo|carta|correo|email|discurso|copywriting|eslogan|"
+    r"redacta(?:me|r)?|reescribe|corrige\s+el\s+estilo|mejora\s+la\s+redacci[oó]n|traduce\s+al|tono\s+(?:formal|cercano|persuasivo|literario)|"
+    r"historia\s+corta|di[aá]logo\s+teatral)\b",
+    re.I,
+)
+
+_ALGO_OR_PROOF_HINT_RE = re.compile(
+    r"\b(?:algorithm|complexity|big-?o|proof|prove|theorem|lemma|invariant|induction|recurrence|"
+    r"algoritmo|complejidad|demuestra|demostraci[oó]n|teorema|lema|invariante|inducci[oó]n)\b",
+    re.I,
+)
+
+VISION_ANGLES: tuple[str, ...] = (
+    "Visual Axis 1 — Literal Extraction & OCR: transcribe visible labels, text, numbers, axes, and exact elements faithfully before interpreting.",
+    "Visual Axis 2 — Spatial Layout & Relationships: verify hierarchy, alignment, connections, proportions, and visual structure.",
+    "Visual Axis 3 — Quantitative & Detail Audit: double-check counts, measurements, legends, trends, and small visual details that are easy to misread.",
+    "Visual Axis 4 — Contextual Synthesis: integrate the visual evidence into a clear, directly useful answer addressing the user's exact question.",
+)
+
+GENERAL_ANALYTICAL_ANGLES: tuple[str, ...] = (
+    "Perspective 1 — First-Principles Clarity & Structure: explain core mechanisms directly, organize logically, and satisfy every explicit user constraint.",
+    "Perspective 2 — Edge Cases, Counter-Examples & Risks: challenge hidden assumptions, identify caveats, failure modes, and subtle nuances.",
+    "Perspective 3 — Concrete Trade-offs & Practicality: compare alternatives with concrete examples, operational implications, and actionable detail.",
+    "Perspective 4 — Completeness & Precision Audit: verify terminology, consistency, tone, and ensure no part of the request is overlooked.",
+)
+
+
+def should_skip_english_pivot(text: str) -> bool:
+    """Skip ES->EN->ES round-trip for creative/editorial/style-sensitive non-English prose."""
+    t = (text or "").strip()
+    if not t:
+        return True
+    if _WEB_APP_RE.search(t) or _SVG_RE.search(t) or _QUANT_REASONING_RE.search(t):
+        return False
+    return bool(_CREATIVE_OR_STYLE_PROSE_RE.search(t))
+
+
+def select_general_angles(
+    prompt: str,
+    *,
+    has_images: bool = False,
+    algo_angles: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Choose domain-appropriate parallel reasoning angles for `problem_kind == "general"`."""
+    if has_images:
+        return VISION_ANGLES
+    if algo_angles and (_looks_quantitative_reasoning(prompt) or _ALGO_OR_PROOF_HINT_RE.search(prompt or "")):
+        return algo_angles
+    return GENERAL_ANALYTICAL_ANGLES
 
 
 _RUN_PYTHON_TOOL: dict[str, Any] = {
@@ -696,12 +783,43 @@ def resolve_compute_profile(body: dict[str, Any], *, eco_mode: bool = False) -> 
     return prof
 
 
+def is_research_prompt(text: str, body: dict[str, Any] | None = None) -> bool:
+    """Detect explicit or natural-language Deep Research requests (ES/EN)."""
+    if isinstance(body, dict) and str(body.get("apex_mode") or "").strip().lower() == "research":
+        return True
+    return bool(_RESEARCH_RE.search(text or ""))
+
+
+def is_research_tool_session(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> bool:
+    """Return True when a tool-using harness session is performing deep research or read-only investigation."""
+    last_user = _last_user_text(messages).strip()
+    if is_research_prompt(last_user):
+        return True
+    if not tools:
+        return False
+    tool_names: list[str] = []
+    for t in tools:
+        fn = t.get("function") if isinstance(t, dict) and isinstance(t.get("function"), dict) else t
+        if isinstance(fn, dict) and isinstance(fn.get("name"), str):
+            tool_names.append(fn["name"].lower())
+    has_research_tool = any(any(h in nm for h in _RESEARCH_TOOL_HINTS) for nm in tool_names)
+    has_write_tool = any(any(w in nm for w in ("write", "edit", "patch", "replace", "create", "apply")) for nm in tool_names)
+    return has_research_tool and not has_write_tool
+
+
 def _maybe_inject_antiloop_nudge(body: dict[str, Any]) -> dict[str, Any]:
     """Detect repetitive read-only inspection loops in coding harnesses (OMP/Pi/OpenCode) and nudge cleanly."""
     tools = body.get("tools") or []
     messages = body.get("messages") or []
     if not tools or not messages or messages[-1].get("role") != "tool":
         return body
+    research_mode = is_research_tool_session(messages, tools)
+    tool_names = [
+        str(((t.get("function") if isinstance(t, dict) and isinstance(t.get("function"), dict) else t) or {}).get("name") or "").lower()
+        for t in tools
+        if isinstance(t, dict)
+    ]
+    has_write_tools = any(any(w in nm for w in ("write", "edit", "patch", "replace", "create", "apply")) for nm in tool_names)
     # Gather recent assistant tool calls since the last user message
     recent_calls: list[tuple[str, str]] = []
     for m in reversed(messages[:-1]):
@@ -727,16 +845,26 @@ def _maybe_inject_antiloop_nudge(body: dict[str, Any]) -> dict[str, Any]:
             return body
     sigs = [f"{nm}:{re.sub(r'\\s+', ' ', args).strip()[:160]}" for nm, args in window]
     has_dup = len(set(sigs)) < len(sigs)
+    # In deep research or read-only audit sessions, exploring many DISTINCT sources/files is normal progress;
+    # only nudge when the agent is actually repeating identical calls!
+    if (research_mode or not has_write_tools) and not has_dup:
+        return body
     if not has_dup and len(recent_calls) < 10:
         return body
     new_body = dict(body)
     new_msgs = [dict(m) for m in messages]
     last_m = dict(new_msgs[-1])
-    nudge = (
-        "\n\n[Efficiency note: You have run multiple consecutive read-only inspections without modifying files. "
-        "Do NOT re-read the same lines again — either apply your concrete edit now, or if the work is already complete "
-        "and verified, finish and present your concise final summary to the user.]"
-    )
+    if research_mode or not has_write_tools:
+        nudge = (
+            "\n\n[Efficiency note: You have repeated identical read/search calls. "
+            "Do NOT repeat the same query again — either explore a new source/angle or synthesize your verified findings now.]"
+        )
+    else:
+        nudge = (
+            "\n\n[Efficiency note: You have run multiple consecutive read-only inspections without modifying files. "
+            "Do NOT re-read the same lines again — either apply your concrete edit now, or if the work is already complete "
+            "and verified, finish and present your concise final summary to the user.]"
+        )
     last_c = last_m.get("content")
     if isinstance(last_c, str) and "[Efficiency note:" not in last_c:
         last_m["content"] = last_c + nudge
@@ -819,8 +947,10 @@ def classify_turn(
         or ("[Active Studio Artifact" in last_user and ("HTML5" in last_user or "SVG" in last_user or "```html" in last_user.lower()))
     ) and not re.search(r"\bpython\b", last_user, re.I):
         p_kind = "web_app"
-    elif re.search(r"\b(javascript|node\.js|typescript)\b", combined_contract, re.I) and re.search(
-        r"(return only|implement|function|module|code)", combined_contract, re.I
+    elif (
+        re.search(r"\b(javascript|node\.js)\b", combined_contract, re.I)
+        and not re.search(r"\btypescript\b", last_user, re.I)
+        and re.search(r"(return only|implement|function|module|code)", combined_contract, re.I)
     ):
         p_kind = "js"
     elif re.search(r"\bpython\b", combined_contract, re.I) and re.search(
@@ -829,12 +959,18 @@ def classify_turn(
         p_kind = "python"
     elif re.search(r"(return only .*json|give\s*\{|return\s*\{|json object)", combined_contract, re.I):
         p_kind = "json"
+    elif is_research_prompt(last_user, body):
+        p_kind = "research"
     else:
         p_kind = "general"
 
     # Explicit model or user slash-tag overrides
     if req_model == MODEL_FAST or last_user.lower().startswith("/fast "):
         return RouteDecision("fast", 1, "explicit_fast_model_or_tag", p_kind)
+    if last_user.lower().startswith(("/research ", "/investiga ")) or str(body.get("apex_mode") or "").strip().lower() == "research":
+        if tools:
+            return RouteDecision("tool_swarm", min(8, max(4, default_tool_lanes)), "explicit_research_with_tools", "research")
+        return RouteDecision("apex_deep", min(default_deep_lanes, 8), "explicit_research_tag", "research")
     if last_user.lower().startswith(("/apex ", "/swarm ")) or req_model == MODEL_MAX:
         if tools:
             return RouteDecision("tool_swarm", min(12, max(6, default_tool_lanes + 2)), "explicit_max_with_tools", p_kind)
@@ -881,6 +1017,8 @@ def classify_turn(
         if req_model == MODEL_MAX or effort in ("high", "xhigh", "max") or explicit_compute in ("deep", "ultra"):
             return RouteDecision("apex_deep", min(default_deep_lanes, 6), "multimodal_deep_synthesis", "general")
         return RouteDecision("fast", 1, "multimodal_vision_turn", p_kind)
+    if p_kind == "research":
+        return RouteDecision("apex_deep", min(default_deep_lanes, 8), "deep_research_turn", "research")
     if p_kind in ("python", "js", "json", "patch", "web_app", "svg"):
         lanes_pick = min(default_deep_lanes, 6 if p_kind == "svg" else 8) if p_kind in ("web_app", "svg") else default_deep_lanes
         return RouteDecision("apex_deep", lanes_pick, f"executable_or_structured:{p_kind}", p_kind)

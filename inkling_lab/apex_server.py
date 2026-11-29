@@ -57,7 +57,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 import apex_sandbox  # noqa: E402
 import apex_swarm  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
-from inkling_lab import jev_router, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
+from inkling_lab import jev_router, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     MODEL_AUTO,
     MODEL_FAST,
@@ -101,6 +101,8 @@ from inkling_lab.routing import (  # noqa: E402
     looks_non_english,
     rasterize_svg_to_png_data_url,
     resolve_compute_profile,
+    select_general_angles,
+    should_skip_english_pivot,
     validate_svg_artifact,
     validate_tool_calls,
     validate_web_artifact,
@@ -691,7 +693,7 @@ class ApexSwarmProxy:
         # Never expand trivial greetings/short conversational turns ("hola", "ok", "gracias") before routing!
         if len(user_head) < 24 and not _WEB_APP_RE.search(user_head) and not _SVG_RE.search(user_head):
             return body, None
-        if _TITLE_PROMPT_RE.search(user_head):
+        if _TITLE_PROMPT_RE.search(user_head) or should_skip_english_pivot(user_head):
             return body, None
 
         try:
@@ -702,7 +704,7 @@ class ApexSwarmProxy:
                         {
                             "role": "system",
                             "content": "Translate the user request accurately into English and classify its intent. "
-                            'Return ONLY a compact JSON object: {"lang":"<original language name>","english_prompt":"<faithful English translation>","kind":"web_app|svg|python|js|json|patch|general"}. '
+                            'Return ONLY a compact JSON object: {"lang":"<original language name>","english_prompt":"<faithful English translation>","kind":"web_app|svg|python|js|json|patch|research|general"}. '
                             "Use kind='web_app' for any interactive HTML/CSS/JS app, webpage, UI, dashboard, visualization, simulator, or browser game/clone (e.g. Pac-Man, Tetris, Snake).",
                         },
                         {"role": "user", "content": user_head},
@@ -843,7 +845,7 @@ class ApexSwarmProxy:
         if non_sys:
             last_m = non_sys[-1]
             cur_txt = _text_of(last_m.get("content")).strip()
-            if last_m.get("role") == "user" and cur_txt.lower().startswith(("/apex ", "/swarm ")):
+            if last_m.get("role") == "user" and cur_txt.lower().startswith(("/apex ", "/swarm ", "/research ", "/investiga ")):
                 cur_txt = cur_txt.split(" ", 1)[1].strip()
             current_request = cur_txt
             for m in non_sys[:-1][-6:]:
@@ -883,6 +885,11 @@ class ApexSwarmProxy:
                 self, body, messages, prompt, contract, cprof, on_progress
             )
 
+        if decision.problem_kind == "research":
+            return await research_pipeline.run_research_pipeline(
+                self, body, messages, prompt, contract, cprof, on_progress
+            )
+
         if decision.problem_kind == "general":
             # Generic Deep Reasoning / Math / Knowledge / Design:
             # 2-Stage Adaptive Cascade:
@@ -894,7 +901,12 @@ class ApexSwarmProxy:
             gen_max_tok = max(int(body.get("max_tokens") or 0), int(cprof["max_tok_exec"]))
             fast_max_tok = int(cprof["general_fast_max_tok"])
             gen_efforts = cprof["general_efforts"]
-            angles = apex_swarm.ANGLES[: max(k_lanes, 2)]
+            domain_angles = select_general_angles(
+                prompt,
+                has_images=_messages_have_images(messages),
+                algo_angles=apex_swarm.ANGLES,
+            )
+            angles = domain_angles[: max(k_lanes, 2)]
 
             def _make_general_msgs(angle: str, bp_txt: str = "") -> list[dict[str, Any]]:
                 bp_hint = f"\n\n[Execution Blueprint]\n{bp_txt}" if bp_txt else ""
@@ -1673,13 +1685,13 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             )
             if (
                 pivot_meta
-                and pivot_meta.get("kind") in ("web_app", "svg", "python", "js", "json", "patch")
+                and pivot_meta.get("kind") in ("web_app", "svg", "python", "js", "json", "patch", "research")
                 and not (body.get("tools") or [])
                 and decision.tier == "fast"
                 and req_model != MODEL_FAST
             ):
                 pk = pivot_meta["kind"]
-                lanes_pick = min(proxy.default_deep_lanes, 6 if pk == "svg" else 8) if pk in ("web_app", "svg") else proxy.default_deep_lanes
+                lanes_pick = min(proxy.default_deep_lanes, 6 if pk == "svg" else 8) if pk in ("web_app", "svg", "research") else proxy.default_deep_lanes
                 decision = RouteDecision("apex_deep", lanes_pick, f"pivoted:{pk}", pk)
             if jev_res is not None:
                 decision = jev_router.apply_jev_override(

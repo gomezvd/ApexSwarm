@@ -276,13 +276,16 @@ def should_skip_jev(body: dict[str, Any], heuristic_decision: Any) -> bool:
         "explicit_fast_model_or_tag",
         "explicit_max_with_tools",
         "explicit_max_deep",
+        "explicit_research_tag",
+        "explicit_research_with_tools",
+        "deep_research_turn",
         "utility_or_micro_turn",
         "low_effort_passthrough",
         "multimodal_vision_turn",
         "multimodal_deep_synthesis",
     ):
         return True
-    if reason.startswith(("clean_tool_continuation:", "tool_error_recovery:", "death_spiral:")):
+    if reason.startswith(("clean_tool_continuation:", "tool_error_recovery:", "death_spiral:", "death_spiral_rescue:")):
         return True
     effort = str(body.get("reasoning_effort") or "").strip().lower()
     if effort in ("none", "off", "minimal", "high", "xhigh", "max"):
