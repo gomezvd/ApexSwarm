@@ -182,15 +182,17 @@ async def run_svg_pipeline(
                 if getattr(proxy, "is_hybrid", False)
                 else None
             )
+            rg_svg = _get_shared_ref_gen()
             c_res = await svg_constructive.run_constructive_svg_tournament(
                 backend_chat=lambda pl: proxy._backend_chat(pl, use_fast=False),
                 backend_model=proxy.backend_model,
                 prompt=prompt,
                 contract=contract,
-                lanes=max(4, int(cprof.get("svg_lanes") or 6)),
+                lanes=max(4, int(cprof.get("svg_lanes") or 4)),
                 level=str(cprof.get("level") or "deep"),
                 backend_url=getattr(proxy, "backend_url", None),
                 fast_backend_chat=fast_chat_fn,
+                ref_generator=rg_svg if rg_svg.is_available() else None,
                 on_progress=on_progress,
             )
             if isinstance(c_res.get("usage"), dict):

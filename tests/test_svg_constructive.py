@@ -503,3 +503,26 @@ def test_constructive_svg_live_chromium_render_non_blank() -> None:
     assert render.is_blank is False
     assert render.color_std >= 8.0
     assert render.page_errors == []
+
+
+
+def test_vectorize_png_to_svg_pure_paths() -> None:
+    import io
+    from PIL import Image, ImageDraw
+    from inkling_lab.svg_constructive import score_svg_candidate, vectorize_png_to_svg
+
+    im = Image.new("RGB", (320, 224), (180, 222, 248))
+    dr = ImageDraw.Draw(im)
+    dr.rectangle([0, 140, 320, 224], fill=(42, 148, 186))
+    dr.polygon([(110, 130), (165, 65), (225, 130)], fill=(248, 250, 252))
+    dr.ellipse([85, 145, 145, 205], outline=(24, 34, 48), width=6)
+    dr.ellipse([185, 145, 245, 205], outline=(24, 34, 48), width=6)
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    svg_out = vectorize_png_to_svg(buf.getvalue(), viewbox_w=1000, viewbox_h=700, n_colors=12)
+    assert "<svg" in svg_out and "</svg>" in svg_out
+    assert "<image" not in svg_out.lower()
+    assert 'fill-rule="evenodd"' in svg_out
+    sc = score_svg_candidate(svg_out)
+    assert sc["ok"] is True
+    assert sc["score"] >= 5.0

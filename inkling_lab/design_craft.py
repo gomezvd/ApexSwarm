@@ -201,11 +201,10 @@ SPRITE_STACKING_CRAFT_GUIDE: str = (
 )
 
 THREEJS_PBR_CRAFT_GUIDE: str = (
-    "3D PBR, CURVED GEOMETRY & LIGHTING CRAFT (THREE.JS):\n"
-    "- Procedural Sky/Env IBL: generate an env map via `THREE.PMREMGenerator` -> `scene.environment` (with `ACESFilmicToneMapping`) so metallic/lacquered/water `MeshStandardMaterial` surfaces reflect sky & warm light instead of rendering pitch-black.\n"
-    "- Curved Parametric Silhouettes: sculpt upturned catenary eaves (`state.api3d.pagodaRoof`), tapered `CatmullRomCurve3` trunks/arches (`curvedTube`), FBM-displaced terrain (`fbm2`), and golden-angle `scatter` — NEVER boxy stacked primitives on rigid grids.\n"
-    "- Soft Radial-Alpha Particles: use a procedural `THREE.CanvasTexture` (`ctx.createRadialGradient` fading to `rgba(...,0)`) on `THREE.PointsMaterial` (`transparent: true, depthWrite: false`) for petals/sparks/lantern halos — NEVER untextured square pixel `PointsMaterial`.\n"
-    "- Contact Shadows & 55-70% Framing: add grounded contact/cast shadows and auto-frame camera target + distance via `Box3` bounds so subjects fill 55-70% of the viewport without HUD occlusion."
+    "3D PBR, NATURAL MULTI-MATERIAL REALISM & LIGHTING CRAFT (THREE.JS):\n"
+    "- Natural Multi-Material Palette: give every physical part its own authentic real-world material color & roughness (e.g., dark charcoal/slate ceramic roof tiles `#262a33` vs warm cypress/cedar timber `#7a492a` vs cream lime-plaster shoji `#f4ecd8` vs vermilion beams `#b63226`, mossy granite `#5e645b`, natural foliage, twilight sky gradient, and deep reflective water) — NEVER paint an entire building or world in a single `palette.primary` UI color!\n"
+    "- Procedural Sky/Env IBL & Curved Geometry: populate `THREE.PMREMGenerator` -> `scene.environment` (`ACESFilmicToneMapping`), and sculpt upturned catenary eaves (`state.api3d.pagodaRoof`), tapered `CatmullRomCurve3` trunks/bridges (`curvedTube`), FBM terrain (`fbm2`), and golden-angle `scatter`.\n"
+    "- Soft Radial-Alpha Particles & 55-70% Framing: use `THREE.CanvasTexture` (`ctx.createRadialGradient` fading to `rgba(...,0)`) on `THREE.PointsMaterial` (`transparent: true, depthWrite: false`), add contact shadows, and frame subjects to 55-70% of the viewport."
 )
 
 VERLET_CONTINUUM_CRAFT_GUIDE: str = (
@@ -215,10 +214,10 @@ VERLET_CONTINUUM_CRAFT_GUIDE: str = (
 )
 
 WEBGL_SDF_CRAFT_GUIDE: str = (
-    "WEBGL2 PROCEDURAL SDF RAYMARCHING & VOLUMETRIC SHADER CRAFT:\n"
-    "- Signed Distance Composition (`mapScene(p, t) -> vec2(dist, matId)`): blend primitives via polynomial smooth-min `smin(a, b, k)`, domain repetition/folding, `rot2` twists, and `fbm(p)` displacement — NEVER isolated unblended spheres.\n"
-    "- CRITICAL Volumetric Radiative Transfer (`renderRay(ro, rd, t)`): initialize `vec3 glow = vec3(0.0); float trans = 1.0;`; decay `trans` ONLY inside dense disk/nebula volume (`if (localDens > 0.001) { glow += trans * diskCol * localDens * stepLen; trans *= exp(-localDens * stepLen); }` — NEVER decay `trans` in empty vacuum!), break with `surfaceCol = vec3(0.0)` when `r < rHorizon`, and at the end `return surfaceCol * trans + glow;` (NEVER multiply `glow * trans` at the end, which would erase foreground disk glow over the black hole!). Tint accretion disks with Doppler shift (`mix(vec3(1.0, 0.38, 0.08), vec3(0.60, 0.86, 1.0), clamp(0.5 + 0.5 * doppler, 0.0, 1.0))`).\n"
-    "- Pinpoint Optical Stars & Filmic Stability: render stars via smooth sub-cell distance (`vec3 sc = floor(rd * 180.0); vec3 sf = fract(rd * 180.0) - 0.5; float st = smoothstep(0.14, 0.0, length(sf)) * step(0.986, hash(sc));` — NEVER blocky `floor(rd*N)` cubes!), bound loops (`i < 88`), guard denominators (`max(..., 1e-4)`), and tone-map via `acesToneMap`."
+    "WEBGL2 PROCEDURAL SDF RAYMARCHING & NATURAL PHYSICAL OPTICS CRAFT:\n"
+    "- True Cosmic / Atmospheric Backgrounds: for space/astrophysics, `getBackground(rd, t)` MUST render deep pitch-black cosmos (`vec3(0.004, 0.007, 0.018)`) with subtle cool/warm starlight and faint dust — NEVER muddy brown/taupe `PAL_BG` fog!\n"
+    "- Separate Solid SDFs from Translucent Gas Volumes: keep ONLY solid surfaces in opaque `mapScene` hits; integrate gaseous accretion disks, nebulae, clouds, and plasma as smooth continuous 3D density fields (`rho(p)` = radial ring profile * Gaussian vertical falloff `exp(-abs(p.y)*14.0)` * multi-octave FBM spiral filaments — NEVER hard opaque `smin` shells with plastic stair-stepped rings!).\n"
+    "- Physical Blackbody & Radiative Transfer (`renderRay`): accumulate `glow += trans * blackbodyCol * rho * stepLen; trans *= exp(-rho * stepLen);` (continuous Planckian spectrum from deep crimson-red outer gas -> incandescent white-gold innerphoton ring -> cool sapphire-blue Doppler approaching side; `r < rHorizon -> surfaceCol = vec3(0.0); break;`), pinpoint sub-cell stars (`smoothstep(0.13, 0.0, length(fract(rd*190.0)-0.5))`), and `return surfaceCol * trans + glow;`."
 )
 
 ANTI_AI_VISUAL_JUDGE_RUBRIC: str = (
@@ -575,6 +574,14 @@ def build_web_craft_guidance(prompt: str, domain: str = "interactive_app") -> st
     else:
         domain_block = _editorial_or_app_craft_lines(raw)
 
+    if effective_dom in ("3d_scene", "shader_sdf", "game_2d") and not has_explicit_user_aesthetic(raw):
+        return (
+            f"{CRAFT_HINT_HEADER} (DEFAULT DIRECTION — USER CONSTRAINTS ALWAYS OVERRIDE)\n"
+            f"- HUD Typography Reference: {direction.name} (`{direction.key}`, {direction.fonts}, `tabular-nums` metrics, zero HUD overlap). "
+            f"IMPORTANT COLOR RULE: DO NOT restrict the 3D scene, shader, or game world to a 4-color UI palette — derive rich, physically natural colors directly from real-world materials, sky, water, foliage, and spectral optics!\n"
+            f"- Ban AI Tells: NO dark-navy rounded-pill header bars, monochrome orange/brown color-washing, emoji-as-icons, or `ctx.arc` stick-figure art ({avoid_str}).\n"
+            f"{domain_block}"
+        )
     return (
         f"{CRAFT_HINT_HEADER} (DEFAULT DIRECTION — USER CONSTRAINTS ALWAYS OVERRIDE)\n"
         f"- Direction: {direction.name} (`{direction.key}`). {user_override_note}\n"

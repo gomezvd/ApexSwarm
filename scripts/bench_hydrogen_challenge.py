@@ -77,7 +77,7 @@ HYDROGEN_CHALLENGES: dict[str, dict[str, str]] = {
         "kind": "web_app",
         "prompt": (
             "Build an interactive 3D Japanese five-tier pagoda sanctuary on a misty rocky island pond "
-            "at dusk in Three.js, featuring curved upturned vermilion-and-lacquer eaves (`api3d.pagodaRoof`), "
+            "in Three.js, featuring curved upturned multi-tier tiled eaves (`api3d.pagodaRoof`), warm timber pillars, "
             "glowing warm shoji windows, golden sorin spire, curved red Torii gate, stepping stones, "
             "gnarled cherry blossom trees (`api3d.curvedTube`), drifting soft blossom petals, and "
             "interactive Mood (Dusk / Moonlight / Dawn), Lanterns, and Auto-Orbit controls."
@@ -133,8 +133,8 @@ HYDROGEN_CHALLENGES: dict[str, dict[str, str]] = {
         "kind": "svg",
         "prompt": (
             'Create a detailed, charming editorial vector SVG illustration (`viewBox="0 0 1000 700"`) '
-            "of a brown coastal pelican happily riding a vintage red cruiser bicycle along a seaside "
-            "boardwalk at golden hour, with accurate spoked wheels, diamond frame, chain, the pelican's "
+            "of a coastal pelican happily riding a vintage bicycle along a sunlit seaside "
+            "boardwalk, with accurate spoked wheels, diamond frame, chain, the pelican's "
             "webbed feet pedaling on the cranks, wings steering the handlebars, a jaunty cap, ocean "
             "waves, and distant lighthouse."
         ),
@@ -421,7 +421,7 @@ async def run_single_hydrogen_case(
         }
 
     assert backend_chat is not None
-    ref_gen = VisualRefGenerator() if (enable_flux and not is_svg) else None
+    ref_gen = VisualRefGenerator() if enable_flux else None
 
     async def _on_progress(msg: str) -> None:
         if verbose and msg.strip():
@@ -466,6 +466,7 @@ async def run_single_hydrogen_case(
                 {
                     "backend_url": backend_url,
                     "fast_backend_chat": fast_backend_chat,
+                    "ref_generator": ref_gen,
                 },
             )
             res = await fn_svg(

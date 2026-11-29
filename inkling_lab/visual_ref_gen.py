@@ -1319,6 +1319,92 @@ class VisualRefGenerator:
                 elapsed = time.perf_counter() - t0
                 return png_bytes, elapsed
 
+    async def generate_svg_grid_reference(
+        self,
+        subject_prompt: str,
+        viewbox_w: int = 1000,
+        viewbox_h: int = 700,
+        width: int = 768,
+        height: int = 544,
+        steps: int = 4,
+        seed: int = 42,
+    ) -> dict[str, Any] | None:
+        """Synthesize a single-frame vector-style reference + 0..1000x0..700 coordinate ruler grid, then free Metal RAM."""
+        if not subject_prompt or not subject_prompt.strip() or not self.is_available():
+            return None
+        clean_subj = " ".join(subject_prompt.strip().split())[:420]
+        art_prompt = (
+            f"Full-bleed edge-to-edge flat vector illustration of {clean_subj}, filling 100% of the canvas from edge to edge with NO border, NO margin, and NO rounded frame. "
+            "Single unified scene (NOT a split grid or multi-panel sheet), crisp clean flat color shapes, sharp silhouette separation, "
+            "natural lifelike daylight colors, zero text or labels."
+        )
+        try:
+            res = await self._request_image_png(
+                prompt=art_prompt,
+                width=width,
+                height=height,
+                steps=steps,
+                seed=seed,
+                negative_prompt="split screen, 2x2 grid, multiple panels, text, watermark, blurry, muddy brown monochrome",
+            )
+            await self.release_metal_memory()
+            if res is None:
+                return None
+            png_bytes, elapsed = res
+            try:
+                from PIL import Image, ImageDraw
+            except Exception:
+                mime, b64, _, _ = encode_png_to_jpeg_b64(png_bytes, quality=84)
+                return {"clean_data_url": f"data:{mime};base64,{b64}", "grid_data_url": f"data:{mime};base64,{b64}", "png_bytes": png_bytes, "samples": [], "elapsed_sec": elapsed}
+            import io as _io, base64 as _b64
+            with Image.open(_io.BytesIO(png_bytes)) as raw_im:
+                rgb_im = raw_im.convert("RGB")
+                im_w, im_h = rgb_im.size
+                # Sample a 5x3 grid of natural hex colors across the image
+                samples: list[str] = []
+                for gy in (0.15, 0.50, 0.85):
+                    row_s = []
+                    for gx in (0.18, 0.38, 0.50, 0.65, 0.82):
+                        px_r, px_g, px_b = rgb_im.getpixel((min(im_w - 1, int(gx * im_w)), min(im_h - 1, int(gy * im_h))))
+                        row_s.append(f"({int(gx*viewbox_w)},{int(gy*viewbox_h)})=#{px_r:02x}{px_g:02x}{px_b:02x}")
+                    samples.append(", ".join(row_s))
+                clean_buf = _io.BytesIO()
+                rgb_im.save(clean_buf, format="JPEG", quality=85)
+                clean_b64 = _b64.b64encode(clean_buf.getvalue()).decode("ascii")
+
+                grid_im = rgb_im.copy().convert("RGBA")
+                overlay = Image.new("RGBA", grid_im.size, (0, 0, 0, 0))
+                draw = ImageDraw.Draw(overlay)
+                for vx in range(100, viewbox_w, 100):
+                    x_px = int(round(vx / viewbox_w * im_w))
+                    draw.line([(x_px, 0), (x_px, im_h)], fill=(255, 255, 255, 92), width=1)
+                    draw.line([(x_px + 1, 0), (x_px + 1, im_h)], fill=(0, 0, 0, 72), width=1)
+                    draw.rectangle([x_px + 2, 2, x_px + 28, 14], fill=(0, 0, 0, 155))
+                    draw.text((x_px + 4, 3), str(vx), fill=(255, 255, 255, 235))
+                for vy in range(100, viewbox_h, 100):
+                    y_px = int(round(vy / viewbox_h * im_h))
+                    draw.line([(0, y_px), (im_w, y_px)], fill=(255, 255, 255, 92), width=1)
+                    draw.line([(0, y_px + 1), (im_w, y_px + 1)], fill=(0, 0, 0, 72), width=1)
+                    draw.rectangle([2, y_px + 2, 28, y_px + 14], fill=(0, 0, 0, 155))
+                    draw.text((4, y_px + 3), str(vy), fill=(255, 255, 255, 235))
+                comp = Image.alpha_composite(grid_im, overlay).convert("RGB")
+                grid_buf = _io.BytesIO()
+                comp.save(grid_buf, format="JPEG", quality=86)
+                grid_b64 = _b64.b64encode(grid_buf.getvalue()).decode("ascii")
+                return {
+                    "clean_data_url": f"data:image/jpeg;base64,{clean_b64}",
+                    "grid_data_url": f"data:image/jpeg;base64,{grid_b64}",
+                    "png_bytes": png_bytes,
+                    "samples": samples,
+                    "elapsed_sec": round(float(elapsed), 3),
+                }
+        except Exception:
+            try:
+                await self.release_metal_memory()
+            except Exception:
+                pass
+            return None
+
     async def generate_concept_sheet(
         self,
         subject_prompt: str,

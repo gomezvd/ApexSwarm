@@ -122,7 +122,7 @@ async def plan_injected_code_completion(
     code_fence_lang: str = "javascript",
     max_tokens: int = 3200,
     temperature: float = 0.35,
-    timeout_sec: float = 120.0,
+    timeout_sec: float = 210.0,
     session: Any = None,
     extra_stops: Sequence[str] | None = None,
     _allow_in_pytest: bool = False,
@@ -152,15 +152,22 @@ async def plan_injected_code_completion(
                 for es in extra_stops:
                     if es and es not in stop_seqs:
                         stop_seqs.append(es)
+            formatted_prompt = format_inkling_plan_injected_prompt(
+                system=system,
+                user=user,
+                injected_plan=injected_plan,
+                code_fence_lang=code_fence_lang,
+            )
+            eff_max_toks = int(max_tokens)
+            if not _allow_in_pytest and not os.environ.get("PYTEST_CURRENT_TEST"):
+                slot_ctx = int(os.environ.get("APEX_FAST_SLOT_CTX", "8192") or 8192)
+                est_in = int(len(formatted_prompt) / 3.0) + 128
+                if est_in < slot_ctx - 640:
+                    eff_max_toks = min(eff_max_toks, slot_ctx - est_in)
             comp_payload: dict[str, Any] = {
                 "model": model,
-                "prompt": format_inkling_plan_injected_prompt(
-                    system=system,
-                    user=user,
-                    injected_plan=injected_plan,
-                    code_fence_lang=code_fence_lang,
-                ),
-                "max_tokens": int(max_tokens),
+                "prompt": formatted_prompt,
+                "max_tokens": eff_max_toks,
                 "temperature": float(temperature),
                 "stop": stop_seqs,
             }
