@@ -735,7 +735,7 @@ def normalize_slot_spec(
     default_title = (
         "Relativistic Shader Lab"
         if domain == "shader_sdf"
-        else "Kyoto Diorama Studio"
+        else "3D Interactive Studio"
         if domain == "3d_scene"
         else "Interactive Simulation Lab"
         if domain == "interactive_app"
