@@ -337,6 +337,12 @@ async def _live_web_search_grounding(
     await on_progress(
         f"[ApexSwarm · Deep Research · Live Web] Retrieved {len(deduped)} live web sources.\n"
     )
+    chat_lines = [f"### 🔎 Fuentes encontradas en vivo ({len(deduped)} resultados)\n"]
+    for i, it in enumerate(deduped[:8], 1):
+        d_str = f" · *{it['date']}*" if it["date"] else ""
+        chat_lines.append(f"{i}. **[{it['title']}]({it['url']})** (*{it['source']}*{d_str})")
+    chat_lines.append("\n*Analizando hallazgos en paralelo...*\n\n---\n\n")
+    await on_progress("@@CHAT@@" + "\n".join(chat_lines))
     return "\n".join(lines)[:9000], seen_urls
 
 
@@ -353,9 +359,13 @@ async def run_research_pipeline(
     agg_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     level = str(cprof.get("level") or "balanced")
     is_eco = bool(cprof.get("eco"))
+    wants_html = bool(
+        re.search(r"\b(?:html|p[aá]gina|webpage|web\s*page|informe\s+html|reporte\s+html|dashboard|presentaci[oó]n)\b", prompt, re.I)
+    )
+    use_fast_phase2 = bool(getattr(proxy, "is_hybrid", False)) and level == "balanced"
     k_lanes = 2 if is_eco else (4 if level in ("deep", "ultra") else 3)
-    lane_max_tok = min(max(int(body.get("max_tokens") or 0), int(cprof.get("general_fast_max_tok") or 4096)), 4096)
-    synth_max_tok = max(int(body.get("max_tokens") or 0), int(cprof.get("max_tok_exec") or 16384))
+    lane_max_tok = 2048 if (is_eco or level == "balanced") else 3072
+    synth_max_tok = min(max(int(body.get("max_tokens") or 0), int(cprof.get("max_tok_exec") or 10240)), 12288)
     allowed_urls = extract_context_urls(messages)
 
     # Phase 1: Orthogonal research decomposition
@@ -367,7 +377,7 @@ async def run_research_pipeline(
     allowed_urls |= web_urls
 
     # Phase 2: Parallel Multi-Angle Analysis over Zero-Copy shared KV prefix
-    is_quant = _looks_quantitative_reasoning(prompt)
+    is_quant = _looks_quantitative_reasoning(prompt) and not wants_html
     await on_progress(
         f"[ApexSwarm · Deep Research · Phase 2 · {level}] Running {k_lanes} orthogonal research lanes"
         + (" + Python quantitative verifier...\n" if is_quant else "...\n")
@@ -379,7 +389,8 @@ async def run_research_pipeline(
     )
     grounding_note = (
         "\n\n[Grounding rule: Cite ONLY sources/URLs explicitly present in the [Live Web Search Results] or conversation context. "
-        "Do NOT invent URLs, DOIs, or fake citations; explicitly distinguish verified live reports from uncorroborated rumors.]"
+        "Do NOT invent URLs, DOIs, or fake citations; explicitly distinguish verified live reports from uncorroborated rumors. "
+        "Be concise, structured, and high-signal (max ~600 words).]"
     )
 
     def _make_research_msgs(axis: str) -> list[dict[str, Any]]:
@@ -397,8 +408,8 @@ async def run_research_pipeline(
             sub_msgs[-1] = last
         return sub_msgs
 
-    lane_efforts = ("medium", "medium", "high", "medium") if level in ("deep", "ultra") else ("medium", "medium", "low")
-    lane_temps = (0.3, 0.45, 0.35, 0.5)
+    lane_efforts = ("low", "low", "medium") if level in ("deep", "ultra") else ("none" if use_fast_phase2 else "low", "none" if use_fast_phase2 else "low")
+    lane_temps = (0.3, 0.45, 0.35)
 
     async def _run_research_lane(idx: int) -> dict[str, Any]:
         return await proxy._backend_chat(
@@ -408,7 +419,8 @@ async def run_research_pipeline(
                 "max_tokens": lane_max_tok,
                 "temperature": lane_temps[idx % len(lane_temps)],
                 "reasoning_effort": lane_efforts[idx % len(lane_efforts)],
-            }
+            },
+            use_fast=use_fast_phase2,
         )
 
     py_task = (
@@ -455,6 +467,17 @@ async def run_research_pipeline(
 
     if not analyses and not py_evidence:
         return {"role": "assistant", "content": ""}, "stop", agg_usage
+
+    # Stream an immediate intermediate summary to the chat before Phase 3 builds the final deliverable
+    if analyses:
+        preview_parts = ["### 🧠 Resumen intermedio del análisis\n"]
+        for lbl, txt in analyses[:2]:
+            clean_p = re.sub(r"```.*?```", "", txt, flags=re.S).strip()
+            snippet = clean_p[:520].rsplit(" ", 1)[0] + ("…" if len(clean_p) > 520 else "")
+            preview_parts.append(f"**{lbl}:**\n{snippet}\n")
+        if wants_html:
+            preview_parts.append("*Generando el informe editorial HTML5 final...*\n\n---\n\n")
+        await on_progress("@@CHAT@@" + "\n".join(preview_parts))
 
     # Phase 3: Editorial Research Synthesis (never minimal effort!)
     await on_progress(
@@ -504,14 +527,15 @@ async def run_research_pipeline(
             pass
 
     synth_user = (
-        f"Original research request:\n{prompt[:18000]}\n\n"
+        f"Original research request:\n{prompt[:12000]}\n\n"
         + (f"Research plan:\n{blueprint}\n\n" if blueprint else "")
         + (f"{web_block}\n\n" if web_block else "")
-        + "\n\n".join(f"--- {lbl} ---\n{txt[:20000]}" for lbl, txt in analyses)
+        + "\n\n".join(f"--- {lbl} ---\n{txt[:6500]}" for lbl, txt in analyses)
         + py_block
     )
 
     synth_effort = "high" if level in ("deep", "ultra") else "medium"
+    synth_think_cap = 2048 if level in ("deep", "ultra") else 1024
     synth_out = await proxy._backend_chat(
         {
             "model": proxy.backend_model,
@@ -522,7 +546,7 @@ async def run_research_pipeline(
             "max_tokens": synth_max_tok,
             "temperature": 0.25,
             "reasoning_effort": synth_effort,
-            "thinking_token_budget": min(int(cprof.get("synth_thinking_budget") or 2048), synth_max_tok // 3),
+            "thinking_token_budget": min(int(cprof.get("synth_thinking_budget") or synth_think_cap), synth_think_cap),
         }
     )
     _add_swarm_usage(agg_usage, synth_out.get("usage") or {})

@@ -1990,6 +1990,9 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
             async def _emit_prog(msg: str):
+                if isinstance(msg, str) and msg.startswith("@@CHAT@@"):
+                    await q.put(("chat_chunk", msg[8:]))
+                    return
                 await q.put(("reasoning", msg))
 
             async def _runner():
@@ -2120,6 +2123,15 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                             "model": req_model,
                             "choices": [{"index": 0, "delta": {"reasoning_content": payload}, "finish_reason": None}],
                             "x_apex_event": {"type": "progress", "message": str(payload).strip()},
+                        }
+                        yield f"data: {json.dumps(ch, ensure_ascii=False)}\n\n"
+                    elif kind == "chat_chunk":
+                        ch = {
+                            "id": req_id,
+                            "object": "chat.completion.chunk",
+                            "created": created,
+                            "model": req_model,
+                            "choices": [{"index": 0, "delta": {"content": payload}, "finish_reason": None}],
                         }
                         yield f"data: {json.dumps(ch, ensure_ascii=False)}\n\n"
                     elif kind == "err":
