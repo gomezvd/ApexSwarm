@@ -93,6 +93,7 @@ class Swarm:
         fast_transcribe_model: str | None = None,
         enable_inline_code_tir: bool = True,
         enable_brute_fuzz: bool = True,
+        skip_stage_a: bool = False,
     ):
         self.session, self.endpoint, self.model = session, endpoint, model
         self.fast_endpoint = fast_endpoint.rstrip("/") if fast_endpoint else None
@@ -103,6 +104,7 @@ class Swarm:
         self.fast_cascade_exit = bool(fast_cascade_exit)
         self.enable_inline_code_tir = bool(enable_inline_code_tir)
         self.enable_brute_fuzz = bool(enable_brute_fuzz)
+        self.skip_stage_a = bool(skip_stage_a)
         self.p, self.lanes = problem, lanes
         self.on_progress = on_progress
         self.max_tokens_cap = max_tokens_cap
@@ -179,7 +181,11 @@ class Swarm:
             eff = "none"
         elif stage in _minimal_think_stages or (stage in {"program", "direct_candidate"} and budget <= 640) or (stage == "audit_program" and budget <= 512):
             eff = "minimal"
-        elif (stage in {"independent", "direct_high"} or budget >= 1280) and self.lanes > 8:
+        elif (
+            stage in {"independent", "direct_high"}
+            or (stage in {"solver", "spec_repair", "repair", "repair_clean_room"} and (budget >= 768 or self.skip_stage_a))
+            or (budget >= 1280 and self.lanes > 8)
+        ):
             eff = "medium"
         else:
             eff = "low"
@@ -187,7 +193,12 @@ class Swarm:
         if stage in {"headroom_solver", "headroom_harvest"}:
             eff_max_tok = int(limit)
         else:
-            eff_max_tok = max(limit, 10240) if eff in ("medium", "high", "xhigh") else (max(limit, 8192) if stage in _sample_stages else limit)
+            _deep_floor = 24576 if self.skip_stage_a else 16384
+            eff_max_tok = (
+                max(limit, _deep_floor)
+                if eff in ("medium", "high", "xhigh")
+                else (max(limit, 8192) if stage in _sample_stages else limit)
+            )
             if self.max_tokens_cap is not None and stage in _sample_stages:
                 eff_max_tok = min(eff_max_tok, int(self.max_tokens_cap))
         use_fast_transcribe = bool(stage == "fast_harvest" and self.fast_transcribe_endpoint and self.fast_transcribe_model)
@@ -947,9 +958,60 @@ class Swarm:
         cand_budget: dict[str, int] = {}
         suites: list[str] = []
 
-        # ---- ADAPTIVE 2-STAGE CASCADE (Fast-4 -> Deep-8 ONLY on disagreement/failure!) ----
+        # ---- DIRECT DEEP WAVE (v0.2.0+: jev:strong_direct & no public stdio oracle -> 2 deep 24K lanes: Clean-Direct + PlanSearch, high tok/s, zero premature kill) ----
         use_cascade = self.lanes >= 8 and nsol >= 6
-        if use_cascade:
+        if self.skip_stage_a and len(stdio_public_ex) < 2:
+            deep_n = 2
+            nt_direct = min(2, ntests)
+            deep_buds = [1536, 1280][:deep_n]
+            await self._progress(
+                f"[ApexSwarm · Direct Deep Wave] Clean-direct + PlanSearch ({deep_n}x 24K medium) + {nt_direct} blind tests...\n"
+            )
+            t0_direct = len(self.trace)
+            clean_direct_coro = self.ask(
+                "solver",
+                "Implement the complete requested solution cleanly and thoroughly. Output ONLY the final executable code.",
+                24576,
+                deep_buds[0],
+                effort="medium",
+            )
+            d_sol_tasks = [asyncio.create_task(clean_direct_coro)] + [
+                asyncio.create_task(_make_solver_coro(i, deep_buds[i], False, effort_override="medium"))
+                for i in range(1, deep_n)
+            ]
+            d_test_tasks = [asyncio.create_task(_make_test_coro(i)) for i in range(nt_direct)]
+            p_dsol, p_dtest = set(d_sol_tasks), set(d_test_tasks)
+            # Wait for at least 1 solver + all blind tests, then give the 2nd deep lane a generous 120s window
+            done_dsol = done_dtest = 0
+            while (p_dsol and done_dsol < 1) or (p_dtest and done_dtest < nt_direct):
+                done_d, _ = await asyncio.wait(p_dsol | p_dtest, return_when=asyncio.FIRST_COMPLETED)
+                for t in done_d:
+                    if t in p_dsol:
+                        p_dsol.remove(t)
+                        _r_txt = "" if (t.cancelled() or t.exception() is not None) else (t.result() or "")
+                        if extract_code_block(_r_txt, kind) or (len(_r_txt.strip()) >= 80):
+                            done_dsol += 1
+                    elif t in p_dtest:
+                        p_dtest.remove(t)
+                        done_dtest += 1
+            rem_d = p_dsol | p_dtest
+            if rem_d:
+                _, rem_d = await asyncio.wait(rem_d, timeout=120.0)
+                for t in rem_d:
+                    t.cancel()
+                if rem_d:
+                    await asyncio.gather(*rem_d, return_exceptions=True)
+
+            def _dval(t):
+                if t.cancelled():
+                    return ""
+                exc = t.exception()
+                return "" if exc is not None else t.result()
+
+            direct_rows = [r for r in self.trace[t0_direct:] if r.get("stage") == "solver"]
+            _ingest_solvers([_dval(t) for t in d_sol_tasks], deep_buds, direct_rows, candidates, cand_trunc, cand_budget)
+            suites = _expand_suites([_dval(t) for t in d_test_tasks])
+        elif use_cascade:
             fast_buds = [192, 320, 448, 640]
             _aggr_nt = os.environ.get("APEX_AGGRESSIVE_CASCADE_EXIT", "").strip().lower() in ("1", "true", "yes")
             fast_nt = min(2, ntests) if (_aggr_nt and self.fast_cascade_exit and not self.strict_fast_hit) else min(3, ntests)
@@ -1406,10 +1468,10 @@ class Swarm:
                 )
                 th_raw = await self.ask(
                     "headroom_harvest",
-                    "You already derived the core algorithm in the partial reasoning trace below, but hit the 8K token limit before emitting code. "
+                    "You already derived the core algorithm in the partial reasoning trace below, but hit the token limit before emitting code. "
                     "Finish the final step concisely without restarting from scratch, and output ONLY the complete, clean, runnable final code:\n\n"
-                    "<partial_analysis>\n" + best_reason[-5000:] + "\n</partial_analysis>",
-                    16384,
+                    "<partial_analysis>\n" + best_reason[-6000:] + "\n</partial_analysis>",
+                    24576,
                     512,
                     effort="none",
                 )
@@ -1432,9 +1494,9 @@ class Swarm:
                 hr_raw = await self.ask(
                     "headroom_solver",
                     "Implement the complete requested solution cleanly and concisely. Output ONLY the final executable code.",
-                    16384,
+                    24576,
                     1536,
-                    effort="high",
+                    effort="medium",
                 )
                 hr_code = _extract_or_raw_code(hr_raw)
                 if hr_code:

@@ -223,7 +223,11 @@ class ApexSwarmProxy:
         loop_id = id(asyncio.get_running_loop())
         sem = self._heavy_stage_b_sems.get(loop_id)
         if sem is None:
-            sem = asyncio.Semaphore(1)
+            try:
+                heavy_cap = max(1, int(os.environ.get("APEX_HEAVY_CONCURRENCY", "1") or "1"))
+            except Exception:
+                heavy_cap = 1
+            sem = asyncio.Semaphore(heavy_cap)
             self._heavy_stage_b_sems[loop_id] = sem
         return sem
 
@@ -1307,7 +1311,11 @@ class ApexSwarmProxy:
             prob,
             swarm_lanes,
             on_progress=on_progress,
-            max_tokens_cap=int(cprof["swarm_max_tok_cap"]),
+            max_tokens_cap=(
+                max(int(cprof["swarm_max_tok_cap"]), 24576)
+                if decision.route_mode == "strong_direct"
+                else int(cprof["swarm_max_tok_cap"])
+            ),
             fast_endpoint=self.fast_backend_url if allow_fast_swarm else None,
             fast_model=self.fast_backend_model if allow_fast_swarm else None,
             strict_fast_hit=(decision.route_mode in ("strong_direct", "hybrid_cascade")),
@@ -1318,6 +1326,7 @@ class ApexSwarmProxy:
             ),
             fast_transcribe_endpoint=self.fast_backend_url if self.is_hybrid else None,
             fast_transcribe_model=self.fast_backend_model if self.is_hybrid else None,
+            skip_stage_a=(decision.route_mode == "strong_direct"),
         )
         with apex_sandbox.sandbox_scope():
             answer = await swarm.solve()
