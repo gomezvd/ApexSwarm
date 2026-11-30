@@ -521,13 +521,14 @@ async def run_research_pipeline(
                                 "2. **Análisis técnico** (mechanisms, real feasibility, and state of the art)\n"
                                 "3. **Impacto tecnológico y económico** (concrete sectors, risks, and opportunities)\n"
                                 "4. **Qué sigue sin verificar y caveats**\n"
-                                "Be dense, concrete, and insightful (400-600 words). Never invent dates or claim format conflicts."
+                                "Be dense, concrete, and insightful (400-600 words). Never invent dates. "
+                                "CRITICAL: Output ONLY plain Markdown text with headings and bullet points — NEVER output HTML, CSS, <!DOCTYPE, or code fences."
                             ),
                         },
                         {
                             "role": "user",
                             "content": (
-                                f"Topic: {prompt[:1500]}\n\n"
+                                f"Research topic (summarize in plain Markdown only): {re.sub(r'(?i)(?:y\\s+que\\s+me\\s+)?gener[ae]\\w*\\s+un\\s+html[^.,;\\n]*', '', prompt[:1200]).strip()}\n\n"
                                 + (f"{web_block[:6000]}\n\n" if web_block else "")
                                 + "\n\n".join(f"--- {lbl} ---\n{txt[:3500]}" for lbl, txt in analyses)
                             ),
@@ -541,6 +542,8 @@ async def run_research_pipeline(
             )
             _add_swarm_usage(agg_usage, inter_out.get("usage") or {})
             inter_text = (((inter_out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            if inter_text.lower().startswith(("```html", "<!doctype", "<html")):
+                inter_text = ""
         except Exception:
             inter_text = ""
         if inter_text:
