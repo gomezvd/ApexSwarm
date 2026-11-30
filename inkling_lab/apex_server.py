@@ -877,8 +877,21 @@ class ApexSwarmProxy:
         sess = await self.session()
         cprof = resolve_compute_profile(body, eco_mode=self.eco_mode)
 
+        if decision.problem_kind == "image_gen":
+            return await web_svg_pipeline.run_image_gen_pipeline(self, prompt, body, on_progress)
+
         if decision.problem_kind == "svg":
             return await web_svg_pipeline.run_svg_pipeline(self, prompt, contract, cprof, on_progress)
+
+        prior_html_for_edit = web_svg_pipeline.extract_prior_html_artifact_for_edit(
+            non_sys, current_request, decision.problem_kind
+        )
+        if prior_html_for_edit:
+            inc_res = await web_svg_pipeline.run_web_app_incremental_edit(
+                self, prior_html_for_edit, current_request, on_progress
+            )
+            if inc_res and inc_res.get("content"):
+                return inc_res
 
         if decision.problem_kind == "web_app":
             return await web_svg_pipeline.run_web_app_pipeline(
@@ -1633,6 +1646,57 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             ],
         }
 
+    @app.post("/v1/images/generations")
+    async def images_generations(request: Request):
+        body = await request.json()
+        prompt = str(body.get("prompt") or "").strip()
+        if not prompt:
+            return JSONResponse({"error": {"message": "prompt is required"}}, status_code=400)
+        width = int(body.get("width") or 1024)
+        height = int(body.get("height") or 1024)
+        size_str = str(body.get("size") or "").strip().lower()
+        if "x" in size_str:
+            try:
+                sw, sh = size_str.split("x", 1)
+                width, height = int(sw), int(sh)
+            except Exception:
+                pass
+        steps = int(body.get("steps") or 0)
+        seed = body.get("seed")
+        rg = web_svg_pipeline._get_shared_ref_gen()
+        if rg is None or not getattr(rg, "is_available", lambda: False)():
+            return JSONResponse(
+                {"error": {"message": "Local image generation server (mflux_server.py) is unavailable"}},
+                status_code=503,
+            )
+        asset = await rg.generate_image(
+            prompt,
+            width=width,
+            height=height,
+            steps=steps,
+            seed=int(seed) if seed is not None else None,
+            release_after=True,
+        )
+        if asset is None or not getattr(asset, "data_b64", ""):
+            return JSONResponse(
+                {"error": {"message": "Image generation failed"}},
+                status_code=500,
+            )
+        resp_fmt = str(body.get("response_format") or "b64_json").strip().lower()
+        item: dict[str, Any] = {
+            "b64_json": asset.data_b64,
+            "revised_prompt": asset.prompt,
+        }
+        if resp_fmt == "url":
+            item["url"] = asset.data_url
+        return JSONResponse(
+            {
+                "created": int(time.time()),
+                "model": asset.provider,
+                "data": [item],
+            }
+        )
+
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request):
         body = await request.json()
@@ -1761,6 +1825,8 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                                             except Exception:
                                                 pass
                                 yield raw
+                    except (asyncio.CancelledError, ConnectionResetError, aiohttp.ClientConnectionResetError):
+                        return
                     finally:
                         proxy._inflight.pop(rid, None)
                         dt_fast = time.perf_counter() - t_s0

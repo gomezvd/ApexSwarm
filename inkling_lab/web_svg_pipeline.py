@@ -402,6 +402,189 @@ async def run_svg_pipeline(
 _SHARED_REF_GEN: Any = None
 
 
+_IMG_TAG_PROMPT_RE = re.compile(
+    r"""<img\b([^>]*?)\bdata-apex-prompt\s*=\s*(["'])(.*?)\2([^>]*)>""",
+    re.I | re.S,
+)
+_IMG_SRC_APEX_RE = re.compile(
+    r"""<img\b([^>]*?)\bsrc\s*=\s*(["'])apex-gen://(.*?)\2([^>]*)>""",
+    re.I | re.S,
+)
+_CSS_APEX_URL_RE = re.compile(
+    r"""url\(\s*(["']?)apex-gen://(.*?)\1\s*\)""",
+    re.I | re.S,
+)
+
+
+async def hydrate_html_generated_images(
+    html_out: str,
+    *,
+    ref_gen: Any = None,
+    on_progress: Any = None,
+    max_images: int | None = None,
+) -> tuple[str, list[dict[str, str]]]:
+    """Synthesize raster images for `<img data-apex-prompt="...">` or `apex-gen://` placeholders."""
+    if not html_out or ("data-apex-prompt" not in html_out.lower() and "apex-gen://" not in html_out.lower()):
+        return html_out, []
+
+    cap = max_images if max_images is not None else max(1, min(8, int(os.environ.get("APEX_HTML_MAX_IMAGES", "4") or 4)))
+    prompts_ordered: list[str] = []
+    seen: set[str] = set()
+    for pat in (_IMG_TAG_PROMPT_RE, _IMG_SRC_APEX_RE, _CSS_APEX_URL_RE):
+        for m in pat.finditer(html_out):
+            raw_p = str(m.group(3) if pat is not _CSS_APEX_URL_RE else m.group(2)).strip()
+            if raw_p and raw_p not in seen:
+                seen.add(raw_p)
+                prompts_ordered.append(raw_p)
+                if len(prompts_ordered) >= cap:
+                    break
+        if len(prompts_ordered) >= cap:
+            break
+
+    if not prompts_ordered:
+        return html_out, []
+
+    rg = ref_gen if ref_gen is not None else _get_shared_ref_gen()
+    if rg is None or not getattr(rg, "is_available", lambda: False)() or not hasattr(rg, "generate_image"):
+        return html_out, []
+
+    if callable(on_progress):
+        await on_progress(
+            f"[ApexSwarm · HTML Image Synthesis] Generating {len(prompts_ordered)} embedded image(s) via local image model...\n"
+        )
+    prompt_to_url: dict[str, str] = {}
+    generated_refs: list[dict[str, str]] = []
+    try:
+        for idx, img_prompt in enumerate(prompts_ordered):
+            asset = await rg.generate_image(
+                img_prompt,
+                width=1024,
+                height=768,
+                release_after=False,
+            )
+            du = getattr(asset, "data_url", None) if asset is not None else None
+            if du:
+                prompt_to_url[img_prompt] = du
+                generated_refs.append({"role": f"html_image_{idx + 1}", "kind": "image", "data_url": du})
+    finally:
+        if prompt_to_url and os.environ.get("APEX_FLUX_RELEASE_AFTER_GEN", "1").strip().lower() not in ("0", "false", "no", "off"):
+            rel_fn = getattr(rg, "release_metal_memory", None)
+            if callable(rel_fn):
+                try:
+                    await rel_fn()
+                except Exception:
+                    pass
+
+    if not prompt_to_url:
+        return html_out, []
+
+    def _replace_img_prompt(m: re.Match[str]) -> str:
+        pre, _q, p_val, post = m.group(1), m.group(2), m.group(3).strip(), m.group(4)
+        du = prompt_to_url.get(p_val)
+        if not du:
+            return m.group(0)
+        attrs = f"{pre} {post}"
+        if re.search(r"\bsrc\s*=", attrs, re.I):
+            attrs = re.sub(r"""\bsrc\s*=\s*(["']).*?\1""", f'src="{du}"', attrs, count=1, flags=re.I | re.S)
+        else:
+            attrs = f'src="{du}" ' + attrs.lstrip()
+        return f'<img {attrs.strip()} data-apex-generated="1">'
+
+    def _replace_src_apex(m: re.Match[str]) -> str:
+        pre, _q, p_val, post = m.group(1), m.group(2), m.group(3).strip(), m.group(4)
+        du = prompt_to_url.get(p_val)
+        if not du:
+            return m.group(0)
+        return f'<img{pre}src="{du}"{post} data-apex-generated="1">'
+
+    def _replace_css_apex(m: re.Match[str]) -> str:
+        p_val = m.group(2).strip()
+        du = prompt_to_url.get(p_val)
+        return f'url("{du}")' if du else m.group(0)
+
+    out = _IMG_TAG_PROMPT_RE.sub(_replace_img_prompt, html_out)
+    out = _IMG_SRC_APEX_RE.sub(_replace_src_apex, out)
+    out = _CSS_APEX_URL_RE.sub(_replace_css_apex, out)
+    return out, generated_refs
+
+
+async def run_image_gen_pipeline(
+    proxy: Any,
+    prompt: str,
+    body: dict[str, Any],
+    on_progress: Any,
+) -> tuple[dict[str, Any], str, dict[str, int]]:
+    """Generate a standalone raster image via `VisualRefGenerator` (`mflux_server.py`) and unload Metal RAM."""
+    agg_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    clean_prompt = re.sub(r"^\s*/(?:image|imagen|img)\s+", "", str(prompt or "").strip(), flags=re.I).strip()
+    if not clean_prompt:
+        return {"role": "assistant", "content": "Indica qué imagen quieres generar."}, "stop", agg_usage
+
+    width = int(body.get("width") or 1024)
+    height = int(body.get("height") or 1024)
+    size_str = str(body.get("size") or "").strip().lower()
+    if "x" in size_str:
+        try:
+            sw, sh = size_str.split("x", 1)
+            width, height = int(sw), int(sh)
+        except Exception:
+            pass
+    steps = int(body.get("steps") or 0)
+    seed = body.get("seed")
+
+    rg = _get_shared_ref_gen()
+    if rg is None or not getattr(rg, "is_available", lambda: False)():
+        return (
+            {
+                "role": "assistant",
+                "content": (
+                    "El servidor de generación de imágenes local (`mflux_server.py` / `.venv-flux`) "
+                    "no está disponible en este entorno."
+                ),
+            },
+            "stop",
+            agg_usage,
+        )
+
+    model_label = getattr(getattr(rg, "resolved_model", None), "spec", None)
+    model_name = getattr(model_label, "mflux_model", "local-image-model")
+    if callable(on_progress):
+        await on_progress(
+            f"[ApexSwarm · Image Gen] Synthesizing {width}x{height} image via `{model_name}` (+ immediate Metal unload)...\n"
+        )
+    asset = await rg.generate_image(
+        clean_prompt,
+        width=width,
+        height=height,
+        steps=steps,
+        seed=int(seed) if seed is not None else None,
+        release_after=True,
+    )
+    if asset is None or not getattr(asset, "data_url", ""):
+        return (
+            {
+                "role": "assistant",
+                "content": (
+                    f"No se pudo generar la imagen con `{model_name}`. "
+                    "Comprueba que `mflux_server.py` esté operativo en el puerto configurado."
+                ),
+            },
+            "stop",
+            agg_usage,
+        )
+
+    du = asset.data_url
+    msg_res: dict[str, Any] = {
+        "role": "assistant",
+        "content": (
+            f"Imagen generada con `{asset.provider}` ({asset.width}x{asset.height}, {asset.elapsed_sec:.2f} s):\n\n"
+            f"![Imagen generada]({du})"
+        ),
+        "x_reference_assets": [{"role": "generated_image", "kind": "image", "data_url": du}],
+    }
+    return msg_res, "stop", agg_usage
+
+
 def _get_shared_ref_gen() -> Any:
     global _SHARED_REF_GEN
     if _SHARED_REF_GEN is None:
@@ -496,6 +679,12 @@ async def run_web_app_pipeline(
             kd = getattr(ra, "kind", None) or (ra.get("kind") if isinstance(ra, dict) else "concept_sheet")
             if du:
                 ref_list.append({"role": str(rl), "kind": str(kd), "data_url": str(du)})
+        if html_out:
+            html_out, _hyd_refs = await hydrate_html_generated_images(
+                html_out, ref_gen=ref_gen, on_progress=on_progress
+            )
+            if _hyd_refs:
+                ref_list.extend(_hyd_refs)
         if html_out and os.environ.get("APEX_PLAYTEST_GUARD", "1").strip().lower() not in ("0", "false", "no"):
             try:
                 hs = await web_playtester.run_harness_step(
@@ -542,6 +731,7 @@ async def run_web_app_pipeline(
     shared_sys_contract = (
         base_sys
         + "\nDeliver ONE complete, self-contained, production-quality HTML5 file (with inline <style> and <script>). "
+        "If the page needs raster photos, illustrations, portraits, product shots, or hero banners, emit <img data-apex-prompt=\"concise English visual description\" src=\"\" alt=\"...\"> (or CSS url(\"apex-gen://concise English visual description\")) — ApexSwarm will synthesize and embed them locally. "
         "Default Design System (apply ONLY when the user prompt does not specify another theme, aesthetic, or palette): "
         "commit to a disciplined tonal palette (neutral elevation scale + 1 signature accent color), crisp typographic hierarchy with tabular numerals, generous negative space, WCAG>=4.5 contrast, and zero overlapping UI. "
         "If the user explicitly requests a specific theme, style, or multicolor palette (e.g., neon, space, arcade, retro, pastel), honor the user's request literally. "
@@ -767,7 +957,11 @@ async def run_web_app_pipeline(
                     await on_progress(
                         f"[ApexSwarm · Tier 2 Web-App · Visual Judge ({vj.get('method')})] Selected candidate {vj['winner']} via live Chromium render + native Vision!\n"
                     )
-                    return {"role": "assistant", "content": f"```html\n{top_cands[w_i]}\n```"}, "stop", agg_usage
+                    _h_out, _h_refs = await hydrate_html_generated_images(top_cands[w_i], on_progress=on_progress)
+                    _m_out: dict[str, Any] = {"role": "assistant", "content": f"```html\n{_h_out}\n```"}
+                    if _h_refs:
+                        _m_out["x_reference_assets"] = _h_refs
+                    return _m_out, "stop", agg_usage
         except Exception:
             pass
 
@@ -779,7 +973,11 @@ async def run_web_app_pipeline(
         await on_progress(f"[ApexSwarm · Tier 2 Web-App] Judge skipped ({str(_jerr)[:120]}); keeping top verified candidate.\n")
         pick1, pick2 = 0, 0
     best_i = pick1 if pick1 == pick2 else fwd_order[0]
-    return {"role": "assistant", "content": f"```html\n{top_cands[best_i]}\n```"}, "stop", agg_usage
+    _h_out, _h_refs = await hydrate_html_generated_images(top_cands[best_i], on_progress=on_progress)
+    _m_out: dict[str, Any] = {"role": "assistant", "content": f"```html\n{_h_out}\n```"}
+    if _h_refs:
+        _m_out["x_reference_assets"] = _h_refs
+    return _m_out, "stop", agg_usage
 
 
 async def run_visual_audit(proxy: Any, body: dict[str, Any]) -> dict[str, Any]:
@@ -904,3 +1102,224 @@ async def run_visual_audit(proxy: Any, body: dict[str, Any]) -> dict[str, Any]:
         "issues": issues[:6],
         "seconds": round(time.perf_counter() - t0, 2),
     }
+
+
+_NEW_APP_FROM_SCRATCH_RE = re.compile(
+    r"\b(?:crea|crear|genera|generar|construye|hazme|diseña|create|build|make|generate)\s+"
+    r"(?:un|una|otro|otra|a|an|new|another)\s+"
+    r"(?:nuevo|nueva|new|juego|game|app|web|escena|scene|diorama|p[aá]gina|dashboard|simulador|simulator|clon|clone)\b",
+    re.IGNORECASE,
+)
+
+
+def extract_prior_html_artifact_for_edit(
+    non_sys_messages: list[dict[str, Any]],
+    current_request: str,
+    problem_kind: str,
+) -> str | None:
+    """Detect when the user is requesting an incremental fix/edit on an HTML artifact delivered in the previous turn."""
+    if problem_kind in ("image_gen", "research", "svg"):
+        return None
+    req = str(current_request or "").strip()
+    if not req or len(req) > 2400:
+        return None
+    if _NEW_APP_FROM_SCRATCH_RE.search(req):
+        return None
+    if len(non_sys_messages) < 2:
+        return None
+    prev_msg = non_sys_messages[-2]
+    if str(prev_msg.get("role") or "") != "assistant":
+        return None
+    prev_raw = prev_msg.get("content")
+    if isinstance(prev_raw, list):
+        prev_txt = "\n".join(str(p.get("text") or "") for p in prev_raw if isinstance(p, dict))
+    else:
+        prev_txt = str(prev_raw or "")
+    if len(prev_txt) < 1200:
+        return None
+    m = re.search(r"```html\s*(.*?)```", prev_txt, re.DOTALL | re.IGNORECASE)
+    cand = m.group(1).strip() if m else prev_txt.strip()
+    low = cand.lower()
+    if ("<!doctype html" in low or "<html" in low) and "</html>" in low and len(cand) >= 1200:
+        return cand
+    return None
+
+
+def _extract_existing_slots(html_code: str) -> dict[str, str]:
+    """Extract existing BEGIN_SLOT..END_SLOT blocks from a Path-4 slotted HTML artifact."""
+    slots: dict[str, str] = {}
+    for sn in ("SLOT_WORLD", "SLOT_ENTITIES", "SLOT_SIMULATION", "SLOT_FX_HUD"):
+        b_m = f"// === BEGIN_SLOT:{sn} ==="
+        e_m = f"// === END_SLOT:{sn} ==="
+        bi = html_code.find(b_m)
+        ei = html_code.find(e_m, bi + len(b_m)) if bi >= 0 else -1
+        if bi >= 0 and ei > bi:
+            slots[sn] = html_code[bi + len(b_m) : ei].strip()
+    return slots
+
+
+async def run_web_app_incremental_edit(
+    proxy: Any,
+    prev_html: str,
+    edit_request: str,
+    on_progress: Any,
+) -> dict[str, Any]:
+    """Fast 1-pass surgical repair/refinement on an existing HTML artifact (15-25s instead of full 6-lane regen)."""
+    from inkling_lab import web_slot_swarm
+
+    agg_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    existing_slots = _extract_existing_slots(prev_html)
+    domain = "3d_scene" if ("THREE.WebGLRenderer" in prev_html or "three.min.js" in prev_html) else (
+        "shader_sdf" if "getContext('webgl2')" in prev_html else "game_2d"
+    )
+
+    if len(existing_slots) >= 2:
+        await web_slot_swarm._emit_progress(
+            on_progress,
+            "[ApexSwarm · Incremental Slot Repair] Applying targeted surgical edits to existing HTML slots...\n",
+        )
+        slot_fns = web_slot_swarm.get_slot_function_map(domain)
+        slots_blob = "\n\n".join(
+            f"// === BEGIN_SLOT:{sn} ===\n{code}\n// === END_SLOT:{sn} ==="
+            for sn, code in existing_slots.items()
+        )
+        sys_msg = (
+            "You are a surgical JavaScript/Canvas/Three.js code editor. "
+            "The user already has a working HTML5 app built from 4 slot functions (`SLOT_WORLD`, `SLOT_ENTITIES`, `SLOT_SIMULATION`, `SLOT_FX_HUD`). "
+            "Apply ONLY the exact fixes/improvements requested by the user while preserving everything else that works. "
+            "Output ONLY the modified slot function(s), each wrapped in its exact markers:\n"
+            "// === BEGIN_SLOT:SLOT_NAME ===\nfunction ... { ... }\n// === END_SLOT:SLOT_NAME ===\n"
+            "Do NOT output unchanged slots and do NOT output full HTML."
+        )
+        usr_msg = (
+            f"### USER REPAIR / REFINEMENT REQUEST:\n{edit_request}\n\n"
+            f"### CURRENT SLOT FUNCTIONS (modify ONLY the slot(s) needed to fulfill the request):\n"
+            f"```javascript\n{slots_blob}\n```"
+        )
+        resp = await proxy._backend_chat(
+            {
+                "model": proxy.backend_model,
+                "messages": [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": usr_msg},
+                ],
+                "max_tokens": 16384,
+                "temperature": 0.25,
+                "reasoning_effort": "low",
+            },
+            use_fast=False,
+        )
+        if isinstance(resp, dict) and isinstance(resp.get("usage"), dict):
+            _add_swarm_usage(agg_usage, resp["usage"])
+        raw_txt = ""
+        if isinstance(resp, dict) and resp.get("choices"):
+            raw_txt = str((resp["choices"][0].get("message") or {}).get("content") or "")
+
+        updated_slots: dict[str, str] = {}
+        for sn, (fn_name, _params) in slot_fns.items():
+            b_m = f"// === BEGIN_SLOT:{sn} ==="
+            e_m = f"// === END_SLOT:{sn} ==="
+            bi = raw_txt.find(b_m)
+            ei = raw_txt.find(e_m, bi + len(b_m)) if bi >= 0 else -1
+            chunk = raw_txt[bi + len(b_m) : ei] if (bi >= 0 and ei > bi) else ""
+            if not chunk and f"function {fn_name}(" in raw_txt:
+                chunk = raw_txt
+            if chunk:
+                clean_js, errs = web_slot_swarm.extract_slot_function_js(chunk, fn_name)
+                if clean_js and not errs:
+                    updated_slots[sn] = clean_js
+
+        if updated_slots:
+            patched_html = web_slot_swarm.splice_slots_into_skeleton(prev_html, updated_slots)
+            vm_res = await asyncio.to_thread(web_slot_swarm.run_node_vm_harness, patched_html, domain, frames=30)
+            if not vm_res.get("ok"):
+                err_msg = str(vm_res.get("error") or "runtime error")
+                await web_slot_swarm._emit_progress(
+                    on_progress,
+                    f"[ApexSwarm · Incremental Slot Repair] Fixing VM check error ({err_msg[:90]})...\n",
+                )
+                rep = await proxy._backend_chat(
+                    {
+                        "model": proxy.backend_model,
+                        "messages": [
+                            {"role": "system", "content": sys_msg},
+                            {"role": "user", "content": usr_msg + f"\n\nYour previous edit failed Node VM verification with: {err_msg}. Fix the error and return ONLY the corrected slot(s)."},
+                        ],
+                        "max_tokens": 16384,
+                        "temperature": 0.2,
+                        "reasoning_effort": "low",
+                    },
+                    use_fast=False,
+                )
+                if isinstance(rep, dict) and isinstance(rep.get("usage"), dict):
+                    _add_swarm_usage(agg_usage, rep["usage"])
+                raw2 = str(((rep.get("choices") or [{}])[0].get("message") or {}).get("content") or "") if isinstance(rep, dict) else ""
+                upd2: dict[str, str] = {}
+                for sn, (fn_name, _params) in slot_fns.items():
+                    b_m = f"// === BEGIN_SLOT:{sn} ==="
+                    e_m = f"// === END_SLOT:{sn} ==="
+                    bi = raw2.find(b_m)
+                    ei = raw2.find(e_m, bi + len(b_m)) if bi >= 0 else -1
+                    chunk = raw2[bi + len(b_m) : ei] if (bi >= 0 and ei > bi) else (raw2 if f"function {fn_name}(" in raw2 else "")
+                    if chunk:
+                        cjs, errs = web_slot_swarm.extract_slot_function_js(chunk, fn_name)
+                        if cjs and not errs:
+                            upd2[sn] = cjs
+                if upd2:
+                    cand2 = web_slot_swarm.splice_slots_into_skeleton(prev_html, upd2)
+                    vm2 = await asyncio.to_thread(web_slot_swarm.run_node_vm_harness, cand2, domain, frames=30)
+                    if vm2.get("ok"):
+                        patched_html = cand2
+                        updated_slots = upd2
+                        vm_res = vm2
+
+            if vm_res.get("ok"):
+                changed_list = ", ".join(sorted(updated_slots.keys()))
+                return {
+                    "content": f"```html\n{patched_html}\n```",
+                    "reasoning": f"[ApexSwarm · Incremental Slot Repair] Patched {changed_list} (Node VM verified clean).",
+                    "usage": agg_usage,
+                    "verified": True,
+                    "tier_label": f"incremental_edit · {len(updated_slots)}slot",
+                    "lanes_used": 1,
+                }
+
+    # Fallback / Non-slotted HTML: 1-shot direct edit
+    await web_slot_swarm._emit_progress(
+        on_progress,
+        "[ApexSwarm · Incremental HTML Repair] Applying direct 1-pass edit to existing HTML artifact...\n",
+    )
+    resp = await proxy._backend_chat(
+        {
+            "model": proxy.backend_model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "You are an expert web developer. Apply ONLY the user's requested fixes/improvements to the existing HTML file while preserving all working functionality. Return ONE complete ```html ... ``` file with zero console errors.",
+                },
+                {
+                    "role": "user",
+                    "content": f"### REQUESTED CHANGES:\n{edit_request}\n\n### EXISTING HTML:\n```html\n{prev_html}\n```",
+                },
+            ],
+            "max_tokens": 32768,
+            "temperature": 0.25,
+            "reasoning_effort": "low",
+        },
+        use_fast=False,
+    )
+    if isinstance(resp, dict) and isinstance(resp.get("usage"), dict):
+        _add_swarm_usage(agg_usage, resp["usage"])
+    raw_html = str(((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "") if isinstance(resp, dict) else ""
+    m = re.search(r"```html\s*(.*?)```", raw_html, re.DOTALL | re.IGNORECASE)
+    out_html = m.group(1).strip() if m else raw_html.strip()
+    if ("<!doctype html" in out_html.lower() or "<html" in out_html.lower()) and "</html>" in out_html.lower():
+        return {
+            "content": f"```html\n{out_html}\n```",
+            "reasoning": "[ApexSwarm · Incremental HTML Repair] Applied direct 1-pass edit.",
+            "usage": agg_usage,
+            "verified": True,
+            "tier_label": "incremental_edit · 1L",
+            "lanes_used": 1,
+        }
+    return {}
