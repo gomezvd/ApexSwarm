@@ -92,7 +92,9 @@ _RESEARCH_RE = re.compile(
     r"comprehensive\s+(?:research|report|analysis|comparison|survey)|exhaustive\s+(?:analysis|comparison|report)|"
     r"in-depth\s+(?:research|analysis|comparison|investigation|report)|due\s+diligence|"
     r"comparative\s+(?:analysis|study|report)|research\s+report|"
-    r"investigaci[oó]n\s+profunda|investiga(?:r)?\s+(?:a\s+fondo|en\s+profundidad)|"
+    r"search\s+the\s+(?:web|internet)\s+(?:for|about)|investigate\s+(?:the\s+)?(?:rumor|news|latest|recent)|"
+    r"investigaci[oó]n(?:\s+profunda|\s+sobre|\s+acerca|\s+de)?|investiga(?:me|r)?\s+(?:sobre|acerca|en\s+internet|a\s+fondo|en\s+profundidad)|"
+    r"(?:revisa|busca)(?:me|r)?\s+en\s+internet|"
     r"estado\s+del\s+arte|revisi[oó]n\s+bibliogr[aá]fica|informe\s+(?:exhaustivo|profundo|comparativo|detallado)|"
     r"an[aá]lisis\s+(?:exhaustivo|profundo|comparativo|en\s+profundidad)|"
     r"compara(?:r)?\s+(?:en\s+profundidad|a\s+fondo|exhaustivamente))\b)",
@@ -980,6 +982,8 @@ def classify_turn(
     has_images = _messages_have_images(messages)
     if "<<<<<<< SEARCH" in combined_contract or "SEARCH/REPLACE" in combined_contract:
         p_kind = "patch"
+    elif is_research_prompt(last_user, body) and "[Active Studio Artifact" not in last_user:
+        p_kind = "research"
     elif _SVG_RE.search(last_user) and not _WEB_APP_RE.search(last_user):
         p_kind = "svg"
     elif (
@@ -1005,8 +1009,6 @@ def classify_turn(
         and (not has_images or last_user.lower().startswith(("/image", "/imagen", "/img")))
     ):
         p_kind = "image_gen"
-    elif is_research_prompt(last_user, body):
-        p_kind = "research"
     else:
         p_kind = "general"
 

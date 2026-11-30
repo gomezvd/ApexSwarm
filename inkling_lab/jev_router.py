@@ -670,9 +670,9 @@ class JevRouterClient:
         suffix = (
             "\n\nChoose the SINGLE best route for the user request above:\n"
             "1 = IMAGE_GEN: Generate a standalone raster image, drawing, painting, illustration, photo, portrait, caricature, poster, or artwork (NOT HTML/web/3D/SVG code).\n"
-            "2 = WEB_APP: Build an interactive HTML5 webpage, web app, landing page, dashboard, browser game, 3D Three.js/WebGL scene, or interactive visualization.\n"
+            "2 = WEB_APP: Build an interactive HTML5 webpage, web app, landing page, calculator, browser game, or 3D Three.js/WebGL scene — ONLY when the user is NOT asking to research, investigate, check the internet/news/rumors, or write an analytical report.\n"
             "3 = SVG: Create a standalone vector SVG graphic, logo, icon, badge, or vector diagram explicitly requested as SVG or vector.\n"
-            "4 = RESEARCH: Deep research report, exhaustive multi-source investigation, comparative market/academic analysis, or state-of-the-art survey.\n"
+            "4 = RESEARCH: Deep research, internet/news/rumor investigation, exhaustive multi-source analysis, comparative study, or state-of-the-art report — EVEN IF the user asks to deliver or format the report as an HTML page or dashboard.\n"
             "5 = GENERAL: Everything else — greetings, chat, factual questions, explanations, summaries, translations, writing emails/essays, math problems, Python/JS/SQL/Swift coding, debugging, code review, or asking about images without generating one.\n"
             "Reply with ONE digit (1, 2, 3, 4, or 5):"
         )

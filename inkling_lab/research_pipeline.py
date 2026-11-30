@@ -16,11 +16,16 @@ Provides two complementary modes:
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
+import html
 import json
+import os
 from pathlib import Path
 import re
 import sys
 from typing import Any
+import urllib.parse
+import xml.etree.ElementTree as ET
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SCRIPTS_DIR = _REPO_ROOT / "scripts"
@@ -151,7 +156,9 @@ async def build_research_blueprint(
                             f"{n_subq} crisp orthogonal sub-questions), "
                             "\"evaluation_criteria\" (list of 3-5 objective criteria), "
                             "\"pitfalls_and_biases\" (list of 2-4 common misconceptions, edge cases, or "
-                            "time-sensitive facts requiring caution)."
+                            "time-sensitive facts requiring caution), "
+                            "\"search_queries\" (list of 2-3 short, focused English web search queries of 3-7 words "
+                            "for live news and technical fact-checking)."
                         ),
                     },
                     {"role": "user", "content": prompt[:12000]},
@@ -181,7 +188,156 @@ async def build_research_blueprint(
     pitfalls = meta.get("pitfalls_and_biases")
     if isinstance(pitfalls, list) and pitfalls:
         parts.append("Pitfalls, biases & verification caveats:\n" + "\n".join(f"- {str(p).strip()}" for p in pitfalls[:5] if str(p).strip()))
-    return "\n\n".join(parts)[:3000]
+    s_qs = meta.get("search_queries")
+    if isinstance(s_qs, list) and s_qs:
+        parts.append("Search queries:\n" + "\n".join(f"- {str(sq).strip()}" for sq in s_qs[:3] if str(sq).strip()))
+    return "\n\n".join(parts)[:3200]
+
+
+def _extract_search_queries(prompt: str, blueprint: str) -> list[str]:
+    """Extract 1-3 crisp web search queries from Phase 1 blueprint or fallback to prompt keywords."""
+    queries: list[str] = []
+    m = re.search(r"Search queries:\s*\n((?:\s*-\s*.+\n?)+)", blueprint or "", re.I)
+    if m:
+        for line in m.group(1).splitlines():
+            q = re.sub(r"^\s*-\s*", "", line).strip().strip("\"'")
+            if q and len(q) >= 4:
+                queries.append(q[:120])
+    if not queries:
+        cleaned = re.sub(r"https?://\S+", " ", prompt or "")
+        cleaned = re.sub(r"[^\w\s-]", " ", cleaned)
+        words = [w for w in cleaned.split() if len(w) > 2]
+        if words:
+            queries.append(" ".join(words[:10]))
+    return queries[:3]
+
+
+def _clean_xml_text(raw: str) -> str:
+    txt = html.unescape(raw or "")
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    return re.sub(r"\s+", " ", txt).strip()
+
+
+def _unwrap_redirect_url(url: str) -> str:
+    u = (url or "").strip()
+    if "bing.com/news/apiclick.aspx" in u:
+        parsed = urllib.parse.urlparse(u)
+        qs = urllib.parse.parse_qs(parsed.query)
+        target = (qs.get("url") or [""])[0]
+        if target.startswith(("http://", "https://")):
+            return target
+    return u
+
+
+async def _live_web_search_grounding(
+    queries: list[str],
+    on_progress,
+) -> tuple[str, set[str]]:
+    """Zero-key live web grounding (Bing News RSS + Google News RSS + arXiv Atom) for direct Deep Research."""
+    if os.environ.get("APEX_RESEARCH_WEB_SEARCH", "1").strip().lower() in ("0", "false", "no", "off"):
+        return "", set()
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return "", set()
+    if not queries:
+        return "", set()
+
+    try:
+        import aiohttp  # noqa: PLC0415
+    except Exception:
+        return "", set()
+
+    await on_progress(
+        f"[ApexSwarm · Deep Research · Live Web] Searching live news & papers ({len(queries)} queries)...\n"
+    )
+    headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
+    timeout = aiohttp.ClientTimeout(total=8.0)
+    results: list[dict[str, str]] = []
+
+    async def _fetch_rss(sess: Any, url: str, source_tag: str, max_items: int = 5) -> list[dict[str, str]]:
+        out: list[dict[str, str]] = []
+        try:
+            async with sess.get(url) as resp:
+                if resp.status != 200:
+                    return out
+                text = await resp.text(errors="ignore")
+            root = ET.fromstring(text)
+            for item in root.findall(".//item")[:max_items]:
+                title = _clean_xml_text(item.findtext("title") or "")
+                link = _unwrap_redirect_url(item.findtext("link") or "")
+                pub = _clean_xml_text(item.findtext("pubDate") or "")
+                desc = _clean_xml_text(item.findtext("description") or "")[:280]
+                if title and link.startswith(("http://", "https://")):
+                    out.append({"title": title, "url": link, "date": pub, "snippet": desc, "source": source_tag})
+        except Exception:
+            pass
+        return out
+
+    async def _fetch_arxiv(sess: Any, query: str, max_items: int = 3) -> list[dict[str, str]]:
+        out: list[dict[str, str]] = []
+        enc = urllib.parse.quote_plus(query)
+        url = f"https://export.arxiv.org/api/query?search_query=all:{enc}&sortBy=submittedDate&sortOrder=descending&max_results={max_items}"
+        try:
+            async with sess.get(url) as resp:
+                if resp.status != 200:
+                    return out
+                text = await resp.text(errors="ignore")
+            root = ET.fromstring(text)
+            ns = {"a": "http://www.w3.org/2005/Atom"}
+            for entry in root.findall("a:entry", ns)[:max_items]:
+                title = _clean_xml_text(entry.findtext("a:title", "", ns) or "")
+                link = (entry.findtext("a:id", "", ns) or "").strip()
+                pub = _clean_xml_text(entry.findtext("a:published", "", ns) or "")
+                desc = _clean_xml_text(entry.findtext("a:summary", "", ns) or "")[:280]
+                if title and link.startswith(("http://", "https://")):
+                    out.append({"title": title, "url": link, "date": pub, "snippet": desc, "source": "arXiv"})
+        except Exception:
+            pass
+        return out
+
+    try:
+        async with aiohttp.ClientSession(headers=headers, timeout=timeout) as sess:
+            tasks = []
+            for idx, q in enumerate(queries[:3]):
+                enc = urllib.parse.quote_plus(q)
+                tasks.append(_fetch_rss(sess, f"https://www.bing.com/news/search?q={enc}&format=rss", "Bing News", 5))
+                tasks.append(_fetch_rss(sess, f"https://news.google.com/rss/search?q={enc}", "Google News", 4))
+                if idx == 0:
+                    tasks.append(_fetch_arxiv(sess, q, 3))
+            batches = await asyncio.gather(*tasks, return_exceptions=True)
+            for b in batches:
+                if isinstance(b, list):
+                    results.extend(b)
+    except Exception:
+        return "", set()
+
+    seen_urls: set[str] = set()
+    seen_titles: set[str] = set()
+    deduped: list[dict[str, str]] = []
+    for item in results:
+        u = item["url"]
+        t_key = re.sub(r"\W+", "", item["title"].lower())[:60]
+        if u in seen_urls or (t_key and t_key in seen_titles):
+            continue
+        seen_urls.add(u)
+        if t_key:
+            seen_titles.add(t_key)
+        deduped.append(item)
+        if len(deduped) >= 14:
+            break
+
+    if not deduped:
+        return "", set()
+
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    lines = [f"[Live Web Search Results — Retrieved {now_utc}]"]
+    for i, it in enumerate(deduped, 1):
+        date_part = f" ({it['date']})" if it["date"] else ""
+        snip_part = f"\n   Snippet: {it['snippet']}" if it["snippet"] else ""
+        lines.append(f"{i}. [{it['source']}] {it['title']}{date_part}\n   URL: {it['url']}{snip_part}")
+    await on_progress(
+        f"[ApexSwarm · Deep Research · Live Web] Retrieved {len(deduped)} live web sources.\n"
+    )
+    return "\n".join(lines)[:9000], seen_urls
 
 
 async def run_research_pipeline(
@@ -193,7 +349,7 @@ async def run_research_pipeline(
     cprof: dict[str, Any],
     on_progress,
 ) -> tuple[dict[str, Any], str, dict[str, int]]:
-    """Tier 2 Deep Research pipeline for non-tool requests (Zero-Copy KV parallel analysis + editorial synthesis)."""
+    """Tier 2 Deep Research pipeline for non-tool requests (Live Web Grounding + Zero-Copy KV parallel analysis + editorial synthesis)."""
     agg_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     level = str(cprof.get("level") or "balanced")
     is_eco = bool(cprof.get("eco"))
@@ -205,6 +361,11 @@ async def run_research_pipeline(
     # Phase 1: Orthogonal research decomposition
     blueprint = await build_research_blueprint(proxy, prompt, on_progress, cprof=cprof, agg_usage=agg_usage)
 
+    # Phase 1.5: Live Web Search Grounding (Bing News + Google News + arXiv)
+    search_queries = _extract_search_queries(prompt, blueprint)
+    web_block, web_urls = await _live_web_search_grounding(search_queries, on_progress)
+    allowed_urls |= web_urls
+
     # Phase 2: Parallel Multi-Angle Analysis over Zero-Copy shared KV prefix
     is_quant = _looks_quantitative_reasoning(prompt)
     await on_progress(
@@ -212,10 +373,13 @@ async def run_research_pipeline(
         + (" + Python quantitative verifier...\n" if is_quant else "...\n")
     )
 
-    shared_bp_block = f"\n\n[Research Plan]\n{blueprint}" if blueprint else ""
+    shared_bp_block = (
+        (f"\n\n[Research Plan]\n{blueprint}" if blueprint else "")
+        + (f"\n\n{web_block}" if web_block else "")
+    )
     grounding_note = (
-        "\n\n[Grounding rule: Cite only sources explicitly present in the conversation context. "
-        "Do NOT invent URLs, DOIs, or fake citations; explicitly mark time-sensitive claims or uncertainties.]"
+        "\n\n[Grounding rule: Cite ONLY sources/URLs explicitly present in the [Live Web Search Results] or conversation context. "
+        "Do NOT invent URLs, DOIs, or fake citations; explicitly distinguish verified live reports from uncorroborated rumors.]"
     )
 
     def _make_research_msgs(axis: str) -> list[dict[str, Any]]:
@@ -319,6 +483,18 @@ async def run_research_pipeline(
     if contract and contract.strip() and contract.strip() != "Provide a thorough, verified, exact engineering answer.":
         synth_system += f"\nAdditional system contract:\n{contract.strip()[:1200]}"
     if re.search(r"\b(?:html|p[aá]gina|webpage|web\s*page|informe\s+html|reporte\s+html|dashboard|presentaci[oó]n)\b", prompt, re.I):
+        synth_system += (
+            "\n\n[HTML EDITORIAL REPORT CONTRACT]\n"
+            "The user explicitly requested an HTML research report. Deliver a SINGLE self-contained, "
+            "publication-grade HTML5 editorial report (`<!DOCTYPE html>...`) inside a ```html fenced block.\n"
+            "- Prioritize deep, substantive, well-structured analytical writing: Executive Summary, "
+            "Live Evidence & Source Timeline (with clickable `<a href=\"...\" target=\"_blank\">` links ONLY to "
+            "real URLs from [Live Web Search Results]), Technical Deep-Dive, Technological & Economic Impact "
+            "Comparison Tables, Verification Caveats / What Remains Unverified, and Actionable Recommendations.\n"
+            "- NEVER turn a research report into a game, arcade toy, or shallow visual gimmick.\n"
+            "- Use clean, self-contained CSS (no external CDN scripts required) with strong editorial typography, "
+            "readable contrast, and clear visual hierarchy."
+        )
         try:
             from inkling_lab import design_craft  # noqa: PLC0415
             craft_guide = design_craft.build_web_craft_guidance(prompt, domain="interactive_app")
@@ -330,6 +506,7 @@ async def run_research_pipeline(
     synth_user = (
         f"Original research request:\n{prompt[:18000]}\n\n"
         + (f"Research plan:\n{blueprint}\n\n" if blueprint else "")
+        + (f"{web_block}\n\n" if web_block else "")
         + "\n\n".join(f"--- {lbl} ---\n{txt[:20000]}" for lbl, txt in analyses)
         + py_block
     )
