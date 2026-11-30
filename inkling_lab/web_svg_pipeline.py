@@ -1314,7 +1314,7 @@ async def run_web_app_incremental_edit(
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are an expert web developer. Apply ONLY the user's requested fixes/improvements to the existing HTML file while preserving all working functionality. Return ONE complete ```html ... ``` file with zero console errors.",
+                    "content": "You are an expert web developer & design engineer. Apply ONLY the user's requested fixes/improvements to the existing HTML file while preserving all working functionality, curated typography, bespoke palette, and high-craft layout (no generic AI-slop). Return ONE complete ```html ... ``` file with zero console errors.",
                 },
                 {
                     "role": "user",

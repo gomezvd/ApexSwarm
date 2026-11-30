@@ -318,6 +318,14 @@ async def run_research_pipeline(
     )
     if contract and contract.strip() and contract.strip() != "Provide a thorough, verified, exact engineering answer.":
         synth_system += f"\nAdditional system contract:\n{contract.strip()[:1200]}"
+    if re.search(r"\b(?:html|p[aá]gina|webpage|web\s*page|informe\s+html|reporte\s+html|dashboard|presentaci[oó]n)\b", prompt, re.I):
+        try:
+            from inkling_lab import design_craft  # noqa: PLC0415
+            craft_guide = design_craft.build_web_craft_guidance(prompt, domain="interactive_app")
+            if craft_guide:
+                synth_system += f"\n\n{craft_guide}"
+        except Exception:
+            pass
 
     synth_user = (
         f"Original research request:\n{prompt[:18000]}\n\n"

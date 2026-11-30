@@ -71,6 +71,15 @@ _WEB_APP_RE = re.compile(
     r"\b(?:construy[eé](?:me|nos)?|cr[eé]a(?:me|nos)?|haz(?:me|nos)?|diseñ[aá](?:me)?)\b[^\n]{0,50}\b(?:clon|juego|p[aá]gina|web|html|aplicaci[oó]n|simulador|pac-?man|tetris|snake|pong)\b)",
     re.I,
 )
+_IMAGE_GEN_RE = re.compile(
+    r"(?:^\s*/(?:image|imagen|img)\b|"
+    r"\b(?:genera(?:me|nos)?|crea(?:me|nos)?|haz(?:me|nos)?|dibuja(?:me|nos)?|renderiza(?:me|nos)?|pinta(?:me|nos)?)"
+    r"\s+(?:una?|el|la)?\s*(?:[\w-]+\s+){0,3}"
+    r"(?:imagen|foto(?:graf[ií]a)?|ilustraci[oó]n|retrato|cuadro|dibujo|boceto|caricatura|pintura|wallpaper|fondo\s+de\s+pantalla|p[oó]ster|car[aá]tula|render)\b|"
+    r"\b(?:generate|create|make|draw|render|paint)\s+(?:a|an|the)?\s*(?:[\w-]+\s+){0,3}"
+    r"(?:image|picture|photo(?:graph)?|illustration|portrait|artwork|drawing|sketch|painting|caricature|wallpaper|poster|render)\b)",
+    re.I,
+)
 _SVG_RE = re.compile(
     r"(\bsvg\b|\bvector\s+(?:illustration|graphic|icon|logo|diagram|drawing|art)\b)",
     re.I,
@@ -988,6 +997,12 @@ def classify_turn(
         p_kind = "python"
     elif re.search(r"(return only .*json|give\s*\{|return\s*\{|json object)", combined_contract, re.I):
         p_kind = "json"
+    elif (
+        _IMAGE_GEN_RE.search(last_user)
+        and not re.search(r"\b(python|javascript|typescript|c[oó]digo|code|funci[oó]n|html|css|svg)\b", last_user, re.I)
+        and (not has_images or last_user.lower().startswith(("/image", "/imagen", "/img")))
+    ):
+        p_kind = "image_gen"
     elif is_research_prompt(last_user, body):
         p_kind = "research"
     else:
@@ -1004,6 +1019,9 @@ def classify_turn(
         if tools:
             return RouteDecision("tool_swarm", min(12, max(6, default_tool_lanes + 2)), "explicit_max_with_tools", p_kind)
         return RouteDecision("apex_deep", default_deep_lanes, "explicit_max_deep", p_kind)
+
+    if p_kind == "image_gen" and not tools:
+        return RouteDecision("apex_deep", 1, "image_gen_turn", "image_gen")
 
     # Utility / title / micro turns -> always fast 1-lane!
     if max_tokens <= 256 or _TITLE_PROMPT_RE.search(last_user) or _TITLE_PROMPT_RE.search(sys_text[:600]):
