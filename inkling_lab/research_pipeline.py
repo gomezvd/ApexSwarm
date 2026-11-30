@@ -438,7 +438,8 @@ async def run_research_pipeline(
             sub_msgs[-1] = last
         return sub_msgs
 
-    lane_efforts = ("medium", "medium", "high", "medium") if level in ("deep", "ultra") else ("low", "low", "low")
+    use_fast_balanced = bool(getattr(proxy, "is_hybrid", False)) and level == "balanced"
+    lane_efforts = ("medium", "medium", "high", "medium") if level in ("deep", "ultra") else ("none" if use_fast_balanced else "low", "none" if use_fast_balanced else "low", "none" if use_fast_balanced else "low")
     lane_temps = (0.3, 0.45, 0.35, 0.4)
 
     async def _run_research_lane(idx: int) -> dict[str, Any]:
@@ -450,7 +451,8 @@ async def run_research_pipeline(
                 "temperature": lane_temps[idx % len(lane_temps)],
                 "reasoning_effort": lane_efforts[idx % len(lane_efforts)],
                 "thinking_token_budget": 0 if level == "balanced" else 1024,
-            }
+            },
+            use_fast=use_fast_balanced,
         )
 
     py_task = (
@@ -599,8 +601,9 @@ async def run_research_pipeline(
         + py_block
     )
 
-    synth_effort = "high" if level in ("deep", "ultra") else ("low" if wants_html else "medium")
-    synth_think_cap = 0 if (wants_html and level == "balanced") else (2048 if level in ("deep", "ultra") else 1024)
+    use_fast_phase3 = use_fast_balanced and wants_html
+    synth_effort = "high" if level in ("deep", "ultra") else ("none" if use_fast_phase3 else "medium")
+    synth_think_cap = 0 if use_fast_phase3 else (2048 if level in ("deep", "ultra") else 1024)
     synth_out = await proxy._backend_chat(
         {
             "model": proxy.backend_model,
@@ -612,7 +615,8 @@ async def run_research_pipeline(
             "temperature": 0.25,
             "reasoning_effort": synth_effort,
             "thinking_token_budget": synth_think_cap if synth_think_cap == 0 else min(int(cprof.get("synth_thinking_budget") or synth_think_cap), synth_think_cap),
-        }
+        },
+        use_fast=use_fast_phase3,
     )
     _add_swarm_usage(agg_usage, synth_out.get("usage") or {})
     s_ch0 = (synth_out.get("choices") or [{}])[0]
