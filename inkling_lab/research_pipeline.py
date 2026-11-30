@@ -354,7 +354,7 @@ async def run_research_pipeline(
     level = str(cprof.get("level") or "balanced")
     is_eco = bool(cprof.get("eco"))
     k_lanes = 2 if is_eco else (4 if level in ("deep", "ultra") else 3)
-    lane_max_tok = min(max(int(body.get("max_tokens") or 0), int(cprof.get("general_fast_max_tok") or 8192)), 16384)
+    lane_max_tok = min(max(int(body.get("max_tokens") or 0), int(cprof.get("general_fast_max_tok") or 4096)), 4096)
     synth_max_tok = max(int(body.get("max_tokens") or 0), int(cprof.get("max_tok_exec") or 16384))
     allowed_urls = extract_context_urls(messages)
 
