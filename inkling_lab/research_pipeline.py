@@ -505,7 +505,7 @@ async def run_research_pipeline(
     )
     if contract and contract.strip() and contract.strip() != "Provide a thorough, verified, exact engineering answer.":
         synth_system += f"\nAdditional system contract:\n{contract.strip()[:1200]}"
-    if re.search(r"\b(?:html|p[aá]gina|webpage|web\s*page|informe\s+html|reporte\s+html|dashboard|presentaci[oó]n)\b", prompt, re.I):
+    if wants_html:
         synth_system += (
             "\n\n[HTML EDITORIAL REPORT CONTRACT]\n"
             "The user explicitly requested an HTML research report. Deliver a SINGLE self-contained, "
@@ -515,8 +515,8 @@ async def run_research_pipeline(
             "real URLs from [Live Web Search Results]), Technical Deep-Dive, Technological & Economic Impact "
             "Comparison Tables, Verification Caveats / What Remains Unverified, and Actionable Recommendations.\n"
             "- NEVER turn a research report into a game, arcade toy, or shallow visual gimmick.\n"
-            "- Use clean, self-contained CSS (no external CDN scripts required) with strong editorial typography, "
-            "readable contrast, and clear visual hierarchy."
+            "- Follow EVERY rule in [DESIGN & VISUAL CRAFT] below (4-layer CSS-var palette, editorial typography, "
+            "`tabular-nums`, opaque sticky header with `z-index >= 20`, zero AI-slop gradients or emoji icons)."
         )
         try:
             from inkling_lab import design_craft  # noqa: PLC0415
@@ -534,8 +534,8 @@ async def run_research_pipeline(
         + py_block
     )
 
-    synth_effort = "high" if level in ("deep", "ultra") else "medium"
-    synth_think_cap = 2048 if level in ("deep", "ultra") else 1024
+    synth_effort = "high" if level in ("deep", "ultra") else ("low" if wants_html else "medium")
+    synth_think_cap = 0 if (wants_html and level == "balanced") else (2048 if level in ("deep", "ultra") else 1024)
     synth_out = await proxy._backend_chat(
         {
             "model": proxy.backend_model,
@@ -546,7 +546,7 @@ async def run_research_pipeline(
             "max_tokens": synth_max_tok,
             "temperature": 0.25,
             "reasoning_effort": synth_effort,
-            "thinking_token_budget": min(int(cprof.get("synth_thinking_budget") or synth_think_cap), synth_think_cap),
+            "thinking_token_budget": synth_think_cap if synth_think_cap == 0 else min(int(cprof.get("synth_thinking_budget") or synth_think_cap), synth_think_cap),
         }
     )
     _add_swarm_usage(agg_usage, synth_out.get("usage") or {})
