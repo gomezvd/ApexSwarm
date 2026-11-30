@@ -413,10 +413,29 @@ async def run_research_pipeline(
     web_block, web_urls = await _live_web_search_grounding(search_queries, on_progress)
     allowed_urls |= web_urls
 
+    # Resolve parallel Art Director before launching Visual Specialists alongside Phase 2
+    art_dir: dict[str, Any] | None = None
+    if art_dir_task is not None:
+        try:
+            art_dir = await asyncio.wait_for(art_dir_task, timeout=3.0)
+        except Exception:
+            art_dir = None
+
+    visuals_task = None
+    if wants_html and not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            from inkling_lab import research_visuals as _rv  # noqa: PLC0415
+            visuals_task = asyncio.create_task(
+                _rv.build_research_visuals(prompt, web_block, art_dir, proxy, on_progress)
+            )
+        except Exception:
+            visuals_task = None
+
     # Phase 2: Parallel Multi-Angle Analysis over Zero-Copy shared KV prefix
+    # Lane 0 runs on the FRONTIER model (deep technical/economic reasoning); Lanes 1..N run fast parallel fact-checking & tables.
     is_quant = _looks_quantitative_reasoning(prompt) and not wants_html
     await on_progress(
-        f"[ApexSwarm · Deep Research · Phase 2 · {level}] Running {k_lanes} orthogonal deep research lanes"
+        f"[ApexSwarm · Deep Research · Phase 2 · {level}] Running {k_lanes} orthogonal lanes (Lead Frontier Analyst + parallel tracks)"
         + (" + Python quantitative verifier...\n" if is_quant else "...\n")
     )
 
@@ -425,10 +444,12 @@ async def run_research_pipeline(
         + (f"\n\n{web_block}" if web_block else "")
     )
     grounding_note = (
-        "\n\n[Grounding & Depth rule: Cite ONLY sources/URLs explicitly present in [Live Web Search Results] or conversation context. "
+        "\n\n[Grounding & Frontier Depth rule: Cite ONLY sources/URLs explicitly present in [Live Web Search Results] or conversation context. "
         "Do NOT invent URLs, DOIs, or fake citations; anchor all dates strictly to [Live Web Search Results] and explicitly distinguish "
-        "verified live reports from uncorroborated rumors. Deliver deep, rigorous, concrete analytical notes in plain Markdown "
-        "(specific technical mechanisms, figures, dates, counter-arguments, and strategic implications). "
+        "verified live reports from uncorroborated rumors. Deliver FRONTIER-GRADE, publication-caliber analytical depth: exact mathematical/"
+        "physical/technical mechanisms, concrete complexity bounds, verified dates & figures, second-order macroeconomic and industry "
+        "consequences (short/medium/long-term scenarios), non-obvious counter-arguments, and concrete migration/mitigation paths. "
+        "Avoid superficial clichés or filler. "
         "IMPORTANT: Do NOT output HTML, CSS, or JS code in this research phase — produce pure analytical Markdown notes only.]"
     )
 
@@ -448,20 +469,27 @@ async def run_research_pipeline(
         return sub_msgs
 
     use_fast_balanced = bool(getattr(proxy, "is_hybrid", False)) and level == "balanced"
-    lane_efforts = ("medium", "medium", "high", "medium") if level in ("deep", "ultra") else ("none" if use_fast_balanced else "low", "none" if use_fast_balanced else "low", "none" if use_fast_balanced else "low")
-    lane_temps = (0.3, 0.45, 0.35, 0.4)
+    lane_temps = (0.25, 0.4, 0.35, 0.4)
 
     async def _run_research_lane(idx: int) -> dict[str, Any]:
+        # Lane 0 ALWAYS uses the frontier backend_model (never downgraded to fast 35B) for true frontier depth!
+        lane_use_fast = use_fast_balanced and idx > 0
+        if level in ("deep", "ultra"):
+            eff = ("medium", "medium", "high", "medium")[idx % 4]
+            tb = 1024
+        else:
+            eff = "none" if lane_use_fast else "low"
+            tb = 0
         return await proxy._backend_chat(
             {
                 "model": proxy.backend_model,
                 "messages": _make_research_msgs(RESEARCH_ANGLES[idx % len(RESEARCH_ANGLES)]),
-                "max_tokens": lane_max_tok,
+                "max_tokens": lane_max_tok if idx == 0 else min(lane_max_tok, 2400),
                 "temperature": lane_temps[idx % len(lane_temps)],
-                "reasoning_effort": lane_efforts[idx % len(lane_efforts)],
-                "thinking_token_budget": 0 if level == "balanced" else 1024,
+                "reasoning_effort": eff,
+                "thinking_token_budget": tb,
             },
-            use_fast=use_fast_balanced,
+            use_fast=lane_use_fast,
         )
 
     py_task = (
@@ -471,6 +499,13 @@ async def run_research_pipeline(
     )
 
     raw_outs = await asyncio.gather(*(_run_research_lane(i) for i in range(k_lanes)), return_exceptions=True)
+
+    rendered_visuals: dict[str, dict[str, str]] = {}
+    if visuals_task is not None:
+        try:
+            rendered_visuals = await asyncio.wait_for(visuals_task, timeout=25.0) or {}
+        except Exception:
+            rendered_visuals = {}
 
     analyses: list[tuple[str, str]] = []
     recover_jobs = []
@@ -509,7 +544,7 @@ async def run_research_pipeline(
     if not analyses and not py_evidence:
         return {"role": "assistant", "content": ""}, "stop", agg_usage
 
-    # Stream a clean, structured executive intermediate summary to the chat before Phase 3 builds the HTML deliverable
+    # Stream a frontier-grade structured executive intermediate briefing to the chat before Phase 3 typesets HTML5
     if analyses and wants_html and not os.environ.get("PYTEST_CURRENT_TEST"):
         inter_text = ""
         try:
@@ -520,15 +555,15 @@ async def run_research_pipeline(
                         {
                             "role": "system",
                             "content": (
-                                "You are a senior intelligence analyst writing a crisp, deeply informative intermediate "
-                                "executive briefing in the SAME language as the user's request, grounded strictly in "
-                                "[Live Web Search Results] and the 3 analytical tracks below.\n"
-                                "Structure in clean Markdown with 4 substantive sections:\n"
-                                "1. **Hechos verificados** (exact dates, actors, and figures strictly from [Live Web Search Results])\n"
-                                "2. **Análisis técnico** (mechanisms, real feasibility, and state of the art)\n"
-                                "3. **Impacto tecnológico y económico** (concrete sectors, risks, and opportunities)\n"
-                                "4. **Qué sigue sin verificar y caveats**\n"
-                                "Be dense, concrete, and insightful (400-600 words). Never invent dates. "
+                                "You are a principal intelligence & technology strategist writing a FRONTIER-CALIBER "
+                                "executive briefing in the SAME language as the user's request, synthesizing the Lead "
+                                "Frontier Analyst track, parallel critique/data tracks, and [Live Web Search Results].\n"
+                                "Structure in clean Markdown with 4 high-density sections:\n"
+                                "1. **Hechos verificados y cronología** (exact dates, named actors, figures strictly from live sources)\n"
+                                "2. **Análisis técnico de frontera** (exact mathematical/engineering mechanisms, complexity reality, real vs hyped AI/quantum feasibility)\n"
+                                "3. **Impacto tecnológico y económico de 1.º y 2.º orden** (concrete sectors, systemic risk windows, capital/migration costs, winners & losers)\n"
+                                "4. **Veredicto crítico y qué sigue sin verificar** (explicit separation of peer-reviewed reality vs social-media rumors)\n"
+                                "Be sharp, non-obvious, deeply technical and strategic (550-800 words). Preserve all concrete numbers and arguments from Track 1. "
                                 "CRITICAL: Output ONLY plain Markdown text with headings and bullet points — NEVER output HTML, CSS, <!DOCTYPE, or code fences."
                             ),
                         },
@@ -537,11 +572,11 @@ async def run_research_pipeline(
                             "content": (
                                 f"Research topic (summarize in plain Markdown only): {re.sub(r'(?i)(?:y\\s+que\\s+me\\s+)?gener[ae]\\w*\\s+un\\s+html[^.,;\\n]*', '', prompt[:1200]).strip()}\n\n"
                                 + (f"{web_block[:6000]}\n\n" if web_block else "")
-                                + "\n\n".join(f"--- {lbl} ---\n{txt[:3500]}" for lbl, txt in analyses)
+                                + "\n\n".join(f"--- {lbl} ---\n{txt[:5500]}" for lbl, txt in analyses)
                             ),
                         },
                     ],
-                    "max_tokens": 1400,
+                    "max_tokens": 1800,
                     "temperature": 0.2,
                     "reasoning_effort": "none",
                 },
@@ -554,9 +589,13 @@ async def run_research_pipeline(
         except Exception:
             inter_text = ""
         if inter_text:
+            vis_note = ""
+            if rendered_visuals:
+                vis_labels = ", ".join(v.get("title") or v.get("kind", "") for v in rendered_visuals.values())
+                vis_note = f"\n\n*Elementos visuales generados en paralelo: {vis_labels}.*"
             await on_progress(
-                f"@@CHAT@@### 🧠 Resumen ejecutivo y análisis intermedio\n\n{inter_text}\n\n"
-                "*Maquetando ahora el informe editorial HTML5 completo...*\n\n---\n\n"
+                f"@@CHAT@@### 🧠 Análisis de frontera y resumen ejecutivo\n\n{inter_text}{vis_note}\n\n"
+                "*Maquetando ahora el dossier editorial HTML5 completo...*\n\n---\n\n"
             )
 
     # Phase 3: Editorial Research Synthesis (never minimal effort!)
@@ -571,16 +610,15 @@ async def run_research_pipeline(
         )
 
     synth_system = (
-        "You are a senior research editor synthesizing an authoritative, deeply reasoned research report "
-        "from multiple orthogonal analytical tracks.\n"
+        "You are a senior research editor synthesizing an authoritative, FRONTIER-QUALITY research dossier "
+        "from multiple orthogonal analytical tracks (including the Lead Frontier Analyst).\n"
         "Requirements:\n"
-        "1. Structure clearly: Executive Summary, Detailed Findings by axis, Structured Comparison/Table when "
-        "comparing multiple options, Limitations / Contradictions / Verification Caveats, and Actionable Conclusions.\n"
-        "2. Preserve nuance: do not erase counter-evidence, edge cases, or disagreements between tracks — explain them.\n"
-        "3. Strict anti-hallucination grounding: cite ONLY sources/URLs explicitly present in the user prompt or "
-        "conversation context. NEVER fabricate URLs, DOIs, paper titles, or unverified exact dates/numbers. "
-        "When relying on parametric knowledge without external sources, state clearly which fast-changing facts "
-        "should be verified against primary sources.\n"
+        "1. Preserve FULL intellectual depth: keep every concrete mechanism, complexity bound, number, date, "
+        "second-order economic consequence, comparative table, and counter-argument — NEVER oversimplify or flatten.\n"
+        "2. Structure clearly: Executive Summary, Verified Timeline & Evidence, Deep Technical Analysis, "
+        "Technological & Economic Impact Matrices/Tables, Limitations / Contradictions / Verification Caveats, and Actionable Roadmap.\n"
+        "3. Strict anti-hallucination grounding: cite ONLY sources/URLs explicitly present in [Live Web Search Results] or "
+        "conversation context. NEVER fabricate URLs, DOIs, paper titles, or unverified exact dates/numbers.\n"
         "4. Match the user's requested language and format strictly."
     )
     if contract and contract.strip() and contract.strip() != "Provide a thorough, verified, exact engineering answer.":
@@ -589,24 +627,26 @@ async def run_research_pipeline(
         synth_system += (
             "\n\n[HTML EDITORIAL REPORT CONTRACT]\n"
             "The user explicitly requested an HTML research report. Deliver a SINGLE self-contained, "
-            "publication-grade HTML5 editorial report (`<!DOCTYPE html>...`) inside a ```html fenced block.\n"
-            "- Prioritize deep, substantive, well-structured analytical writing: Executive Summary, "
+            "publication-grade HTML5 editorial dossier (`<!DOCTYPE html>...`) inside a ```html fenced block.\n"
+            "- Prioritize deep, substantive, frontier-caliber analytical writing: Executive Summary, "
             "Live Evidence & Source Timeline (with clickable `<a href=\"...\" target=\"_blank\">` links ONLY to "
             "real URLs from [Live Web Search Results]), Technical Deep-Dive, Technological & Economic Impact "
             "Comparison Tables, Verification Caveats / What Remains Unverified, and Actionable Recommendations.\n"
             "- NEVER turn a research report into a game, arcade toy, or shallow visual gimmick.\n"
-            "- Follow [DESIGN & VISUAL CRAFT] below as default (4-layer CSS-var palette, editorial typography, "
+            "- Follow [DESIGN & VISUAL CRAFT] below as default (4-layer CSS-var palette, native editorial typography, "
             "`tabular-nums`, opaque sticky header with `z-index >= 20`, zero AI-slop gradients or emoji icons), "
             "EXCEPT when the user specifies explicit design, style, layout, or color choices — user constraints ALWAYS take precedence."
         )
+        if rendered_visuals:
+            try:
+                from inkling_lab import research_visuals as _rv2  # noqa: PLC0415
+                vis_inst = _rv2.format_visual_slot_instructions(rendered_visuals)
+                if vis_inst:
+                    synth_system += f"\n\n{vis_inst}"
+            except Exception:
+                pass
         try:
             from inkling_lab import design_craft  # noqa: PLC0415
-            art_dir = None
-            if art_dir_task is not None:
-                try:
-                    art_dir = await asyncio.wait_for(art_dir_task, timeout=3.0)
-                except Exception:
-                    art_dir = None
             if isinstance(art_dir, dict):
                 pal_p = art_dir.get("palette") or {}
                 pal_preview = " / ".join(str(pal_p.get(k, "")) for k in ("bg", "ink", "accent") if pal_p.get(k))
@@ -666,5 +706,13 @@ async def run_research_pipeline(
         await on_progress(
             f"[ApexSwarm · Deep Research · Citation Gate] Stripped {len(removed_urls)} ungrounded URL(s) not present in context.\n"
         )
+
+    # Phase 4.5: Deterministic injection of bespoke parallel SVG diagrams, charts, and editorial hero image
+    if rendered_visuals and wants_html:
+        try:
+            from inkling_lab import research_visuals as _rv3  # noqa: PLC0415
+            final_txt = _rv3.inject_visual_slots(final_txt, rendered_visuals)
+        except Exception:
+            pass
 
     return {"role": "assistant", "content": final_txt}, finish, agg_usage
