@@ -1771,10 +1771,29 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 default_deep_lanes=proxy.default_deep_lanes,
                 default_tool_lanes=proxy.default_tool_lanes,
             )
-            if pre_decision.problem_kind in ("image_gen", "web_app", "svg", "research") and decision.problem_kind == "general" and not (body.get("tools") or []):
-                decision = RouteDecision("apex_deep", pre_decision.lanes, f"{pre_decision.reason}_pivoted", pre_decision.problem_kind)
-            elif pre_decision.problem_kind == "image_gen" and decision.problem_kind != "image_gen" and not (body.get("tools") or []):
-                decision = RouteDecision("apex_deep", 1, "image_gen_turn_pivoted", "image_gen")
+            if (
+                not (body.get("tools") or [])
+                and (
+                    (
+                        pre_decision.reason.startswith("jev_intent:")
+                        and pre_decision.problem_kind in ("image_gen", "web_app", "svg", "research")
+                    )
+                    or (
+                        pre_decision.problem_kind in ("image_gen", "research")
+                        and decision.problem_kind != pre_decision.problem_kind
+                    )
+                    or (
+                        pre_decision.problem_kind in ("web_app", "svg")
+                        and decision.problem_kind == "general"
+                    )
+                )
+            ):
+                decision = RouteDecision(
+                    "apex_deep",
+                    1 if pre_decision.problem_kind == "image_gen" else pre_decision.lanes,
+                    f"{pre_decision.reason}_pivoted",
+                    pre_decision.problem_kind,
+                )
             if (
                 pivot_meta
                 and pivot_meta.get("kind") in ("web_app", "svg", "python", "js", "json", "patch", "research")
