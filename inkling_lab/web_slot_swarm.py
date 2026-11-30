@@ -3840,7 +3840,7 @@ async def run_path4_slot_tournament(
                 js_c, e_list = extract_slot_function_js(r_txt, slot_fns[slot_id][0])
                 return bool(js_c and not e_list)
 
-            # Launch Variant A across all 4 slots first so 4-slot semaphores (e.g. Model-IQ bridge)
+            # Launch Variant A across all 4 slots first so 4-slot semaphores (e.g. remote API bridge)
             # synthesize all 4 distinct slots concurrently in Wave 1 before starting Variant B.
             ordered_specs = sorted(lane_specs, key=lambda x: int(x["variant_idx"]))
             slot_tasks_chat = [

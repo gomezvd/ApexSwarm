@@ -88,7 +88,8 @@ async def review_code(swarm, answer, last):
         idx = original.index(answer)
         vec = vectors[idx]
         is_trunc = idx < len(trunc_list) and trunc_list[idx]
-        if len(vec) >= 3 and all(vec) and not is_trunc:
+        min_vec = 1 if (getattr(swarm, "skip_stage_a", False) and not last.get("stdio_examples")) else 3
+        if len(vec) >= min_vec and all(vec) and not is_trunc:
             return answer
     # Each new test writer receives the public specification alone.
     test_jobs = [
