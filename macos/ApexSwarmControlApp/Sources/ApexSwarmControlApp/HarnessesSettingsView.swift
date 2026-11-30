@@ -257,8 +257,38 @@ struct SettingsView: View {
                             .buttonStyle(.bordered)
                         }
 
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Carpeta para guardar artefactos:")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(ApexTheme.textSecondary)
+                                Spacer()
+                                Button("Elegir carpeta...") {
+                                    controller.chooseArtifactsFolder()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(ApexTheme.accent)
+                                Button("Abrir") {
+                                    controller.openArtifactsFolderInFinder()
+                                }
+                                .buttonStyle(.bordered)
+                                if !controller.artifactsOutputDirPath.isEmpty {
+                                    Button("Por defecto") {
+                                        controller.resetArtifactsFolder()
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                            Text(controller.artifactsOutputDirURL.path)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundColor(ApexTheme.textMuted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
+                        }
+
                         HStack {
-                            Text("Historial de sesiones y artefactos:")
+                            Text("Historial de sesiones (JSON):")
                                 .font(.system(size: 12.5))
                                 .foregroundColor(ApexTheme.textSecondary)
                             Spacer()

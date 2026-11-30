@@ -13,6 +13,9 @@ final class StackController: ObservableObject {
     @Published var ecoModeEnabled: Bool = UserDefaults.standard.bool(forKey: "apex_eco_mode") {
         didSet { UserDefaults.standard.set(ecoModeEnabled, forKey: "apex_eco_mode") }
     }
+    @Published var artifactsOutputDirPath: String = UserDefaults.standard.string(forKey: "apex_artifacts_output_dir") ?? "" {
+        didSet { UserDefaults.standard.set(artifactsOutputDirPath, forKey: "apex_artifacts_output_dir") }
+    }
     @Published var autoVisualQAEnabled: Bool = (UserDefaults.standard.object(forKey: "apex_auto_visual_qa") as? Bool) ?? true {
         didSet { UserDefaults.standard.set(autoVisualQAEnabled, forKey: "apex_auto_visual_qa") }
     }
@@ -559,6 +562,28 @@ final class StackController: ObservableObject {
         return cache
     }()
 
+    static func extractInlineDataImages(from markdown: String) -> (String, [String]) {
+        guard markdown.contains("data:image/") else { return (markdown, []) }
+        let pattern = #"!\[[^\]]*\]\((data:image\/[^)]+)\)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+            return (markdown, [])
+        }
+        let ns = markdown as NSString
+        let matches = regex.matches(in: markdown, options: [], range: NSRange(location: 0, length: ns.length))
+        if matches.isEmpty { return (markdown, []) }
+        var urls: [String] = []
+        for m in matches where m.numberOfRanges >= 2 {
+            urls.append(ns.substring(with: m.range(at: 1)))
+        }
+        let cleaned = regex.stringByReplacingMatches(
+            in: markdown,
+            options: [],
+            range: NSRange(location: 0, length: ns.length),
+            withTemplate: ""
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (cleaned, urls)
+    }
+
     static func decodeDataURLToNSImage(_ dataURL: String) -> NSImage? {
         let key = dataURL as NSString
         if let cached = thumbnailCache.object(forKey: key) { return cached }
@@ -849,6 +874,14 @@ final class StackController: ObservableObject {
                     wallSec: finalElapsed, tokens: totalTok, badge: tierBadge, finishReason: finishReason
                 )
 
+                let (cleanedText, generatedImgs) = Self.extractInlineDataImages(from: accContent)
+                if !generatedImgs.isEmpty {
+                    self.updateAssistantMessage(
+                        sessionId: sessionId, msgId: msgId, content: cleanedText, reasoning: accReasoning,
+                        wallSec: finalElapsed, tokens: totalTok, badge: tierBadge, finishReason: finishReason,
+                        images: generatedImgs
+                    )
+                }
                 if let extracted = Self.extractArtifact(from: accContent, prompt: trimmed) {
                     extractedArtifact = self.registerArtifact(extracted, sessionId: sessionId, forMessage: msgId)
                 }
@@ -1123,7 +1156,8 @@ final class StackController: ObservableObject {
 
     private func updateAssistantMessage(
         sessionId: UUID, msgId: UUID, content: String, reasoning: String,
-        wallSec: Double, tokens: Int?, badge: String?, finishReason: String? = nil
+        wallSec: Double, tokens: Int?, badge: String?, finishReason: String? = nil,
+        images: [String]? = nil
     ) {
         guard let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
               let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) else { return }
@@ -1133,6 +1167,7 @@ final class StackController: ObservableObject {
         if let tokens { sessions[sIdx].messages[mIdx].totalTokens = tokens }
         if let badge { sessions[sIdx].messages[mIdx].tierBadge = badge }
         if let finishReason { sessions[sIdx].messages[mIdx].finishReason = finishReason }
+        if let images, !images.isEmpty { sessions[sIdx].messages[mIdx].imageDataURLs = images }
     }
 
     private func registerArtifact(_ proto: (ArtifactKind, String), sessionId: UUID, forMessage msgId: UUID) -> ArtifactVersion? {
@@ -1144,6 +1179,7 @@ final class StackController: ObservableObject {
         let art = ArtifactVersion(version: nextVer, title: title, kind: proto.0, code: proto.1, sourcePrompt: prompt)
         sessions[sIdx].artifacts.append(art)
         sessions[sIdx].messages[mIdx].artifactId = art.id
+        persistArtifactToDisk(art)
         if currentSessionId == sessionId {
             selectedArtifactId = art.id
             showStudioPane = true
@@ -1151,6 +1187,67 @@ final class StackController: ObservableObject {
             sandboxResult = nil
         }
         return art
+    }
+
+    var defaultArtifactsDirURL: URL {
+        dataDir.appendingPathComponent("artifacts", isDirectory: true)
+    }
+
+    var artifactsOutputDirURL: URL {
+        let trimmed = artifactsOutputDirPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return defaultArtifactsDirURL
+    }
+
+    func chooseArtifactsFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Seleccionar carpeta para guardar artefactos"
+        panel.prompt = "Seleccionar"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = artifactsOutputDirURL
+        if panel.runModal() == .OK, let url = panel.url {
+            artifactsOutputDirPath = url.path
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            showToast("Carpeta de artefactos: \(url.lastPathComponent)")
+        }
+    }
+
+    func resetArtifactsFolder() {
+        artifactsOutputDirPath = ""
+        try? FileManager.default.createDirectory(at: defaultArtifactsDirURL, withIntermediateDirectories: true)
+        showToast("Carpeta de artefactos restaurada por defecto")
+    }
+
+    func openArtifactsFolderInFinder() {
+        let url = artifactsOutputDirURL
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
+
+    private func persistArtifactToDisk(_ art: ArtifactVersion) {
+        let dir = artifactsOutputDirURL
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+            let rawSlug = art.title
+                .components(separatedBy: allowed.inverted)
+                .filter { !$0.isEmpty }
+                .joined(separator: "_")
+                .prefix(40)
+            let slug = rawSlug.isEmpty ? "artifact" : String(rawSlug)
+            let df = DateFormatter()
+            df.dateFormat = "yyyyMMdd_HHmmss"
+            let stamp = df.string(from: Date())
+            let fileURL = dir.appendingPathComponent("\(stamp)_\(slug)_v\(art.version).\(art.kind.fileExtension)")
+            try art.code.write(to: fileURL, atomically: true, encoding: .utf8)
+        } catch {
+            // Non-fatal: artifact remains safely stored inside session JSON.
+        }
     }
 
     static func extractArtifact(from text: String, prompt: String) -> (ArtifactKind, String)? {

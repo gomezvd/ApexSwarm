@@ -875,6 +875,61 @@ def _format_code_for_prompt(code: str, max_chars: int = 44000) -> str:
     return f"{code[:half]}\n<!-- ... [middle omitted for context budget] ... -->\n{code[-half:]}"
 
 
+def _extract_focused_repair_context(code: str, diag_blob: str, max_chars: int = 16000) -> str:
+    """Layer 0: Extract ONLY the affected slot(s) or error-line window so fast/strong repair lanes skip 70KB boilerplate."""
+    if len(code) <= 8000:
+        return code
+
+    slot_map: dict[str, tuple[str, str]] = {
+        "SLOT_WORLD": ("slotWorld", "SLOT_WORLD"),
+        "SLOT_ENTITIES": ("slotEntities", "SLOT_ENTITIES"),
+        "SLOT_SIMULATION": ("slotSimulation", "SLOT_SIMULATION"),
+        "SLOT_FX_HUD": ("slotFxAndLights", "SLOT_FX_HUD"),
+    }
+    found_slots: dict[str, str] = {}
+    for sn in slot_map:
+        bm = f"// === BEGIN_SLOT:{sn} ==="
+        em = f"// === END_SLOT:{sn} ==="
+        bi = code.find(bm)
+        ei = code.find(em, bi + len(bm)) if bi >= 0 else -1
+        if bi >= 0 and ei > bi:
+            found_slots[sn] = code[bi : ei + len(em)]
+
+    if len(found_slots) >= 2:
+        low_diag = (diag_blob or "").lower()
+        targeted = [
+            sn for sn, (fn, tag) in slot_map.items()
+            if sn in found_slots and (fn.lower() in low_diag or tag.lower() in low_diag)
+        ]
+        pick = targeted if targeted else list(found_slots.keys())
+        joined = "\n\n".join(found_slots[sn] for sn in pick)
+        if len(joined) <= max_chars:
+            return joined
+
+    line_nums = sorted({
+        int(m.group(1))
+        for m in re.finditer(r"(?:line\s+|index\.html:|:)(\d{1,5})(?:\b|:)", diag_blob or "", re.IGNORECASE)
+        if 1 <= int(m.group(1)) <= 20000
+    })
+    if line_nums:
+        lines = code.splitlines()
+        n_lines = len(lines)
+        spans: list[tuple[int, int]] = []
+        for ln in line_nums[:4]:
+            lo = max(0, ln - 71)
+            hi = min(n_lines, ln + 70)
+            if spans and lo <= spans[-1][1] + 5:
+                spans[-1] = (spans[-1][0], max(spans[-1][1], hi))
+            else:
+                spans.append((lo, hi))
+        chunks = [f"<!-- lines {lo + 1}..{hi} -->\n" + "\n".join(lines[lo:hi]) for lo, hi in spans]
+        windowed = "\n\n".join(chunks)
+        if len(windowed) <= max_chars:
+            return windowed
+
+    return _format_code_for_prompt(code, max_chars=max_chars)
+
+
 async def run_harness_step(
     backend_chat: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
     backend_model: str,
@@ -884,6 +939,8 @@ async def run_harness_step(
     snapshot_b64: str | None = None,
     reference_b64: str | None = None,
     mode: str = "auto",
+    fast_backend_chat: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
+    fast_backend_model: str = "",
 ) -> dict[str, Any]:
     """Execute one playtest-grounded repair or monotonic visual polish step.
 
@@ -936,64 +993,125 @@ async def run_harness_step(
             "<<<<<<< SEARCH\n<exact existing lines>\n=======\n<fixed replacement lines>\n>>>>>>> REPLACE\n"
             "Do NOT rewrite the entire file when a targeted patch suffices. Ensure 0 console/runtime errors."
         )
+        focused_src = _extract_focused_repair_context(code, diag_blob, max_chars=24000)
         repair_user = (
             f"Original Task: {(prompt or 'Interactive HTML5 web app')[:2500]}\n\n"
             f"Observed Playtest Diagnostics:\n{diag_blob}\n"
             f"DOM Summary: {report.dom_summary or '(empty)'}\n"
             f"HUD Overlap Ratio: {report.hud_overlap_ratio:.3f}\n\n"
-            f"Current HTML Source:\n```html\n{_format_code_for_prompt(code)}\n```"
+            f"Relevant HTML/JS Source (emit exact SEARCH/REPLACE blocks matching these lines):\n```html\n{focused_src}\n```"
         )
-        resp = await backend_chat(
-            {
-                "model": backend_model,
+
+        async def _eval_repair_reply(raw_reply: str, action_label: str) -> tuple[dict[str, Any] | None, str]:
+            patched_code, applied = apply_surgical_blocks(code, raw_reply)
+            if applied <= 0 or patched_code.strip() == code.strip():
+                return None, "no_blocks_applied"
+            valid_ok, valid_errs, _ = await asyncio.to_thread(validate_web_artifact, patched_code, "index.html")
+            if not valid_ok:
+                return None, f"Repair candidate failed static validation ({'; '.join(valid_errs[:2])}); kept original."
+            if "// === BEGIN_SLOT:SLOT_WORLD ===" in patched_code:
+                try:
+                    from inkling_lab import web_slot_swarm
+                    dom_vm = "3d_scene" if ("THREE.WebGLRenderer" in patched_code or "three.min.js" in patched_code) else (
+                        "shader_sdf" if "getContext('webgl2')" in patched_code else "game_2d"
+                    )
+                    vm_check = await asyncio.to_thread(web_slot_swarm.run_node_vm_harness, patched_code, dom_vm, frames=15)
+                    if not vm_check.get("ok"):
+                        return None, f"Node VM rejected repair ({vm_check.get('error', 'runtime error')}); kept original."
+                except Exception:
+                    pass
+            new_report = await interactive_playtest(patched_code, kind="web_app")
+            old_err_cnt = len(report.page_errors) + len(report.console_errors)
+            new_err_cnt = len(new_report.page_errors) + len(new_report.console_errors)
+            improved_partial = (
+                (not new_report.error)
+                and ((report.is_blank and not new_report.is_blank) or (new_err_cnt < old_err_cnt))
+            )
+            if new_report.ok or improved_partial:
+                summary = _extract_patch_summary(
+                    raw_reply,
+                    f"Applied {applied} surgical repair block(s); runtime healthy={new_report.ok}.",
+                )
+                return {
+                    "ok": new_report.ok,
+                    "changed": True,
+                    "action": action_label,
+                    "code": patched_code,
+                    "summary": summary,
+                    "playtest": playtest_to_compact_dict(new_report),
+                    "usage": usage,
+                }, ""
+            return None, "did_not_improve"
+
+        use_fast_race = (
+            fast_backend_chat is not None
+            and (not report.is_blank)
+            and (len(report.page_errors) + len(report.console_errors) > 0)
+        )
+        strong_payload = {
+            "model": backend_model,
+            "messages": [
+                {"role": "system", "content": repair_sys},
+                {"role": "user", "content": repair_user},
+            ],
+            "max_tokens": 4096,
+            "temperature": 0.1,
+            "reasoning_effort": "low",
+        }
+        fail_reason = ""
+        if use_fast_race and fast_backend_chat is not None:
+            fast_src = _extract_focused_repair_context(code, diag_blob, max_chars=12000)
+            fast_user = (
+                f"Diagnostics:\n{diag_blob}\n\n"
+                f"Source snippet:\n```html\n{fast_src}\n```"
+            )
+            fast_payload = {
+                "model": fast_backend_model or backend_model,
                 "messages": [
                     {"role": "system", "content": repair_sys},
-                    {"role": "user", "content": repair_user},
+                    {"role": "user", "content": fast_user},
                 ],
-                "max_tokens": 4096,
-                "temperature": 0.1,
-                "reasoning_effort": "low",
+                "max_tokens": 2048,
+                "temperature": 0.05,
+                "reasoning_effort": "none",
+                "enable_thinking": False,
             }
-        )
+            fast_task = asyncio.create_task(fast_backend_chat(fast_payload))
+            strong_task = asyncio.create_task(backend_chat(strong_payload))
+            try:
+                fast_resp = await fast_task
+                if isinstance(fast_resp, dict):
+                    _accumulate_usage(usage, fast_resp.get("usage"))
+                    f_reply = str((((fast_resp.get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip()
+                    f_res, _ = await _eval_repair_reply(f_reply, "runtime_repair_fast")
+                    if f_res is not None:
+                        strong_task.cancel()
+                        try:
+                            await strong_task
+                        except (asyncio.CancelledError, Exception):
+                            pass
+                        return f_res
+            except Exception:
+                pass
+            resp = await strong_task
+        else:
+            resp = await backend_chat(strong_payload)
+
         _accumulate_usage(usage, resp.get("usage") if isinstance(resp, dict) else None)
         raw_reply = str((((resp.get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip()
-        patched_code, applied = apply_surgical_blocks(code, raw_reply)
-
-        if applied > 0 and patched_code.strip() != code.strip():
-            valid_ok, valid_errs, _ = await asyncio.to_thread(validate_web_artifact, patched_code, "index.html")
-            if valid_ok:
-                new_report = await interactive_playtest(patched_code, kind="web_app")
-                old_err_cnt = len(report.page_errors) + len(report.console_errors)
-                new_err_cnt = len(new_report.page_errors) + len(new_report.console_errors)
-                improved_partial = (
-                    (not new_report.error)
-                    and ((report.is_blank and not new_report.is_blank) or (new_err_cnt < old_err_cnt))
-                )
-                if new_report.ok or improved_partial:
-                    summary = _extract_patch_summary(
-                        raw_reply,
-                        f"Applied {applied} surgical repair block(s); runtime healthy={new_report.ok}.",
-                    )
-                    return {
-                        "ok": new_report.ok,
-                        "changed": True,
-                        "action": "runtime_repair",
-                        "code": patched_code,
-                        "summary": summary,
-                        "playtest": playtest_to_compact_dict(new_report),
-                        "usage": usage,
-                    }
-            else:
-                fail_reason = f"Repair candidate failed static validation ({'; '.join(valid_errs[:2])}); kept original."
-                return {
-                    "ok": report.ok,
-                    "changed": False,
-                    "action": "kept_original",
-                    "code": code,
-                    "summary": fail_reason,
-                    "playtest": playtest_to_compact_dict(report),
-                    "usage": usage,
-                }
+        s_res, fail_reason = await _eval_repair_reply(raw_reply, "runtime_repair")
+        if s_res is not None:
+            return s_res
+        if fail_reason and fail_reason not in ("no_blocks_applied", "did_not_improve"):
+            return {
+                "ok": report.ok,
+                "changed": False,
+                "action": "kept_original",
+                "code": code,
+                "summary": fail_reason,
+                "playtest": playtest_to_compact_dict(report),
+                "usage": usage,
+            }
 
         return {
             "ok": report.ok,

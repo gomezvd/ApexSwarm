@@ -1613,6 +1613,8 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             snapshot_b64=body.get("snapshot_b64"),
             reference_b64=body.get("reference_b64"),
             mode=str(body.get("mode") or "auto_fix"),
+            fast_backend_chat=(lambda pl: proxy._backend_chat(pl, use_fast=True)) if proxy.is_hybrid else None,
+            fast_backend_model=proxy.fast_backend_model if proxy.is_hybrid else "",
         )
         return JSONResponse(res)
 
