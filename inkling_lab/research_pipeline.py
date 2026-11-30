@@ -419,8 +419,10 @@ async def run_research_pipeline(
     )
     grounding_note = (
         "\n\n[Grounding & Depth rule: Cite ONLY sources/URLs explicitly present in [Live Web Search Results] or conversation context. "
-        "Do NOT invent URLs, DOIs, or fake citations; explicitly distinguish verified live reports from uncorroborated rumors. "
-        "Deliver deep, rigorous, concrete analysis with specific technical mechanisms, figures, dates, counter-arguments, and strategic implications.]"
+        "Do NOT invent URLs, DOIs, or fake citations; anchor all dates strictly to [Live Web Search Results] and explicitly distinguish "
+        "verified live reports from uncorroborated rumors. Deliver deep, rigorous, concrete analytical notes in plain Markdown "
+        "(specific technical mechanisms, figures, dates, counter-arguments, and strategic implications). "
+        "IMPORTANT: Do NOT output HTML, CSS, or JS code in this research phase — produce pure analytical Markdown notes only.]"
     )
 
     def _make_research_msgs(axis: str) -> list[dict[str, Any]]:
@@ -511,25 +513,27 @@ async def run_research_pipeline(
                         {
                             "role": "system",
                             "content": (
-                                "You are a senior intelligence analyst writing a crisp, substantive executive briefing "
-                                "in the SAME language as the user's request, synthesizing the multi-axis research notes below.\n"
-                                "Use clean Markdown with 4 concise sections: "
-                                "1) Hechos verificados hoy (con fechas y cifras clave), "
-                                "2) Análisis técnico profundo, "
-                                "3) Impacto tecnológico y económico, "
-                                "4) Qué sigue sin verificar / riesgos.\n"
-                                "Be dense, rigorous, and specific (350-500 words). Do NOT output HTML."
+                                "You are a senior intelligence analyst writing a crisp, deeply informative intermediate "
+                                "executive briefing in the SAME language as the user's request, grounded strictly in "
+                                "[Live Web Search Results] and the 3 analytical tracks below.\n"
+                                "Structure in clean Markdown with 4 substantive sections:\n"
+                                "1. **Hechos verificados** (exact dates, actors, and figures strictly from [Live Web Search Results])\n"
+                                "2. **Análisis técnico** (mechanisms, real feasibility, and state of the art)\n"
+                                "3. **Impacto tecnológico y económico** (concrete sectors, risks, and opportunities)\n"
+                                "4. **Qué sigue sin verificar y caveats**\n"
+                                "Be dense, concrete, and insightful (400-600 words). Never invent dates or claim format conflicts."
                             ),
                         },
                         {
                             "role": "user",
                             "content": (
-                                f"User request: {prompt[:2000]}\n\n"
+                                f"Topic: {prompt[:1500]}\n\n"
+                                + (f"{web_block[:6000]}\n\n" if web_block else "")
                                 + "\n\n".join(f"--- {lbl} ---\n{txt[:3500]}" for lbl, txt in analyses)
                             ),
                         },
                     ],
-                    "max_tokens": 1200,
+                    "max_tokens": 1400,
                     "temperature": 0.2,
                     "reasoning_effort": "none",
                 },
