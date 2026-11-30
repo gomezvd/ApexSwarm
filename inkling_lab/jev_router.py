@@ -37,7 +37,7 @@ from typing import Any
 import aiohttp
 
 VALID_POLICIES = ("conservative", "balanced", "aggressive")
-VALID_MODES = ("auto", "openai_1tok", "semif")
+VALID_MODES = ("auto", "openai_1tok", "semif", "decisions")
 
 # Calibrated SemIf softmax thresholds on Qwen3.5-4B-4bit / 8bit (E[diff] in [1.0, 4.0])
 POLICY_THRESHOLDS: dict[str, tuple[float, float, float]] = {
