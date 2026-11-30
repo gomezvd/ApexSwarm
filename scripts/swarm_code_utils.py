@@ -70,6 +70,7 @@ ANGLES = (
     "work backwards from postconditions",
     "derive a complexity bound",
     "check indexing and ties",
+    "hand-trace the algorithm step by step on a small concrete boundary example (e.g., 3x3 matrix or empty/single-element input) before coding to catch off-by-one and direction bugs",
     "derive an independent algorithm",
 )
 

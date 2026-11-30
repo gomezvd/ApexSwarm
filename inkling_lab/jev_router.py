@@ -677,7 +677,7 @@ class JevRouterClient:
             "Reply with ONE digit (1, 2, 3, 4, or 5):"
         )
         intent_model = (
-            os.environ.get("APEXSWARM_ACC_FAST_MODEL", "qwen3-6-35b-a3b")
+            os.environ.get("APEXSWARM_INTENT_MODEL") or os.environ.get("APEXSWARM_FAST_MODEL", "qwen3-6-35b-a3b")
             if self.mode == "decisions"
             else None
         )

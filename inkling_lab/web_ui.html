@@ -993,10 +993,19 @@ function renderMessages() {
   for (const m of state.messages) {
     const div = document.createElement('div');
     div.className = 'msg ' + m.role;
-    if (m.images?.length) {
+    const mdImgs = [];
+    let cleanText = m.content || '';
+    if (cleanText.includes('data:image/')) {
+      cleanText = cleanText.replace(/!\[[^\]]*\]\((data:image\/[^)]+)\)/g, (_, u) => {
+        mdImgs.push(u);
+        return '';
+      }).trim();
+    }
+    const allImgs = [...(m.images || []), ...mdImgs];
+    if (allImgs.length) {
       const im = document.createElement('div');
       im.className = 'msg-imgs';
-      m.images.forEach(src => { const img = document.createElement('img'); img.src = src; im.appendChild(img); });
+      allImgs.forEach(src => { const img = document.createElement('img'); img.src = src; im.appendChild(img); });
       div.appendChild(im);
     }
     if (m.reasoning) {
@@ -1008,7 +1017,7 @@ function renderMessages() {
     }
     const bub = document.createElement('div');
     bub.className = 'bubble';
-    bub.textContent = m.content || (m.streaming ? 'Pensando…' : '');
+    bub.textContent = cleanText || (m.streaming ? 'Pensando…' : '');
     div.appendChild(bub);
     if (m.meta) {
       const meta = document.createElement('div');

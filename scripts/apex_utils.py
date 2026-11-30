@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,45 @@ def strip_thinking_tags(text: str) -> str:
     cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)
     cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
     return cleaned
+
+
+_PY_TOPLEVEL_RE = re.compile(r"^(?:from\s+\S+\s+import\b|import\s+\S+|def\s+\w+|async\s+def\s+\w+|class\s+\w+|@\w+)")
+
+
+def salvage_python(text: str) -> str:
+    """Recover syntactically valid Python from prose-wrapped or truncated model output.
+
+    Returns empty string if no valid top-level Python block can be salvaged.
+    """
+    clean = strip_thinking_tags(text).strip()
+    if not clean:
+        return ""
+    try:
+        ast.parse(clean)
+        return clean
+    except SyntaxError:
+        pass
+
+    lines = clean.splitlines()
+    start_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if _PY_TOPLEVEL_RE.match(line):
+            start_idx = idx
+            break
+    if start_idx is None:
+        return ""
+
+    # Trim trailing prose/incomplete lines from the end until ast.parse succeeds
+    for end_idx in range(len(lines), start_idx, -1):
+        candidate = "\n".join(lines[start_idx:end_idx]).strip()
+        if not candidate:
+            continue
+        try:
+            ast.parse(candidate)
+            return candidate
+        except SyntaxError:
+            continue
+    return ""
 
 
 def extract_code_block(text: str, lang: str = "python") -> str:
@@ -37,7 +77,16 @@ def extract_code_block(text: str, lang: str = "python") -> str:
         return max(generic, key=len).strip()
     unclosed = re.search(rf"```(?:{lang_alts}|[a-zA-Z0-9_-]*)\s*\n(.*)$", clean, flags=re.DOTALL | re.IGNORECASE)
     if unclosed:
-        return unclosed.group(1).strip()
+        body = unclosed.group(1).strip()
+        if lang == "python":
+            salvaged = salvage_python(body)
+            if salvaged:
+                return salvaged
+        return body
+    if lang == "python":
+        salvaged = salvage_python(clean)
+        if salvaged:
+            return salvaged
     return clean
 
 
