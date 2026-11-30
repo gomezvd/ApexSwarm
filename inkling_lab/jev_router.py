@@ -451,6 +451,7 @@ class JevRouterClient:
         *,
         system_prompt: str = _SYS_JEV_1TOK,
         allowed: tuple[str, ...] = ("A", "B", "C"),
+        model_override: str | None = None,
     ) -> str | None:
         assert self.endpoint is not None
         url = (
@@ -459,7 +460,7 @@ class JevRouterClient:
             else (f"{self.endpoint}/chat/completions" if self.endpoint.endswith("/v1") else f"{self.endpoint}/v1/chat/completions")
         )
         payload = {
-            "model": self.model,
+            "model": model_override or self.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": state + suffix},
@@ -642,7 +643,7 @@ class JevRouterClient:
         session: aiohttp.ClientSession | None = None,
     ) -> str | None:
         """1-token semantic intent classification via local JEV (digits 1-5) so every phrasing routes accurately."""
-        if not self.enabled or not self.endpoint or self.mode != "openai_1tok":
+        if not self.enabled or not self.endpoint or self.mode not in ("openai_1tok", "decisions"):
             return None
         if time.monotonic() < self._down_until:
             return None
@@ -675,6 +676,11 @@ class JevRouterClient:
             "5 = GENERAL: Everything else — greetings, chat, factual questions, explanations, summaries, translations, writing emails/essays, math problems, Python/JS/SQL/Swift coding, debugging, code review, or asking about images without generating one.\n"
             "Reply with ONE digit (1, 2, 3, 4, or 5):"
         )
+        intent_model = (
+            os.environ.get("APEXSWARM_ACC_FAST_MODEL", "qwen3-6-35b-a3b")
+            if self.mode == "decisions"
+            else None
+        )
         own_sess = session is None
         sess = session or aiohttp.ClientSession()
         try:
@@ -684,6 +690,7 @@ class JevRouterClient:
                 suffix,
                 system_prompt=sys_prompt,
                 allowed=("1", "2", "3", "4", "5"),
+                model_override=intent_model,
             )
         except Exception:
             return None
