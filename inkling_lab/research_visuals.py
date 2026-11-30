@@ -91,7 +91,7 @@ async def plan_visual_assets(
                         ),
                     },
                 ],
-                "max_tokens": 550,
+                "max_tokens": 1100,
                 "temperature": 0.35,
                 "reasoning_effort": "none",
             },
@@ -99,19 +99,38 @@ async def plan_visual_assets(
         )
         raw = (((out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
         m = re.search(r"\{.*\}", raw, re.S)
-        if not m:
-            return {}
-        data = json.loads(m.group(0))
-        if not isinstance(data, dict):
-            return {}
+        data = json.loads(m.group(0)) if m else None
         out_plan: dict[str, dict[str, str]] = {}
-        for k in ("diagram", "chart", "hero_image"):
-            v = data.get(k)
-            if isinstance(v, dict) and (v.get("brief") or v.get("image_prompt")):
-                out_plan[k] = {str(sk): str(sv).strip() for sk, sv in v.items() if sv}
-        return out_plan
+        if isinstance(data, dict):
+            for k in ("diagram", "chart", "hero_image"):
+                v = data.get(k)
+                if isinstance(v, dict):
+                    brief = str(v.get("brief") or v.get("description") or v.get("image_prompt") or v.get("prompt") or "").strip()
+                    if brief:
+                        norm_v = {str(sk): str(sv).strip() for sk, sv in v.items() if sv}
+                        if k == "hero_image":
+                            norm_v.setdefault("image_prompt", brief)
+                        else:
+                            norm_v.setdefault("brief", brief)
+                        out_plan[k] = norm_v
+        if out_plan:
+            return out_plan
     except Exception:
-        return {}
+        pass
+    # Guaranteed fallback plan (schematic diagram + comparative data/timeline chart)
+    short_topic = re.sub(r"\s+", " ", (prompt or "").strip())[:180]
+    return {
+        "diagram": {
+            "title": "Esquema técnico y flujo causal",
+            "caption": "Arquitectura conceptual, mecanismos clave y cadena de impacto.",
+            "brief": f"Clean editorial architecture and causal flow schematic illustrating the core technical mechanisms and mitigation path for: {short_topic}",
+        },
+        "chart": {
+            "title": "Cronología y matriz comparativa de impacto",
+            "caption": "Hitos verificados y comparación de vectores de riesgo e impacto.",
+            "brief": f"Clean editorial timeline and structured comparative bar/matrix chart grounded strictly in the verified facts and dates for: {short_topic}",
+        },
+    }
 
 
 async def _generate_svg_specialist(
