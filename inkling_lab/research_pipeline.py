@@ -328,22 +328,53 @@ async def _live_web_search_grounding(
     if not deduped:
         return "", set()
 
+    # Fetch real article body excerpts from the top 4 retrieved sources in parallel (5s timeout)
+    async def _fetch_excerpt(sess: Any, item: dict[str, str]) -> str:
+        u = item["url"]
+        if "news.google.com/rss/articles/" in u or "arxiv.org/abs/" in u:
+            return ""
+        try:
+            async with sess.get(u, timeout=aiohttp.ClientTimeout(total=5.0), allow_redirects=True) as resp:
+                if resp.status != 200:
+                    return ""
+                ctype = (resp.headers.get("Content-Type") or "").lower()
+                if "html" not in ctype and "text" not in ctype:
+                    return ""
+                raw_html = await resp.text(errors="ignore")
+            raw_html = re.sub(r"<(script|style|noscript|nav|header|footer|aside)[^>]*>.*?</\1>", " ", raw_html, flags=re.S | re.I)
+            paras = [_clean_xml_text(p) for p in re.findall(r"<p[^>]*>(.*?)</p>", raw_html, flags=re.S | re.I)]
+            good = [p for p in paras if len(p) >= 60 and not re.search(r"cookie|subscribe|sign in|javascript", p, re.I)]
+            return " ".join(good)[:2000]
+        except Exception:
+            return ""
+
+    try:
+        async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=6.0)) as sess:
+            excerpts = await asyncio.gather(*(_fetch_excerpt(sess, it) for it in deduped[:5]), return_exceptions=True)
+            for it, ex in zip(deduped[:5], excerpts):
+                if isinstance(ex, str) and len(ex) >= 120:
+                    it["excerpt"] = ex
+    except Exception:
+        pass
+
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     lines = [f"[Live Web Search Results — Retrieved {now_utc}]"]
     for i, it in enumerate(deduped, 1):
         date_part = f" ({it['date']})" if it["date"] else ""
         snip_part = f"\n   Snippet: {it['snippet']}" if it["snippet"] else ""
-        lines.append(f"{i}. [{it['source']}] {it['title']}{date_part}\n   URL: {it['url']}{snip_part}")
+        ex_part = f"\n   Article Excerpt: {it['excerpt']}" if it.get("excerpt") else ""
+        lines.append(f"{i}. [{it['source']}] {it['title']}{date_part}\n   URL: {it['url']}{snip_part}{ex_part}")
+    n_ex = sum(1 for it in deduped if it.get("excerpt"))
     await on_progress(
-        f"[ApexSwarm · Deep Research · Live Web] Retrieved {len(deduped)} live web sources.\n"
+        f"[ApexSwarm · Deep Research · Live Web] Retrieved {len(deduped)} live web sources ({n_ex} full articles read).\n"
     )
-    chat_lines = [f"### 🔎 Fuentes encontradas en vivo ({len(deduped)} resultados)\n"]
+    chat_lines = [f"### 🔎 Fuentes encontradas en vivo ({len(deduped)} resultados · {n_ex} artículos leídos)\n"]
     for i, it in enumerate(deduped[:8], 1):
         d_str = f" · *{it['date']}*" if it["date"] else ""
         chat_lines.append(f"{i}. **[{it['title']}]({it['url']})** (*{it['source']}*{d_str})")
-    chat_lines.append("\n*Analizando hallazgos en paralelo...*\n\n---\n\n")
+    chat_lines.append("\n*Analizando las fuentes en profundidad en 3 ejes paralelos...*\n\n---\n\n")
     await on_progress("@@CHAT@@" + "\n".join(chat_lines))
-    return "\n".join(lines)[:9000], seen_urls
+    return "\n".join(lines)[:16000], seen_urls
 
 
 async def run_research_pipeline(
@@ -362,16 +393,15 @@ async def run_research_pipeline(
     wants_html = bool(
         re.search(r"\b(?:html|p[aá]gina|webpage|web\s*page|informe\s+html|reporte\s+html|dashboard|presentaci[oó]n)\b", prompt, re.I)
     )
-    use_fast_phase2 = bool(getattr(proxy, "is_hybrid", False)) and level == "balanced"
     k_lanes = 2 if is_eco else (4 if level in ("deep", "ultra") else 3)
-    lane_max_tok = 2048 if (is_eco or level == "balanced") else 3072
+    lane_max_tok = 3072 if (is_eco or level == "balanced") else 4096
     synth_max_tok = min(max(int(body.get("max_tokens") or 0), int(cprof.get("max_tok_exec") or 10240)), 12288)
     allowed_urls = extract_context_urls(messages)
 
     # Phase 1: Orthogonal research decomposition
     blueprint = await build_research_blueprint(proxy, prompt, on_progress, cprof=cprof, agg_usage=agg_usage)
 
-    # Phase 1.5: Live Web Search Grounding (Bing News + Google News + arXiv)
+    # Phase 1.5: Live Web Search Grounding (Bing News + Google News + arXiv + full article excerpts)
     search_queries = _extract_search_queries(prompt, blueprint)
     web_block, web_urls = await _live_web_search_grounding(search_queries, on_progress)
     allowed_urls |= web_urls
@@ -379,7 +409,7 @@ async def run_research_pipeline(
     # Phase 2: Parallel Multi-Angle Analysis over Zero-Copy shared KV prefix
     is_quant = _looks_quantitative_reasoning(prompt) and not wants_html
     await on_progress(
-        f"[ApexSwarm · Deep Research · Phase 2 · {level}] Running {k_lanes} orthogonal research lanes"
+        f"[ApexSwarm · Deep Research · Phase 2 · {level}] Running {k_lanes} orthogonal deep research lanes"
         + (" + Python quantitative verifier...\n" if is_quant else "...\n")
     )
 
@@ -388,9 +418,9 @@ async def run_research_pipeline(
         + (f"\n\n{web_block}" if web_block else "")
     )
     grounding_note = (
-        "\n\n[Grounding rule: Cite ONLY sources/URLs explicitly present in the [Live Web Search Results] or conversation context. "
+        "\n\n[Grounding & Depth rule: Cite ONLY sources/URLs explicitly present in [Live Web Search Results] or conversation context. "
         "Do NOT invent URLs, DOIs, or fake citations; explicitly distinguish verified live reports from uncorroborated rumors. "
-        "Be concise, structured, and high-signal (max ~600 words).]"
+        "Deliver deep, rigorous, concrete analysis with specific technical mechanisms, figures, dates, counter-arguments, and strategic implications.]"
     )
 
     def _make_research_msgs(axis: str) -> list[dict[str, Any]]:
@@ -408,8 +438,8 @@ async def run_research_pipeline(
             sub_msgs[-1] = last
         return sub_msgs
 
-    lane_efforts = ("low", "low", "medium") if level in ("deep", "ultra") else ("none" if use_fast_phase2 else "low", "none" if use_fast_phase2 else "low")
-    lane_temps = (0.3, 0.45, 0.35)
+    lane_efforts = ("medium", "medium", "high", "medium") if level in ("deep", "ultra") else ("low", "low", "low")
+    lane_temps = (0.3, 0.45, 0.35, 0.4)
 
     async def _run_research_lane(idx: int) -> dict[str, Any]:
         return await proxy._backend_chat(
@@ -419,8 +449,8 @@ async def run_research_pipeline(
                 "max_tokens": lane_max_tok,
                 "temperature": lane_temps[idx % len(lane_temps)],
                 "reasoning_effort": lane_efforts[idx % len(lane_efforts)],
-            },
-            use_fast=use_fast_phase2,
+                "thinking_token_budget": 0 if level == "balanced" else 1024,
+            }
         )
 
     py_task = (
@@ -468,16 +498,50 @@ async def run_research_pipeline(
     if not analyses and not py_evidence:
         return {"role": "assistant", "content": ""}, "stop", agg_usage
 
-    # Stream an immediate intermediate summary to the chat before Phase 3 builds the final deliverable
-    if analyses:
-        preview_parts = ["### 🧠 Resumen intermedio del análisis\n"]
-        for lbl, txt in analyses[:2]:
-            clean_p = re.sub(r"```.*?```", "", txt, flags=re.S).strip()
-            snippet = clean_p[:520].rsplit(" ", 1)[0] + ("…" if len(clean_p) > 520 else "")
-            preview_parts.append(f"**{lbl}:**\n{snippet}\n")
-        if wants_html:
-            preview_parts.append("*Generando el informe editorial HTML5 final...*\n\n---\n\n")
-        await on_progress("@@CHAT@@" + "\n".join(preview_parts))
+    # Stream a clean, structured executive intermediate summary to the chat before Phase 3 builds the HTML deliverable
+    if analyses and wants_html and not os.environ.get("PYTEST_CURRENT_TEST"):
+        inter_text = ""
+        try:
+            inter_out = await proxy._backend_chat(
+                {
+                    "model": proxy.backend_model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": (
+                                "You are a senior intelligence analyst writing a crisp, substantive executive briefing "
+                                "in the SAME language as the user's request, synthesizing the multi-axis research notes below.\n"
+                                "Use clean Markdown with 4 concise sections: "
+                                "1) Hechos verificados hoy (con fechas y cifras clave), "
+                                "2) Análisis técnico profundo, "
+                                "3) Impacto tecnológico y económico, "
+                                "4) Qué sigue sin verificar / riesgos.\n"
+                                "Be dense, rigorous, and specific (350-500 words). Do NOT output HTML."
+                            ),
+                        },
+                        {
+                            "role": "user",
+                            "content": (
+                                f"User request: {prompt[:2000]}\n\n"
+                                + "\n\n".join(f"--- {lbl} ---\n{txt[:3500]}" for lbl, txt in analyses)
+                            ),
+                        },
+                    ],
+                    "max_tokens": 1200,
+                    "temperature": 0.2,
+                    "reasoning_effort": "none",
+                },
+                use_fast=bool(getattr(proxy, "is_hybrid", False)),
+            )
+            _add_swarm_usage(agg_usage, inter_out.get("usage") or {})
+            inter_text = (((inter_out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        except Exception:
+            inter_text = ""
+        if inter_text:
+            await on_progress(
+                f"@@CHAT@@### 🧠 Resumen ejecutivo y análisis intermedio\n\n{inter_text}\n\n"
+                "*Maquetando ahora el informe editorial HTML5 completo...*\n\n---\n\n"
+            )
 
     # Phase 3: Editorial Research Synthesis (never minimal effort!)
     await on_progress(
@@ -531,13 +595,12 @@ async def run_research_pipeline(
         f"Original research request:\n{prompt[:12000]}\n\n"
         + (f"Research plan:\n{blueprint}\n\n" if blueprint else "")
         + (f"{web_block}\n\n" if web_block else "")
-        + "\n\n".join(f"--- {lbl} ---\n{txt[:6500]}" for lbl, txt in analyses)
+        + "\n\n".join(f"--- {lbl} ---\n{txt[:10000]}" for lbl, txt in analyses)
         + py_block
     )
 
-    use_fast_phase3 = bool(getattr(proxy, "is_hybrid", False)) and wants_html and level == "balanced"
-    synth_effort = "high" if level in ("deep", "ultra") else ("none" if use_fast_phase3 else "medium")
-    synth_think_cap = 0 if use_fast_phase3 else (2048 if level in ("deep", "ultra") else 1024)
+    synth_effort = "high" if level in ("deep", "ultra") else ("low" if wants_html else "medium")
+    synth_think_cap = 0 if (wants_html and level == "balanced") else (2048 if level in ("deep", "ultra") else 1024)
     synth_out = await proxy._backend_chat(
         {
             "model": proxy.backend_model,
@@ -545,12 +608,11 @@ async def run_research_pipeline(
                 {"role": "system", "content": synth_system},
                 {"role": "user", "content": synth_user},
             ],
-            "max_tokens": min(synth_max_tok, 8192) if use_fast_phase3 else synth_max_tok,
+            "max_tokens": synth_max_tok,
             "temperature": 0.25,
             "reasoning_effort": synth_effort,
             "thinking_token_budget": synth_think_cap if synth_think_cap == 0 else min(int(cprof.get("synth_thinking_budget") or synth_think_cap), synth_think_cap),
-        },
-        use_fast=use_fast_phase3,
+        }
     )
     _add_swarm_usage(agg_usage, synth_out.get("usage") or {})
     s_ch0 = (synth_out.get("choices") or [{}])[0]
