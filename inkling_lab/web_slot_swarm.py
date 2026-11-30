@@ -1113,6 +1113,10 @@ _THREE_ENV_AND_TEX_JS = r"""
       }),
       canvasWeave: __makeProceduralTex(64, true, (g, s) => { g.fillStyle = '#808080'; g.fillRect(0, 0, s, s); for (let i = 0; i < s; i += 3) { g.fillStyle = 'rgba(235,230,220,0.22)'; g.fillRect(0, i, s, 1); g.fillStyle = 'rgba(40,35,30,0.22)'; g.fillRect(i, 0, 1, s); } }),
       brushDab: __makeProceduralTex(64, false, (g, s) => { g.save(); g.translate(s * 0.5, s * 0.5); g.rotate(-0.35); const grd = g.createRadialGradient(0, 0, 2, 0, 0, s * 0.44); grd.addColorStop(0, 'rgba(255,255,255,0.95)'); grd.addColorStop(0.65, 'rgba(255,255,255,0.55)'); grd.addColorStop(1, 'rgba(255,255,255,0)'); g.scale(1.35, 0.62); g.fillStyle = grd; g.beginPath(); g.arc(0, 0, s * 0.36, 0, Math.PI * 2); g.fill(); g.restore(); }),
+      woodPlank: __makeProceduralTex(128, true, (g, s) => { g.fillStyle = '#c8b294'; g.fillRect(0, 0, s, s); for (let r = 0; r < 8; r++) { const y0 = r * 16, sh = 188 + ((r * 37) % 36); g.fillStyle = 'rgb(' + sh + ',' + Math.round(sh * 0.87) + ',' + Math.round(sh * 0.72) + ')'; g.fillRect(0, y0, s, 15); for (let k = 0; k < 10; k++) { g.fillStyle = (k % 2 === 0) ? 'rgba(90,62,38,0.16)' : 'rgba(245,232,210,0.14)'; g.fillRect(0, y0 + 2 + ((k * 7 + r * 3) % 13), s, 1); } g.fillStyle = 'rgba(42,28,16,0.55)'; g.fillRect(0, y0 + 15, s, 1); g.fillRect(((r * 53 + 21) % (s - 12)) + 6, y0, 1, 16); } }),
+      paintedWood: __makeProceduralTex(128, true, (g, s) => { g.fillStyle = '#dcdcdc'; g.fillRect(0, 0, s, s); for (let c = 0; c < 10; c++) { const x0 = c * 14, lum = 205 + ((c * 29) % 38); g.fillStyle = 'rgb(' + lum + ',' + lum + ',' + lum + ')'; g.fillRect(x0, 0, 13, s); for (let k = 0; k < 14; k++) { g.fillStyle = (k % 3 === 0) ? 'rgba(60,70,75,0.18)' : 'rgba(255,255,255,0.16)'; g.fillRect(x0 + 2 + ((k * 5 + c * 3) % 11), (k * 19 + c * 11) % s, 1, 14 + (k % 18)); } g.fillStyle = 'rgba(35,45,50,0.42)'; g.fillRect(x0 + 13, 0, 1, s); } }),
+      leafTuft: __makeProceduralTex(128, false, (g, s) => { for (let i = 0; i < 42; i++) { const a = i * 2.39996, rad = Math.sqrt((i + 0.5) / 42) * s * 0.38, x = s * 0.5 + Math.cos(a) * rad, y = s * 0.5 + Math.sin(a) * rad; g.save(); g.translate(x, y); g.rotate(a + (i % 3) * 0.5); const shade = 155 + ((i * 23) % 95); g.fillStyle = 'rgba(' + Math.round(shade * 0.62) + ',' + shade + ',' + Math.round(shade * 0.42) + ',0.92)'; g.beginPath(); g.ellipse(0, 0, 9 + (i % 6), 4.5 + (i % 3), 0, 0, Math.PI * 2); g.fill(); g.restore(); } }),
+      cloudPuff: __makeProceduralTex(128, false, (g, s) => { const puffs = [[0.5,0.56,0.30],[0.30,0.62,0.22],[0.70,0.62,0.23],[0.40,0.44,0.24],[0.60,0.46,0.22],[0.50,0.34,0.20]]; for (const [px,py,pr] of puffs) { const grd = g.createRadialGradient(px*s, (py-0.05)*s, pr*s*0.1, px*s, py*s, pr*s); grd.addColorStop(0, 'rgba(255,253,248,0.96)'); grd.addColorStop(0.55, 'rgba(232,243,248,0.78)'); grd.addColorStop(1, 'rgba(195,222,235,0)'); g.fillStyle = grd; g.beginPath(); g.arc(px*s, py*s, pr*s, 0, Math.PI*2); g.fill(); } }),
     });
     state.texLib = texLib;
     const __h2 = (ix, iz) => { const s = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123; return (s - Math.floor(s)) * 2 - 1; };
@@ -1172,7 +1176,7 @@ _THREE_ENV_AND_TEX_JS = r"""
       displacedSphere: (radius = 1.5, scaleY = 1.1, roughness = 0.30, seed = 1) => {
         const R = Math.max(0.15, Number(radius) || 1.5), sy = Math.max(0.2, Number(scaleY) || 1.1), rg = Math.max(0, Math.min(0.8, Number(roughness) ?? 0.30)), sd = Number(seed) || 1;
         const geo = typeof THREE.IcosahedronGeometry === 'function' ? new THREE.IcosahedronGeometry(R, 2) : new THREE.SphereGeometry(R, 12, 10), pos = geo.attributes && geo.attributes.position;
-        if (pos && typeof pos.getX === 'function') { for (let i = 0; i < pos.count; i++) { const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i), n = 1 + rg * __vn2(vx * 1.1 + sd * 5.3, vz * 1.1 - sd * 4.1) + (rg * 0.4) * __vn2(vy * 2.1 + sd, vx * 2.1); pos.setXYZ(i, vx * n, (vy < 0 ? vy * 0.5 : vy * sy) * n, vz * n); } if (typeof geo.computeVertexNormals === 'function') geo.computeVertexNormals(); }
+        if (pos && typeof pos.getX === 'function') { for (let i = 0; i < pos.count; i++) { const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i), n = 1 + rg * __vn2(vx * 1.1 + sd * 5.3, vz * 1.1 - sd * 4.1) + (rg * 0.4) * __vn2(vy * 2.1 + sd, vx * 2.1); pos.setXYZ(i, vx * n, vy * sy * n, vz * n); } if (typeof geo.computeVertexNormals === 'function') geo.computeVertexNormals(); }
         return geo;
       },
       hemisphere: (radius = 1.1, scaleY = 0.88) => { const geo = new THREE.SphereGeometry(Math.max(0.15, Number(radius) || 1.1), 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52); if (typeof geo.scale === 'function') geo.scale(1, Math.max(0.25, Number(scaleY) || 0.88), 1); return geo; },
@@ -1766,7 +1770,7 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
     const state = window.__APP_STATE__ = Object.assign({state_json}, {{
       refs: __safeRefs,
       fxInitialized: false,
-      orbit: {{ theta: 0.68, phi: 1.14, radius: 24, targetX: 0, targetY: 2.8, targetZ: 0 }}
+      orbit: {{ theta: 0.56, phi: 1.32, radius: 19, targetX: 0, targetY: 3.4, targetZ: 0 }}
     }});
     const input = {{ keys: {{}}, justPressed: {{}}, actions: {{}}, pointer: {{ x: 0, y: 0, nx: 0, ny: 0, down: false, clicked: false, dx: 0, dy: 0, wheel: 0 }} }};
     window.__SLOT_ERRORS__ = [];
@@ -1878,7 +1882,7 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
     window.addEventListener('pointermove', (e) => {{
       if (input.pointer.down) {{
         state.orbit.theta -= (e.clientX - input.pointer.x) * 0.007;
-        state.orbit.phi = Math.max(0.32, Math.min(1.42, state.orbit.phi - (e.clientY - input.pointer.y) * 0.006));
+        state.orbit.phi = Math.max(0.32, Math.min(1.54, state.orbit.phi - (e.clientY - input.pointer.y) * 0.006));
       }}
       input.pointer.dx = e.clientX - input.pointer.x; input.pointer.dy = e.clientY - input.pointer.y;
       input.pointer.x = e.clientX; input.pointer.y = e.clientY;
@@ -1902,7 +1906,7 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
       if (state.autoOrbit && !input.pointer.down) state.orbit.theta += dt * 0.22;
       __runSlot('SLOT_SIMULATION', slotSimulation, THREE, scene, state, input, dt, elapsed);
       __runSlot('SLOT_FX_HUD', slotFxAndLights, THREE, scene, state, palette, dt, elapsed);
-      if (!input.pointer.down && (!Number.isFinite(state.orbit.phi) || state.orbit.phi < 0.94 || state.orbit.phi > 1.30)) state.orbit.phi = 1.14;
+      if (!input.pointer.down && (!Number.isFinite(state.orbit.phi) || state.orbit.phi < 0.35 || state.orbit.phi > 1.54)) state.orbit.phi = 1.32;
       const r = state.orbit.radius, phi = state.orbit.phi, th = state.orbit.theta;
       const tx = Number.isFinite(state.orbit.targetX) ? state.orbit.targetX : 0;
       const ty = Number.isFinite(state.orbit.targetY) ? state.orbit.targetY : 4.2;
@@ -3485,13 +3489,21 @@ async def run_path4_slot_tournament(
                 "Sculpt multi-slice volumetric 2.5D assets (12-18 slices per model) cached once via `api.bakeStack` on `state.refs` "
                 "and draw depth-sorted with `api.drawYList` + `api.drawStack` (no flat circles or stick-figures). "
             )
-        elif domain == "3d_scene" and slot_name in ("SLOT_ENTITIES", "SLOT_WORLD"):
+        elif domain == "3d_scene" and slot_name == "SLOT_WORLD":
             slot_craft_tail = (
-                "Use `state.api3d` (`radialTerrain`, `displacedSphere`, `hemisphere`, `flaredRoof`, `curvedTube`, `fbm2`, `scatter`), wide backdrop plane (`radius >= 220`), front-3/4 `DirectionalLight` (`z >= 14`), `state.texLib` (`stoneBump`, `canvasWeave`, `noiseGrain`, `brushDab`), and compact `for`-loops + `addMesh` helper (85-140 lines MAX) to realize the prompt's exact subject geometry and requested artistic style. "
+                "Build a cohesive, dramatic 3D environment matching the prompt: wide ground/water/space backdrop (`radius >= 260`) with rich `ShaderMaterial` or PBR surface detail (e.g. Fresnel-reflective animated water with wave troughs/glints when water is requested, or sculpted `state.api3d.radialTerrain` when terrain is requested), PLUS an atmospheric sky/backdrop dome (`ShaderMaterial`, radius 440) and layered sky/cloud/nebula elements (`state.texLib.cloudPuff` when outdoor clouds fit the scene, placed at visible horizon-to-mid-sky elevation `y = 10..62`, distance `80..190`). Keep the central hero footprint around `(x=0, z=0, y >= 0)` completely unobstructed (no terrain, rocks, or undersides rising above `y = 0.2` at the center; keep floating-base undersides strictly below `y = 0` using an inverted cone or offset below `-R*scaleY`) so `SLOT_ENTITIES` sits cleanly on top. Use `state.api3d` and `state.texLib`, 110-190 lines. "
+            )
+        elif domain == "3d_scene" and slot_name == "SLOT_ENTITIES":
+            slot_craft_tail = (
+                "Sculpt a museum-grade, multi-part hierarchical `THREE.Group` hero subject (130-190 lines) faithfully realizing every architectural, mechanical, or organic detail requested in the prompt: distinct structural tiers, framing/bracing/trims, tactile procedural textures (`state.texLib.woodPlank`, `paintedWood`, `stoneBump`, `canvasWeave`, `noiseGrain`) instead of flat untextured plastic; recessed windows/openings with genuine interior depth & warm glow when structures have windows; organic branched foliage using `state.api3d.curvedTube` trunks/limbs + dense varied-green `state.texLib.leafTuft` crossed planes/sprites (`alphaTest: 0.35`) whenever trees or plants are requested (NEVER 2-3 bare spheres on a stick!); and all requested storytelling props. Do NOT duplicate terrain/island/ocean bases already built by `SLOT_WORLD` — anchor the hero structure cleanly on top of `y = 0` with zero overlapping rock/base meshes rising through the subject. "
+            )
+        elif domain == "3d_scene" and slot_name == "SLOT_SIMULATION":
+            slot_craft_tail = (
+                "Match camera framing to the subject's silhouette and requested vantage point (prefer low-to-mid heroic elevation `phi ~ 1.28..1.46` for architectural/horizon scenes so sky & horizon frame the subject, rather than steep top-down `phi < 1.15` unless an aerial view is requested). Implement physically grounded motion (e.g. multi-point wave buoyancy for floating objects, wind sway for foliage/banners, orbital/mechanical kinematics) and smooth HUD/view transitions (100-170 lines). "
             )
         elif domain == "3d_scene" and slot_name == "SLOT_FX_HUD":
             slot_craft_tail = (
-                "Configure frame 0 (`(state.moodCycle || 0) % 3 === 0`) to realize the user prompt's exact artistic finish: front-3/4 key light (`z >= 14`), style-authentic shadow color & `state.bloomOpacity`, `state.fxCtx` screen-space glaze/vignette/sun-flare, and style-matched `state.texLib.brushDab` / `glowHalo` water/air accents (NEVER scatter generic white snow dots across warm/sunny skies! 70-120 lines MAX). "
+                "Configure frame 0 (`(state.moodCycle || 0) % 3 === 0`) for crisp cinematic lighting matching the prompt's mood: front-3/4 key `DirectionalLight` (`z >= 14`) with soft shadows, sky-matched `HemisphereLight`, warm accent `PointLight`s where appropriate, subtle `state.bloomOpacity` (`0.10..0.22`), and clean `state.fxCtx` atmospheric glaze. STRICTLY FORBIDDEN: do NOT scatter generic full-screen `THREE.Points` white/cyan snow-dot clouds across clear/daylight viewports! (70-125 lines). "
             )
         elif domain == "shader_sdf" and slot_name in ("SLOT_WORLD", "SLOT_ENTITIES"):
             slot_craft_tail = (
@@ -3505,7 +3517,7 @@ async def run_path4_slot_tournament(
                 f"Style Focus: {var['directive']}\n"
                 f"{slot_craft_tail}"
                 f"Write ONLY the JavaScript function definition for `{fn_name}({fn_params})` for `{slot_name}`. "
-                f"Return a single ```javascript ... ``` block (80-160 lines). Do not output HTML or other slots."
+                f"Return a single ```javascript ... ``` block ({'130-190' if (domain == '3d_scene' and slot_name == 'SLOT_ENTITIES') else '90-180'} lines). Do not output HTML or other slots."
             )
             lane_specs.append(
                 {
@@ -3751,6 +3763,98 @@ async def run_path4_slot_tournament(
     verified_by_slot: dict[str, list[dict[str, Any]]] = {sn: [] for sn in SLOT_NAMES}
     for entry in parsed_lanes:
         verified_by_slot[entry["slot_name"]].append(entry)
+
+    # Wave 2.1: Automatic targeted repair for any slot with 0 passing candidates (prevents silent stub fallback)
+    failed_slots = [sn for sn in SLOT_NAMES if not any(c.get("ok") for c in verified_by_slot[sn])]
+    if failed_slots and not os.environ.get("PYTEST_CURRENT_TEST"):
+        await _emit_progress(
+            on_progress,
+            f"[ApexSwarm · Path 4 Slot-Tournament] Wave 2.1: repairing {len(failed_slots)} failed slot(s) ({', '.join(failed_slots)})...\n",
+        )
+        repair_coros = []
+        repair_meta = []
+        for sn in failed_slots:
+            fn_name, fn_params = slot_fns[sn]
+            prior_errs = "; ".join(
+                str(e) for c in verified_by_slot[sn] for e in (c.get("errors") or []) if e != "cancelled_by_quorum"
+            )[:420]
+            prior_code = next((c.get("js_code") for c in verified_by_slot[sn] if c.get("js_code")), "")
+            repair_prompt = (
+                f"Target Slot: {sn} · REPAIR PASS\n"
+                f"Function Signature: `function {fn_name}({fn_params})`\n"
+                f"Slot Brief: {slot_spec['slot_briefs'][sn]}\n"
+                f"Previous attempt failed verification with: {prior_errs or 'empty/invalid JS'}\n"
+                + (f"Broken snippet (fix all runtime/syntax errors):\n```javascript\n{prior_code[:4500]}\n```\n" if prior_code else "")
+                + f"Write a clean, complete, concise (100-165 lines using compact helper functions so it never truncates), zero-error JavaScript function `{fn_name}({fn_params})` in a single ```javascript ... ``` block."
+            )
+            repair_msgs = build_slot_lane_messages(
+                shared_system=shared_system,
+                shared_user_prefix=shared_user_prefix,
+                ref_data_url=ref_data_url,
+                lane_instruction=repair_prompt,
+            )
+            repair_coros.append(
+                backend_chat(
+                    {
+                        "model": backend_model,
+                        "messages": repair_msgs,
+                        "max_tokens": 8192,
+                        "temperature": 0.28,
+                        "reasoning_effort": "low",
+                    }
+                )
+            )
+            repair_meta.append((sn, fn_name))
+        repair_resps = list(await asyncio.gather(*repair_coros, return_exceptions=True))
+        rep_batch_htmls: list[str] = [skeleton_html]
+        rep_entries: list[dict[str, Any]] = []
+        rep_batch_idx: list[int] = []
+        for r_i, ((sn, fn_name), r_resp) in enumerate(zip(repair_meta, repair_resps, strict=True)):
+            if isinstance(r_resp, dict) and isinstance(r_resp.get("usage"), dict):
+                _add_swarm_usage(agg_usage, r_resp["usage"])
+            raw_txt, fin = _extract_choice_text_and_finish(r_resp if isinstance(r_resp, dict) else {})
+            clean_js, errs = extract_slot_function_js(raw_txt, fn_name)
+            r_entry: dict[str, Any] = {
+                "slot_name": sn,
+                "fn_name": fn_name,
+                "variant_id": "R",
+                "finish_reason": fin,
+                "js_code": clean_js,
+                "errors": list(errs),
+                "ok": False,
+                "score_tuple": (False, False, False, 0.0),
+                "total_score": 0.0,
+            }
+            if clean_js and not errs:
+                spliced_r = splice_slots_into_skeleton(skeleton_html, {sn: clean_js})
+                s_ok, s_errs, _ = validate_web_artifact(spliced_r, "index.html")
+                if s_ok:
+                    rep_batch_idx.append(r_i)
+                    rep_batch_htmls.append(spliced_r)
+                else:
+                    r_entry["errors"] = s_errs
+            rep_entries.append(r_entry)
+        if rep_batch_idx:
+            rep_vm_out = await asyncio.to_thread(run_node_vm_batch, rep_batch_htmls, domain, frames=30)
+            for b_pos, r_i in enumerate(rep_batch_idx, start=1):
+                r_entry = rep_entries[r_i]
+                vm_res = rep_vm_out[b_pos]
+                r_entry["vm"] = vm_res
+                if not vm_res.get("ok"):
+                    r_entry["errors"] = [str(vm_res.get("error") or "Node VM failed")]
+                    continue
+                ops_above = _compute_ops_above_stub(vm_res, baseline_vm, domain, r_entry["slot_name"])
+                richness = compute_slot_richness_score(r_entry["js_code"], domain, r_entry["slot_name"])
+                clean_stop = r_entry["finish_reason"] == "stop"
+                r_entry["ok"] = True
+                r_entry["ops_above_stub"] = bool(ops_above)
+                r_entry["richness"] = richness
+                r_entry["score_tuple"] = (True, bool(ops_above), bool(clean_stop), float(richness))
+                r_entry["total_score"] = round(
+                    100.0 + (25.0 if ops_above else 0.0) + (5.0 if clean_stop else 0.0) + richness, 4
+                )
+        for r_entry in rep_entries:
+            verified_by_slot[r_entry["slot_name"]].append(r_entry)
 
     integration = await asyncio.to_thread(
         select_best_slot_combination,
