@@ -665,11 +665,31 @@ private struct ChatMessageCard: View {
     }
 
     private var displayedContent: String {
-        guard msg.artifactId != nil, msg.content.count > 1200 else { return msg.content }
+        let trimmed = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerHead = String(trimmed.prefix(120)).lowercased()
+        let isStreamingArtifact = (
+            msg.artifactId == nil
+            && msg.content.count > 240
+            && (
+                lowerHead.hasPrefix("```html")
+                || lowerHead.hasPrefix("```svg")
+                || lowerHead.hasPrefix("<!doctype html")
+                || lowerHead.hasPrefix("<html")
+                || lowerHead.hasPrefix("<svg")
+                || msg.content.contains("```html\n")
+                || msg.content.contains("```svg\n")
+            )
+        )
+        guard (msg.artifactId != nil && msg.content.count > 600) || isStreamingArtifact else {
+            return msg.content
+        }
         let preview = String(msg.content.prefix(700))
-        let note = "*Código completo en Vista Previa*"
+        let note = msg.artifactId != nil
+            ? "*Código completo en Vista Previa*"
+            : "*Preparando Vista Previa interactiva…*"
         if let fence = preview.range(of: "```") {
-            return preview[..<fence.lowerBound] + "\n\n" + note
+            let lead = preview[..<fence.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            return lead.isEmpty ? note : (lead + "\n\n" + note)
         }
         if preview.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") { return note }
         return preview + "\n\n…\n\n" + note
