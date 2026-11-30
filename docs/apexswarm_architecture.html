@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>ApexSwarm v5 — Arquitectura Técnica Interactiva / Technical Architecture</title>
+<title>ApexSwarm v0.2.0 (Hydrogen Engine) — Arquitectura Técnica Interactiva / Technical Architecture</title>
 <style>
   :root {
     --bg: #080a0f;
@@ -230,12 +230,13 @@
     <div class="brand">
       <span class="brand-dot"></span>
       <span>ApexSwarm v5</span>
-      <span class="brand-pill" data-i18n="pill">Arquitectura Técnica</span>
+      <span class="brand-pill" data-i18n="pill">v0.2.0 · Hydrogen Engine</span>
     </div>
     <nav class="nav-links">
       <a href="#stack" data-i18n="nav_stack">3 Capas</a>
       <a href="#jev" data-i18n="nav_jev">Router Jev System-1</a>
-      <a href="#pipeline" data-i18n="nav_pipe">Enjambre v4.1/v5</a>
+      <a href="#pipeline" data-i18n="nav_pipe">Enjambre &amp; DDW</a>
+      <a href="#hydrogen" data-i18n="nav_hydro">Hydrogen v0.2.0</a>
       <a href="#sandbox" data-i18n="nav_sandbox">Sandbox Dual</a>
       <a href="#hardware" data-i18n="nav_hw">Hardware &amp; Motores</a>
       <a href="#modules" data-i18n="nav_mod">Módulos</a>
@@ -253,8 +254,8 @@
 <main class="wrap">
   <!-- HERO -->
   <section style="margin-top: 10px;">
-    <div class="eyebrow" data-i18n="hero_eyebrow">Diseño de Sistemas · Cómputo Local en Tiempo de Test (v5.1 / v0.1.4)</div>
-    <h1><span data-i18n="hero_h1a">Arquitectura Interna de</span> <span class="grad">ApexSwarm v5</span>: <span data-i18n="hero_h1b">De modelos locales compactos a rendimiento frontera verificado</span></h1>
+    <div class="eyebrow" data-i18n="hero_eyebrow">Diseño de Sistemas · Cómputo Local en Tiempo de Test (Release v0.2.0 · Hydrogen Engine v6.2)</div>
+    <h1><span data-i18n="hero_h1a">Arquitectura Interna de</span> <span class="grad">ApexSwarm v0.2.0</span>: <span data-i18n="hero_h1b">De modelos locales compactos a rendimiento frontera verificado</span></h1>
     <p class="lead" data-i18n="hero_lead">
       ApexSwarm no es otro peso ni otro motor de inferencia: es la <strong>Capa 3 de orquestación cognitiva</strong> que combina un clasificador System-1 de 1 token (<code>Jev Router</code>), paralelismo multi-carril con verificación ejecutable (<code>SpecVerify</code>), auto-reparación sin anclaje (<code>TIR</code>) y sandboxing estricto del sistema operativo sobre motores Metal y CUDA.
     </p>
@@ -277,7 +278,7 @@
         <div class="kpi-lbl" data-i18n="kpi4">RTX 5090 · Strata 0.1.71 SQv2-20 + DFlash 2 (16L HTTP)</div>
       </div>
       <div class="kpi">
-        <div class="kpi-val" style="color:var(--cyan)">24.7 GB</div>
+        <div class="kpi-val" style="color:var(--cyan)">24.2 GB</div>
         <div class="kpi-lbl" data-i18n="kpi5">RAM total unificada (Qwen3.5-4B + Inkling-2-Mini)</div>
       </div>
     </div>
@@ -313,7 +314,7 @@
         <text x="28" y="34" fill="#7dd3fc" font-size="11" font-weight="700" font-family="ui-monospace,monospace" data-svg-i18n="svg_band_clients">CLIENTES &amp; HARNESSES (OpenAI /v1 · Anthropic /v1/messages)</text>
 
         <rect x="14" y="116" width="1092" height="232" rx="12" fill="rgba(167,139,250,0.05)" stroke="rgba(167,139,250,0.28)" stroke-dasharray="5 5"/>
-        <text x="28" y="136" fill="#ddd6fe" font-size="11" font-weight="700" font-family="ui-monospace,monospace" data-svg-i18n="svg_band_l3">CAPA 3 · APEXSWARM v5 PROXY &amp; ORQUESTADOR (:18940)</text>
+        <text x="28" y="136" fill="#ddd6fe" font-size="11" font-weight="700" font-family="ui-monospace,monospace" data-svg-i18n="svg_band_l3">CAPA 3 · APEXSWARM v0.2.0 HYDROGEN PROXY &amp; ORQUESTADOR (:18940)</text>
 
         <rect x="14" y="364" width="1092" height="122" rx="12" fill="rgba(52,211,153,0.04)" stroke="rgba(52,211,153,0.24)" stroke-dasharray="5 5"/>
         <text x="28" y="384" fill="#6ee7b7" font-size="11" font-weight="700" font-family="ui-monospace,monospace" data-svg-i18n="svg_band_l2">CAPA 2 &amp; CAPA 1 · MOTORES LOCALES + PESOS ABIERTOS (Metal / NVIDIA CUDA 12·13)</text>
@@ -355,14 +356,14 @@
         <g class="svg-node" data-node="tier2" onclick="selectNode('tier2')">
           <rect class="node-bg" x="860" y="152" width="226" height="84" rx="10" fill="#1e172c" stroke="#fbbf24" stroke-width="1.6"/>
           <text x="876" y="176" fill="#fde68a" font-size="13" font-weight="700">C · Tier 2 Apex-Deep</text>
-          <text x="876" y="196" fill="#94a3b8" font-size="11.2" font-family="ui-monospace,monospace">12L · PlanSearch + CodeT</text>
+          <text x="876" y="196" fill="#94a3b8" font-size="11.2" font-family="ui-monospace,monospace">DDW 24K · Hydrogen · Research</text>
           <text x="876" y="216" fill="#cbd5e1" font-size="11.2" data-svg-i18n="svg_t2_sub">Frontera, pruebas, 3D, diseño</text>
         </g>
 
         <!-- Node: Guardrails + Sandbox -->
         <g class="svg-node" data-node="sandbox" onclick="selectNode('sandbox')">
           <rect class="node-bg" x="380" y="256" width="706" height="74" rx="10" fill="#181523" stroke="#fb7185" stroke-width="1.5"/>
-          <text x="400" y="280" fill="#fda4af" font-size="13" font-weight="700" data-svg-i18n="svg_sb_title">Verificación Ejecutable + Resiliencia v4.1 (apex_swarm.py + apex_sandbox.py)</text>
+          <text x="400" y="280" fill="#fda4af" font-size="13" font-weight="700" data-svg-i18n="svg_sb_title">Verificación Ejecutable, Direct Deep Wave 24K &amp; Playtest Guard (apex_swarm.py + apex_sandbox.py + web_playtester.py)</text>
           <text x="400" y="301" fill="#cbd5e1" font-size="11.5" font-family="ui-monospace,monospace">Streaming Early-Abort (FIRST_COMPLETED) · Zero-Anchoring TIR Repair · 1-Call Exec Arbiter · Death-Spiral Rescue</text>
           <text x="400" y="319" fill="#94a3b8" font-size="11.2" data-svg-i18n="svg_sb_sub">Seatbelt sandbox-exec (macOS) / Python -I -B -S aislado (Windows/Linux) + sandbox_scope() SIGKILL + node --check</text>
         </g>
@@ -424,7 +425,7 @@
 
   <!-- SECTION 2: JEV SYSTEM-1 ROUTER -->
   <section id="jev">
-    <div class="eyebrow" data-i18n="s2_eye">Diagrama 02 · Novedad v5.1 (v0.1.4)</div>
+    <div class="eyebrow" data-i18n="s2_eye">Diagrama 02 · System-1 Hybrid-Jev (v0.2.0)</div>
     <h2 data-i18n="s2_title">Router System-1 Jev Unificado (3 Vías en 1 Token · 0 GB Extra)</h2>
     <p class="sec-sub" data-i18n="s2_sub">
       En lugar de malgastar 12 carriles en preguntas triviales o levantar un segundo proceso Python, un único modelo compacto (<code>Qwen3.5-4B</code>) realiza ambas tareas: clasifica en <strong>~61 ms</strong> con un solo token (<code>A / B / C</code>) y responde directamente los turnos <code>FAST_DIRECT</code> a <strong>540 tok/s</strong>.
@@ -514,7 +515,7 @@
 
   <!-- SECTION 3: MULTI-LANE ENGINE PIPELINE -->
   <section id="pipeline">
-    <div class="eyebrow" data-i18n="s3_eye">Diagrama 03 · Motor de Enjambre v4.1 / v5</div>
+    <div class="eyebrow" data-i18n="s3_eye">Diagrama 03 · Motor de Enjambre v0.2.0 + Direct Deep Wave 24K</div>
     <h2 data-i18n="s3_title">Pipeline Multi-Carril: PlanSearch, Streaming Early-Abort, TIR y Death-Spiral Rescue</h2>
     <p class="sec-sub" data-i18n="s3_sub">
       Cuando una tarea llega a Tier 1 o Tier 2, ApexSwarm convierte el ancho de banda ocioso de la GPU (batching continuo de 6–16 carriles) en exploración paralela, verificación ejecutable y rescate automático de fallos.
@@ -550,6 +551,59 @@
         <div class="stage-num">STEP 06 · DEATH-SPIRAL RESCUE</div>
         <h3 data-i18n="p6_t">Rescate de Bucles Degenerados</h3>
         <p data-i18n="p6_d"><code>detect_death_spiral()</code> detecta repeticiones de n-gramas en streaming y ejecuta un <em>backtrack</em> limpio inyectando un pivote de salida para recuperar sesiones largas sin desperdiciar tokens.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3B: HYDROGEN ENGINE v0.2.0 (VISUAL-FIRST + DIRECT DEEP WAVE + RESEARCH) -->
+  <section id="hydrogen">
+    <div class="eyebrow" data-i18n="s3b_eye">Diagrama 03B · Novedades Release v0.2.0 (Hydrogen Engine v6.2)</div>
+    <h2 data-i18n="s3b_title">Hydrogen Visual-First, Direct Deep Wave 24K, Deep Research &amp; ComponentSwarm</h2>
+    <p class="sec-sub" data-i18n="s3b_sub">
+      La release <strong>v0.2.0</strong> amplía el motor local con síntesis visual multimodal <em>Visual-First</em> (<code>Wave 0A → 0B → 1</code>), vectorización <code>CIELAB</code> + IK analítico, <code>Direct Deep Wave 24K</code> para problemas sin oráculo stdio, modo <code>Deep Research Studio</code> y <code>ComponentSwarm</code> paralelo (<strong>284/284 tests PASS</strong>).
+    </p>
+    <div class="grid-3">
+      <div class="card">
+        <span class="tag tag-violet">Wave 0A → 0B → 1</span>
+        <h3 style="margin-top:10px;" data-i18n="hy_1_t">Visual-First 3D / WebGL2 SDF / 2.5D</h3>
+        <p style="font-size:13.5px;color:var(--t2);margin-top:6px;" data-i18n="hy_1_d">
+          Sintetiza una hoja de referencia de 4 paneles con <code>Z-Image-Turbo-q8</code> (<code>~2.4 s</code>, descarga <code>14.4 GB</code> Metal RAM en <code>20 ms</code> vía <code>POST /unload</code>) antes de que el Arquitecto Visual planifique <code>SlotSpec</code> + <code>slot_briefs</code> y lance un torneo asimétrico 8-lane (<code>469 tok/s</code> Plan-Injected + Vision lanes + <code>web_playtester</code> auto-fix).
+        </p>
+      </div>
+      <div class="card">
+        <span class="tag tag-ok">CIELAB + 2-Bone IK</span>
+        <h3 style="margin-top:10px;" data-i18n="hy_2_t">Síntesis Vectorial 3-Paradigmas</h3>
+        <p style="font-size:13.5px;color:var(--t2);margin-top:6px;" data-i18n="hy_2_d">
+          <code>svg_constructive.py</code> combina vectorización jerárquica <code>CIELAB</code> + <code>RETR_CCOMP</code> a Bézier cúbicas (<code>100% &lt;path&gt;</code>, <code>0 &lt;image&gt;</code>), SVG paramétrico en Python con cinemática inversa de 2 huesos (<code>solve_ik_2bone</code>) y XML guiado por Splash Vision bajo juez simétrico.
+        </p>
+      </div>
+      <div class="card">
+        <span class="tag tag-blue">Direct Deep Wave 24K</span>
+        <h3 style="margin-top:10px;" data-i18n="hy_3_t">Sin Quorums Prematuros en Frontera</h3>
+        <p style="font-size:13.5px;color:var(--t2);margin-top:6px;" data-i18n="hy_3_d">
+          En <code>jev:strong_direct</code> sin ejemplos stdio públicos, omite la cascada superficial y lanza 2 carriles profundos a <code>24K</code> (<code>Clean-Direct</code> + <code>PlanSearch</code>) con guardia de carril vacío, <code>Headroom Harvest</code> (<code>effort=none</code>), fast-exit en <code>apex_review.py</code> y admisión configurable <code>APEX_HEAVY_CONCURRENCY</code>.
+        </p>
+      </div>
+      <div class="card">
+        <span class="tag tag-amber">Deep Research Studio</span>
+        <h3 style="margin-top:10px;" data-i18n="hy_4_t">Investigación Multi-Paso en 1 Clic</h3>
+        <p style="font-size:13.5px;color:var(--t2);margin-top:6px;" data-i18n="hy_4_d">
+          <code>research_pipeline.py</code> expone <code>apex_mode="research"</code> desde la app nativa macOS <code>ApexSwarm Control.app</code> y <code>web_ui.html</code>, descomponiendo consultas abiertas en subtareas paralelas con citas verificadas y síntesis estructurada.
+        </p>
+      </div>
+      <div class="card">
+        <span class="tag tag-blue">Plan-Injected 469 tok/s</span>
+        <h3 style="margin-top:10px;" data-i18n="hy_5_t">Completions Inyectadas + Design Craft</h3>
+        <p style="font-size:13.5px;color:var(--t2);margin-top:6px;" data-i18n="hy_5_d">
+          <code>fast_completions.py</code> inyecta el blueprint directamente en <code>/v1/completions</code> logrando hasta <strong>469 tok/s</strong> de código puro, mientras <code>design_craft.py</code> aplica sistemas tonales editoriales/Swiss sin forzar paletas UI sobre escenas 3D/SDF/SVG.
+        </p>
+      </div>
+      <div class="card">
+        <span class="tag tag-rose">ComponentSwarm + SSOT</span>
+        <h3 style="margin-top:10px;" data-i18n="hy_6_t">Enjambre Modular de Componentes (284/284)</h3>
+        <p style="font-size:13.5px;color:var(--t2);margin-top:6px;" data-i18n="hy_6_d">
+          <code>scripts/apex_component_swarm.py</code> construye y ensambla módulos de código puro en paralelo con validación AST hermética y contratos estrictos, respaldado por <strong>284/284 tests unitarios y de integración</strong> en verde.
+        </p>
       </div>
     </div>
   </section>
@@ -706,6 +760,36 @@
             <td data-i18n="m_5">Orquestador macOS: levanta Splash 1.7.3 (NVFP4 o GSQ-RCO IQ3_S según RAM), Kapitsa <code>Qwen3.5-4B</code> (perfil Hybrid-Jev) y ApexSwarm v5.</td>
           </tr>
           <tr>
+            <td><code>inkling_lab/routing.py</code></td>
+            <td><span class="tag tag-violet">Capa 3 · Routing</span></td>
+            <td data-i18n="m_7">Perfiles de cómputo (<code>balanced/deep/ultra</code>), clasificación de dominio (<code>coding/web_app/svg/research</code>), paridad auto-Jev y validadores deterministas.</td>
+          </tr>
+          <tr>
+            <td><code>inkling_lab/web_svg_pipeline.py</code><br/><code>inkling_lab/web_slot_swarm.py</code></td>
+            <td><span class="tag tag-violet">Hydrogen Visual</span></td>
+            <td data-i18n="m_8">Pipeline Visual-First (<code>Path4</code> slot tournament, <code>WebGL2 SDF</code>, <code>3D PBR</code>, <code>2.5D/Verlet</code>), paridad multimodal multi-backend y ensamblaje verificado.</td>
+          </tr>
+          <tr>
+            <td><code>inkling_lab/svg_constructive.py</code><br/><code>inkling_lab/visual_ref_gen.py</code></td>
+            <td><span class="tag tag-ok">SVG CIELAB + Ref</span></td>
+            <td data-i18n="m_9">Vectorización jerárquica <code>CIELAB</code> + Bézier cúbicas (<code>0 &lt;image&gt;</code>), IK 2-huesos en Python y síntesis de hojas de referencia con <code>Z-Image-Turbo-q8</code>.</td>
+          </tr>
+          <tr>
+            <td><code>inkling_lab/design_craft.py</code><br/><code>inkling_lab/visual_judge.py</code><br/><code>inkling_lab/web_playtester.py</code></td>
+            <td><span class="tag tag-rose">QA Visual &amp; Playtest</span></td>
+            <td data-i18n="m_10">Dirección artística tonal/editorial, auditoría visual con Splash Vision y playtester interactivo Playwright con reparación automática de errores runtime.</td>
+          </tr>
+          <tr>
+            <td><code>inkling_lab/fast_completions.py</code><br/><code>inkling_lab/research_pipeline.py</code></td>
+            <td><span class="tag tag-blue">v0.2.0 Engines</span></td>
+            <td data-i18n="m_11">Completions nativas Plan-Injected (<code>469 tok/s</code>) y motor <code>Deep Research Studio</code> (<code>apex_mode="research"</code>) integrado en la UI nativa y web.</td>
+          </tr>
+          <tr>
+            <td><code>scripts/apex_component_swarm.py</code><br/><code>scripts/apex_review.py</code></td>
+            <td><span class="tag tag-blue">Capa 3 · Enjambre</span></td>
+            <td data-i18n="m_12"><code>ComponentSwarm</code> paralelo con guard AST y revisión de contratos con <em>fast-exit</em> al 100% para <code>Direct Deep Wave</code>.</td>
+          </tr>
+          <tr>
             <td><code>windows/install_apexswarm_windows.ps1</code><br/><code>windows/start_apexswarm_windows.ps1</code></td>
             <td><span class="tag tag-amber">Windows Runtime</span></td>
             <td data-i18n="m_6">Auto-detección de GPU/VRAM, descarga verificada de <code>strata-inkling 0.1.71</code> + packs nativos <code>SQv2-20</code> / <code>SQ-10</code> + <code>dflash2.safetensors</code> + launcher Edge WebView2.</td>
@@ -716,7 +800,7 @@
   </section>
 
   <footer class="footer">
-    <div><strong>ApexSwarm v5.1 (v0.1.4)</strong> · <span data-i18n="foot_l">Documentación de arquitectura 100% autocontenida y offline</span></div>
+    <div><strong>ApexSwarm v0.2.0 — Hydrogen Engine (v6.2) &amp; Hybrid-Jev</strong> · <span data-i18n="foot_l">Documentación de arquitectura 100% autocontenida y offline</span></div>
     <div><a href="ApexSwarm-Presentacion.html" data-i18n="foot_r">Ir a Presentación Interactiva y Demos 3D →</a></div>
   </footer>
 </main>
@@ -724,15 +808,16 @@
 <script>
 const I18N = {
   es: {
-    pill: "Arquitectura Técnica",
+    pill: "v0.2.0 · Hydrogen Engine",
+    nav_hydro: "Hydrogen v0.2.0",
     nav_stack: "3 Capas",
     nav_jev: "Router Jev System-1",
-    nav_pipe: "Enjambre v4.1/v5",
+    nav_pipe: "Enjambre &amp; DDW",
     nav_sandbox: "Sandbox Dual",
     nav_hw: "Hardware & Motores",
     nav_mod: "Módulos",
     back_showcase: "← Demos & Benchmarks",
-    hero_eyebrow: "Diseño de Sistemas · Cómputo Local en Tiempo de Test (v5.1 / v0.1.4)",
+    hero_eyebrow: "Diseño de Sistemas · Cómputo Local en Tiempo de Test (Release v0.2.0 · Hydrogen Engine v6.2)",
     hero_h1a: "Arquitectura Interna de",
     hero_h1b: "De modelos locales compactos a rendimiento frontera verificado",
     hero_lead: "ApexSwarm no es otro peso ni otro motor de inferencia: es la <strong>Capa 3 de orquestación cognitiva</strong> que combina un clasificador System-1 de 1 token (<code>Jev Router</code>), paralelismo multi-carril con verificación ejecutable (<code>SpecVerify</code>), auto-reparación sin anclaje (<code>TIR</code>) y sandboxing estricto del sistema operativo sobre motores Metal y CUDA.",
@@ -744,7 +829,7 @@ const I18N = {
     s1_eye: "Diagrama Interactivo 01",
     s1_title: "Arquitectura Completa de 3 Capas y Flujo de Peticiones",
     s1_sub: "Haz clic en cualquier bloque del diagrama para inspeccionar su protocolo, latencia, invariantes de diseño y ficheros responsables.",
-    s2_eye: "Diagrama 02 · Novedad v5.1 (v0.1.4)",
+    s2_eye: "Diagrama 02 · System-1 Hybrid-Jev (v0.2.0)",
     s2_title: "Router System-1 Jev Unificado (3 Vías en 1 Token · 0 GB Extra)",
     s2_sub: "En lugar de malgastar 12 carriles en preguntas triviales o levantar un segundo proceso Python, un único modelo compacto (<code>Qwen3.5-4B</code>) realiza ambas tareas: clasifica en <strong>~61 ms</strong> con un solo token (<code>A / B / C</code>) y responde directamente los turnos <code>FAST_DIRECT</code> a <strong>540 tok/s</strong>.",
     t_stack: "Configuración (A/B/C Live · 12 tareas · M5 Max)",
@@ -754,7 +839,7 @@ const I18N = {
     t_med: "Medias (4)",
     t_front: "Frontera (4)",
     t_ram: "RAM Total",
-    s3_eye: "Diagrama 03 · Motor de Enjambre v4.1 / v5",
+    s3_eye: "Diagrama 03 · Motor de Enjambre v0.2.0 + Direct Deep Wave 24K",
     s3_title: "Pipeline Multi-Carril: PlanSearch, Streaming Early-Abort, TIR y Death-Spiral Rescue",
     s3_sub: "Cuando una tarea llega a Tier 1 o Tier 2, ApexSwarm convierte el ancho de banda ocioso de la GPU (batching continuo de 6–16 carriles) en exploración paralela, verificación ejecutable y rescate automático de fallos.",
     p1_t: "Pivote Transparente",
@@ -796,18 +881,39 @@ const I18N = {
     m_3: "PlanSearch paralelo, Streaming Sample-First Early-Abort, Wave 1A/1B + SpecVerify clean-bypass, Zero-Anchoring TIR Self-Repair y árbitro 1-call.",
     m_4: "Aislamiento dual (<code>sandbox-exec</code> Seatbelt en macOS, subproceso <code>-I -B -S</code> en Windows/Linux) y gestor <code>sandbox_scope()</code> anti-zombis.",
     m_5: "Orquestador macOS: levanta Splash 1.7.3 (NVFP4 o GSQ-RCO IQ3_S según RAM), Kapitsa <code>Qwen3.5-4B</code> (perfil Hybrid-Jev) y ApexSwarm v5.",
+    s3b_eye: "Diagrama 03B · Novedades Release v0.2.0 (Hydrogen Engine v6.2)",
+    s3b_title: "Hydrogen Visual-First, Direct Deep Wave 24K, Deep Research &amp; ComponentSwarm",
+    s3b_sub: "La release <strong>v0.2.0</strong> amplía el motor local con síntesis visual multimodal <em>Visual-First</em> (<code>Wave 0A → 0B → 1</code>), vectorización <code>CIELAB</code> + IK analítico, <code>Direct Deep Wave 24K</code> para problemas sin oráculo stdio, modo <code>Deep Research Studio</code> y <code>ComponentSwarm</code> paralelo (<strong>284/284 tests PASS</strong>).",
+    hy_1_t: "Visual-First 3D / WebGL2 SDF / 2.5D",
+    hy_1_d: "Sintetiza una hoja de referencia de 4 paneles con <code>Z-Image-Turbo-q8</code> (<code>~2.4 s</code>, descarga <code>14.4 GB</code> Metal RAM en <code>20 ms</code> vía <code>POST /unload</code>) antes de que el Arquitecto Visual planifique <code>SlotSpec</code> + <code>slot_briefs</code> y lance un torneo asimétrico 8-lane (<code>469 tok/s</code> Plan-Injected + Vision lanes + <code>web_playtester</code> auto-fix).",
+    hy_2_t: "Síntesis Vectorial 3-Paradigmas",
+    hy_2_d: "<code>svg_constructive.py</code> combina vectorización jerárquica <code>CIELAB</code> + <code>RETR_CCOMP</code> a Bézier cúbicas (<code>100% &lt;path&gt;</code>, <code>0 &lt;image&gt;</code>), SVG paramétrico en Python con cinemática inversa de 2 huesos (<code>solve_ik_2bone</code>) y XML guiado por Splash Vision bajo juez simétrico.",
+    hy_3_t: "Sin Quorums Prematuros en Frontera",
+    hy_3_d: "En <code>jev:strong_direct</code> sin ejemplos stdio públicos, omite la cascada superficial y lanza 2 carriles profundos a <code>24K</code> (<code>Clean-Direct</code> + <code>PlanSearch</code>) con guardia de carril vacío, <code>Headroom Harvest</code> (<code>effort=none</code>), fast-exit en <code>apex_review.py</code> y admisión configurable <code>APEX_HEAVY_CONCURRENCY</code>.",
+    hy_4_t: "Investigación Multi-Paso en 1 Clic",
+    hy_4_d: "<code>research_pipeline.py</code> expone <code>apex_mode=\"research\"</code> desde la app nativa macOS <code>ApexSwarm Control.app</code> y <code>web_ui.html</code>, descomponiendo consultas abiertas en subtareas paralelas con citas verificadas y síntesis estructurada.",
+    hy_5_t: "Completions Inyectadas + Design Craft",
+    hy_5_d: "<code>fast_completions.py</code> inyecta el blueprint directamente en <code>/v1/completions</code> logrando hasta <strong>469 tok/s</strong> de código puro, mientras <code>design_craft.py</code> aplica sistemas tonales editoriales/Swiss sin forzar paletas UI sobre escenas 3D/SDF/SVG.",
+    hy_6_t: "Enjambre Modular de Componentes (284/284)",
+    hy_6_d: "<code>scripts/apex_component_swarm.py</code> construye y ensambla módulos de código puro en paralelo con validación AST hermética y contratos estrictos, respaldado por <strong>284/284 tests unitarios y de integración</strong> en verde.",
+    m_7: "Perfiles de cómputo (<code>balanced/deep/ultra</code>), clasificación de dominio (<code>coding/web_app/svg/research</code>), paridad auto-Jev y validadores deterministas.",
+    m_8: "Pipeline Visual-First (<code>Path4</code> slot tournament, <code>WebGL2 SDF</code>, <code>3D PBR</code>, <code>2.5D/Verlet</code>), paridad multimodal multi-backend y ensamblaje verificado.",
+    m_9: "Vectorización jerárquica <code>CIELAB</code> + Bézier cúbicas (<code>0 &lt;image&gt;</code>), IK 2-huesos en Python y síntesis de hojas de referencia con <code>Z-Image-Turbo-q8</code>.",
+    m_10: "Dirección artística tonal/editorial, auditoría visual con Splash Vision y playtester interactivo Playwright con reparación automática de errores runtime.",
+    m_11: "Completions nativas Plan-Injected (<code>469 tok/s</code>) y motor <code>Deep Research Studio</code> (<code>apex_mode=\"research\"</code>) integrado en la UI nativa y web.",
+    m_12: "<code>ComponentSwarm</code> paralelo con guard AST y revisión de contratos con <em>fast-exit</em> al 100% para <code>Direct Deep Wave</code>.",
     m_6: "Auto-detección de GPU/VRAM, descarga verificada de <code>strata-inkling 0.1.71</code> + packs nativos <code>SQv2-20</code> / <code>SQ-10</code> + <code>dflash2.safetensors</code> + launcher Edge WebView2.",
     foot_l: "Documentación de arquitectura 100% autocontenida y offline",
     foot_r: "Ir a Presentación Interactiva y Demos 3D →",
     svg_band_clients: "CLIENTES & HARNESSES (OpenAI /v1 · Anthropic /v1/messages)",
-    svg_band_l3: "CAPA 3 · APEXSWARM v5 PROXY & ORQUESTADOR (:18940)",
+    svg_band_l3: "CAPA 3 · APEXSWARM v0.2.0 HYDROGEN PROXY & ORQUESTADOR (:18940)",
     svg_band_l2: "CAPA 2 & CAPA 1 · MOTORES LOCALES + PESOS ABIERTOS (Metal / NVIDIA CUDA 12·13)",
     svg_clients_txt: "OpenCode 2  ·  Oh My Pi (OMP)  ·  Pi Agent  ·  ApexSwarm Control App (macOS / Edge WebView2)  ·  SDKs OpenAI/Anthropic",
     svg_jev_sub: "Clasifica A/B/C antes de English-Pivot · Fail-open",
     svg_t0_sub: "Chat, JSON, títulos · 0.2–0.6 s",
     svg_t1_sub: "Código medio, herramientas, UI",
     svg_t2_sub: "Frontera, pruebas, 3D, diseño",
-    svg_sb_title: "Verificación Ejecutable + Resiliencia v4.1 (apex_swarm.py + apex_sandbox.py)",
+    svg_sb_title: "Verificación Ejecutable, Direct Deep Wave 24K &amp; Playtest Guard (apex_swarm.py + apex_sandbox.py + web_playtester.py)",
     svg_sb_sub: "Seatbelt sandbox-exec (macOS) / Python -I -B -S aislado (Windows/Linux) + sandbox_scope() SIGKILL + node --check",
     svg_ov_title: "Invariantes & Overrides Deterministas",
     svg_ov_sub: "Visión multimodal · English-Pivot · Death-Spiral",
@@ -821,15 +927,16 @@ const I18N = {
     j_b3: "0/24 under-routing en v3.1-extreme · 0/65 en LCB/AIME25/MMLU-Pro",
   },
   en: {
-    pill: "Technical Architecture",
+    pill: "v0.2.0 · Hydrogen Engine",
+    nav_hydro: "Hydrogen v0.2.0",
     nav_stack: "3 Layers",
     nav_jev: "System-1 Jev Router",
-    nav_pipe: "v4.1/v5 Swarm",
+    nav_pipe: "Swarm &amp; DDW",
     nav_sandbox: "Dual Sandbox",
     nav_hw: "Hardware & Engines",
     nav_mod: "Modules",
     back_showcase: "← Demos & Benchmarks",
-    hero_eyebrow: "Systems Design · Local Test-Time Compute (v5.1 / v0.1.4)",
+    hero_eyebrow: "Systems Design · Local Test-Time Compute (Release v0.2.0 · Hydrogen Engine v6.2)",
     hero_h1a: "Internal Architecture of",
     hero_h1b: "Turning compact local models into verified frontier performance",
     hero_lead: "ApexSwarm is neither another model weight nor another inference engine: it is the <strong>Layer-3 cognitive orchestrator</strong> combining a 1-token System-1 classifier (<code>Jev Router</code>), multi-lane parallelism with executable verification (<code>SpecVerify</code>), zero-anchoring self-repair (<code>TIR</code>), and strict OS sandboxing on top of Metal and CUDA engines.",
@@ -841,7 +948,7 @@ const I18N = {
     s1_eye: "Interactive Diagram 01",
     s1_title: "Complete 3-Layer Stack & Request Dataflow",
     s1_sub: "Click any component in the diagram to inspect its protocol, latency, design invariants, and responsible source files.",
-    s2_eye: "Diagram 02 · New in v5.1 (v0.1.4)",
+    s2_eye: "Diagram 02 · System-1 Hybrid-Jev (v0.2.0)",
     s2_title: "Unified System-1 Jev Router (3-Way in 1 Token · 0 Extra GB)",
     s2_sub: "Instead of wasting 12 lanes on trivial questions or running a second Python sidecar, one compact model (<code>Qwen3.5-4B</code>) performs both jobs: classifying in <strong>~61 ms</strong> via a single token (<code>A / B / C</code>) and serving <code>FAST_DIRECT</code> turns at <strong>540 tok/s</strong>.",
     t_stack: "Configuration (Live A/B/C · 12 tasks · M5 Max)",
@@ -851,7 +958,7 @@ const I18N = {
     t_med: "Medium (4)",
     t_front: "Frontier (4)",
     t_ram: "Total RAM",
-    s3_eye: "Diagram 03 · v4.1 / v5 Swarm Engine",
+    s3_eye: "Diagram 03 · v0.2.0 Swarm Engine + Direct Deep Wave 24K",
     s3_title: "Multi-Lane Pipeline: PlanSearch, Streaming Early-Abort, TIR & Death-Spiral Rescue",
     s3_sub: "When a request enters Tier 1 or Tier 2, ApexSwarm converts idle GPU batching capacity (6–16 concurrent lanes) into parallel search, executable verification, and automatic failure recovery.",
     p1_t: "Transparent English-Pivot",
@@ -897,14 +1004,14 @@ const I18N = {
     foot_l: "100% self-contained offline architecture documentation",
     foot_r: "Go to Interactive Showcase & 3D Demos →",
     svg_band_clients: "CLIENTS & HARNESSES (OpenAI /v1 · Anthropic /v1/messages)",
-    svg_band_l3: "LAYER 3 · APEXSWARM v5 PROXY & ORCHESTRATOR (:18940)",
+    svg_band_l3: "LAYER 3 · APEXSWARM v0.2.0 HYDROGEN PROXY & ORCHESTRATOR (:18940)",
     svg_band_l2: "LAYER 2 & LAYER 1 · LOCAL ENGINES + OPEN WEIGHTS (Metal / NVIDIA CUDA 12·13)",
     svg_clients_txt: "OpenCode 2  ·  Oh My Pi (OMP)  ·  Pi Agent  ·  ApexSwarm Control App (macOS / Edge WebView2)  ·  OpenAI/Anthropic SDKs",
     svg_jev_sub: "Classifies A/B/C pre-English-Pivot · Fail-open",
     svg_t0_sub: "Chat, JSON, titles · 0.2–0.6 s",
     svg_t1_sub: "Medium code, tools, web UI",
     svg_t2_sub: "Frontier, proofs, 3D, design",
-    svg_sb_title: "Executable Verification + v4.1 Resilience (apex_swarm.py + apex_sandbox.py)",
+    svg_sb_title: "Executable Verification, Direct Deep Wave 24K & Playtest Guard (apex_swarm.py + apex_sandbox.py + web_playtester.py)",
     svg_sb_sub: "Seatbelt sandbox-exec (macOS) / isolated Python -I -B -S (Windows/Linux) + sandbox_scope() SIGKILL + node --check",
     svg_ov_title: "Deterministic Invariants & Overrides",
     svg_ov_sub: "Multimodal vision · English-Pivot · Death-Spiral",
@@ -937,8 +1044,8 @@ const NODE_INFO = {
     en: { title: "B · Hybrid Cascade / Tool-Swarm (6–8 Lanes)", tags: ["6–8L parallel", "SpecVerify", "0 JSON errors"], body: "Handles medium verifiable coding and tool-calling turns (<code>read_file</code>, <code>write_file</code>, <code>run_tests</code>). Runs parallel lanes with streaming early-abort and schema-validates every tool invocation." }
   },
   tier2: {
-    es: { title: "C · Tier 2 Apex-Deep (8–12 Lanes + PlanSearch)", tags: ["12L profundo", "PlanSearch", "CodeT + Juez"], body: "Reservado para problemas frontera (LiveCodeBench Hard, AIME, demostraciones, juegos HTML5, dioramas 3D). Ejecuta PlanSearch (3 planos → 1 blueprint), generación multi-carril, validación ejecutable/visual y juez simétrico." },
-    en: { title: "C · Tier 2 Apex-Deep (8–12 Lanes + PlanSearch)", tags: ["12L deep", "PlanSearch", "CodeT + Judge"], body: "Reserved for frontier problems (LiveCodeBench Hard, AIME, mathematical proofs, HTML5 games, 3D dioramas). Runs PlanSearch (3 plans → 1 blueprint), multi-lane synthesis, executable/visual gates, and symmetric judging." }
+    es: { title: "C · Tier 2 Apex-Deep (8–12 Lanes + PlanSearch)", tags: ["12L profundo", "PlanSearch", "CodeT + Juez"], body: "Reservado para problemas frontera (ApexBench Hardcore, LiveCodeBench Hard, AIME, juegos HTML5, dioramas 3D PBR, SVG CIELAB+IK y Deep Research). Lanza Direct Deep Wave 24K (Clean-Direct + PlanSearch), Hydrogen Visual-First Path4 o Research Studio con juez simétrico y playtest guard." },
+    en: { title: "C · Tier 2 Apex-Deep (8–12 Lanes + PlanSearch)", tags: ["12L deep", "PlanSearch", "CodeT + Judge"], body: "Reserved for frontier problems (ApexBench Hardcore, LiveCodeBench Hard, AIME, HTML5 games, 3D PBR dioramas, CIELAB+IK SVG, and Deep Research). Runs Direct Deep Wave 24K (Clean-Direct + PlanSearch), Hydrogen Visual-First Path4, or Deep Research Studio with symmetric judging and playtest guard." }
   },
   sandbox: {
     es: { title: "Verificación Ejecutable, Resiliencia v4.1 y Sandbox OS", tags: ["Early-Abort", "TIR Repair", "Seatbelt / Win32"], body: "Integra <code>Streaming Early-Abort</code>, <code>Zero-Anchoring TIR Self-Repair</code>, <code>Empty-Zero Sentinel</code>, <code>1-call exec_arbiter</code>, <code>Death-Spiral Rescue</code> y <code>sandbox_scope()</code> con aislamiento Seatbelt (macOS) o Python <code>-I -B -S</code> (Windows/Linux) + <code>node --check</code>." },
