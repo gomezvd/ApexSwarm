@@ -1122,14 +1122,109 @@ class VisualRefGenerator:
         parsed = urllib.parse.urlparse(self.base_url)
         return (parsed.hostname or "").lower() in {"127.0.0.1", "localhost", "::1"}
 
+    def _shared_flux_venv_dir(self) -> Path:
+        return Path.home() / "Library" / "Application Support" / "ApexSwarm" / ".venv-flux"
+
     def _flux_python_path(self) -> Path:
         override = os.environ.get("NEXTLM_FLUX_PYTHON", "").strip()
         if override:
             return Path(override).expanduser()
-        return self.repo_root / ".venv-flux" / "bin" / "python"
+        candidates = [
+            self.repo_root / ".venv-flux" / "bin" / "python",
+            self._shared_flux_venv_dir() / "bin" / "python",
+            Path.home() / "Documents" / "next-lm_v1.0" / ".venv-flux" / "bin" / "python",
+            Path.home() / "next-lm_v1.0" / ".venv-flux" / "bin" / "python",
+        ]
+        for cand in candidates:
+            if cand.exists():
+                return cand
+        return candidates[0]
 
     def _server_script_path(self) -> Path:
-        return self.repo_root / "scripts" / "mflux_server.py"
+        here = Path(__file__).resolve()
+        candidates = [
+            self.repo_root / "scripts" / "mflux_server.py",
+            here.parents[1] / "scripts" / "mflux_server.py",
+            here.parents[2] / "scripts" / "mflux_server.py",
+            Path.home() / "Documents" / "next-lm_v1.0" / "ApexSwarm" / "scripts" / "mflux_server.py",
+            Path.home() / "next-lm_v1.0" / "ApexSwarm" / "scripts" / "mflux_server.py",
+        ]
+        for cand in candidates:
+            if cand.exists():
+                return cand
+        return candidates[0]
+
+    async def ensure_flux_installed(
+        self,
+        on_progress: Any = None,
+        min_free_gb: float | None = None,
+    ) -> tuple[bool, str]:
+        """Auto-install isolated `.venv-flux` (`mflux` + `Pillow`) on Apple Silicon if free disk space allows."""
+        import platform
+        import shutil
+        import sys as _sys
+
+        if self.is_available():
+            return True, "already_available"
+        if not self._is_enabled():
+            return False, "flux_disabled"
+        if os.environ.get("APEX_FLUX_AUTO_INSTALL", "1").strip().lower() in _DISABLED_VALUES:
+            return False, "auto_install_disabled"
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return False, "skipped_in_pytest"
+        if _sys.platform != "darwin" or platform.machine().lower() not in ("arm64", "aarch64"):
+            return False, "apple_silicon_required"
+        if not self._server_script_path().exists():
+            return False, "mflux_server_script_missing"
+
+        req_gb = float(min_free_gb if min_free_gb is not None else os.environ.get("APEX_FLUX_MIN_FREE_GB", "12"))
+        venv_dir = self._shared_flux_venv_dir()
+        venv_dir.parent.mkdir(parents=True, exist_ok=True)
+        free_gb = shutil.disk_usage(str(venv_dir.parent)).free / (1024 ** 3)
+        if free_gb < req_gb:
+            return False, f"Espacio libre insuficiente ({free_gb:.1f} GB < {req_gb:.0f} GB requeridos para mflux + modelo)."
+
+        if not hasattr(self, "_install_lock") or self._install_lock is None:
+            self._install_lock = asyncio.Lock()
+
+        async with self._install_lock:
+            if self.is_available():
+                return True, "already_available"
+            if callable(on_progress):
+                msg = (
+                    f"[ApexSwarm · Auto-Install] Generador de imágenes local (mflux) no encontrado. "
+                    f"Espacio libre: {free_gb:.1f} GB — instalando automáticamente en {venv_dir} (solo la primera vez)...\n"
+                )
+                r = on_progress(msg)
+                if asyncio.iscoroutine(r):
+                    await r
+
+            sys_py = shutil.which("python3") or _sys.executable
+            try:
+                p1 = await asyncio.create_subprocess_exec(
+                    sys_py, "-m", "venv", str(venv_dir),
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                )
+                _, err1 = await asyncio.wait_for(p1.communicate(), timeout=120)
+                if p1.returncode != 0:
+                    return False, f"venv creation failed: {err1.decode(errors='ignore')[:200]}"
+
+                vpy = str(venv_dir / "bin" / "python")
+                p2 = await asyncio.create_subprocess_exec(
+                    vpy, "-m", "pip", "install", "--quiet", "--upgrade", "pip", "wheel", "mflux", "Pillow",
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                )
+                _, err2 = await asyncio.wait_for(p2.communicate(), timeout=420)
+                if p2.returncode != 0:
+                    return False, f"mflux pip install failed: {err2.decode(errors='ignore')[:260]}"
+
+                if callable(on_progress):
+                    r2 = on_progress("[ApexSwarm · Auto-Install] ✓ mflux instalado correctamente. Generando imagen...\n")
+                    if asyncio.iscoroutine(r2):
+                        await r2
+                return self.is_available(), ("installed" if self.is_available() else "install_verify_failed")
+            except Exception as exc:
+                return False, f"auto-install error: {exc}"
 
     def _is_enabled(self) -> bool:
         flag = os.environ.get("APEX_FLUX_ENABLED", "1").strip().lower()
@@ -1504,6 +1599,61 @@ class VisualRefGenerator:
             return assets
         except Exception:
             return {}
+
+    async def generate_image(
+        self,
+        prompt: str,
+        *,
+        width: int = 1024,
+        height: int = 1024,
+        steps: int = 0,
+        seed: int | None = None,
+        negative_prompt: str | None = None,
+        release_after: bool = True,
+    ) -> ReferenceAsset | None:
+        """Generate a standalone raster PNG image via `mflux_server.py` and optionally unload Metal RAM."""
+        clean_prompt = str(prompt or "").strip()
+        if not clean_prompt or not self.is_available():
+            return None
+        resolved = self.resolved_model
+        w = max(256, min(2048, int(width)))
+        h = max(256, min(2048, int(height)))
+        eff_seed = int(seed) if seed is not None else int(time.time() * 1000) % 2_147_483_647
+        try:
+            res = await self._request_image_png(
+                prompt=clean_prompt,
+                width=w,
+                height=h,
+                steps=int(steps),
+                seed=eff_seed,
+                negative_prompt=negative_prompt,
+            )
+            if res is None:
+                return None
+            png_bytes, elapsed = res
+            out_w, out_h = _png_dimensions(png_bytes)
+            b64 = base64.b64encode(png_bytes).decode("ascii")
+            return ReferenceAsset(
+                role="generated_image",
+                kind="image",
+                mime="image/png",
+                data_b64=b64,
+                width=out_w or w,
+                height=out_h or h,
+                prompt=clean_prompt,
+                elapsed_sec=elapsed,
+                provider=resolved.spec.provider_tag,
+            )
+        except Exception:
+            return None
+        finally:
+            if release_after and os.environ.get("APEX_FLUX_RELEASE_AFTER_GEN", "1").strip().lower() not in (
+                "0",
+                "false",
+                "no",
+                "off",
+            ):
+                await self.release_metal_memory()
 
     async def release_metal_memory(self, timeout_sec: float = 3.0) -> bool:
         """Unload Metal weights via `POST /unload` keeping Python warm; fallback to `aclose(force_kill=True)`."""

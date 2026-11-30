@@ -533,6 +533,25 @@ async def run_image_gen_pipeline(
     seed = body.get("seed")
 
     rg = _get_shared_ref_gen()
+    if rg is not None and not getattr(rg, "is_available", lambda: False)():
+        ensure_fn = getattr(rg, "ensure_flux_installed", None)
+        if callable(ensure_fn):
+            installed_ok, install_reason = await ensure_fn(on_progress=on_progress)
+            if not installed_ok and not os.environ.get("PYTEST_CURRENT_TEST"):
+                if on_progress:
+                    r_fb = on_progress(
+                        f"[ApexSwarm · Image Fallback] mflux no disponible ({install_reason}); "
+                        "generando ilustración vectorial SVG de alta calidad...\n"
+                    )
+                    if asyncio.iscoroutine(r_fb):
+                        await r_fb
+                return await run_svg_pipeline(
+                    proxy,
+                    clean_prompt,
+                    "Return a clean, museum-grade standalone SVG illustration.",
+                    {"level": "balanced", "svg_lanes": 4},
+                    on_progress,
+                )
     if rg is None or not getattr(rg, "is_available", lambda: False)():
         return (
             {
