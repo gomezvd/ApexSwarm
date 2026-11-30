@@ -515,8 +515,9 @@ async def run_research_pipeline(
             "real URLs from [Live Web Search Results]), Technical Deep-Dive, Technological & Economic Impact "
             "Comparison Tables, Verification Caveats / What Remains Unverified, and Actionable Recommendations.\n"
             "- NEVER turn a research report into a game, arcade toy, or shallow visual gimmick.\n"
-            "- Follow EVERY rule in [DESIGN & VISUAL CRAFT] below (4-layer CSS-var palette, editorial typography, "
-            "`tabular-nums`, opaque sticky header with `z-index >= 20`, zero AI-slop gradients or emoji icons)."
+            "- Follow [DESIGN & VISUAL CRAFT] below as default (4-layer CSS-var palette, editorial typography, "
+            "`tabular-nums`, opaque sticky header with `z-index >= 20`, zero AI-slop gradients or emoji icons), "
+            "EXCEPT when the user specifies explicit design, style, layout, or color choices — user constraints ALWAYS take precedence."
         )
         try:
             from inkling_lab import design_craft  # noqa: PLC0415
@@ -534,8 +535,9 @@ async def run_research_pipeline(
         + py_block
     )
 
-    synth_effort = "high" if level in ("deep", "ultra") else ("low" if wants_html else "medium")
-    synth_think_cap = 0 if (wants_html and level == "balanced") else (2048 if level in ("deep", "ultra") else 1024)
+    use_fast_phase3 = bool(getattr(proxy, "is_hybrid", False)) and wants_html and level == "balanced"
+    synth_effort = "high" if level in ("deep", "ultra") else ("none" if use_fast_phase3 else "medium")
+    synth_think_cap = 0 if use_fast_phase3 else (2048 if level in ("deep", "ultra") else 1024)
     synth_out = await proxy._backend_chat(
         {
             "model": proxy.backend_model,
@@ -543,11 +545,12 @@ async def run_research_pipeline(
                 {"role": "system", "content": synth_system},
                 {"role": "user", "content": synth_user},
             ],
-            "max_tokens": synth_max_tok,
+            "max_tokens": min(synth_max_tok, 8192) if use_fast_phase3 else synth_max_tok,
             "temperature": 0.25,
             "reasoning_effort": synth_effort,
             "thinking_token_budget": synth_think_cap if synth_think_cap == 0 else min(int(cprof.get("synth_thinking_budget") or synth_think_cap), synth_think_cap),
-        }
+        },
+        use_fast=use_fast_phase3,
     )
     _add_swarm_usage(agg_usage, synth_out.get("usage") or {})
     s_ch0 = (synth_out.get("choices") or [{}])[0]
