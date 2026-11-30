@@ -1143,10 +1143,16 @@ def validate_tool_calls(
                 elif expected_t == "object" and not isinstance(v, dict):
                     errors.append(f"tc[{idx}] ({name}): field '{k}' expected object")
 
-        # Bonus deterministic syntax check when a tool writes Python, JSON, HTML, or JS files!
+        # Bonus deterministic syntax check when a tool writes FULL Python, JSON, HTML, or JS files!
+        # Exempt partial/hunk edit tools (edit_file, str_replace, patch_file, artifact_patch, etc.)
+        name_l = name.lower()
+        is_partial_edit = (
+            any(tok in name_l for tok in ("edit", "patch", "replace", "diff", "hunk"))
+            or any(k in args for k in ("old_str", "old_string", "old_text", "search", "edits", "diff", "patch"))
+        )
         path_val = str(args.get("path") or args.get("file_path") or args.get("filePath") or args.get("target_file") or args.get("filename") or "")
-        content_val = args.get("content")
-        if content_val is None:
+        content_val = None if is_partial_edit else args.get("content")
+        if not is_partial_edit and content_val is None:
             for _ck in ("code", "text", "new_content"):
                 if isinstance(args.get(_ck), str):
                     content_val = args.get(_ck)

@@ -44,11 +44,13 @@ def _accumulate_usage(agg: dict[str, int], sample: Any) -> None:
 _BLANK_STDDEV_THRESHOLD = 4.5
 _BLANK_FALLBACK_BYTES = 4500
 _MAX_CAPTURED_ERRORS = 12
-_MAX_ERROR_CHARS = 320
+_MAX_ERROR_CHARS = 1200
 
 _DEFAULT_THREE_JS_PATHS = (
-    Path("/Users/gomezvd/next-lm_v1.0/assets/webgl/three-r160/three.min.js"),
     Path(__file__).resolve().parents[2] / "assets" / "webgl" / "three-r160" / "three.min.js",
+    Path.home() / "Documents" / "next-lm_v1.0" / "assets" / "webgl" / "three-r160" / "three.min.js",
+    Path.home() / "next-lm_v1.0" / "assets" / "webgl" / "three-r160" / "three.min.js",
+    Path("/Users/gomezvd/next-lm_v1.0/assets/webgl/three-r160/three.min.js"),
 )
 _CACHED_THREE_JS_BYTES: bytes | None = None
 _THREE_JS_PROBED: bool = False
@@ -1025,6 +1027,7 @@ async def run_harness_step(
             new_err_cnt = len(new_report.page_errors) + len(new_report.console_errors)
             improved_partial = (
                 (not new_report.error)
+                and (not new_report.is_blank)
                 and ((report.is_blank and not new_report.is_blank) or (new_err_cnt < old_err_cnt))
             )
             if new_report.ok or improved_partial:
@@ -1139,7 +1142,7 @@ async def run_harness_step(
         }
 
     # Case B — Clean Runtime & mode in ("auto_polish", "polish", "auto")
-    active_shot = _to_image_data_url(snapshot_b64 or report.frame_t1_b64 or report.frame_t0_b64)
+    active_shot = _to_image_data_url(report.frame_t1_b64 or snapshot_b64 or report.frame_t0_b64)
     ref_url = _to_image_data_url(reference_b64 or "")
 
     polish_sys = (
@@ -1255,7 +1258,7 @@ async def run_harness_step(
     winner = judge_res.get("winner") if isinstance(judge_res, dict) else None
     judge_confirms_ge = winner in ("B", "TIE")
 
-    if judge_confirms_ge or det_improved:
+    if judge_confirms_ge or (winner is None and det_improved):
         summary = _extract_patch_summary(
             raw_reply,
             f"Applied {applied} visual polish block(s) (judge={winner or 'det_metrics'}).",

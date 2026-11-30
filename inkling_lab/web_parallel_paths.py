@@ -64,11 +64,11 @@ DOMAIN_CONTRACTS: dict[str, str] = {
         "- Procedural WebAudio SFX: synthesize crisp movement, action, score, level-up, and game-over sounds via `AudioContext` (resumed safely on user gesture inside `try/catch`)."
     ),
     "interactive_app": (
-        "[DOMAIN CONTRACT · INTERACTIVE APP / SIMULATION]\n"
-        "- Clamped Sub-Stepped Physics/Simulation: clamp `dt = Math.min(0.033, ...)` and integrate constraints/collisions over `subSteps = 4..8` per frame so fast bodies or cloth constraints never explode or tunnel.\n"
-        "- Live Tabular Parameter Controls: provide responsive sliders, toggles, presets, and a Reset button with live `font-variant-numeric: tabular-nums` numeric readouts that update simulation state in real time.\n"
-        "- Zero HUD Overlap: dock controls cleanly in a dedicated sidebar or compact corner card so the primary interactive canvas/workspace has unobstructed breathing room.\n"
-        "- Immediate Motion on Load: boot directly into an active, visually engaging simulation or populated workspace on frame 1 (never a blank or frozen screen) with direct mouse/pointer interaction."
+        "[DOMAIN CONTRACT · INTERACTIVE WEB APP / DASHBOARD / TOOL]\n"
+        "- Self-Contained Offline-Safe Architecture: inline all HTML, CSS, and JS with zero mandatory external CDN scripts/fonts so the app works identically offline and under strict CSP.\n"
+        "- Responsive Layout & Zero Overflow: adapt cleanly across desktop (1280px) and mobile (390px) with `box-sizing: border-box`, zero horizontal overflow (`scrollWidth <= clientWidth`), and zero overlapping panels or clipped controls.\n"
+        "- Real Interactive Controls & State: wire every button, tab, filter, form, slider, and modal with semantic HTML (`<button>`, `<input>`, `aria-label`, `data-testid`), immediate visual state feedback, and live `font-variant-numeric: tabular-nums` metrics.\n"
+        "- Immediate Populated State: boot directly into a richly populated, interactive workspace on frame 1 (if the user explicitly requested a physics/canvas simulation, clamp `dt = Math.min(0.033, ...)` with stable `subSteps` and dock controls cleanly without obstructing the canvas)."
     ),
 }
 
@@ -1640,6 +1640,7 @@ async def run_path2_contract_subagents(
                             "1. `<style>...</style>`: responsive dark/themed layout matching `palette`, tabular numerals, non-overlapping HUD panels, and explicit `.hidden { display: none !important; }`.\n"
                             f"2. `<div id=\"app\">...</div>`: clean HTML markup containing `<canvas id=\"{spec['canvas_id']}\"></canvas>` and all `hud_ids` ({spec['hud_ids']}). Any start/gameover modal overlay MUST hide cleanly when `state.mode === 'playing'`.\n"
                             "3. `<script>...</script>`: classic JS defining `window.ApexAudio = { play(eventName) }` (procedural WebAudio `AudioContext` synth wrapped in `try/catch`) AND `window.ApexUI = { bind(getState, dispatch, restart), update(state, metrics) }` wiring buttons/sliders/keyboard shortcuts to `dispatch(...)` and `restart()`.\n"
+                            "If the UI needs raster photos, illustrations, or hero artwork in HTML, emit <img data-apex-prompt=\"concise English visual description\" src=\"\" alt=\"...\"> and ApexSwarm will synthesize and embed them locally. "
                             "Output ONLY the `<style>`, `<div id=\"app\">`, and `<script>` blocks."
                         ),
                     },

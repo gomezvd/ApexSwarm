@@ -1066,7 +1066,8 @@ async def run_visual_audit(proxy: Any, body: dict[str, Any]) -> dict[str, Any]:
         )
 
     try:
-        out = await proxy._backend_chat(
+        _vision_fn = getattr(proxy, "vision_backend_chat", proxy._backend_chat)
+        out = await _vision_fn(
             {
                 "model": proxy.backend_model,
                 "messages": [

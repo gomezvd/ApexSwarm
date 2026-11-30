@@ -1701,10 +1701,17 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
 
     const norm3 = (x, y, z) => {{ const m = Math.hypot(x, y, z) || 1; return [x / m, y / m, z / m]; }};
     const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    let lastNow = performance.now(), elapsed = 0;
-    function frame(now) {{
-      const dt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
-      lastNow = now; elapsed += dt;
+    let lastNow = performance.now(), elapsed = 0, debugTick = 0, debugOverlayOn = false;
+    function applyDebugInputPatch(patch) {{
+      if (!patch || typeof patch !== 'object') return;
+      if (patch.keys && typeof patch.keys === 'object') Object.assign(input.keys, patch.keys);
+      if (patch.justPressed && typeof patch.justPressed === 'object') Object.assign(input.justPressed, patch.justPressed);
+      if (patch.actions && typeof patch.actions === 'object') Object.assign(input.actions, patch.actions);
+      if (patch.pointer && typeof patch.pointer === 'object') Object.assign(input.pointer, patch.pointer);
+      if (patch.uniforms && typeof patch.uniforms === 'object' && state.uniforms) Object.assign(state.uniforms, patch.uniforms);
+    }}
+    function stepOneFrame(dt) {{
+      elapsed += dt; debugTick++;
       if (state.autoOrbit && !input.pointer.down) state.orbit.theta += dt * 0.24;
       __runSlot('SLOT_SIMULATION', slotSimulation, state, input, dt, elapsed);
       if (!input.pointer.down && (!Number.isFinite(state.orbit.phi) || state.orbit.phi < 1.25)) state.orbit.phi = 1.28;
@@ -1731,12 +1738,60 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
       }}
       overlayCtx.clearRect(0, 0, W, H);
       __runSlot('SLOT_FX_HUD', slotFxAndHud, overlayCtx, W, H, state, palette, dt, elapsed);
+      if (debugOverlayOn && overlayCtx) {{
+        overlayCtx.save();
+        overlayCtx.fillStyle = 'rgba(0,0,0,0.72)'; overlayCtx.fillRect(8, H - 30, 360, 22);
+        overlayCtx.fillStyle = '#00ffaa'; overlayCtx.font = '11px ui-monospace, monospace';
+        overlayCtx.fillText('APEX_DEBUG shader tick=' + debugTick + ' gl=' + (isGL2 ? 'webgl2' : 'webgl') + ' r=' + state.orbit.radius.toFixed(1), 14, H - 15);
+        overlayCtx.restore();
+      }}
       for (let i = 0; i < hudNodes.length; i++) {{
         const id = hudNodes[i].getAttribute('data-hud-id');
         const val = state.hud && state.hud[id] !== undefined ? String(state.hud[id]) : (state[id] !== undefined ? String(state[id]) : '');
         if (val && hudNodes[i].textContent !== val) hudNodes[i].textContent = val;
       }}
       input.justPressed = {{}}; input.actions = {{}}; input.pointer.clicked = false; input.pointer.dx = 0; input.pointer.dy = 0;
+    }}
+    window.__APEX_DEBUG__ = {{
+      getState() {{
+        return {{
+          domain: 'shader_sdf',
+          tick: debugTick,
+          elapsed: Number(elapsed.toFixed(2)),
+          phase: state.phase || 'active',
+          orbit: {{ theta: Number(state.orbit.theta.toFixed(2)), phi: Number(state.orbit.phi.toFixed(2)), radius: Number(state.orbit.radius.toFixed(2)) }},
+          uniforms: state.uniforms || {{}},
+          hud: state.hud || {{}},
+          slotErrors: (window.__SLOT_ERRORS__ || []).slice(-6),
+        }};
+      }},
+      stepFrames(n = 10, inputPatch = null) {{
+        const steps = Math.max(1, Math.min(240, Number(n) || 10));
+        const savedKeys = inputPatch && inputPatch.keys ? Object.assign({{}}, input.keys) : null;
+        for (let i = 0; i < steps; i++) {{
+          if (inputPatch) applyDebugInputPatch(inputPatch);
+          stepOneFrame(1 / 60);
+        }}
+        if (savedKeys) {{ input.keys = savedKeys; }}
+        return this.getState();
+      }},
+      setDebugOverlay(flag) {{ debugOverlayOn = Boolean(flag); return debugOverlayOn; }},
+      getCanvasMetrics() {{
+        return {{
+          renderer: gl ? (isGL2 ? 'webgl2' : 'webgl') : 'none',
+          width: canvas.width,
+          height: canvas.height,
+          cssWidth: W,
+          cssHeight: H,
+          programReady: Boolean(gl && prog),
+        }};
+      }},
+      getErrors() {{ return (window.__SLOT_ERRORS__ || []).slice(-12); }},
+    }};
+    function frame(now) {{
+      const dt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
+      lastNow = now;
+      stepOneFrame(dt);
       requestAnimationFrame(frame);
     }}
     requestAnimationFrame(frame);
@@ -1932,6 +1987,7 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
     window.__APEX_DEBUG__ = {{
       getState() {{
         return {{
+          domain: '3d_scene',
           tick: debugTick,
           elapsed: Number(elapsed.toFixed(2)),
           phase: state.phase || 'active',
@@ -1942,12 +1998,33 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
           slotErrors: (window.__SLOT_ERRORS__ || []).slice(-6),
         }};
       }},
-      stepFrames(n = 10) {{
+      stepFrames(n = 10, inputPatch = null) {{
         const steps = Math.max(1, Math.min(240, Number(n) || 10));
-        for (let i = 0; i < steps; i++) stepOneFrame(1 / 60);
+        const savedKeys = inputPatch && inputPatch.keys ? Object.assign({{}}, input.keys) : null;
+        for (let i = 0; i < steps; i++) {{
+          if (inputPatch && typeof inputPatch === 'object') {{
+            if (inputPatch.keys && typeof inputPatch.keys === 'object') Object.assign(input.keys, inputPatch.keys);
+            if (inputPatch.justPressed && typeof inputPatch.justPressed === 'object') Object.assign(input.justPressed, inputPatch.justPressed);
+            if (inputPatch.actions && typeof inputPatch.actions === 'object') Object.assign(input.actions, inputPatch.actions);
+            if (inputPatch.pointer && typeof inputPatch.pointer === 'object') Object.assign(input.pointer, inputPatch.pointer);
+          }}
+          stepOneFrame(1 / 60);
+        }}
+        if (savedKeys) {{ input.keys = savedKeys; }}
         return this.getState();
       }},
       setDebugOverlay(flag) {{ debugOverlayOn = Boolean(flag); state.__apexDebugOverlay = debugOverlayOn; return debugOverlayOn; }},
+      getCanvasMetrics() {{
+        const el = renderer && renderer.domElement ? renderer.domElement : canvas;
+        return {{
+          renderer: 'three_webgl',
+          width: el ? el.width : 0,
+          height: el ? el.height : 0,
+          cssWidth: window.innerWidth || 1024,
+          cssHeight: window.innerHeight || 640,
+          sceneChildren: scene.children.length,
+        }};
+      }},
       getErrors() {{ return (window.__SLOT_ERRORS__ || []).slice(-12); }},
     }};
     function frame(now) {{
@@ -2165,6 +2242,7 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
       getState() {{
         const p = state.player || null;
         return {{
+          domain: 'game_2d',
           tick: debugTick,
           elapsed: Number(elapsed.toFixed(2)),
           phase: state.phase || 'playing',
@@ -2178,12 +2256,38 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
           slotErrors: (window.__SLOT_ERRORS__ || []).slice(-6),
         }};
       }},
-      stepFrames(n = 10) {{
+      stepFrames(n = 10, inputPatch = null) {{
         const steps = Math.max(1, Math.min(240, Number(n) || 10));
-        for (let i = 0; i < steps; i++) stepOneFrame(1 / 60);
+        const savedKeys = inputPatch && inputPatch.keys ? Object.assign({{}}, input.keys) : null;
+        for (let i = 0; i < steps; i++) {{
+          if (inputPatch && typeof inputPatch === 'object') {{
+            if (inputPatch.keys && typeof inputPatch.keys === 'object') {{
+              Object.keys(inputPatch.keys).forEach((k) => {{
+                const v = Boolean(inputPatch.keys[k]);
+                input.keys[k] = v;
+                if (k in keyAliases) input.keys[keyAliases[k]] = v;
+              }});
+            }}
+            if (inputPatch.justPressed && typeof inputPatch.justPressed === 'object') Object.assign(input.justPressed, inputPatch.justPressed);
+            if (inputPatch.actions && typeof inputPatch.actions === 'object') Object.assign(input.actions, inputPatch.actions);
+            if (inputPatch.pointer && typeof inputPatch.pointer === 'object') Object.assign(input.pointer, inputPatch.pointer);
+          }}
+          stepOneFrame(1 / 60);
+        }}
+        if (savedKeys) {{ input.keys = savedKeys; }}
         return this.getState();
       }},
       setDebugOverlay(flag) {{ debugOverlayOn = Boolean(flag); return debugOverlayOn; }},
+      getCanvasMetrics() {{
+        return {{
+          renderer: '2d',
+          width: canvas.width,
+          height: canvas.height,
+          cssWidth: W,
+          cssHeight: H,
+          dpr: dpr,
+        }};
+      }},
       getErrors() {{ return (window.__SLOT_ERRORS__ || []).slice(-12); }},
     }};
     function frame(now) {{

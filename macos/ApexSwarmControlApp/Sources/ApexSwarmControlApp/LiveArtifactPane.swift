@@ -108,13 +108,14 @@ struct ApexWebView: NSViewRepresentable {
                     return r.width > 4 && r.height > 4;
                   }
                   const before = window.__apexCanvasSignature();
-                  const btns = Array.from(document.querySelectorAll('button, [role="button"], a.btn, input[type="button"]')).filter(isVis);
+                  const btns = Array.from(document.querySelectorAll('button, [role="button"], a.btn, input[type="button"]')).filter(b => isVis(b) && !b.closest('.hud-root, .hud-zone-controls, .hud-actions, [data-ctrl-id]'));
                   const startRe = /\\b(jugar|play|start|comenzar|iniciar|empezar|begin|new game|nueva partida|go)\\b/i;
-                  let btn = btns.find(b => startRe.test((b.innerText||b.value||'').trim()));
-                  let overlay = btn ? btn.closest('.overlay, #overlay, [class*="overlay"], [id*="overlay"], [class*="modal"], [class*="start"]') : null;
+                  let btn = btns.find(b => startRe.test((b.innerText||b.value||'').trim()) && b.closest('.overlay, #overlay, [class*="overlay"]:not(#overlayCanvas):not(#fxOverlayCanvas), [id*="overlay"], [class*="modal"], [class*="start"], [role="dialog"]'));
+                  let overlay = btn ? btn.closest('.overlay, #overlay, [class*="overlay"]:not(#overlayCanvas):not(#fxOverlayCanvas), [id*="overlay"], [class*="modal"], [class*="start"], [role="dialog"]') : null;
                   if(!btn){
-                    overlay = document.querySelector('.overlay, #overlay, [class*="overlay"], [id*="overlay"]');
+                    overlay = document.querySelector('.overlay, #overlay, [class*="overlay"]:not(#overlayCanvas):not(#fxOverlayCanvas), [id*="overlay"]');
                     if(overlay && isVis(overlay)) btn = Array.from(overlay.querySelectorAll('button')).find(isVis);
+                    else overlay = null;
                   }
                   window.__apexProbeBtn = btn || null;
                   window.__apexProbeOverlay = overlay || null;
@@ -143,8 +144,7 @@ struct ApexWebView: NSViewRepresentable {
                           const after = window.__apexCanvasSignature();
                           const before = window.__apexProbeBefore || {};
                           const ov = window.__apexProbeOverlay;
-                          const btn = window.__apexProbeBtn;
-                          const ovStill = ov ? isVis(ov) : (btn ? isVis(btn) : false);
+                          const ovStill = ov ? isVis(ov) : false;
                           const result = {
                             hasCanvas: after.has,
                             canvasBlank: after.blank,
@@ -253,7 +253,7 @@ struct ApexWebView: NSViewRepresentable {
           }
           var prevOnError = window.onerror;
           window.onerror = function(message, source, lineno, colno, error) {
-            var txt = (error && error.message) ? error.message : String(message || 'Uncaught error');
+            var txt = (error && error.stack) ? String(error.stack) : ((error && error.message) ? error.message : String(message || 'Uncaught error'));
             reportError('onerror', txt, lineno || 0);
             if (typeof prevOnError === 'function') {
               return prevOnError.apply(this, arguments);
@@ -261,13 +261,17 @@ struct ApexWebView: NSViewRepresentable {
             return false;
           };
           window.addEventListener('error', function(ev) {
-            var txt = (ev && (ev.message || (ev.error && ev.error.message))) || 'Runtime error';
+            var txt = (ev && ev.error && ev.error.stack) ? String(ev.error.stack) : ((ev && (ev.message || (ev.error && ev.error.message))) || 'Runtime error');
             reportError('error', txt, (ev && ev.lineno) || 0);
           });
           window.addEventListener('unhandledrejection', function(ev) {
             var r = ev ? ev.reason : '';
-            var txt = (r && r.message) ? r.message : String(r || 'Unhandled promise rejection');
+            var txt = (r && r.stack) ? String(r.stack) : ((r && r.message) ? r.message : String(r || 'Unhandled promise rejection'));
             reportError('unhandledrejection', 'UnhandledRejection: ' + txt, 0);
+          });
+          document.addEventListener('securitypolicyviolation', function(ev) {
+            var txt = 'CSP blocked ' + (ev.violatedDirective || 'directive') + ': ' + (ev.blockedURI || 'inline');
+            reportError('csp', txt, ev.lineNumber || 0);
           });
           var origConsoleError = console.error;
           console.error = function() {
@@ -443,6 +447,8 @@ struct LiveArtifactPane: View {
     @State private var harnessModeInFlight: String = "polish"
     @State private var harnessBannerText: String? = nil
     @State private var harnessBannerOK: Bool = true
+    @State private var reviewSteps: [StudioReviewStepEvent] = []
+    @State private var showReviewTimeline: Bool = false
     @State private var autoFixedArtifactIds: Set<UUID> = []
     @State private var autoFixWatchTask: Task<Void, Never>? = nil
     @State private var capturePNGSnapshotHandler: ((@escaping (String?) -> Void) -> Void)? = nil
@@ -454,6 +460,10 @@ struct LiveArtifactPane: View {
             if let art = controller.activeArtifact {
                 if art.isWebPreviewable {
                     harnessToolbar(art)
+                    if showReviewTimeline && !reviewSteps.isEmpty {
+                        Divider().background(ApexTheme.hairline)
+                        reviewTimelineDrawer
+                    }
                     Divider().background(ApexTheme.hairline)
                 }
                 if art.isWebPreviewable && !showCode {
@@ -645,13 +655,30 @@ struct LiveArtifactPane: View {
                     .truncationMode(.tail)
             }
 
+            if !reviewSteps.isEmpty {
+                Button(action: { withAnimation(.easeInOut(duration: 0.16)) { showReviewTimeline.toggle() } }) {
+                    HStack(spacing: 3) {
+                        Text("\(reviewSteps.count) pasos")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        Image(systemName: showReviewTimeline ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                    }
+                    .foregroundColor(ApexTheme.accentBright)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(ApexTheme.accentSoft))
+                }
+                .buttonStyle(.plain)
+                .help("Ver timeline detallado de tools y verificaciones del Review Agent")
+            }
+
             Spacer(minLength: 4)
 
             Toggle("Auto-Fix", isOn: $autoFixHarnessEnabled)
                 .toggleStyle(.checkbox)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(ApexTheme.textSecondary)
-                .help("Si v1 reporta errores JS en los primeros 1.5s, repara automáticamente y promueve a v2")
+                .help("Si v1 reporta errores JS o defectos visuales, verifica/repara automáticamente y promueve a v2")
 
             Button(action: {
                 let targetMode = runtimeErrors.isEmpty ? "polish" : "auto_fix"
@@ -673,11 +700,39 @@ struct LiveArtifactPane: View {
             .controlSize(.small)
             .tint(errCount > 0 ? ApexTheme.err : ApexTheme.accent)
             .disabled(isRunningHarness || controller.isGenerating)
-            .help("Ejecuta POST /v1/apex/harness_step con errores en vivo y captura PNG de WKWebView")
+            .help("Ejecuta POST /v1/apex/review_session con Chromium + Vision Critic + 9 tools quirúrgicas")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(ApexTheme.surface2.opacity(0.78))
+    }
+
+    private var reviewTimelineDrawer: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(reviewSteps.enumerated()), id: \.offset) { _, step in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(String(format: "+%.1fs", step.ts ?? 0))
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundColor(ApexTheme.textMuted)
+                            .frame(width: 44, alignment: .trailing)
+                        Text(step.label ?? step.kind ?? "")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(
+                                (step.kind == "gate" || (step.label ?? "").hasPrefix("⚠"))
+                                    ? ApexTheme.warn
+                                    : ((step.kind == "done" || step.kind == "patch") ? ApexTheme.ok : ApexTheme.textPrimary)
+                            )
+                            .textSelection(.enabled)
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
+        .frame(maxHeight: 120)
+        .background(ApexTheme.surface1.opacity(0.95))
     }
 
     @ViewBuilder
@@ -788,12 +843,12 @@ struct LiveArtifactPane: View {
         }
     }
 
-    /// Watches the first 1.5s after initial load of `v1` (un-repaired artifact); if `Auto-Fix` is enabled
-    /// and `WKWebView` reported JS runtime errors via `apexErrorBridge`, triggers 1 `auto_fix` harness pass.
+    /// Unified post-delivery Review Harness watch: runs 1 live BrowserLab + Vision Critic verification
+    /// (`auto_fix` if WKWebView reported JS errors, else `auto_verify` with 0 Fixer tokens when healthy).
     private func scheduleAutoFixCheckIfInitialV1(_ art: ArtifactVersion, sessionId: UUID) {
         autoFixWatchTask?.cancel()
         guard autoFixHarnessEnabled,
-              art.kind == .html,
+              art.kind == .html || art.kind == .svg,
               art.version == 1 || art.harnessAction == nil,
               !autoFixedArtifactIds.contains(art.id) else { return }
 
@@ -804,11 +859,11 @@ struct LiveArtifactPane: View {
             guard autoFixHarnessEnabled,
                   controller.currentSessionId == sessionId,
                   controller.activeArtifact?.id == targetId,
-                  !runtimeErrors.isEmpty,
                   !isRunningHarness,
                   !autoFixedArtifactIds.contains(targetId) else { return }
             autoFixedArtifactIds.insert(targetId)
-            await runHarnessStep(for: art, mode: "auto_fix", isAuto: true)
+            let chosenMode = runtimeErrors.isEmpty ? "auto_verify" : "auto_fix"
+            await runHarnessStep(for: art, mode: chosenMode, isAuto: true)
         }
     }
 
@@ -842,43 +897,80 @@ struct LiveArtifactPane: View {
         harnessModeInFlight = mode
         harnessBannerOK = true
         harnessBannerText = isAuto
-            ? "Auto-Fix detectó \(runtimeErrors.count) err · reparando v\(art.version)..."
-            : (mode == "auto_fix" ? "Reparando errores de ejecución..." : "Ejecutando pulido visual y playtest...")
+            ? (runtimeErrors.isEmpty
+                ? "Verificando v\(art.version) en BrowserLab + Vision Critic..."
+                : "Auto-Fix detectó \(runtimeErrors.count) err · reparando v\(art.version)...")
+            : (mode == "auto_fix" ? "Reparando errores con Review Agent..." : "Ejecutando pulido visual y playtest...")
+        reviewSteps = []
 
         defer {
             isRunningHarness = false
         }
 
-        let snapshotB64 = showCode ? nil : await captureOptionalPNGBase64()
-        let reqBody = StudioHarnessStepRequest(
+        let normMode = (mode == "auto_polish") ? "polish" : mode
+        let reqBody = StudioReviewSessionRequest(
             code: art.code,
             prompt: art.sourcePrompt.isEmpty ? art.title : art.sourcePrompt,
+            instruction: "",
             client_errors: Array(runtimeErrors.prefix(25)),
-            snapshot_b64: snapshotB64,
-            reference_b64: nil,
-            mode: mode
+            mode: normMode,
+            profile: art.kind == .svg ? "svg" : "auto",
+            csp_mode: "studio_strict",
+            stream: true
         )
 
-        guard let url = URL(string: "http://127.0.0.1:\(controller.proxyPort)/v1/apex/harness_step") else { return }
+        guard let url = URL(string: "http://127.0.0.1:\(controller.proxyPort)/v1/apex/review_session") else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 180
+        req.timeoutInterval = 240
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
         do {
             req.httpBody = try JSONEncoder().encode(reqBody)
-            let (data, httpResp) = try await URLSession.shared.data(for: req)
+            let (bytes, httpResp) = try await URLSession.shared.bytes(for: req)
             if let http = httpResp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                let errTxt = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
                 harnessBannerOK = false
-                harnessBannerText = "Harness HTTP \(http.statusCode): \(errTxt.prefix(80))"
+                harnessBannerText = "Review Harness HTTP \(http.statusCode)"
                 return
             }
-            let decoded = try JSONDecoder().decode(StudioHarnessStepResponse.self, from: data)
-            let summary = decoded.summary ?? decoded.action ?? "Paso completado"
+
+            var finalResult: StudioReviewSessionResponse? = nil
+            for try await rawLine in bytes.lines {
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard line.hasPrefix("data:") else { continue }
+                let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                if payload.isEmpty || payload == "[DONE]" { break }
+                guard let lineData = payload.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else { continue }
+                let evType = (obj["event"] as? String) ?? (obj["type"] as? String) ?? ""
+                if evType == "step",
+                   let step = (obj["step"] as? [String: Any]) ?? (obj["event"] as? [String: Any]),
+                   let lbl = step["label"] as? String, !lbl.isEmpty {
+                    reviewSteps.append(StudioReviewStepEvent(ts: step["ts"] as? Double, kind: step["kind"] as? String, label: lbl))
+                    harnessBannerText = lbl
+                } else if evType == "result", let resObj = obj["result"],
+                          let resData = try? JSONSerialization.data(withJSONObject: resObj),
+                          let decoded = try? JSONDecoder().decode(StudioReviewSessionResponse.self, from: resData) {
+                    finalResult = decoded
+                }
+            }
+
+            guard let decoded = finalResult else {
+                harnessBannerOK = false
+                harnessBannerText = "Sesión de revisión finalizó sin resultado."
+                return
+            }
+            let summary = decoded.summary ?? decoded.action ?? "Revisión completada"
 
             if decoded.changed, let updatedCode = decoded.code, !updatedCode.isEmpty,
                let sIdx = controller.sessions.firstIndex(where: { $0.id == sessionId }) {
+                // Anti-destruction guard: never replace a valid large HTML artifact with a drastically truncated stub
+                if art.kind == .html && art.code.count > 4000 && updatedCode.count < Int(Double(art.code.count) * 0.55) {
+                    harnessBannerOK = false
+                    harnessBannerText = "Bloqueado parche truncado (\(updatedCode.count) vs \(art.code.count) chars)"
+                    return
+                }
                 let nextVer = controller.sessions[sIdx].artifacts.count + 1
                 let promoted = ArtifactVersion(
                     version: nextVer,
@@ -886,7 +978,7 @@ struct LiveArtifactPane: View {
                     kind: art.kind,
                     code: updatedCode,
                     sourcePrompt: art.sourcePrompt,
-                    harnessAction: decoded.action ?? mode,
+                    harnessAction: decoded.action ?? normMode,
                     harnessSummary: summary
                 )
                 autoFixedArtifactIds.insert(promoted.id)
@@ -903,7 +995,7 @@ struct LiveArtifactPane: View {
                     controller.selectedArtifactId = promoted.id
                     reloadToken = UUID()
                 }
-                harnessBannerOK = true
+                harnessBannerOK = decoded.ok
                 harnessBannerText = "v\(promoted.version): \(summary)"
                 controller.showToast("Promovido a v\(promoted.version)")
             } else {
@@ -912,7 +1004,7 @@ struct LiveArtifactPane: View {
             }
         } catch {
             harnessBannerOK = false
-            harnessBannerText = "Error en Studio Harness: \(error.localizedDescription)"
+            harnessBannerText = "Error en Studio Review Harness: \(error.localizedDescription)"
         }
     }
 

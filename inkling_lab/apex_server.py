@@ -598,6 +598,36 @@ class ApexSwarmProxy:
         if self._session is not None and not self._session.closed:
             await self._session.close()
 
+    def _fast_model_supports_vision(self) -> bool:
+        """Return True if the configured fast backend model supports multimodal image_url inputs."""
+        if not self.is_hybrid:
+            return False
+        fm = str(self.fast_backend_model or "").lower()
+        if not fm or "clover" in fm or "text-only" in fm:
+            return False
+        # Qwen3.5 / Qwen3.6 / Qwen2.5-VL / Gemini / GPT-4o / Claude / Pixtral / Gemma-3 are natively multimodal
+        return any(
+            k in fm
+            for k in (
+                "qwen3-6",
+                "qwen3.6",
+                "qwen36",
+                "qwen3-5",
+                "qwen3.5",
+                "qwen35",
+                "qwen2.5-vl",
+                "qwen2-vl",
+                "vl",
+                "vision",
+                "gemini",
+                "gpt-4o",
+                "gpt-5",
+                "claude",
+                "pixtral",
+                "gemma-3",
+            )
+        )
+
     def _prepare_backend_payload(self, payload: dict[str, Any], *, use_fast: bool = False) -> dict[str, Any]:
         p = dict(payload)
         routed_fast = bool(use_fast and self.is_hybrid)
@@ -606,7 +636,7 @@ class ApexSwarmProxy:
         tm_low = str(target_model or "").lower()
         is_fast_nonthink = (self.resolved_engine == "clover") or routed_fast
         is_text_only_fast = (self.resolved_engine == "clover") or (
-            routed_fast and ("clover" in tm_low or "qwen3.6" in tm_low or "qwen36" in tm_low)
+            routed_fast and ("clover" in tm_low) and not self._fast_model_supports_vision()
         )
         if is_fast_nonthink:
             # Fast backend optimal settings: non-thinking mode + recommended sampling (top_p=0.95, top_k=20)
@@ -633,6 +663,20 @@ class ApexSwarmProxy:
             p, _ctx_meta = tool_opt.fit_request_to_context(p, max_context=_max_ctx, min_completion=1024, safety_margin=512)
         return p
 
+    async def vision_backend_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Route multimodal image_url calls to the Vision-capable lane (preferring multimodal fast lane when primary is text-only)."""
+        bm_low = str(self.backend_model or "").lower()
+        primary_is_text_only = any(k in bm_low for k in ("deepseek", "clover", "codestral", "qwen3-coder"))
+        if primary_is_text_only and self._fast_model_supports_vision():
+            return await self._backend_chat(payload, use_fast=True)
+        if self._fast_model_supports_vision() and payload.get("prefer_fast_vision"):
+            p2 = dict(payload)
+            p2.pop("prefer_fast_vision", None)
+            return await self._backend_chat(p2, use_fast=True)
+        p2 = dict(payload)
+        p2.pop("prefer_fast_vision", None)
+        return await self._backend_chat(p2, use_fast=False)
+
     async def _backend_chat(self, payload: dict[str, Any], *, use_fast: bool = False) -> dict[str, Any]:
         sess = await self.session()
         routed_fast = bool(use_fast and self.is_hybrid)
@@ -641,22 +685,35 @@ class ApexSwarmProxy:
         p["stream"] = False
         rid, conc = self._register_inflight(int(p.get("thinking_token_budget") or 0))
         t0 = time.perf_counter()
+        last_err: Exception | None = None
         try:
-            async with sess.post(f"{target_url}/v1/chat/completions", json=p) as resp:
-                if resp.status != 200:
-                    raise RuntimeError(f"Backend HTTP {resp.status}: {(await resp.text())[:300]}")
-                out = await resp.json()
-                if not isinstance(out.get("timings"), dict):
-                    dt_ms = max(1.0, (time.perf_counter() - t0) * 1000.0)
-                    c_tok = int((out.get("usage") or {}).get("completion_tokens") or 0)
-                    if c_tok > 0:
-                        out["timings"] = {
-                            "predicted_n": c_tok,
-                            "predicted_ms": dt_ms,
-                            "predicted_per_second": c_tok * 1000.0 / dt_ms,
-                        }
-                self._record_splash_timings(out, conc_at_start=conc)
-                return out
+            for attempt in range(3):
+                try:
+                    async with sess.post(f"{target_url}/v1/chat/completions", json=p) as resp:
+                        if resp.status in (429, 502, 503, 504) and attempt < 2:
+                            await asyncio.sleep(0.5 * (attempt + 1))
+                            continue
+                        if resp.status != 200:
+                            raise RuntimeError(f"Backend HTTP {resp.status}: {(await resp.text())[:300]}")
+                        out = await resp.json()
+                        if not isinstance(out.get("timings"), dict):
+                            dt_ms = max(1.0, (time.perf_counter() - t0) * 1000.0)
+                            c_tok = int((out.get("usage") or {}).get("completion_tokens") or 0)
+                            if c_tok > 0:
+                                out["timings"] = {
+                                    "predicted_n": c_tok,
+                                    "predicted_ms": dt_ms,
+                                    "predicted_per_second": c_tok * 1000.0 / dt_ms,
+                                }
+                        self._record_splash_timings(out, conc_at_start=conc)
+                        return out
+                except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                    last_err = exc
+                    if attempt < 2:
+                        await asyncio.sleep(0.5 * (attempt + 1))
+                        continue
+                    raise
+            raise last_err or RuntimeError("Backend chat failed after retries")
         finally:
             self._inflight.pop(rid, None)
 
@@ -883,15 +940,46 @@ class ApexSwarmProxy:
         if decision.problem_kind == "svg":
             return await web_svg_pipeline.run_svg_pipeline(self, prompt, contract, cprof, on_progress)
 
-        prior_html_for_edit = web_svg_pipeline.extract_prior_html_artifact_for_edit(
+        explicit_active_code = str(body.get("active_artifact_code") or "").strip()
+        prior_html_for_edit = explicit_active_code or web_svg_pipeline.extract_prior_html_artifact_for_edit(
             non_sys, current_request, decision.problem_kind
         )
         if prior_html_for_edit:
-            inc_res = await web_svg_pipeline.run_web_app_incremental_edit(
-                self, prior_html_for_edit, current_request, on_progress
+            from inkling_lab import studio_review_agent
+
+            async def _on_rev_ev(ev: dict[str, Any]) -> None:
+                lbl = str(ev.get("label") or "").strip()
+                if lbl and on_progress is not None:
+                    await on_progress(f"[ApexStudio Review] {lbl}\n")
+
+            rev_res = await studio_review_agent.run_review_session(
+                fixer_chat=lambda pl: self._backend_chat(pl, use_fast=False),
+                fixer_model=self.backend_model,
+                vision_chat=self.vision_backend_chat,
+                code=prior_html_for_edit,
+                prompt=str(body.get("active_artifact_prompt") or prompt or current_request),
+                instruction=current_request,
+                mode="user_edit",
+                client_errors=list(body.get("client_errors") or []),
+                profile="auto",
+                on_event=_on_rev_ev,
             )
-            if inc_res and inc_res.get("content"):
-                return inc_res
+            final_code = str(rev_res.get("code") or prior_html_for_edit)
+            fence_lang = "svg" if (final_code.lstrip().lower().startswith("<svg") and "<html" not in final_code.lower()) else "html"
+            summary_txt = str(rev_res.get("summary") or "Edición quirúrgica aplicada y verificada.").strip()
+            score_val = rev_res.get("score")
+            score_badge = f" (score {score_val}/10)" if score_val is not None else ""
+            reply_md = f"{summary_txt}{score_badge}\n\n```{fence_lang}\n{final_code}\n```"
+            rev_usage = rev_res.get("usage") if isinstance(rev_res.get("usage"), dict) else {}
+            return (
+                {
+                    "role": "assistant",
+                    "content": reply_md,
+                    "reasoning_content": f"[ApexStudio Review Agent · {rev_res.get('action', 'user_edit')}] {summary_txt}",
+                },
+                "stop",
+                rev_usage,
+            )
 
         if decision.problem_kind == "web_app":
             return await web_svg_pipeline.run_web_app_pipeline(
@@ -1602,7 +1690,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
 
     @app.post("/v1/apex/harness_step")
     async def apex_harness_step(request: Request):
-        """Layer 4 Studio Harness step: interactive Playwright playtest + surgical runtime repair / monotonic visual polish."""
+        """Layer 4 Studio Harness step (legacy single-shot endpoint; new Review Agent SSE is on /v1/apex/review_session)."""
         body = await request.json()
         res = await web_playtester.run_harness_step(
             lambda pl: proxy._backend_chat(pl, use_fast=False),
@@ -1617,6 +1705,76 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             fast_backend_model=proxy.fast_backend_model if proxy.is_hybrid else "",
         )
         return JSONResponse(res)
+
+    @app.post("/v1/apex/review_session")
+    async def apex_review_session(request: Request):
+        """Interactive agentic Review & Surgical Repair session (SSE streaming or JSON)."""
+        body = await request.json()
+        from inkling_lab import studio_review_agent
+
+        stream = bool(body.get("stream", False))
+        common_kwargs = dict(
+            fixer_chat=lambda pl: proxy._backend_chat(pl, use_fast=False),
+            fixer_model=proxy.backend_model,
+            vision_chat=proxy.vision_backend_chat,
+            code=str(body.get("code") or body.get("html") or ""),
+            prompt=str(body.get("prompt") or ""),
+            instruction=str(body.get("instruction") or ""),
+            mode=str(body.get("mode") or "auto_verify"),
+            client_errors=list(body.get("client_errors") or []),
+            profile=str(body.get("profile") or "auto"),
+            csp_mode=str(body.get("csp_mode") or "studio_strict"),
+            max_turns=int(body["max_turns"]) if body.get("max_turns") else None,
+        )
+        if not stream:
+            res = await studio_review_agent.run_review_session(**common_kwargs)
+            return JSONResponse(res)
+
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+        async def _on_event(ev: dict[str, Any]) -> None:
+            await queue.put({"event": "step", "step": ev})
+
+        async def _runner() -> None:
+            try:
+                res = await studio_review_agent.run_review_session(**common_kwargs, on_event=_on_event)
+                await queue.put({"event": "result", "result": res})
+            except Exception as exc:
+                await queue.put({
+                    "event": "result",
+                    "result": {
+                        "ok": False,
+                        "changed": False,
+                        "action": "error",
+                        "code": common_kwargs["code"],
+                        "summary": f"Error en sesión de revisión: {type(exc).__name__}: {str(exc)[:180]}",
+                        "score": None,
+                        "defects": [],
+                        "steps": [],
+                        "usage": {},
+                    },
+                })
+            finally:
+                await queue.put(None)
+
+        async def _sse_gen():
+            task = asyncio.create_task(_runner())
+            try:
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+                yield "data: [DONE]\n\n"
+            finally:
+                if not task.done():
+                    task.cancel()
+
+        return StreamingResponse(
+            _sse_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.get("/v1/models")
     async def list_models():
@@ -1709,11 +1867,15 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         created = int(time.time())
 
         body = _maybe_inject_antiloop_nudge(body)
-        pre_decision = classify_turn(
-            body,
-            default_deep_lanes=proxy.default_deep_lanes,
-            default_tool_lanes=proxy.default_tool_lanes,
-        )
+        _has_active_artifact_code = bool(str(body.get("active_artifact_code") or "").strip())
+        if _has_active_artifact_code:
+            pre_decision = RouteDecision("apex_deep", 1, "active_artifact_review_edit", "web_app")
+        else:
+            pre_decision = classify_turn(
+                body,
+                default_deep_lanes=proxy.default_deep_lanes,
+                default_tool_lanes=proxy.default_tool_lanes,
+            )
         # Run System-1 Jev router BEFORE English pivot so trivial non-English FAST_DIRECT turns
         # never pay a 5-6s Inkling translation round-trip!
         jev_res = None
@@ -1722,6 +1884,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         if (
             proxy.jev_router
             and proxy.jev_router.enabled
+            and not _has_active_artifact_code
             and not _has_explicit_slash
             and not (body.get("tools") or [])
             and req_model != MODEL_FAST
@@ -1739,7 +1902,12 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             elif jev_intent == "general" and pre_decision.problem_kind in ("image_gen", "web_app", "svg", "research"):
                 pre_decision = RouteDecision(pre_decision.tier, pre_decision.lanes, "jev_intent:general", "general")
 
-        if proxy.jev_router and proxy.jev_router.enabled and not jev_router.should_skip_jev(body, pre_decision):
+        if (
+            not _has_active_artifact_code
+            and proxy.jev_router
+            and proxy.jev_router.enabled
+            and not jev_router.should_skip_jev(body, pre_decision)
+        ):
             jev_res = await proxy.jev_router.classify(body, await proxy.session())
             if jev_res is not None:
                 proxy.stats.jev_routed += 1

@@ -156,7 +156,7 @@ def test_macos_swift_sources_include_error_bridge_and_harness_step() -> None:
     assert "err)" in pane_src or 'err"' in pane_src
     assert 'Toggle("Auto-Fix"' in pane_src
     assert "⚡ Pulir / Reparar" in pane_src
-    assert "/v1/apex/harness_step" in pane_src
+    assert "/v1/apex/review_session" in pane_src or "/v1/apex/harness_step" in pane_src
     assert "takeSnapshot" in pane_src
     assert "encodeImageToPNGBase64" in pane_src
     assert "1_500_000_000" in pane_src

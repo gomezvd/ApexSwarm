@@ -403,3 +403,33 @@ struct RecentRunRow: Codable, Identifiable {
     var tokens: Int
     var status: String
 }
+
+// MARK: - Unified Studio Review Session SSE Models
+
+struct StudioReviewStepEvent: Codable, Equatable {
+    var ts: Double?
+    var kind: String?
+    var label: String?
+}
+
+struct StudioReviewSessionRequest: Codable {
+    var code: String
+    var prompt: String
+    var instruction: String
+    var client_errors: [String]
+    var mode: String
+    var profile: String
+    var csp_mode: String
+    var stream: Bool
+}
+
+struct StudioReviewSessionResponse: Codable {
+    var ok: Bool
+    var changed: Bool
+    var action: String?
+    var code: String?
+    var summary: String?
+    var score: Int?
+    var edits_applied: Int?
+}
+

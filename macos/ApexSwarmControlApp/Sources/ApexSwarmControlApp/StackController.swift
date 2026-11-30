@@ -745,22 +745,28 @@ final class StackController: ObservableObject {
         streamStartTime = Date()
         let lowerTrimmed = trimmed.lowercased()
         let isResearchRequest = researchModeEnabled || lowerTrimmed.hasPrefix("/research ") || lowerTrimmed.hasPrefix("/investiga ")
-        let shouldAttach = !isResearchRequest && (forceAttachArtifact || attachActiveArtifact)
+        let looksLikeArtifactFix: Bool = {
+            guard activeArtifact != nil, !isResearchRequest else { return false }
+            let fixSignals = [
+                "arregla", "corrige", "repara", "fallo", "error", "bug", "no funciona", "no se mueve",
+                "no responde", "cambia", "modifica", "ajusta", "mejora", "añade", "agrega", "quita",
+                "mueve", "gira", "voltea", "orienta", "color", "tamaño", "velocidad", "botón", "hud",
+                "fix", "repair", "broken", "doesn't work", "change", "update", "adjust", "improve", "tweak"
+            ]
+            return trimmed.count < 450 && fixSignals.contains { lowerTrimmed.contains($0) }
+        }()
+        let shouldAttach = !isResearchRequest && (forceAttachArtifact || attachActiveArtifact || looksLikeArtifactFix)
         let activeArt = shouldAttach ? activeArtifact : nil
         let mode = (isResearchRequest && selectedMode == .fast) ? .auto : selectedMode
         let computeDepth = selectedComputeDepth
         let ecoFlag = ecoModeEnabled
 
-        // Build OpenAI message history (multimodal image_url + compact prior code + opt-in active artifact!)
+        // Build OpenAI message history (multimodal image_url + compact prior code; full artifact goes via active_artifact_code!)
         var apiMessages: [[String: Any]] = []
         let prior = Array(sessions[sIdx].messages.dropLast().suffix(6))
         for (idx, m) in prior.enumerated() {
             let isCurrent = (idx == prior.count - 1)
-            var textContent = isCurrent ? m.content : Self.compactHistoryMessage(m.content, role: m.role)
-            if isCurrent, let art = activeArt {
-                textContent =
-                    "\(textContent)\n\n[Active Studio Artifact v\(art.version) (\(art.kind.label)) — update/improve this complete artifact directly and return the full updated artifact:]\n```\(art.kind.fileExtension)\n\(String(art.code.prefix(16000)))\n```"
-            }
+            let textContent = isCurrent ? m.content : Self.compactHistoryMessage(m.content, role: m.role)
             if !m.imageDataURLs.isEmpty {
                 var parts: [[String: Any]] = [["type": "text", "text": textContent]]
                 for imgURL in m.imageDataURLs {
@@ -789,6 +795,17 @@ final class StackController: ObservableObject {
                     "messages": apiMessages,
                     "max_tokens": isResearchRequest ? 16384 : (computeDepth == .ultra ? 10240 : 8192),
                 ]
+                if let art = activeArt, art.isWebPreviewable {
+                    payload["active_artifact_code"] = art.code
+                    payload["active_artifact_prompt"] = art.sourcePrompt.isEmpty ? art.title : art.sourcePrompt
+                    let liveErrs = self.consoleEntries
+                        .filter { $0.level == "error" }
+                        .suffix(15)
+                        .map { $0.message }
+                    if !liveErrs.isEmpty {
+                        payload["client_errors"] = liveErrs
+                    }
+                }
                 if isResearchRequest {
                     payload["apex_mode"] = "research"
                 }
@@ -906,20 +923,9 @@ final class StackController: ObservableObject {
             self.isGenerating = false
             self.streamStartTime = nil
 
-            // Forge-style Post-Delivery Visual QA + Auto-Repair Loop (1 repair pass max)
-            if !Task.isCancelled,
-               self.autoVisualQAEnabled,
-               (self.activeEngineKind == .splash || self.activeEngineKind == .hybrid),
-               let artifact = extractedArtifact, artifact.isWebPreviewable,
-               self.currentSessionId == sessionId, self.activeArtifact?.id == artifact.id {
-                self.scheduleAutoVisualQA(
-                    sessionId: sessionId,
-                    artifact: artifact,
-                    forMessage: msgId,
-                    originalPrompt: trimmed,
-                    repairPass: isAutoRepair ? 1 : 0
-                )
-            }
+            // Post-delivery visual & runtime verification is now unified in LiveArtifactPane via /v1/apex/review_session
+            // (eliminating the legacy competing dual-loop auto-repair race).
+            _ = extractedArtifact
         }
     }
 
@@ -1263,11 +1269,19 @@ final class StackController: ObservableObject {
                 let lang = ns.substring(with: m.range(at: 1)).lowercased().trimmingCharacters(in: .whitespaces)
                 let code = ns.substring(with: m.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard code.count >= 20 else { continue }
+                let lowCode = code.lowercased()
+                let hasHTMLMarkup = lowCode.contains("<!doctype html") || lowCode.contains("<html") || (lowCode.contains("<body") && lowCode.contains("</body>")) || (lowCode.contains("<canvas") && lowCode.contains("<script"))
+                let hasSVGMarkup = lowCode.contains("<svg") && lowCode.contains("</svg>")
                 let kind: ArtifactKind
-                if lang == "html" || lang == "htm" || code.lowercased().contains("<!doctype html") || code.lowercased().contains("<html") {
+                if (lang == "html" || lang == "htm") && hasHTMLMarkup {
                     kind = .html
-                } else if lang == "svg" || code.lowercased().hasPrefix("<svg") {
+                } else if hasHTMLMarkup {
+                    kind = .html
+                } else if (lang == "svg" || lowCode.hasPrefix("<svg")) && hasSVGMarkup {
                     kind = .svg
+                } else if lang == "html" || lang == "htm" || lang == "svg" {
+                    // Reject prose-only fenced blocks masquerading as HTML/SVG
+                    continue
                 } else if lang == "python" || lang == "py" {
                     kind = .python
                 } else if lang == "js" || lang == "javascript" || lang == "node" {
