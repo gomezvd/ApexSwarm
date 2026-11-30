@@ -214,14 +214,19 @@ _FALLBACK_VOLUMETRIC_2D_RE = re.compile(
 )
 
 
-def _get_web_craft_guidance(prompt: str, domain: str) -> str:
+def _get_web_craft_guidance(
+    prompt: str,
+    domain: str,
+    *,
+    art_direction: dict[str, Any] | None = None,
+) -> str:
     """Lazily load model-level craft guidance from `inkling_lab.design_craft` with clean fallback."""
     try:
         from inkling_lab import design_craft  # noqa: PLC0415
 
         fn = getattr(design_craft, "build_web_craft_guidance", None)
         if callable(fn):
-            out = str(fn(prompt, domain) or "").strip()
+            out = str(fn(prompt, domain, art_direction=art_direction) or "").strip()
             if out:
                 return out
     except Exception:
@@ -1899,10 +1904,9 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
       camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); syncBloomSize();
     }});
 
-    let lastNow = performance.now(), elapsed = 0, bloomTick = 0;
-    function frame(now) {{
-      const dt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
-      lastNow = now; elapsed += dt;
+    let lastNow = performance.now(), elapsed = 0, bloomTick = 0, debugTick = 0, debugOverlayOn = false;
+    function stepOneFrame(dt) {{
+      elapsed += dt; debugTick++;
       if (state.autoOrbit && !input.pointer.down) state.orbit.theta += dt * 0.22;
       __runSlot('SLOT_SIMULATION', slotSimulation, THREE, scene, state, input, dt, elapsed);
       __runSlot('SLOT_FX_HUD', slotFxAndLights, THREE, scene, state, palette, dt, elapsed);
@@ -1924,6 +1928,32 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
         if (val && hudNodes[i].textContent !== val) hudNodes[i].textContent = val;
       }}
       input.justPressed = {{}}; input.actions = {{}}; input.pointer.clicked = false; input.pointer.dx = 0; input.pointer.dy = 0;
+    }}
+    window.__APEX_DEBUG__ = {{
+      getState() {{
+        return {{
+          tick: debugTick,
+          elapsed: Number(elapsed.toFixed(2)),
+          phase: state.phase || 'active',
+          camera: {{ x: Number(camera.position.x.toFixed(2)), y: Number(camera.position.y.toFixed(2)), z: Number(camera.position.z.toFixed(2)) }},
+          orbit: {{ theta: Number(state.orbit.theta.toFixed(2)), phi: Number(state.orbit.phi.toFixed(2)), radius: Number(state.orbit.radius.toFixed(2)) }},
+          sceneChildren: scene.children.length,
+          hud: state.hud || {{}},
+          slotErrors: (window.__SLOT_ERRORS__ || []).slice(-6),
+        }};
+      }},
+      stepFrames(n = 10) {{
+        const steps = Math.max(1, Math.min(240, Number(n) || 10));
+        for (let i = 0; i < steps; i++) stepOneFrame(1 / 60);
+        return this.getState();
+      }},
+      setDebugOverlay(flag) {{ debugOverlayOn = Boolean(flag); state.__apexDebugOverlay = debugOverlayOn; return debugOverlayOn; }},
+      getErrors() {{ return (window.__SLOT_ERRORS__ || []).slice(-12); }},
+    }};
+    function frame(now) {{
+      const dt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
+      lastNow = now;
+      stepOneFrame(dt);
       requestAnimationFrame(frame);
     }}
     requestAnimationFrame(frame);
@@ -2099,11 +2129,9 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
     window.addEventListener('pointermove', syncPtr);
     window.addEventListener('pointerup', () => {{ input.pointer.down = false; }});
 
-    let lastNow = performance.now(), elapsed = 0;
-    function frame(now) {{
-      const rawDt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
-      const dt = state.slowMo ? rawDt * 0.45 : rawDt;
-      lastNow = now; elapsed += dt;
+    let lastNow = performance.now(), elapsed = 0, debugTick = 0, debugOverlayOn = false;
+    function stepOneFrame(dt) {{
+      elapsed += dt; debugTick++;
       ctx.save();
       if (state._shake > 0.2) {{
         ctx.translate((Math.random() - 0.5) * state._shake, (Math.random() - 0.5) * state._shake);
@@ -2113,6 +2141,18 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
       __runSlot('SLOT_SIMULATION', slotSimulation, state, input, W, H, dt, elapsed, api);
       __runSlot('SLOT_ENTITIES', slotEntities, ctx, W, H, state, palette, dt, elapsed, api);
       __runSlot('SLOT_FX_HUD', slotFxAndHud, ctx, W, H, state, palette, dt, elapsed, api);
+      if (debugOverlayOn && state.player) {{
+        const p = state.player, r = p.r || 18, ang = Number.isFinite(p.angle) ? p.angle : 0;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(0,255,170,0.85)'; ctx.lineWidth = 1.5;
+        ctx.strokeRect(p.x - r, p.y - r, r * 2, r * 2);
+        ctx.strokeStyle = '#ffdf40';
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + Math.cos(ang) * (r + 14), p.y + Math.sin(ang) * (r + 14)); ctx.stroke();
+        ctx.fillStyle = 'rgba(0,0,0,0.72)'; ctx.fillRect(8, H - 30, 340, 22);
+        ctx.fillStyle = '#00ffaa'; ctx.font = '11px ui-monospace, monospace';
+        ctx.fillText('APEX_DEBUG tick=' + debugTick + ' p=(' + Math.round(p.x) + ',' + Math.round(p.y) + ') ents=' + ((state.enemies || []).length), 14, H - 15);
+        ctx.restore();
+      }}
       ctx.restore();
       for (let i = 0; i < hudNodes.length; i++) {{
         const id = hudNodes[i].getAttribute('data-hud-id');
@@ -2120,6 +2160,37 @@ vec3 acesToneMap(vec3 x) {{ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * 
         if (val && hudNodes[i].textContent !== val) hudNodes[i].textContent = val;
       }}
       input.justPressed = {{}}; input.actions = {{}}; input.pointer.clicked = false; input.pointer.dx = 0; input.pointer.dy = 0;
+    }}
+    window.__APEX_DEBUG__ = {{
+      getState() {{
+        const p = state.player || null;
+        return {{
+          tick: debugTick,
+          elapsed: Number(elapsed.toFixed(2)),
+          phase: state.phase || 'playing',
+          score: state.score,
+          lives: state.health,
+          level: state.wave || 1,
+          canvasSize: {{ w: W, h: H }},
+          player: p ? {{ x: Number(p.x.toFixed(1)), y: Number(p.y.toFixed(1)), vx: p.vx || 0, vy: p.vy || 0, angle: p.angle || 0 }} : null,
+          entitiesCount: Array.isArray(state.enemies) ? state.enemies.length : 0,
+          hud: state.hud || {{}},
+          slotErrors: (window.__SLOT_ERRORS__ || []).slice(-6),
+        }};
+      }},
+      stepFrames(n = 10) {{
+        const steps = Math.max(1, Math.min(240, Number(n) || 10));
+        for (let i = 0; i < steps; i++) stepOneFrame(1 / 60);
+        return this.getState();
+      }},
+      setDebugOverlay(flag) {{ debugOverlayOn = Boolean(flag); return debugOverlayOn; }},
+      getErrors() {{ return (window.__SLOT_ERRORS__ || []).slice(-12); }},
+    }};
+    function frame(now) {{
+      const rawDt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
+      const dt = state.slowMo ? rawDt * 0.45 : rawDt;
+      lastNow = now;
+      stepOneFrame(dt);
       requestAnimationFrame(frame);
     }}
     requestAnimationFrame(frame);
@@ -3390,7 +3461,14 @@ async def run_path4_slot_tournament(
     )
     slot_fns = get_slot_function_map(domain)
     recommend_stacking = _should_recommend_sprite_stacking(prompt, domain)
-    craft_guidance = _get_web_craft_guidance(prompt, domain)
+    art_dir = None
+    if domain == "interactive_app":
+        try:
+            from inkling_lab import design_craft as _dc  # noqa: PLC0415
+            art_dir = await _dc.choose_art_direction(prompt, proxy, domain=domain)
+        except Exception:
+            art_dir = None
+    craft_guidance = _get_web_craft_guidance(prompt, domain, art_direction=art_dir)
 
     # Wave 0 (Visual-First): Step 0A generates 2x2 ensemble + main-pieces visual reference & unloads Metal (~2.4s),
     # THEN Step 0B Vision Architect studies that visual reference BEFORE planning SlotSpec & slot_briefs!

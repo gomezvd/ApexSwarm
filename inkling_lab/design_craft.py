@@ -189,6 +189,39 @@ DIRECTIONS: tuple[DesignDirection, ...] = (
             "high score",
         ),
     ),
+    DesignDirection(
+        key="broadsheet_press",
+        name="Broadsheet Press",
+        palette=("#FFF1E5", "#1C1917", "#990F3D", "#0D7680", "#F2DFCE"),
+        fonts="classic newsprint serif (`Iowan Old Style`, Georgia, serif) for headlines & body, crisp sans for decks/meta, tabular mono for figures",
+        composition="Financial Times / Economist masthead with double rule, multi-column feature lead, sidebar brief, structured comparative tables",
+        texture="warm newsprint paper surface, crisp 1px ink dividers, burgundy/teal editorial accents, zero glowing SaaS cards",
+        interaction="clean section jump nav, understated underline links, crisp table row highlights",
+        avoid=("dark-navy SaaS dark mode", "neon cyan accents", "rounded generic pill headers"),
+        best_for=("economy", "economia", "economic", "economicas", "banking", "banca", "markets", "mercados", "geopolitics", "policy", "press", "dossier"),
+    ),
+    DesignDirection(
+        key="academic_monograph",
+        name="Academic Monograph",
+        palette=("#FCFBF7", "#18181B", "#1E40AF", "#B45309", "#EFECE4"),
+        fonts="book serif (`Charter`, `Baskerville`, Georgia, serif) for prose, `SF Mono`/monospace for algorithms/complexity/citations, clean sans for captions",
+        composition="Edward Tufte / Nature monograph layout: generous reading measure (65ch), numbered sections, callout proof/caveat boxes, crisp quantitative tables",
+        texture="archival ivory paper, fine academic rules, muted Prussian blue & amber annotations, zero marketing hero clutter",
+        interaction="clickable footnote/reference anchors, clean collapsible technical appendices, zero distracting animations",
+        avoid=("dark cyberpunk themes", "rounded startup cards", "flashy gradients", "marketing CTAs"),
+        best_for=("quantum", "cuantico", "cuanticos", "algorithm", "algoritmo", "rsa", "cryptography", "criptografia", "paper", "scientific", "ciencia", "arxiv", "math", "physics"),
+    ),
+    DesignDirection(
+        key="botanical_atelier",
+        name="Botanical Atelier",
+        palette=("#F5F2EB", "#1B3B2B", "#C88A2E", "#5B7A62", "#E7E1D3"),
+        fonts="refined humanist serif (`Athelas`, Palatino, serif) paired with `Optima`/`Avenir Next` sans and subtle tracked caps",
+        composition="gallery-like editorial rhythm, generous margins, framed focal plates, organic balance",
+        texture="unbleached linen paper, deep forest ink, warm ochre highlights, tactile fine hairline borders",
+        interaction="calm measured hover transitions, tactile framed buttons, unhurried scroll pacing",
+        avoid=("sterile corporate blue", "generic SaaS grids", "high-saturation neon"),
+        best_for=("nature", "naturaleza", "botanical", "sustainability", "sostenibilidad", "architecture", "arquitectura", "museum", "museo", "art", "arte", "travel", "viajes"),
+    ),
 )
 
 SPRITE_STACKING_CRAFT_GUIDE: str = (
@@ -548,20 +581,139 @@ def _editorial_or_app_craft_lines(prompt: str) -> str:
     return f"UI & LAYOUT CRAFT:\n- {focus}"
 
 
-def build_web_craft_guidance(prompt: str, domain: str = "interactive_app") -> str:
-    """Build a compact (~180-340 token) model-level visual & architectural craft block."""
+FONT_PAIRING_STACKS: dict[str, str] = {
+    "broadsheet_serif": 'Display/Headings: `"Iowan Old Style", "Palatino Linotype", Georgia, serif`; Body: `"Charter", Georgia, serif`; UI/Meta: `"Avenir Next", -apple-system, sans-serif`; Mono: `"SF Mono", ui-monospace, Menlo, monospace`',
+    "editorial_serif": 'Display/Headings: `"Baskerville", "Iowan Old Style", Georgia, serif`; Body: `"Avenir Next", -apple-system, "Helvetica Neue", sans-serif`; Mono: `"SF Mono", ui-monospace, Menlo, monospace`',
+    "academic_book": 'Display/Body: `"Charter", "Athelas", Georgia, serif`; Captions/UI: `"Helvetica Neue", -apple-system, sans-serif`; Math/Code: `"SF Mono", ui-monospace, Menlo, monospace`',
+    "swiss_grotesk": 'Display/Body: `"Helvetica Neue", "Avenir Next", -apple-system, sans-serif` (tight display tracking `-0.025em`); Labels/Data: `"SF Mono", ui-monospace, Menlo, monospace`',
+    "humanist_craft": 'Display: `"Athelas", "Optima", Palatino, serif`; Body: `"Avenir Next", "Optima", -apple-system, sans-serif`; Mono: `"SF Mono", ui-monospace, monospace`',
+    "condensed_signal": 'Display: `"DIN Alternate", "Avenir Next Condensed", "Arial Narrow", sans-serif`; Body: `"Avenir Next", -apple-system, sans-serif`; Data: `"SF Mono", ui-monospace, Menlo, monospace`',
+    "technical_mono": 'Display: `"Avenir Next", -apple-system, sans-serif`; Telemetry/Data/Labels: `"SF Mono", ui-monospace, Menlo, monospace`',
+}
+
+_DIRECTION_BY_KEY: dict[str, DesignDirection] = {d.key: d for d in DIRECTIONS}
+
+
+async def choose_art_direction(
+    prompt: str,
+    proxy: Any,
+    *,
+    domain: str = "interactive_app",
+) -> dict[str, Any] | None:
+    """Fast (~0.4s) JEV / System-1 Art Director selecting bespoke palette, typography, polarity & layout per topic."""
+    import os as _os  # noqa: PLC0415
+
+    raw = (prompt or "").strip()
+    if not raw or proxy is None or not hasattr(proxy, "_backend_chat"):
+        return None
+    if _os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    if _os.environ.get("APEX_ART_DIRECTOR", "1").strip().lower() in ("0", "false", "no", "off"):
+        return None
+    # If the user already specified explicit visual/palette constraints, honor theirs without overriding!
+    if has_explicit_user_aesthetic(raw):
+        return None
+
+    archetypes_list = ", ".join(d.key for d in DIRECTIONS)
+    fonts_list = ", ".join(FONT_PAIRING_STACKS.keys())
+    sys_msg = (
+        "You are an elite editorial & digital Art Director (Monocle / Financial Times / Stripe Press / Teenage Engineering). "
+        "Your mission is to PREVENT repetitive generic dark-navy 'AI slop' by choosing a distinctive, authentic visual identity "
+        "tailored specifically to the user's subject matter and tone.\n"
+        "Return ONLY a compact JSON object with these exact keys:\n"
+        f'- "direction_key": one of [{archetypes_list}]\n'
+        '- "polarity": "light" or "dark" (IMPORTANT: prefer "light" warm paper/ivory/Swiss white for research reports, economics, press dossiers, science, cafés, portfolios; use "dark" ONLY when the topic genuinely calls for cinema, security noir, space, telemetry, or arcade)\n'
+        '- "palette": object with 5 cohesive hex strings: {"bg", "surface", "ink", "accent", "accent2"} with strong WCAG AA contrast between bg/surface and ink\n'
+        f'- "font_pairing": one of [{fonts_list}]\n'
+        '- "layout_motif": short concrete structural motif (e.g. "FT broadsheet double-rule masthead + 2-column executive lead + comparative tables", "Tufte ivory monograph + numbered sections + margin caveat notes", "Swiss 1px grid + left index rail + high-density data tables", "Gallery asymmetric split + generous whitespace")\n'
+        '- "signature_detail": 1 crisp visual craft detail tailored to this exact topic (under 15 words)\n'
+        "Return ONLY valid JSON. No prose."
+    )
+    try:
+        out = await proxy._backend_chat(
+            {
+                "model": getattr(proxy, "backend_model", ""),
+                "messages": [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": f"Domain: {domain}\nUser request: {raw[:1000]}"},
+                ],
+                "max_tokens": 260,
+                "temperature": 0.55,
+                "reasoning_effort": "none",
+            },
+            use_fast=bool(getattr(proxy, "is_hybrid", False)),
+        )
+        txt = (((out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        m = re.search(r"\{.*\}", txt, re.S)
+        if not m:
+            return None
+        spec = json.loads(m.group(0))
+        if not isinstance(spec, dict):
+            return None
+        d_key = str(spec.get("direction_key") or "").strip().lower()
+        if d_key not in _DIRECTION_BY_KEY:
+            d_key = select_design_direction(raw).key
+        spec["direction_key"] = d_key
+        fp = str(spec.get("font_pairing") or "").strip().lower()
+        if fp not in FONT_PAIRING_STACKS:
+            fp = "broadsheet_serif" if d_key in ("broadsheet_press", "editorial_monocle") else "swiss_grotesk"
+        spec["font_pairing"] = fp
+        pal = spec.get("palette")
+        if isinstance(pal, dict):
+            valid_pal = {
+                k: str(v).strip()
+                for k, v in pal.items()
+                if k in ("bg", "surface", "ink", "accent", "accent2") and _HEX_COLOR_RE.fullmatch(str(v).strip())
+            }
+            if len(valid_pal) >= 4:
+                spec["palette"] = valid_pal
+            else:
+                spec.pop("palette", None)
+        else:
+            spec.pop("palette", None)
+        return spec
+    except Exception:
+        return None
+
+
+def build_web_craft_guidance(
+    prompt: str,
+    domain: str = "interactive_app",
+    *,
+    art_direction: dict[str, Any] | None = None,
+) -> str:
+    """Build a compact (~180-360 token) model-level visual & architectural craft block."""
     raw = (prompt or "").strip()
     dom = (domain or "").strip().lower()
     effective_dom = infer_frontend_domain(raw) if not dom else dom
 
-    direction = select_design_direction(raw)
-    palette_str = ", ".join(direction.palette)
+    ad = art_direction if isinstance(art_direction, dict) else None
+    if ad and str(ad.get("direction_key") or "") in _DIRECTION_BY_KEY:
+        direction = _DIRECTION_BY_KEY[str(ad["direction_key"])]
+    else:
+        direction = select_design_direction(raw)
+
+    pal_dict = ad.get("palette") if (ad and isinstance(ad.get("palette"), dict)) else None
+    if pal_dict:
+        palette_str = ", ".join(f"--{k}: {v}" for k, v in pal_dict.items())
+    else:
+        palette_str = ", ".join(direction.palette)
+
     avoid_str = "; ".join(direction.avoid)
+    explicit_user = has_explicit_user_aesthetic(raw)
     user_override_note = (
         "Explicit user style/palette detected — honor it strictly; use this direction only for unspecified details."
-        if has_explicit_user_aesthetic(raw)
-        else f"Palette seed (CSS vars, adapt if user specified colors): {palette_str}."
+        if explicit_user
+        else f"Bespoke CSS-var palette (mandatory unless user overrides): {palette_str}."
     )
+
+    fp_key = str((ad or {}).get("font_pairing") or "")
+    font_line = FONT_PAIRING_STACKS.get(fp_key, direction.fonts)
+    layout_motif = str((ad or {}).get("layout_motif") or "").strip() or direction.composition
+    sig_detail = str((ad or {}).get("signature_detail") or "").strip()
+    polarity = str((ad or {}).get("polarity") or "").strip().lower()
+    pol_note = f" Polarity: {polarity.upper()} surface." if polarity in ("light", "dark") and not explicit_user else ""
+    sig_note = f" Signature craft detail: {sig_detail}." if sig_detail and not explicit_user else ""
 
     if effective_dom == "shader_sdf":
         domain_block = WEBGL_SDF_CRAFT_GUIDE
@@ -574,20 +726,20 @@ def build_web_craft_guidance(prompt: str, domain: str = "interactive_app") -> st
     else:
         domain_block = _editorial_or_app_craft_lines(raw)
 
-    if effective_dom in ("3d_scene", "shader_sdf", "game_2d") and not has_explicit_user_aesthetic(raw):
+    if effective_dom in ("3d_scene", "shader_sdf", "game_2d") and not explicit_user:
         return (
             f"{CRAFT_HINT_HEADER} (DEFAULT DIRECTION — USER CONSTRAINTS ALWAYS OVERRIDE)\n"
-            f"- HUD Typography Reference: {direction.name} (`{direction.key}`, {direction.fonts}, `tabular-nums` metrics, zero HUD overlap). "
+            f"- HUD Typography Reference: {direction.name} (`{direction.key}`, {font_line}, `tabular-nums` metrics, zero HUD overlap). "
             f"IMPORTANT COLOR RULE: DO NOT restrict the 3D scene, shader, or game world to a 4-color UI palette — derive rich, physically natural colors directly from real-world materials, sky, water, foliage, and spectral optics!\n"
             f"- Ban AI Tells: NO dark-navy rounded-pill header bars, monochrome orange/brown color-washing, emoji-as-icons, or `ctx.arc` stick-figure art ({avoid_str}).\n"
             f"{domain_block}"
         )
     return (
         f"{CRAFT_HINT_HEADER} (DEFAULT DIRECTION — USER CONSTRAINTS ALWAYS OVERRIDE)\n"
-        f"- Direction: {direction.name} (`{direction.key}`). {user_override_note}\n"
-        f"- System & Type: 4-layer CSS-var palette (neutral surfaces, 1 budgeted accent, semantic tokens, state FX); "
-        f"6-8 type sizes, `tabular-nums` metrics, tracked caps labels ({direction.fonts}); {direction.composition}; real `:hover/:focus-visible/:active` states; zero HUD overlap (sticky/fixed headers MUST have solid opaque background + z-index >= 20 so scrolled text never bleeds underneath).\n"
-        f"- Ban AI Tells: NO dark-navy rounded-pill header bars, purple-blue SaaS gradients, emoji-as-icons, lorem/fake KPIs, or `ctx.arc` stick-figure art ({avoid_str}).\n"
+        f"- Art Direction: {direction.name} (`{direction.key}`).{pol_note} {user_override_note}\n"
+        f"- Typography Stack (native crisp offline rendering — DO NOT fall back to generic Inter/slate): {font_line}; 6-8 type sizes, `tabular-nums` metrics, tracked caps labels.\n"
+        f"- Layout & Craft: {layout_motif}.{sig_note} 4-layer CSS-var surfaces, real `:hover/:focus-visible/:active` states, zero HUD overlap (sticky/fixed headers MUST have solid opaque background + z-index >= 20).\n"
+        f"- Ban AI Tells: NO generic `#0f172a` dark-navy rounded-pill header bars, purple-blue SaaS gradients, emoji-as-icons, lorem/fake KPIs, or `ctx.arc` stick-figure art ({avoid_str}).\n"
         f"{domain_block}"
     )
 

@@ -398,7 +398,14 @@ async def run_research_pipeline(
     synth_max_tok = min(max(int(body.get("max_tokens") or 0), int(cprof.get("max_tok_exec") or 10240)), 12288)
     allowed_urls = extract_context_urls(messages)
 
-    # Phase 1: Orthogonal research decomposition
+    # Phase 1: Orthogonal research decomposition (+ parallel Art Director when HTML is requested -> 0s overhead!)
+    art_dir_task = None
+    if wants_html:
+        try:
+            from inkling_lab import design_craft as _dc  # noqa: PLC0415
+            art_dir_task = asyncio.create_task(_dc.choose_art_direction(prompt, proxy, domain="editorial_report"))
+        except Exception:
+            art_dir_task = None
     blueprint = await build_research_blueprint(proxy, prompt, on_progress, cprof=cprof, agg_usage=agg_usage)
 
     # Phase 1.5: Live Web Search Grounding (Bing News + Google News + arXiv + full article excerpts)
@@ -594,7 +601,24 @@ async def run_research_pipeline(
         )
         try:
             from inkling_lab import design_craft  # noqa: PLC0415
-            craft_guide = design_craft.build_web_craft_guidance(prompt, domain="interactive_app")
+            art_dir = None
+            if art_dir_task is not None:
+                try:
+                    art_dir = await asyncio.wait_for(art_dir_task, timeout=3.0)
+                except Exception:
+                    art_dir = None
+            if isinstance(art_dir, dict):
+                pal_p = art_dir.get("palette") or {}
+                pal_preview = " / ".join(str(pal_p.get(k, "")) for k in ("bg", "ink", "accent") if pal_p.get(k))
+                await on_progress(
+                    f"[ApexSwarm · Art Director] Direction: {art_dir.get('direction_key')} "
+                    f"({art_dir.get('polarity', 'light')}) · Font: {art_dir.get('font_pairing')} · {pal_preview}\n"
+                )
+            craft_guide = design_craft.build_web_craft_guidance(
+                prompt,
+                domain="interactive_app",
+                art_direction=art_dir,
+            )
             if craft_guide:
                 synth_system += f"\n\n{craft_guide}"
         except Exception:
