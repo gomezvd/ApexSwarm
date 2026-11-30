@@ -565,12 +565,21 @@ async def run_image_gen_pipeline(
             agg_usage,
         )
 
-    model_label = getattr(getattr(rg, "resolved_model", None), "spec", None)
+    resolved_info = getattr(rg, "resolved_model", None)
+    model_label = getattr(resolved_info, "spec", None)
     model_name = getattr(model_label, "mflux_model", "local-image-model")
     if callable(on_progress):
-        await on_progress(
+        if resolved_info is not None and not getattr(resolved_info, "from_local_cache", True):
+            r_dl = on_progress(
+                f"[ApexSwarm · Image Gen] Primera ejecución: descargando modelo local `{model_name}` desde HuggingFace (solo esta vez)...\n"
+            )
+            if asyncio.iscoroutine(r_dl):
+                await r_dl
+        r_syn = on_progress(
             f"[ApexSwarm · Image Gen] Synthesizing {width}x{height} image via `{model_name}` (+ immediate Metal unload)...\n"
         )
+        if asyncio.iscoroutine(r_syn):
+            await r_syn
     asset = await rg.generate_image(
         clean_prompt,
         width=width,

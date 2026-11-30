@@ -440,7 +440,7 @@ async def _run_e2e_unified_self_openai_1tok():
         o1 = await _post({"model": "apex-swarm-auto", "messages": [{"role": "user", "content": "TRIVIAL_TAG: Hola!"}]})
         assert o1["x_apex"]["tier"] == "fast"
         assert o1["x_apex"]["route_mode"] == "fast_direct"
-        assert len(calls["fast_jev"]) == 1
+        assert len(calls["fast_jev"]) in (1, 2)
         assert len(calls["fast_chat"]) == 1
         assert calls["fast_chat"][0].get("reasoning_effort") == "none"
         assert len(calls["strong"]) == 0
@@ -837,3 +837,51 @@ def test_jev_never_downgrades_svg_or_web_app_in_auto_mode():
         )
         assert overridden.tier == "apex_deep"
         assert overridden.problem_kind == expected_kind
+
+
+def test_jev_semantic_intent_routing():
+    async def _run():
+        from aiohttp import web
+
+        async def handle_jev(request: web.Request) -> web.Response:
+            payload = await request.json()
+            u_txt = ((payload.get("messages") or [{}])[-1].get("content", "")).splitlines()[0]
+            if "Pollock" in u_txt and "dibujo" in u_txt:
+                ans = "1"
+            elif "cafetería" in u_txt:
+                ans = "2"
+            elif "SVG" in u_txt:
+                ans = "3"
+            elif "investigación" in u_txt:
+                ans = "4"
+            elif "GARBAGE" in u_txt:
+                ans = "HOLA!"
+            else:
+                ans = "5"
+            return web.json_response({
+                "id": "cmpl-intent",
+                "object": "chat.completion",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": ans}, "finish_reason": "stop"}],
+            })
+
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", handle_jev)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+        try:
+            router = jev_router.JevRouterClient(endpoint=url, model="qwen35-4b", mode="openai_1tok")
+            assert await router.classify_intent({"messages": [{"role": "user", "content": "Crerame un dibujo de Mickey en Pollock"}]}) == "image_gen"
+            assert await router.classify_intent({"messages": [{"role": "user", "content": "Hazme una web para una cafetería"}]}) == "web_app"
+            assert await router.classify_intent({"messages": [{"role": "user", "content": "Diseña un logo SVG"}]}) == "svg"
+            assert await router.classify_intent({"messages": [{"role": "user", "content": "Haz una investigación profunda"}]}) == "research"
+            assert await router.classify_intent({"messages": [{"role": "user", "content": "Hola, ¿qué tal?"}]}) == "general"
+            # Non-digit reply like "HOLA!" must fail-open to None (never match A inside HOLA!)
+            assert await router.classify_intent({"messages": [{"role": "user", "content": "GARBAGE"}]}) is None
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(_run())
+

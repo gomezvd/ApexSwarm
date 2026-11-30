@@ -283,12 +283,13 @@ def should_skip_jev(body: dict[str, Any], heuristic_decision: Any) -> bool:
         "low_effort_passthrough",
         "multimodal_vision_turn",
         "multimodal_deep_synthesis",
+        "image_gen_turn",
     ):
         return True
     if reason.startswith(("clean_tool_continuation:", "tool_error_recovery:", "death_spiral:", "death_spiral_rescue:")):
         return True
     p_kind = str(getattr(heuristic_decision, "problem_kind", "") or "")
-    if not (body.get("tools") or []) and p_kind in ("web_app", "svg", "research"):
+    if not (body.get("tools") or []) and p_kind in ("web_app", "svg", "research", "image_gen"):
         return True
     effort = str(body.get("reasoning_effort") or "").strip().lower()
     if effort in ("none", "off", "minimal", "high", "xhigh", "max"):
@@ -319,7 +320,7 @@ def apply_jev_override(
     tag = f"jev:{jev_res.route}(d={jev_res.e_diff:.2f},v={jev_res.p_verifiable:.2f})"
 
     if jev_res.route == "fast_direct":
-        if not tools and p_kind in ("web_app", "svg", "research"):
+        if not tools and p_kind in ("web_app", "svg", "research", "image_gen"):
             lanes_pick = min(default_deep_lanes, 6 if p_kind == "svg" else 8)
             return route_decision_cls(
                 tier="apex_deep",
@@ -442,7 +443,15 @@ class JevRouterClient:
         while len(self._cache) > self.cache_size:
             self._cache.popitem(last=False)
 
-    async def _ask_1tok(self, session: aiohttp.ClientSession, state: str, suffix: str) -> str | None:
+    async def _ask_1tok(
+        self,
+        session: aiohttp.ClientSession,
+        state: str,
+        suffix: str,
+        *,
+        system_prompt: str = _SYS_JEV_1TOK,
+        allowed: tuple[str, ...] = ("A", "B", "C"),
+    ) -> str | None:
         assert self.endpoint is not None
         url = (
             self.endpoint
@@ -452,7 +461,7 @@ class JevRouterClient:
         payload = {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": _SYS_JEV_1TOK},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": state + suffix},
             ],
             "max_tokens": 1,
@@ -472,9 +481,13 @@ class JevRouterClient:
         ch0 = (data.get("choices") or [{}])[0]
         msg = ch0.get("message") or {}
         txt = str(msg.get("content") or "").strip().upper()
-        for ch in txt:
-            if ch in ("A", "B", "C", "D"):
-                return ch
+        if not txt:
+            return None
+        # Only accept a standalone single token (e.g. "A", "1", "2.") — never match a letter inside a word like "HOLA!"
+        if len(txt) == 1 and txt in allowed:
+            return txt
+        if len(txt) >= 2 and txt[0] in allowed and txt[1] in (".", ")", ":", " ", "\n", "\t"):
+            return txt[0]
         return None
 
     async def _classify_openai_1tok(
@@ -621,3 +634,66 @@ class JevRouterClient:
         if res is not None:
             self._cache_put(ck, res)
         return res
+
+
+    async def classify_intent(
+        self,
+        body: dict[str, Any],
+        session: aiohttp.ClientSession | None = None,
+    ) -> str | None:
+        """1-token semantic intent classification via local JEV (digits 1-5) so every phrasing routes accurately."""
+        if not self.enabled or not self.endpoint or self.mode != "openai_1tok":
+            return None
+        if time.monotonic() < self._down_until:
+            return None
+        if body.get("tools"):
+            return None
+        msgs = [m for m in (body.get("messages") or []) if m.get("role") == "user"]
+        if not msgs:
+            return None
+        last_u = _extract_text(msgs[-1].get("content")).strip()
+        if not last_u or len(last_u) > 1500:
+            return None
+
+        cache: OrderedDict[str, str] = getattr(self, "_intent_cache", None)  # type: ignore[assignment]
+        if cache is None:
+            cache = OrderedDict()
+            self._intent_cache = cache  # type: ignore[attr-defined]
+        ck = hashlib.sha256(last_u.encode("utf-8")).hexdigest()
+        cached = cache.get(ck)
+        if cached is not None:
+            cache.move_to_end(ck)
+            return cached
+
+        sys_prompt = "You are a strict intent router. Reply with ONLY a single digit (1, 2, 3, 4, or 5). No explanation."
+        suffix = (
+            "\n\nChoose the SINGLE best route for the user request above:\n"
+            "1 = IMAGE_GEN: Generate a standalone raster image, drawing, painting, illustration, photo, portrait, caricature, poster, or artwork (NOT HTML/web/3D/SVG code).\n"
+            "2 = WEB_APP: Build an interactive HTML5 webpage, web app, landing page, dashboard, browser game, 3D Three.js/WebGL scene, or interactive visualization.\n"
+            "3 = SVG: Create a standalone vector SVG graphic, logo, icon, badge, or vector diagram explicitly requested as SVG or vector.\n"
+            "4 = RESEARCH: Deep research report, exhaustive multi-source investigation, comparative market/academic analysis, or state-of-the-art survey.\n"
+            "5 = GENERAL: Everything else — greetings, chat, factual questions, explanations, summaries, translations, writing emails/essays, math problems, Python/JS/SQL/Swift coding, debugging, code review, or asking about images without generating one.\n"
+            "Reply with ONE digit (1, 2, 3, 4, or 5):"
+        )
+        own_sess = session is None
+        sess = session or aiohttp.ClientSession()
+        try:
+            ch = await self._ask_1tok(
+                sess,
+                f"User request: {last_u[:900]}",
+                suffix,
+                system_prompt=sys_prompt,
+                allowed=("1", "2", "3", "4", "5"),
+            )
+        except Exception:
+            return None
+        finally:
+            if own_sess:
+                await sess.close()
+        intent = {"1": "image_gen", "2": "web_app", "3": "svg", "4": "research", "5": "general"}.get(ch or "")
+        if intent is not None:
+            cache[ck] = intent
+            cache.move_to_end(ck)
+            while len(cache) > self.cache_size:
+                cache.popitem(last=False)
+        return intent

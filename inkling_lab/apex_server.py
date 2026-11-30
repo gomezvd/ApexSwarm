@@ -1717,6 +1717,28 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         # Run System-1 Jev router BEFORE English pivot so trivial non-English FAST_DIRECT turns
         # never pay a 5-6s Inkling translation round-trip!
         jev_res = None
+        _last_raw_u = _text_of((body.get("messages") or [{}])[-1].get("content")).strip()
+        _has_explicit_slash = bool(re.match(r"^/(?:image|imagen|img|svg|web|research)\b", _last_raw_u, re.I))
+        if (
+            proxy.jev_router
+            and proxy.jev_router.enabled
+            and not _has_explicit_slash
+            and not (body.get("tools") or [])
+            and req_model != MODEL_FAST
+            and pre_decision.reason != "low_effort_passthrough"
+            and not web_svg_pipeline.extract_prior_html_artifact_for_edit(
+                [m for m in (body.get("messages") or []) if m.get("role") != "system"],
+                _last_raw_u,
+                pre_decision.problem_kind,
+            )
+        ):
+            jev_intent = await proxy.jev_router.classify_intent(body, await proxy.session())
+            if jev_intent in ("image_gen", "web_app", "svg", "research"):
+                lanes_i = 1 if jev_intent == "image_gen" else min(proxy.default_deep_lanes, 6 if jev_intent == "svg" else 8)
+                pre_decision = RouteDecision("apex_deep", lanes_i, f"jev_intent:{jev_intent}", jev_intent)
+            elif jev_intent == "general" and pre_decision.problem_kind in ("image_gen", "web_app", "svg", "research"):
+                pre_decision = RouteDecision(pre_decision.tier, pre_decision.lanes, "jev_intent:general", "general")
+
         if proxy.jev_router and proxy.jev_router.enabled and not jev_router.should_skip_jev(body, pre_decision):
             jev_res = await proxy.jev_router.classify(body, await proxy.session())
             if jev_res is not None:
@@ -1749,7 +1771,9 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 default_deep_lanes=proxy.default_deep_lanes,
                 default_tool_lanes=proxy.default_tool_lanes,
             )
-            if pre_decision.problem_kind == "image_gen" and decision.problem_kind != "image_gen" and not (body.get("tools") or []):
+            if pre_decision.problem_kind in ("image_gen", "web_app", "svg", "research") and decision.problem_kind == "general" and not (body.get("tools") or []):
+                decision = RouteDecision("apex_deep", pre_decision.lanes, f"{pre_decision.reason}_pivoted", pre_decision.problem_kind)
+            elif pre_decision.problem_kind == "image_gen" and decision.problem_kind != "image_gen" and not (body.get("tools") or []):
                 decision = RouteDecision("apex_deep", 1, "image_gen_turn_pivoted", "image_gen")
             if (
                 pivot_meta

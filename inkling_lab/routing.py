@@ -77,7 +77,9 @@ _IMAGE_GEN_RE = re.compile(
     r"\s+(?:una?|el|la)?\s*(?:[\w-]+\s+){0,3}"
     r"(?:imagen|foto(?:graf[ií]a)?|ilustraci[oó]n|retrato|cuadro|dibujo|boceto|caricatura|pintura|wallpaper|fondo\s+de\s+pantalla|p[oó]ster|car[aá]tula|render)\b|"
     r"\b(?:generate|create|make|draw|render|paint)\s+(?:a|an|the)?\s*(?:[\w-]+\s+){0,3}"
-    r"(?:image|picture|photo(?:graph)?|illustration|portrait|artwork|drawing|sketch|painting|caricature|wallpaper|poster|render)\b)",
+    r"(?:image|picture|photo(?:graph)?|illustration|portrait|artwork|drawing|sketch|painting|caricature|wallpaper|poster|render)\b|"
+    r"\b(?:una?|el|la)\s+(?:[\w-]+\s+){0,2}(?:imagen|foto(?:graf[ií]a)?|ilustraci[oó]n|retrato|cuadro|dibujo|boceto|caricatura|pintura|p[oó]ster)\s+(?:de|del|con|en|estilo)\b|"
+    r"\b(?:a|an)\s+(?:[\w-]+\s+){0,2}(?:image|picture|photo(?:graph)?|illustration|portrait|artwork|drawing|sketch|painting|caricature|poster)\s+(?:of|with|in|showing)\b)",
     re.I,
 )
 _SVG_RE = re.compile(

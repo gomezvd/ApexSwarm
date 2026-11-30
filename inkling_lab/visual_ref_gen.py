@@ -32,7 +32,7 @@ import weakref
 DEFAULT_FLUX_HOST = "127.0.0.1"
 DEFAULT_FLUX_PORT = 18077
 DEFAULT_STARTUP_TIMEOUT_SEC = 45.0
-DEFAULT_REQUEST_TIMEOUT_SEC = 60.0
+DEFAULT_REQUEST_TIMEOUT_SEC = 180.0
 
 _DISABLED_VALUES = frozenset({"0", "false", "no", "off", "disabled"})
 _PREQUANT_TAGS = (
@@ -1061,6 +1061,7 @@ class VisualRefGenerator:
         self._explicit_server_url = server_url
         self.host = host
         self._explicit_port = port
+        self._explicit_repo_root = repo_root is not None
         self.repo_root = (
             Path(repo_root).resolve() if repo_root is not None else _discover_repo_root()
         )
@@ -1129,8 +1130,11 @@ class VisualRefGenerator:
         override = os.environ.get("NEXTLM_FLUX_PYTHON", "").strip()
         if override:
             return Path(override).expanduser()
+        primary = self.repo_root / ".venv-flux" / "bin" / "python"
+        if getattr(self, "_explicit_repo_root", False):
+            return primary
         candidates = [
-            self.repo_root / ".venv-flux" / "bin" / "python",
+            primary,
             self._shared_flux_venv_dir() / "bin" / "python",
             Path.home() / "Documents" / "next-lm_v1.0" / ".venv-flux" / "bin" / "python",
             Path.home() / "next-lm_v1.0" / ".venv-flux" / "bin" / "python",
@@ -1138,12 +1142,15 @@ class VisualRefGenerator:
         for cand in candidates:
             if cand.exists():
                 return cand
-        return candidates[0]
+        return primary
 
     def _server_script_path(self) -> Path:
+        primary = self.repo_root / "scripts" / "mflux_server.py"
+        if getattr(self, "_explicit_repo_root", False):
+            return primary
         here = Path(__file__).resolve()
         candidates = [
-            self.repo_root / "scripts" / "mflux_server.py",
+            primary,
             here.parents[1] / "scripts" / "mflux_server.py",
             here.parents[2] / "scripts" / "mflux_server.py",
             Path.home() / "Documents" / "next-lm_v1.0" / "ApexSwarm" / "scripts" / "mflux_server.py",
@@ -1152,7 +1159,7 @@ class VisualRefGenerator:
         for cand in candidates:
             if cand.exists():
                 return cand
-        return candidates[0]
+        return primary
 
     async def ensure_flux_installed(
         self,
@@ -1199,7 +1206,7 @@ class VisualRefGenerator:
                 if asyncio.iscoroutine(r):
                     await r
 
-            sys_py = shutil.which("python3") or _sys.executable
+            sys_py = _sys.executable if _sys.version_info >= (3, 10) else (shutil.which("python3.12") or shutil.which("python3.11") or shutil.which("python3") or _sys.executable)
             try:
                 p1 = await asyncio.create_subprocess_exec(
                     sys_py, "-m", "venv", str(venv_dir),
@@ -1211,7 +1218,7 @@ class VisualRefGenerator:
 
                 vpy = str(venv_dir / "bin" / "python")
                 p2 = await asyncio.create_subprocess_exec(
-                    vpy, "-m", "pip", "install", "--quiet", "--upgrade", "pip", "wheel", "mflux", "Pillow",
+                    vpy, "-m", "pip", "install", "--quiet", "--upgrade", "pip", "wheel", "mflux>=0.16", "Pillow",
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 )
                 _, err2 = await asyncio.wait_for(p2.communicate(), timeout=420)
@@ -1329,7 +1336,14 @@ class VisualRefGenerator:
                     self._proc = None
                     return False
 
-            deadline = time.monotonic() + self.startup_timeout_sec
+            eff_startup_timeout = self.startup_timeout_sec
+            if (
+                not self.resolved_model.from_local_cache
+                and not os.environ.get("PYTEST_CURRENT_TEST")
+                and eff_startup_timeout >= DEFAULT_STARTUP_TIMEOUT_SEC
+            ):
+                eff_startup_timeout = max(eff_startup_timeout, 600.0)
+            deadline = time.monotonic() + eff_startup_timeout
             while time.monotonic() < deadline:
                 if self._proc is not None and self._proc.poll() is not None:
                     return False
