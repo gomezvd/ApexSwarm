@@ -31,11 +31,41 @@ struct SetupWizardView: View {
                     }
                 }
 
+                ApexCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Perfil de motor y modelo:")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(ApexTheme.textPrimary)
+                            Spacer()
+                            Picker("", selection: $controller.selectedInstallProfile) {
+                                ForEach(ApexInstallProfile.allCases) { prof in
+                                    Text(prof.title).tag(prof)
+                                }
+                            }
+                            .frame(width: 390)
+                            .disabled(controller.isInstallingSetup)
+                        }
+                        Text(controller.selectedInstallProfile.subtitle)
+                            .font(.system(size: 11))
+                            .foregroundColor(ApexTheme.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
                 if let st = controller.setupStatus, let ram = st.ram_gb {
+                    let profileSummary: String = {
+                        switch st.model_profile {
+                        case "exl3": return "EXL3 2.50bpw Rápido / Baja VRAM (TensorFold PR5610 · 8L máx)"
+                        case "nvfp4": return "NVFP4 oficial (Splash · 8L)"
+                        case "gguf_gsq_iq3s", "gguf_iq3": return "GGUF GSQ-RCO IQ3_S (24 GB · Eco 4L)"
+                        default: return "GGUF GSQ-RCO Q2_K_XL (16 GB · Eco 2L)"
+                        }
+                    }()
                     HStack(spacing: 10) {
                         Image(systemName: "memorychip")
                             .foregroundColor(ApexTheme.accentBright)
-                        Text("Mac detectado: \(ram) GB RAM · Perfil automático: \(st.model_profile == "nvfp4" ? "NVFP4 oficial (8L)" : (st.model_profile == "gguf_iq3" ? "GGUF UD-IQ3_XXS (24 GB · Eco 4L)" : "GGUF UD-Q2_K_XL (16 GB · Eco 2L)"))")
+                        Text("Mac detectado: \(ram) GB RAM · Perfil activo: \(profileSummary)")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(ApexTheme.accentBright)
                         Spacer()
@@ -47,29 +77,49 @@ struct SetupWizardView: View {
 
                 ApexCard {
                     VStack(alignment: .leading, spacing: 11) {
-                        componentRow(
-                            title: "Motor Splash 1.7.3 (Metal + Visión + Python 3.13)",
-                            source: "GitHub Releases · incoai/splash · ~103 MB · SHA256",
-                            installed: controller.setupStatus?.splash_ok == true
-                        )
-                        Divider().overlay(ApexTheme.hairline)
-                        componentRow(
-                            title: "Entorno ligero del proxy ApexSwarm",
-                            source: "PyPI · fastapi, uvicorn, aiohttp · ~15 MB",
-                            installed: controller.setupStatus?.venv_ok == true
-                        )
-                        Divider().overlay(ApexTheme.hairline)
-                        componentRow(
-                            title: controller.setupStatus?.model_label ?? "Modelo Inkling-2-Mini (NVFP4 + MXFP8 + Visión)",
-                            source: controller.setupStatus?.model_source ?? "Hugging Face · thinkingmachines/Inkling-2-Mini · ~20.0 GB",
-                            installed: controller.setupStatus?.model_ok == true
-                        )
-                        Divider().overlay(ApexTheme.hairline)
-                        componentRow(
-                            title: "Acelerador especulativo DFlash2",
-                            source: "Hugging Face · incoai/Inkling-2-Mini-DFlash2 · ~944 MB",
-                            installed: controller.setupStatus?.draft_ok == true
-                        )
+                        if controller.selectedInstallProfile == .exl3 {
+                            componentRow(
+                                title: "Motor TensorFold PR5610 (Metal 4 NAX / Metal 3 EXL3 · 8L máx)",
+                                source: "GitHub · grantoverton/TensorFold-pr (inkling2-exl3) · Zig 0.17.0 · ~26 MB",
+                                installed: controller.setupStatus?.tensorfold_ok == true
+                            )
+                            Divider().overlay(ApexTheme.hairline)
+                            componentRow(
+                                title: "Entorno ligero del proxy ApexSwarm",
+                                source: "PyPI · fastapi, uvicorn, aiohttp, huggingface_hub · ~15 MB",
+                                installed: controller.setupStatus?.venv_ok == true
+                            )
+                            Divider().overlay(ApexTheme.hairline)
+                            componentRow(
+                                title: controller.setupStatus?.model_label ?? "Inkling-2-Mini EXL3 2.50bpw + DFlash2 + Visión (TensorFold PR5610)",
+                                source: controller.setupStatus?.model_source ?? "Hugging Face · grant-ai/Inkling-2-Mini-EXL3 · ~9.6 GB (Baja VRAM · 8L rápido)",
+                                installed: controller.setupStatus?.model_ok == true && controller.setupStatus?.draft_ok == true
+                            )
+                        } else {
+                            componentRow(
+                                title: "Motor Splash 1.7.3 (Metal + Visión + Python 3.13)",
+                                source: "GitHub Releases · incoai/splash · ~103 MB · SHA256",
+                                installed: controller.setupStatus?.splash_ok == true
+                            )
+                            Divider().overlay(ApexTheme.hairline)
+                            componentRow(
+                                title: "Entorno ligero del proxy ApexSwarm",
+                                source: "PyPI · fastapi, uvicorn, aiohttp · ~15 MB",
+                                installed: controller.setupStatus?.venv_ok == true
+                            )
+                            Divider().overlay(ApexTheme.hairline)
+                            componentRow(
+                                title: controller.setupStatus?.model_label ?? "Modelo Inkling-2-Mini (NVFP4 + MXFP8 + Visión)",
+                                source: controller.setupStatus?.model_source ?? "Hugging Face · thinkingmachines/Inkling-2-Mini · ~20.0 GB",
+                                installed: controller.setupStatus?.model_ok == true
+                            )
+                            Divider().overlay(ApexTheme.hairline)
+                            componentRow(
+                                title: "Acelerador especulativo DFlash2",
+                                source: "Hugging Face · incoai/Inkling-2-Mini-DFlash2 · ~944 MB",
+                                installed: controller.setupStatus?.draft_ok == true
+                            )
+                        }
                     }
                 }
 
@@ -144,6 +194,9 @@ struct SetupWizardView: View {
 
                     if controller.setupStatus?.ready == true {
                         Button("Continuar a ApexSwarm") {
+                            if controller.selectedInstallProfile == .exl3 {
+                                controller.selectedEngine = .tensorfold
+                            }
                             controller.showSetupWizard = false
                             if !controller.isOnline { controller.startStack() }
                         }

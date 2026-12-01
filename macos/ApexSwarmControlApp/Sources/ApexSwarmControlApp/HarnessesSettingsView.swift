@@ -41,6 +41,45 @@ struct HarnessesView: View {
                     }
                 }
 
+                ApexCard(highlight: true) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label("Harness Open-Source Integrado en Estudio (ACP + MCP)", systemImage: "cpu.fill")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundColor(ApexTheme.textPrimary)
+                            Spacer()
+                            Picker("Motor activo:", selection: $controller.selectedHarnessBackend) {
+                                ForEach(HarnessBackendKind.allCases) { h in
+                                    Text(h.title).tag(h)
+                                }
+                            }
+                            .frame(width: 260)
+                        }
+                        Text(controller.effectiveHarnessBackend.descriptionText)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(ApexTheme.textSecondary)
+                        HStack(spacing: 12) {
+                            StatusPill(
+                                text: controller.isHarnessBackendAvailable(.opencode) ? "OpenCode v2 ACP listo" : "OpenCode v2 no instalado",
+                                dotColor: controller.isHarnessBackendAvailable(.opencode) ? ApexTheme.ok : ApexTheme.warn
+                            )
+                            StatusPill(
+                                text: controller.isHarnessBackendAvailable(.omp) ? "OMP v18 Swarm listo" : "OMP v18 no instalado",
+                                dotColor: controller.isHarnessBackendAvailable(.omp) ? ApexTheme.ok : ApexTheme.warn
+                            )
+                            StatusPill(
+                                text: controller.isApexMCPServerPresent ? "MCP apexswarm (4 tools)" : "MCP no disponible",
+                                dotColor: controller.isApexMCPServerPresent ? ApexTheme.ok : ApexTheme.warn
+                            )
+                            Spacer()
+                            Button("Abrir Workspace Vivo") {
+                                controller.openActiveSessionWorkspaceInFinder()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                     harnessCard(
                         name: "OpenCode 2",
@@ -186,6 +225,21 @@ struct SettingsView: View {
                             }
                             .padding(10)
                             .background(RoundedRectangle(cornerRadius: 8).fill(ApexTheme.accentSoft))
+                        }
+
+                        HStack(spacing: 10) {
+                            Text("¿Quieres instalar o descargar el pack EXL3 2.50bpw (baja VRAM / rápido) u otros modelos?")
+                                .font(.system(size: 11))
+                                .foregroundColor(ApexTheme.textMuted)
+                            Spacer()
+                            Button("Gestor de descargas / EXL3") {
+                                if controller.selectedEngine == .tensorfold {
+                                    controller.selectedInstallProfile = .exl3
+                                }
+                                controller.checkSetupStatus(openWizardIfMissing: false)
+                                controller.showSetupWizard = true
+                            }
+                            .buttonStyle(.bordered)
                         }
 
                         Divider().overlay(ApexTheme.hairline)

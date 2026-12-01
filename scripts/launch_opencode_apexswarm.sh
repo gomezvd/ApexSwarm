@@ -86,6 +86,17 @@ for mid in ("apex-swarm-auto", "apex-swarm-max", "apex-swarm-fast"):
 data.setdefault("agents", {}).setdefault("title", {})["model"] = title_model
 data["model"] = model
 data.setdefault("share", "disabled")
+repo_root = str(pathlib.Path(sys.argv[6]).resolve().parent)
+mcp_cfg = data.setdefault("mcp", {})
+mcp_cfg["apexswarm"] = {
+    "type": "local",
+    "command": [sys.executable, "-m", "inkling_lab.mcp_server"],
+    "environment": {
+        "PYTHONPATH": repo_root,
+        "APEX_PROXY_URL": base_url[:-3] if base_url.endswith("/v1") else base_url,
+    },
+    "enabled": True,
+}
 config_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 print(f"[opencode2] provider '{provider}' -> {base_url} (main={model}, title={title_model})", file=sys.stderr)
 PY

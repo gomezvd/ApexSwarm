@@ -3,13 +3,45 @@ import Foundation
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(LocalHarnessKit)
+import LocalHarnessKit
+#endif
 
 @MainActor
 final class StackController: ObservableObject {
     @Published var selectedTab: ApexControlTab = .chatStudio
     @Published var selectedMode: ApexModelMode = .auto
+    @Published var selectedHarnessBackend: HarnessBackendKind = {
+        if let raw = UserDefaults.standard.string(forKey: "apex_harness_backend"),
+           let parsed = HarnessBackendKind(rawValue: raw) {
+            return parsed
+        }
+        return .opencode
+    }() {
+        didSet { UserDefaults.standard.set(selectedHarnessBackend.rawValue, forKey: "apex_harness_backend") }
+    }
     @Published var selectedComputeDepth: ApexComputeDepth = .balanced
-    @Published var selectedEngine: ApexEngineKind = .splash
+    @Published var selectedEngine: ApexEngineKind = {
+        if let raw = UserDefaults.standard.string(forKey: "apex_selected_engine"),
+           let parsed = ApexEngineKind(rawValue: raw) {
+            return parsed
+        }
+        return .splash
+    }() {
+        didSet { UserDefaults.standard.set(selectedEngine.rawValue, forKey: "apex_selected_engine") }
+    }
+    @Published var selectedInstallProfile: ApexInstallProfile = {
+        if let raw = UserDefaults.standard.string(forKey: "apex_install_profile"),
+           let parsed = ApexInstallProfile(rawValue: raw) {
+            return parsed
+        }
+        return .auto
+    }() {
+        didSet {
+            UserDefaults.standard.set(selectedInstallProfile.rawValue, forKey: "apex_install_profile")
+            checkSetupStatus(openWizardIfMissing: false)
+        }
+    }
     @Published var ecoModeEnabled: Bool = UserDefaults.standard.bool(forKey: "apex_eco_mode") {
         didSet { UserDefaults.standard.set(ecoModeEnabled, forKey: "apex_eco_mode") }
     }
@@ -85,9 +117,11 @@ final class StackController: ObservableObject {
     }
 
     private var telemetryTask: Task<Void, Never>? = nil
-    private var chatTask: Task<Void, Never>? = nil
-    private var generationMessageId: UUID?
-    private var generationSessionId: UUID?
+    var chatTask: Task<Void, Never>? = nil
+    var generationMessageId: UUID?
+    var generationSessionId: UUID?
+    var harnessSessions: [String: ACPHarnessSession] = [:]
+    var workspaceWatcher: WorkspaceFileWatcher? = nil
     private var visualAuditId: UUID?
     private var visualAuditTask: Task<Void, Never>?
     private var previewRevision = UUID()
@@ -147,6 +181,7 @@ final class StackController: ObservableObject {
             selectedArtifactId = sessions[0].artifacts.last?.id
             showStudioPane = (selectedArtifactId != nil)
         }
+        activateWorkspaceWatcher(for: currentSessionId)
         startTelemetryLoop()
         checkSetupStatus(openWizardIfMissing: true)
     }
@@ -156,9 +191,10 @@ final class StackController: ObservableObject {
     func checkSetupStatus(openWizardIfMissing: Bool = false) {
         guard FileManager.default.fileExists(atPath: repoRoot.appendingPathComponent("scripts/bootstrap_apexswarm.sh").path) else { return }
         Task {
+            let profile = selectedInstallProfile.rawValue
             guard let result = try? await Self.runScript(
-                "bootstrap_apexswarm.sh", arguments: ["--check"], root: repoRoot,
-                environment: ["APEX_DATA_DIR": dataDir.path], includeStderr: false
+                "bootstrap_apexswarm.sh", arguments: ["--check", "--profile", profile], root: repoRoot,
+                environment: ["APEX_DATA_DIR": dataDir.path, "APEX_MODEL_PROFILE": profile], includeStderr: false
             ), let status = try? JSONDecoder().decode(SetupStatus.self, from: result.output) else { return }
             setupStatus = status
             if openWizardIfMissing && !status.ready {
@@ -182,9 +218,10 @@ final class StackController: ObservableObject {
         Task { [self] in
             defer { isInstallingSetup = false }
             do {
+                let profile = self.selectedInstallProfile.rawValue
                 let result = try await Self.runScript(
-                    "bootstrap_apexswarm.sh", arguments: ["--install"], root: repoRoot,
-                    environment: ["APEX_DATA_DIR": dataDir.path]
+                    "bootstrap_apexswarm.sh", arguments: ["--install", "--profile", profile], root: repoRoot,
+                    environment: ["APEX_DATA_DIR": dataDir.path, "APEX_MODEL_PROFILE": profile]
                 ) { lines in
                     await self.updateSetupLog(lines)
                 }
@@ -192,6 +229,9 @@ final class StackController: ObservableObject {
                 if exitCode == 0 {
                     self.setupProgress = 100.0
                     self.setupStepLabel = "Instalación completada"
+                    if self.selectedInstallProfile == .exl3 {
+                        self.selectedEngine = .tensorfold
+                    }
                     self.checkSetupStatus(openWizardIfMissing: false)
                     self.showToast("Componentes instalados correctamente")
                     self.showSetupWizard = false
@@ -251,6 +291,7 @@ final class StackController: ObservableObject {
         consoleEntries = []
         sandboxResult = nil
         visualQABadge = nil
+        activateWorkspaceWatcher(for: s.id)
         saveSession(s)
     }
 
@@ -261,9 +302,11 @@ final class StackController: ObservableObject {
         consoleEntries = []
         sandboxResult = nil
         visualQABadge = nil
+        activateWorkspaceWatcher(for: id)
     }
 
     func deleteSession(_ id: UUID) {
+        cleanupHarnessSession(for: id)
         let url = sessionsDir.appendingPathComponent("\(id.uuidString).json")
         try? FileManager.default.removeItem(at: url)
         sessions.removeAll(where: { $0.id == id })
@@ -485,6 +528,7 @@ final class StackController: ObservableObject {
         isQuitting = true
         telemetryTask?.cancel()
         if isGenerating { cancelGeneration() }
+        await shutdownAllHarnessSessions()
         await stackTask?.value
         if !hasStartedStack {
             return true
@@ -672,6 +716,7 @@ final class StackController: ObservableObject {
     // MARK: - Chat Streaming + Auto Artifact Extraction
 
     func cancelGeneration() {
+        cancelActiveHarnessTurn()
         chatTask?.cancel()
         chatTask = nil
         if let sessionId = generationSessionId {
@@ -758,6 +803,21 @@ final class StackController: ObservableObject {
         let shouldAttach = !isResearchRequest && (forceAttachArtifact || attachActiveArtifact || looksLikeArtifactFix)
         let activeArt = shouldAttach ? activeArtifact : nil
         let mode = (isResearchRequest && selectedMode == .fast) ? .auto : selectedMode
+        let harnessBackend = effectiveHarnessBackend
+        if harnessBackend != .directApex {
+            chatTask?.cancel()
+            sendPromptViaHarness(
+                backend: harnessBackend,
+                prompt: trimmed,
+                attachedImages: attachedImages,
+                sessionId: sessionId,
+                msgId: msgId,
+                mode: mode,
+                activeArtifact: activeArtifact,
+                isResearchRequest: isResearchRequest
+            )
+            return
+        }
         let computeDepth = selectedComputeDepth
         let ecoFlag = ecoModeEnabled
 
@@ -1146,13 +1206,13 @@ final class StackController: ObservableObject {
 
     // MARK: - Helpers
 
-    private func saveUpdatedSession(_ sessionId: UUID) {
+    func saveUpdatedSession(_ sessionId: UUID) {
         guard let sIdx = sessions.firstIndex(where: { $0.id == sessionId }) else { return }
         sessions[sIdx].updatedAt = Date()
         saveSession(sessions[sIdx])
     }
 
-    private func appendDeliberation(sessionId: UUID, msgId: UUID, step: DeliberationStep) {
+    func appendDeliberation(sessionId: UUID, msgId: UUID, step: DeliberationStep) {
         guard let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
               let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) else { return }
         if sessions[sIdx].messages[mIdx].deliberation.last?.label != step.label {
@@ -1160,7 +1220,7 @@ final class StackController: ObservableObject {
         }
     }
 
-    private func updateAssistantMessage(
+    func updateAssistantMessage(
         sessionId: UUID, msgId: UUID, content: String, reasoning: String,
         wallSec: Double, tokens: Int?, badge: String?, finishReason: String? = nil,
         images: [String]? = nil
@@ -1176,7 +1236,7 @@ final class StackController: ObservableObject {
         if let images, !images.isEmpty { sessions[sIdx].messages[mIdx].imageDataURLs = images }
     }
 
-    private func registerArtifact(_ proto: (ArtifactKind, String), sessionId: UUID, forMessage msgId: UUID) -> ArtifactVersion? {
+    func registerArtifact(_ proto: (ArtifactKind, String), sessionId: UUID, forMessage msgId: UUID) -> ArtifactVersion? {
         guard let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
               let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) else { return nil }
         let nextVer = sessions[sIdx].artifacts.count + 1

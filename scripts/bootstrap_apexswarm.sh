@@ -21,6 +21,38 @@ DRAFT_REPO="incoai/Inkling-2-Mini-DFlash2"
 GGUF_REPO="ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF"
 GGUF_MMPROJ="mmproj-Inkling-2-Mini-BF16.gguf"
 
+EXL3_REPO="grant-ai/Inkling-2-Mini-EXL3"
+EXL3_REV="4817f55213852ac0d34f18c6d289dec8ddef07d2"
+TF_PR_REPO="https://github.com/grantoverton/TensorFold-pr.git"
+TF_PR_BRANCH="inkling2-exl3"
+ZIG_VER="0.17.0"
+ZIG_TAR="zig-aarch64-macos-${ZIG_VER}.tar.xz"
+ZIG_URL="https://ziglang.org/download/${ZIG_VER}/${ZIG_TAR}"
+ZIG_SHA256="b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a"
+
+MODE="--check"
+REQUESTED_PROFILE="${APEX_MODEL_PROFILE:-auto}"
+while (( $# > 0 )); do
+  case "$1" in
+    --check|--install)
+      MODE="$1"
+      shift
+      ;;
+    --profile)
+      REQUESTED_PROFILE="${2:-auto}"
+      shift 2
+      ;;
+    --profile=*)
+      REQUESTED_PROFILE="${1#*=}"
+      shift
+      ;;
+    *)
+      print -u2 "Usage: $0 [--check|--install] [--profile auto|exl3|nvfp4|gguf_gsq_iq3s|gguf_gsq_q2]"
+      exit 2
+      ;;
+  esac
+done
+
 mkdir -p "$DATA_DIR/runtime" "$DATA_DIR/models" "$DATA_DIR/logs" "$DATA_DIR/sessions"
 
 # --- Automatic RAM detection (override with APEX_MEM_GB for testing) ---
@@ -35,31 +67,81 @@ detect_ram_gb() {
 }
 
 RAM_GB="$(detect_ram_gb)"
-if (( RAM_GB >= 32 )); then
-  MODEL_PROFILE="nvfp4"
-  MODEL_REPO="thinkingmachines/Inkling-2-Mini"
-  GGUF_FILE=""
-  MODEL_LABEL="Modelo Inkling-2-Mini (NVFP4 + MXFP8 + Visión)"
-  MODEL_SOURCE="Hugging Face · thinkingmachines/Inkling-2-Mini · ~20.0 GB (8L)"
-  REQUIRED_DISK_GB="23"
-  RECOMMENDED_ECO="false"
-elif (( RAM_GB >= 24 )); then
-  MODEL_PROFILE="gguf_gsq_iq3s"
-  MODEL_REPO="$GGUF_REPO"
-  GGUF_FILE="Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"
-  MODEL_LABEL="Modelo Inkling-2-Mini · Perfil 24 GB (GSQ-RCO IQ3_S + Visión · 99.2%)"
-  MODEL_SOURCE="Hugging Face · ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF · ~12.0 GB (Modo Eco 4L)"
-  REQUIRED_DISK_GB="15"
-  RECOMMENDED_ECO="true"
-else
-  MODEL_PROFILE="gguf_gsq_q2"
-  MODEL_REPO="$GGUF_REPO"
-  GGUF_FILE="Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf"
-  MODEL_LABEL="Modelo Inkling-2-Mini · Perfil 16 GB (GSQ-RCO Q2_K_XL + Visión · 98.0%)"
-  MODEL_SOURCE="Hugging Face · ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF · ~10.4 GB (Modo Eco 2L)"
-  REQUIRED_DISK_GB="13"
-  RECOMMENDED_ECO="true"
-fi
+ENGINE_PROFILE="splash"
+case "${REQUESTED_PROFILE:l}" in
+  exl3|tensorfold|exl3_2.50bpw)
+    MODEL_PROFILE="exl3"
+    ENGINE_PROFILE="tensorfold"
+    MODEL_REPO="$EXL3_REPO"
+    GGUF_FILE=""
+    MODEL_LABEL="Inkling-2-Mini EXL3 2.50bpw + DFlash2 + Visión (TensorFold PR5610)"
+    MODEL_SOURCE="Hugging Face · grant-ai/Inkling-2-Mini-EXL3 · ~9.6 GB (Baja VRAM · 8L rápido)"
+    REQUIRED_DISK_GB="12"
+    if (( RAM_GB < 24 )); then
+      RECOMMENDED_ECO="true"
+    else
+      RECOMMENDED_ECO="false"
+    fi
+    ;;
+  nvfp4)
+    MODEL_PROFILE="nvfp4"
+    MODEL_REPO="thinkingmachines/Inkling-2-Mini"
+    GGUF_FILE=""
+    MODEL_LABEL="Modelo Inkling-2-Mini (NVFP4 + MXFP8 + Visión)"
+    MODEL_SOURCE="Hugging Face · thinkingmachines/Inkling-2-Mini · ~20.0 GB (8L)"
+    REQUIRED_DISK_GB="23"
+    RECOMMENDED_ECO="false"
+    ;;
+  gguf_gsq_iq3s)
+    MODEL_PROFILE="gguf_gsq_iq3s"
+    MODEL_REPO="$GGUF_REPO"
+    GGUF_FILE="Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"
+    MODEL_LABEL="Modelo Inkling-2-Mini · Perfil 24 GB (GSQ-RCO IQ3_S + Visión · 99.2%)"
+    MODEL_SOURCE="Hugging Face · ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF · ~12.0 GB (Modo Eco 4L)"
+    REQUIRED_DISK_GB="15"
+    RECOMMENDED_ECO="true"
+    ;;
+  gguf_gsq_q2)
+    MODEL_PROFILE="gguf_gsq_q2"
+    MODEL_REPO="$GGUF_REPO"
+    GGUF_FILE="Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf"
+    MODEL_LABEL="Modelo Inkling-2-Mini · Perfil 16 GB (GSQ-RCO Q2_K_XL + Visión · 98.0%)"
+    MODEL_SOURCE="Hugging Face · ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF · ~10.4 GB (Modo Eco 2L)"
+    REQUIRED_DISK_GB="13"
+    RECOMMENDED_ECO="true"
+    ;;
+  auto|"")
+    if (( RAM_GB >= 32 )); then
+      MODEL_PROFILE="nvfp4"
+      MODEL_REPO="thinkingmachines/Inkling-2-Mini"
+      GGUF_FILE=""
+      MODEL_LABEL="Modelo Inkling-2-Mini (NVFP4 + MXFP8 + Visión)"
+      MODEL_SOURCE="Hugging Face · thinkingmachines/Inkling-2-Mini · ~20.0 GB (8L)"
+      REQUIRED_DISK_GB="23"
+      RECOMMENDED_ECO="false"
+    elif (( RAM_GB >= 24 )); then
+      MODEL_PROFILE="gguf_gsq_iq3s"
+      MODEL_REPO="$GGUF_REPO"
+      GGUF_FILE="Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"
+      MODEL_LABEL="Modelo Inkling-2-Mini · Perfil 24 GB (GSQ-RCO IQ3_S + Visión · 99.2%)"
+      MODEL_SOURCE="Hugging Face · ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF · ~12.0 GB (Modo Eco 4L)"
+      REQUIRED_DISK_GB="15"
+      RECOMMENDED_ECO="true"
+    else
+      MODEL_PROFILE="gguf_gsq_q2"
+      MODEL_REPO="$GGUF_REPO"
+      GGUF_FILE="Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf"
+      MODEL_LABEL="Modelo Inkling-2-Mini · Perfil 16 GB (GSQ-RCO Q2_K_XL + Visión · 98.0%)"
+      MODEL_SOURCE="Hugging Face · ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF · ~10.4 GB (Modo Eco 2L)"
+      REQUIRED_DISK_GB="13"
+      RECOMMENDED_ECO="true"
+    fi
+    ;;
+  *)
+    print -u2 "Error: perfil desconocido '$REQUESTED_PROFILE' (usa auto, exl3, nvfp4, gguf_gsq_iq3s o gguf_gsq_q2)"
+    exit 2
+    ;;
+esac
 
 # --- Discovery helpers (reuses dev workspace or standard caches if already present) ---
 
@@ -72,6 +154,69 @@ find_splash_dir() {
   for d in "${cands[@]}"; do
     if [[ -x "$d/python/bin/python3" ]]; then
       print -r -- "$d"
+      return 0
+    fi
+  done
+  return 1
+}
+
+find_tensorfold_bin() {
+  local cands=(
+    "${APEX_TENSORFOLD_BIN:-}"
+    "$DATA_DIR/runtime/tensorfold-inkling2-exl3/bin/tensorfold-native"
+    "$RUNTIME_ROOT/runtime/tensorfold-inkling2-exl3/bin/tensorfold-native"
+    "$RUNTIME_ROOT/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native"
+    "$HOME/next-lm_v1.0/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native"
+  )
+  for b in "${cands[@]}"; do
+    if [[ -n "$b" && -x "$b" ]]; then
+      print -r -- "$b"
+      return 0
+    fi
+  done
+  return 1
+}
+
+find_exl3_model_dir() {
+  local cands=(
+    "${APEX_EXL3_MODEL_DIR:-}"
+    "$DATA_DIR/models/inkling-2-mini-exl3"
+    "$RUNTIME_ROOT/models/Inkling-2-Mini-EXL3"
+    "$HOME/next-lm_v1.0/models/Inkling-2-Mini-EXL3"
+  )
+  for d in "${cands[@]}"; do
+    if [[ -n "$d" && -f "$d/config.json" && -f "$d/exl3-layer-00.safetensors" ]]; then
+      print -r -- "$d"
+      return 0
+    fi
+  done
+  local hf_snap
+  hf_snap="$(ls -d "$HOME"/.cache/huggingface/hub/models--grant-ai--Inkling-2-Mini-EXL3/snapshots/* 2>/dev/null | tail -n 1 || true)"
+  if [[ -n "$hf_snap" && -f "$hf_snap/config.json" && -f "$hf_snap/exl3-layer-00.safetensors" ]]; then
+    print -r -- "$hf_snap"
+    return 0
+  fi
+  return 1
+}
+
+find_bootstrap_py() {
+  local sp
+  sp="$(find_splash_dir || true)"
+  if [[ -n "$sp" && -x "$sp/python/bin/python3" ]]; then
+    print -r -- "$sp/python/bin/python3"
+    return 0
+  fi
+  local cands=(
+    "$DATA_DIR/venv/bin/python"
+    "$RUNTIME_ROOT/.venv/bin/python"
+    "$HOME/next-lm_v1.0/.venv/bin/python"
+    "/opt/homebrew/bin/python3"
+    "/usr/local/bin/python3"
+    "$(command -v python3 2>/dev/null || true)"
+  )
+  for py in "${cands[@]}"; do
+    if [[ -n "$py" && -x "$py" ]] && "$py" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >/dev/null 2>&1; then
+      print -r -- "$py"
       return 0
     fi
   done
@@ -94,7 +239,10 @@ find_proxy_py() {
 }
 
 find_model_dir() {
-  if [[ "$MODEL_PROFILE" == "nvfp4" ]]; then
+  if [[ "$MODEL_PROFILE" == "exl3" ]]; then
+    find_exl3_model_dir
+    return $?
+  elif [[ "$MODEL_PROFILE" == "nvfp4" ]]; then
     local cands=(
       "$DATA_DIR/models/inkling-2-mini-nvfp4"
       "$HOME/.cache/kapitsa/models/inkling-2-mini-nvfp4"
@@ -123,6 +271,15 @@ find_model_dir() {
 }
 
 find_draft_dir() {
+  if [[ "$MODEL_PROFILE" == "exl3" ]]; then
+    local exl_dir
+    exl_dir="$(find_exl3_model_dir || true)"
+    if [[ -n "$exl_dir" && -f "$exl_dir/dflash2/model.safetensors" ]]; then
+      print -r -- "$exl_dir/dflash2"
+      return 0
+    fi
+    return 1
+  fi
   local cands=(
     "$DATA_DIR/models/inkling-2-mini-dflash2"
     "$HOME/Library/Application Support/Splash/models/unsloth/Inkling-2-Mini-GGUF:UD-Q8_K_XL/draft"
@@ -150,44 +307,162 @@ json_escape() {
   print -rn -- "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
-MODE="${1:---check}"
-
 if [[ "$MODE" == "--check" ]]; then
   SPLASH_DIR="$(find_splash_dir || true)"
+  TENSORFOLD_BIN="$(find_tensorfold_bin || true)"
+  EXL3_MODEL_DIR="$(find_exl3_model_dir || true)"
   PROXY_PY="$(find_proxy_py || true)"
   MODEL_DIR="$(find_model_dir || true)"
   DRAFT_DIR="$(find_draft_dir || true)"
   FREE_GB="$(free_disk_gb)"
 
-  SPLASH_OK=false; [[ -n "$SPLASH_DIR" ]] && SPLASH_OK=true
-  VENV_OK=false;   [[ -n "$PROXY_PY" ]] && VENV_OK=true
-  MODEL_OK=false;  [[ -n "$MODEL_DIR" ]] && MODEL_OK=true
-  DRAFT_OK=false;  [[ -n "$DRAFT_DIR" ]] && DRAFT_OK=true
+  SPLASH_OK=false;     [[ -n "$SPLASH_DIR" ]] && SPLASH_OK=true
+  TENSORFOLD_OK=false; [[ -n "$TENSORFOLD_BIN" ]] && TENSORFOLD_OK=true
+  EXL3_MODEL_OK=false; [[ -n "$EXL3_MODEL_DIR" ]] && EXL3_MODEL_OK=true
+  VENV_OK=false;       [[ -n "$PROXY_PY" ]] && VENV_OK=true
+  MODEL_OK=false;      [[ -n "$MODEL_DIR" ]] && MODEL_OK=true
+  DRAFT_OK=false;      [[ -n "$DRAFT_DIR" ]] && DRAFT_OK=true
+  if [[ "$ENGINE_PROFILE" == "tensorfold" ]]; then
+    ENGINE_OK="$TENSORFOLD_OK"
+  else
+    ENGINE_OK="$SPLASH_OK"
+  fi
   READY=false
-  if [[ "$SPLASH_OK" == true && "$VENV_OK" == true && "$MODEL_OK" == true && "$DRAFT_OK" == true ]]; then
+  if [[ "$ENGINE_OK" == true && "$VENV_OK" == true && "$MODEL_OK" == true && "$DRAFT_OK" == true ]]; then
     READY=true
   fi
 
-  printf '{"ready":%s,"splash_ok":%s,"venv_ok":%s,"model_ok":%s,"draft_ok":%s,"free_gb":%s,"ram_gb":%s,"required_disk_gb":%s,"recommended_eco":%s,"model_profile":"%s","model_label":"%s","model_source":"%s","splash_dir":"%s","proxy_py":"%s","model_dir":"%s","draft_dir":"%s","data_dir":"%s"}\n' \
-    "$READY" "$SPLASH_OK" "$VENV_OK" "$MODEL_OK" "$DRAFT_OK" "$FREE_GB" \
+  printf '{"ready":%s,"splash_ok":%s,"engine_ok":%s,"tensorfold_ok":%s,"exl3_model_ok":%s,"venv_ok":%s,"model_ok":%s,"draft_ok":%s,"free_gb":%s,"ram_gb":%s,"required_disk_gb":%s,"recommended_eco":%s,"engine_profile":"%s","model_profile":"%s","model_label":"%s","model_source":"%s","splash_dir":"%s","tensorfold_bin":"%s","exl3_model_dir":"%s","proxy_py":"%s","model_dir":"%s","draft_dir":"%s","data_dir":"%s"}\n' \
+    "$READY" "$SPLASH_OK" "$ENGINE_OK" "$TENSORFOLD_OK" "$EXL3_MODEL_OK" "$VENV_OK" "$MODEL_OK" "$DRAFT_OK" "$FREE_GB" \
     "$RAM_GB" "$REQUIRED_DISK_GB" "$RECOMMENDED_ECO" \
-    "$(json_escape "$MODEL_PROFILE")" "$(json_escape "$MODEL_LABEL")" "$(json_escape "$MODEL_SOURCE")" \
-    "$(json_escape "$SPLASH_DIR")" "$(json_escape "$PROXY_PY")" \
+    "$(json_escape "$ENGINE_PROFILE")" "$(json_escape "$MODEL_PROFILE")" "$(json_escape "$MODEL_LABEL")" "$(json_escape "$MODEL_SOURCE")" \
+    "$(json_escape "$SPLASH_DIR")" "$(json_escape "$TENSORFOLD_BIN")" "$(json_escape "$EXL3_MODEL_DIR")" "$(json_escape "$PROXY_PY")" \
     "$(json_escape "$MODEL_DIR")" "$(json_escape "$DRAFT_DIR")" \
     "$(json_escape "$DATA_DIR")"
   exit 0
-fi
-
-if [[ "$MODE" != "--install" ]]; then
-  print -u2 "Usage: $0 [--check|--install]"
-  exit 2
 fi
 
 emit_progress() {
   print -r -- "PROGRESS:$1:$2"
 }
 
-emit_progress 2 "Detectado Mac con ${RAM_GB} GB RAM · perfil ${MODEL_PROFILE}..."
+emit_progress 2 "Detectado Mac con ${RAM_GB} GB RAM · perfil ${MODEL_PROFILE} (${ENGINE_PROFILE})..."
+
+if [[ "$MODEL_PROFILE" == "exl3" ]]; then
+  # 1. TensorFold PR5610 (inkling2-exl3 native Metal 4 NAX / Metal 3 engine)
+  TENSORFOLD_BIN="$(find_tensorfold_bin || true)"
+  TARGET_TF_DIR="$DATA_DIR/runtime/tensorfold-inkling2-exl3"
+  TARGET_TF_BIN="$TARGET_TF_DIR/bin/tensorfold-native"
+  if [[ -n "$TENSORFOLD_BIN" ]]; then
+    if [[ "$TENSORFOLD_BIN" != "$TARGET_TF_BIN" && ! -x "$TARGET_TF_BIN" ]]; then
+      mkdir -p "$TARGET_TF_DIR/bin"
+      cp "$TENSORFOLD_BIN" "$TARGET_TF_BIN"
+      chmod +x "$TARGET_TF_BIN"
+    fi
+    emit_progress 25 "Motor TensorFold PR5610 (inkling2-exl3) ya disponible."
+  elif [[ -n "${APEX_TENSORFOLD_URL:-}" ]]; then
+    emit_progress 8 "Descargando binario precompilado TensorFold PR5610..."
+    mkdir -p "$TARGET_TF_DIR/bin"
+    TF_TAR="$TARGET_TF_DIR/tensorfold-inkling2-exl3.tar.gz"
+    curl -fL --retry 3 -C - -o "$TF_TAR" "$APEX_TENSORFOLD_URL"
+    if [[ -n "${APEX_TENSORFOLD_SHA256:-}" ]]; then
+      ACTUAL_SHA="$(shasum -a 256 "$TF_TAR" | awk '{print $1}')"
+      if [[ "$ACTUAL_SHA" != "$APEX_TENSORFOLD_SHA256" ]]; then
+        rm -f "$TF_TAR"
+        print -u2 "Error: SHA256 de TensorFold no coincide ($ACTUAL_SHA != $APEX_TENSORFOLD_SHA256)"
+        exit 1
+      fi
+    fi
+    tar -xzf "$TF_TAR" -C "$TARGET_TF_DIR"
+    rm -f "$TF_TAR"
+    FOUND_BIN="$(find "$TARGET_TF_DIR" -name "tensorfold-native" -type f | head -n 1 || true)"
+    if [[ -n "$FOUND_BIN" && "$FOUND_BIN" != "$TARGET_TF_BIN" ]]; then
+      mv "$FOUND_BIN" "$TARGET_TF_BIN"
+    fi
+    chmod +x "$TARGET_TF_BIN"
+    TENSORFOLD_BIN="$TARGET_TF_BIN"
+    emit_progress 28 "Motor TensorFold PR5610 instalado."
+  else
+    # Self-contained Apple Silicon source build using official Zig 0.17.0
+    ZIG_BIN="$DATA_DIR/runtime/zig-${ZIG_VER}/zig"
+    if [[ ! -x "$ZIG_BIN" ]]; then
+      emit_progress 6 "Descargando compilador Zig ${ZIG_VER} (54 MB, SHA256)..."
+      ZIG_ARCHIVE="$DATA_DIR/runtime/${ZIG_TAR}"
+      curl -fL --retry 3 -C - -o "$ZIG_ARCHIVE" "$ZIG_URL"
+      ACTUAL_ZIG_SHA="$(shasum -a 256 "$ZIG_ARCHIVE" | awk '{print $1}')"
+      if [[ "$ACTUAL_ZIG_SHA" != "$ZIG_SHA256" ]]; then
+        rm -f "$ZIG_ARCHIVE"
+        print -u2 "Error: SHA256 de Zig ${ZIG_VER} no coincide ($ACTUAL_ZIG_SHA != $ZIG_SHA256)"
+        exit 1
+      fi
+      tar -xJf "$ZIG_ARCHIVE" -C "$DATA_DIR/runtime"
+      mv "$DATA_DIR/runtime/zig-aarch64-macos-${ZIG_VER}" "$DATA_DIR/runtime/zig-${ZIG_VER}"
+      rm -f "$ZIG_ARCHIVE"
+    fi
+    TF_SRC="$DATA_DIR/runtime/tensorfold-inkling2-exl3-src"
+    if [[ ! -d "$TF_SRC/.git" ]]; then
+      emit_progress 12 "Clonando TensorFold PR5610 (${TF_PR_BRANCH})..."
+      rm -rf "$TF_SRC"
+      git clone --depth 1 --branch "$TF_PR_BRANCH" "$TF_PR_REPO" "$TF_SRC"
+    fi
+    emit_progress 18 "Compilando motor nativo Metal TensorFold EXL3 (~3-4 min)..."
+    (cd "$TF_SRC" && "$ZIG_BIN" build native -Doptimize=ReleaseFast -Dcpu=apple_m1)
+    mkdir -p "$TARGET_TF_DIR/bin"
+    cp "$TF_SRC/zig-out/native/bin/tensorfold-native" "$TARGET_TF_BIN"
+    chmod +x "$TARGET_TF_BIN"
+    rm -rf "$TF_SRC"
+    TENSORFOLD_BIN="$TARGET_TF_BIN"
+    emit_progress 32 "Motor TensorFold PR5610 compilado e instalado."
+  fi
+
+  # 2. Lightweight proxy venv (uses system/venv/Splash python3 >= 3.10 + huggingface_hub)
+  PROXY_PY="$(find_proxy_py || true)"
+  DL_PY="$PROXY_PY"
+  if [[ -z "$PROXY_PY" ]]; then
+    BASE_PY="$(find_bootstrap_py || true)"
+    if [[ -z "$BASE_PY" ]]; then
+      print -u2 "Error: se requiere Python 3.10+ (o Splash instalado) para crear el entorno del proxy ApexSwarm."
+      exit 1
+    fi
+    emit_progress 35 "Creando entorno Python ligero del proxy ApexSwarm..."
+    "$BASE_PY" -m venv --system-site-packages "$DATA_DIR/venv"
+    emit_progress 38 "Instalando fastapi, uvicorn, aiohttp y huggingface_hub..."
+    "$DATA_DIR/venv/bin/pip" install --quiet --disable-pip-version-check --upgrade fastapi uvicorn aiohttp huggingface_hub
+    PROXY_PY="$DATA_DIR/venv/bin/python"
+    DL_PY="$PROXY_PY"
+  else
+    emit_progress 40 "Entorno Python del proxy ya disponible."
+    if ! "$DL_PY" -c "import huggingface_hub" >/dev/null 2>&1; then
+      "$DL_PY" -m pip install --quiet --disable-pip-version-check huggingface_hub
+    fi
+  fi
+
+  # 3. Model grant-ai/Inkling-2-Mini-EXL3 (~9.6 GB, includes bundled NVFP4 DFlash2 + Vision)
+  MODEL_DIR="$(find_exl3_model_dir || true)"
+  if [[ -z "$MODEL_DIR" ]]; then
+    emit_progress 45 "Descargando Inkling-2-Mini EXL3 2.50bpw + DFlash2 NVFP4 (~9.6 GB, resumible)..."
+    TARGET_MODEL="$DATA_DIR/models/inkling-2-mini-exl3"
+    mkdir -p "$TARGET_MODEL"
+    "$DL_PY" -u - "$EXL3_REPO" "$EXL3_REV" "$TARGET_MODEL" <<'EXL3_PY'
+import sys
+from huggingface_hub import snapshot_download
+repo, rev, dest = sys.argv[1], sys.argv[2], sys.argv[3]
+print(f"[download] Fetching {repo}@{rev[:8]} -> {dest}", flush=True)
+snapshot_download(repo_id=repo, revision=rev, local_dir=dest, max_workers=6)
+print(f"[download] Completed {repo}", flush=True)
+EXL3_PY
+    MODEL_DIR="$TARGET_MODEL"
+  else
+    emit_progress 92 "Inkling-2-Mini EXL3 2.50bpw ya disponible."
+  fi
+
+  if [[ ! -f "$MODEL_DIR/dflash2/model.safetensors" ]]; then
+    print -u2 "Error: falta dflash2/model.safetensors dentro de $MODEL_DIR"
+    exit 1
+  fi
+  emit_progress 100 "Instalación EXL3 completada (${RAM_GB} GB RAM · TensorFold PR5610 · 8L rápido)."
+  exit 0
+fi
 
 # 1. Splash 1.7.3 (~103 MB, includes Python 3.13 + huggingface_hub)
 SPLASH_DIR="$(find_splash_dir || true)"

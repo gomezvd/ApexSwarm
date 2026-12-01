@@ -19,6 +19,7 @@ enum ApexControlTab: String, CaseIterable, Identifiable {
 
 enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     case splash = "splash"
+    case tensorfold = "tensorfold"
     case hybrid = "hybrid"
     case clover = "clover"
     case mlx = "mlx"
@@ -27,6 +28,7 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     var title: String {
         switch self {
         case .splash: return "Splash 1.7.3 (8L rápido + Visión)"
+        case .tensorfold: return "TensorFold EXL3 2.50bpw (Baja VRAM · 8L rápido)"
         case .hybrid: return "Híbrido Dual-Brain (Clover + Inkling · 16L)"
         case .clover: return "Clover Turbo (8L Multi-Canal)"
         case .mlx: return "MLX 0.32.5 (64L contexto largo)"
@@ -35,6 +37,7 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     var shortTitle: String {
         switch self {
         case .splash: return "Splash 1.7.3"
+        case .tensorfold: return "TensorFold EXL3"
         case .hybrid: return "Híbrido (Clover+Inkling)"
         case .clover: return "Clover Turbo"
         case .mlx: return "MLX 0.32.5"
@@ -43,6 +46,7 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     var subtitle: String {
         switch self {
         case .splash: return "NVFP4+MXFP8 Metal + DFlash2 + Visión · ~525 tok/s · revisión visual en vivo"
+        case .tensorfold: return "Inkling-2-Mini EXL3 2.50bpw + DFlash2 NVFP4 + Visión (PR5610) · ~9.6 GB RAM · hasta 665 tok/s en 8L (ideal poca VRAM o máxima velocidad)"
         case .hybrid: return "Clover 35B-A3B (borradores ultrarrápidos) + Inkling-2-Mini (juez/verificador/visión) · ~41 GB RAM (Mac ≥64 GB)"
         case .clover: return "Clover 35B-A3B Híbrido Q8/Q4 · Kapitsa 32-row wide dedup + DFlash2 + VCORESET · ~452–577 tok/s en 8L"
         case .mlx: return "Motor Python MLX 64 carriles · ideal para repositorios enormes (>64K tokens)"
@@ -51,6 +55,7 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     var port: Int {
         switch self {
         case .splash: return 18888
+        case .tensorfold: return 18960
         case .hybrid: return 18888
         case .clover: return 18938
         case .mlx: return 18936
@@ -59,9 +64,29 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     var logFilename: String {
         switch self {
         case .splash: return "splash-18888.log"
+        case .tensorfold: return "tensorfold-18960.log"
         case .hybrid: return "splash-18888.log"
         case .clover: return "clover-18938.log"
         case .mlx: return "backend-server.log"
+        }
+    }
+}
+
+enum ApexInstallProfile: String, CaseIterable, Identifiable, Codable {
+    case auto = "auto"
+    case exl3 = "exl3"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .auto: return "Estándar según RAM (Splash 1.7.3 · NVFP4 / GGUF)"
+        case .exl3: return "Baja VRAM / Rápido: EXL3 2.50bpw (TensorFold PR5610 · ~9.6 GB)"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .auto: return "Perfil clásico: NVFP4 (~20 GB, ≥32 GB RAM) o GGUF GSQ-RCO en 16–24 GB con Splash 1.7.3."
+        case .exl3: return "Recomendado para poca VRAM o máxima velocidad: Inkling-2-Mini EXL3 2.50bpw + DFlash2 NVFP4 + Visión (~9.6 GB, 8L máx)."
         }
     }
 }
@@ -154,6 +179,7 @@ struct ArtifactVersion: Identifiable, Codable, Equatable {
     var sourcePrompt: String
     var harnessAction: String? = nil
     var harnessSummary: String? = nil
+    var workspacePath: String? = nil
 
     var isWebPreviewable: Bool { kind.isWebPreviewable }
     var isSandboxRunnable: Bool { kind.isSandboxRunnable }
@@ -297,6 +323,9 @@ struct SandboxRunResult: Codable, Equatable {
 struct SetupStatus: Codable, Equatable {
     var ready: Bool
     var splash_ok: Bool
+    var engine_ok: Bool?
+    var tensorfold_ok: Bool?
+    var exl3_model_ok: Bool?
     var venv_ok: Bool
     var model_ok: Bool
     var draft_ok: Bool
@@ -304,10 +333,13 @@ struct SetupStatus: Codable, Equatable {
     var ram_gb: Int?
     var required_disk_gb: Double?
     var recommended_eco: Bool?
+    var engine_profile: String?
     var model_profile: String?
     var model_label: String?
     var model_source: String?
     var splash_dir: String
+    var tensorfold_bin: String?
+    var exl3_model_dir: String?
     var proxy_py: String
     var model_dir: String
     var draft_dir: String

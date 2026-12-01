@@ -972,6 +972,9 @@ struct LiveArtifactPane: View {
                     return
                 }
                 let nextVer = controller.sessions[sIdx].artifacts.count + 1
+                if let wsPath = art.workspacePath {
+                    try? updatedCode.write(to: URL(fileURLWithPath: wsPath), atomically: true, encoding: .utf8)
+                }
                 let promoted = ArtifactVersion(
                     version: nextVer,
                     title: art.title,
@@ -979,7 +982,8 @@ struct LiveArtifactPane: View {
                     code: updatedCode,
                     sourcePrompt: art.sourcePrompt,
                     harnessAction: decoded.action ?? normMode,
-                    harnessSummary: summary
+                    harnessSummary: summary,
+                    workspacePath: art.workspacePath
                 )
                 autoFixedArtifactIds.insert(promoted.id)
                 controller.sessions[sIdx].artifacts.append(promoted)

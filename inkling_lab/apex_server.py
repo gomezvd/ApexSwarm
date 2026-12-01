@@ -185,7 +185,7 @@ class ApexSwarmProxy:
         self.default_tool_lanes = min(default_tool_lanes, 4) if self.eco_mode else default_tool_lanes
         eng = (backend_engine or "auto").strip().lower()
         self.backend_engine = (
-            eng if eng in ("auto", "splash", "mlx", "clover", "hybrid", "strata", "llamacpp") else "auto"
+            eng if eng in ("auto", "splash", "mlx", "clover", "hybrid", "strata", "llamacpp", "tensorfold") else "auto"
         )
         self._resolved_engine: str = self.backend_engine
         self.stats = ProxyStats()
@@ -235,7 +235,7 @@ class ApexSwarmProxy:
     def resolved_engine(self) -> str:
         return (
             self._resolved_engine
-            if self._resolved_engine in ("splash", "mlx", "clover", "hybrid", "strata", "llamacpp")
+            if self._resolved_engine in ("splash", "mlx", "clover", "hybrid", "strata", "llamacpp", "tensorfold")
             else "mlx"
         )
 
@@ -384,8 +384,8 @@ class ApexSwarmProxy:
                 pass
         rss_gb = round(rss_kb / (1024.0 * 1024.0), 2) if rss_kb > 0 else 0.0
         active_gb = rss_gb
-        if pid and self._resolved_engine in ("splash", "clover", "hybrid"):
-            # Metal buffers (Splash NVFP4 / Kapitsa Clover Hybrid) live in phys_footprint (~20-22 GB) while ps rss is small.
+        if pid and self._resolved_engine in ("splash", "clover", "hybrid", "tensorfold"):
+            # Metal buffers (Splash NVFP4 / Kapitsa Clover / TensorFold EXL3) live in phys_footprint while ps rss can under-report.
             parsed_top_gb = 0.0
             try:
                 tp = subprocess.run(
@@ -403,10 +403,10 @@ class ApexSwarmProxy:
                         break
             except Exception:
                 pass
-            if parsed_top_gb >= 8.0:
+            if parsed_top_gb >= 6.0:
                 active_gb = round(parsed_top_gb, 2)
             elif rss_gb > 0.0:
-                active_gb = round(19.5 + rss_gb, 2)
+                active_gb = round(rss_gb if self._resolved_engine == "tensorfold" else (19.5 + rss_gb), 2)
         return active_gb, rss_gb
 
     async def _get_backend_memory_gb(self) -> tuple[float, float]:
@@ -441,7 +441,9 @@ class ApexSwarmProxy:
                         if self._resolved_engine == "auto":
                             ob = str(row.get("owned_by") or "").lower()
                             mid = str(row.get("id") or "").lower()
-                            if ob == "strata":
+                            if ob == "tensorfold":
+                                self._resolved_engine = "tensorfold"
+                            elif ob == "strata":
                                 self._resolved_engine = "strata"
                             elif ob == "llamacpp":
                                 self._resolved_engine = "llamacpp"
@@ -496,6 +498,7 @@ class ApexSwarmProxy:
         is_clover = self.resolved_engine == "clover"
         is_strata = self.resolved_engine == "strata"
         is_llamacpp = self.resolved_engine == "llamacpp"
+        is_tensorfold = self.resolved_engine == "tensorfold"
         is_hyb = self.is_hybrid
         fast_ready = (await self._probe_fast_ready()) if is_hyb else False
         if is_hyb and fast_ready and sys.platform == "darwin":
@@ -529,7 +532,7 @@ class ApexSwarmProxy:
             else (
                 self._splash_last_tps
                 if self._splash_last_tps > 0.0
-                else round(n_active * (140.0 if (is_clover or is_hyb or is_strata) else 65.0), 1)
+                else round(n_active * (140.0 if (is_clover or is_hyb or is_strata or is_tensorfold) else 65.0), 1)
             )
         ) if n_active > 0 else 0.0
         per_lane_tps = round(live_tps / max(1, n_active), 1) if n_active > 0 else 0.0
@@ -546,7 +549,11 @@ class ApexSwarmProxy:
             for rid, info in sorted(self._inflight.items(), key=lambda kv: kv[1]["slot"])
         ]
         weights_gb = (
-            ((39.9 if fast_ready else 19.5) if is_hyb else (20.4 if is_clover else (16.5 if (is_strata or is_llamacpp) else 19.5)))
+            (
+                (39.9 if fast_ready else 19.5)
+                if is_hyb
+                else (9.6 if is_tensorfold else (20.4 if is_clover else (16.5 if (is_strata or is_llamacpp) else 19.5)))
+            )
             if ready
             else 0.0
         )
@@ -561,6 +568,8 @@ class ApexSwarmProxy:
             drafter_label = "Strata-Inkling 0.1.70 (CUDA/HIP · DSpark + KV k8v4 + Visión)"
         elif is_llamacpp:
             drafter_label = "llama.cpp CUDA/Vulkan (DFlash2/DSpark + FlashAttn)"
+        elif is_tensorfold:
+            drafter_label = "dflash2-nvfp4-32k (TensorFold PR5610 EXL3 2.50bpw · Metal)"
         elif is_clover:
             drafter_label = "dflash2-b8 + VCORESET (Kapitsa Clover Multi-Canal)"
         else:
@@ -658,6 +667,17 @@ class ApexSwarmProxy:
             p.pop("k_schedule", None)
             p.setdefault("top_p", 0.95)
             p.setdefault("top_k", 20)
+        elif self.resolved_engine == "tensorfold" and not routed_fast:
+            # TensorFold uses `thinking_budget` (not Splash's `thinking_token_budget`) and rejects unknown MLX fields.
+            tb = p.pop("thinking_token_budget", None)
+            if tb is not None and "thinking_budget" not in p:
+                try:
+                    tb_int = int(tb)
+                    if tb_int > 0:
+                        p["thinking_budget"] = tb_int
+                except (TypeError, ValueError):
+                    pass
+            p.pop("k_schedule", None)
         if is_text_only_target:
             # Strip multimodal image blocks gracefully if any (text-only MoE fast backends like Clover)
             msgs = p.get("messages")
@@ -1498,7 +1518,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
     async def health():
         backend_ok = False
         backend_info: dict[str, Any] = {}
-        if proxy._resolved_engine in ("splash", "clover", "hybrid", "strata", "llamacpp"):
+        if proxy._resolved_engine in ("splash", "clover", "hybrid", "strata", "llamacpp", "tensorfold"):
             backend_ok = await proxy._probe_splash_ready()
             fast_ok = (await proxy._probe_fast_ready()) if proxy.is_hybrid else False
             active_gb, rss_gb = (await proxy._get_backend_memory_gb()) if backend_ok else (0.0, 0.0)
@@ -1573,8 +1593,8 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         if proxy._resolved_engine == "auto":
             await proxy._probe_splash_ready()
 
-        if proxy._resolved_engine in ("splash", "clover", "hybrid", "strata", "llamacpp"):
-            # Splash, Kapitsa Clover, Strata-Inkling & llama.cpp do not expose MLX /v1/metrics — use live tracker + VRAM!
+        if proxy._resolved_engine in ("splash", "clover", "hybrid", "strata", "llamacpp", "tensorfold"):
+            # Splash, Kapitsa Clover, Strata-Inkling, TensorFold & llama.cpp do not expose MLX /v1/metrics — use live tracker + VRAM!
             backend_ok = await proxy._probe_splash_ready()
             metrics_data = await proxy._splash_metrics_snapshot(backend_ok)
         else:
@@ -2408,9 +2428,9 @@ def main():
     p.add_argument("--backend-model", default="thinkingmachines/Inkling-2-Mini", help="Upstream model ID")
     p.add_argument(
         "--backend-engine",
-        choices=["auto", "splash", "mlx", "clover", "hybrid", "strata", "llamacpp"],
+        choices=["auto", "splash", "mlx", "clover", "hybrid", "strata", "llamacpp", "tensorfold"],
         default="auto",
-        help="Backend engine telemetry driver (auto, splash, clover, hybrid, strata, llamacpp, or mlx)",
+        help="Backend engine telemetry driver (auto, splash, tensorfold, clover, hybrid, strata, llamacpp, or mlx)",
     )
     p.add_argument("--fast-backend-url", default="", help="Optional fast draft backend URL for hybrid Dual-Brain mode (e.g. Clover on :18938)")
     p.add_argument("--fast-backend-model", default="", help="Optional fast draft model ID for hybrid Dual-Brain mode (e.g. clover-35b-a3b, qwen35-4b, qwen3.6-35b-a3b)")

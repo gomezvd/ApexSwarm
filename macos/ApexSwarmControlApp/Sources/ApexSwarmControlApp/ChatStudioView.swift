@@ -269,6 +269,77 @@ struct ChatStudioView: View {
 
     private var composerBar: some View {
         VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(HarnessBackendKind.allCases) { h in
+                        Button(action: { controller.selectedHarnessBackend = h }) {
+                            HStack {
+                                Text(h.title)
+                                if controller.selectedHarnessBackend == h {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(controller.effectiveHarnessBackend == .directApex ? ApexTheme.warn : ApexTheme.ok)
+                            .frame(width: 6.5, height: 6.5)
+                        Text("Harness: \(controller.effectiveHarnessBackend.title)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(ApexTheme.textPrimary)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(ApexTheme.textMuted)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule()
+                            .fill(ApexTheme.accentSoft)
+                            .overlay(Capsule().stroke(ApexTheme.accentBorder, lineWidth: 1))
+                    )
+                }
+                .menuStyle(.borderlessButton)
+                .disabled(controller.isGenerating)
+                .help("Cambiar el harness integrado (OpenCode v2, OMP v18 o Directo SSE)")
+
+                if controller.effectiveHarnessBackend != .directApex {
+                    HStack(spacing: 5) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(controller.isApexMCPServerPresent ? ApexTheme.ok : ApexTheme.warn)
+                        Text(controller.isApexMCPServerPresent ? "MCP · Web · QA · Sandbox · Imágenes" : "ACP sin MCP")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundColor(ApexTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        Capsule()
+                            .fill(ApexTheme.surface2)
+                            .overlay(Capsule().stroke(ApexTheme.hairline, lineWidth: 1))
+                    )
+                }
+
+                Spacer()
+
+                if controller.effectiveHarnessBackend != .directApex {
+                    Button(action: { controller.openActiveSessionWorkspaceInFinder() }) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder")
+                            Text("Workspace")
+                        }
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(ApexTheme.textSecondary)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Abrir la carpeta de trabajo viva (FSEvents) de esta sesión en Finder")
+                }
+            }
             if let art = controller.activeArtifact {
                 HStack(spacing: 8) {
                     Toggle(isOn: $controller.attachActiveArtifact) {

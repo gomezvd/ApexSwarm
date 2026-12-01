@@ -146,6 +146,61 @@ struct MainControlShell: View {
 
             Spacer()
 
+            // Active Embedded Harness Card (always visible on every tab)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(controller.effectiveHarnessBackend == .directApex ? ApexTheme.warn : ApexTheme.ok)
+                        .frame(width: 6.5, height: 6.5)
+                    Text("HARNESS ACTIVO")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundColor(ApexTheme.textMuted)
+                }
+                Menu {
+                    ForEach(HarnessBackendKind.allCases) { h in
+                        Button(action: { controller.selectedHarnessBackend = h }) {
+                            HStack {
+                                Text(h.title)
+                                if controller.selectedHarnessBackend == h {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(controller.effectiveHarnessBackend.shortBadge)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(ApexTheme.accentBright)
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(ApexTheme.textMuted)
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .disabled(controller.isGenerating)
+
+                Text(
+                    controller.effectiveHarnessBackend == .directApex
+                        ? "SSE directo sin tools"
+                        : (controller.isApexMCPServerPresent ? "ACP + MCP (Web·QA·Img)" : "ACP activo")
+                )
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(ApexTheme.textSecondary)
+                .lineLimit(1)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(ApexTheme.accentSoft)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(ApexTheme.accentBorder, lineWidth: 1))
+            )
+            .padding(.horizontal, 10)
+            .padding(.bottom, 2)
+
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Circle()

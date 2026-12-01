@@ -4,6 +4,7 @@
 #
 #   1. Backend Engine (`APEX_ENGINE=splash` default: Splash 1.7.3 8L Metal + DFlash2 + Vision on :18888;
 #                      `APEX_ENGINE=clover`: Kapitsa Clover 35B-A3B Multi-Canal Wide Verify + VCORESET on :18938;
+#                      `APEX_ENGINE=tensorfold`: TensorFold PR5610 EXL3 2.50bpw + DFlash2 + Vision (8L máx · ~9.6 GB) on :18960;
 #                      `APEX_ENGINE=llamacpp`: llama-server GGUF on :18888 (optional APEX_LLAMA_LORA for pi / effort=none);
 #                      `APEX_ENGINE=mlx`: inkling_lab.server MLX 0.32.5 64L on :18936)
 #   2. ApexSwarm OpenAI proxy (`inkling_lab.apex_server` on :18940)
@@ -257,12 +258,14 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
     DRAFT_DIR="$(ls -d "$HOME"/.cache/huggingface/hub/models--incoai--Inkling-2-Mini-DFlash2/snapshots/* 2>/dev/null | tail -n 1 || true)"
   fi
 
-  # Free MLX (and Clover if pure splash) backends so GPU RAM stays clean
-  OTHER_PORTS=(18936)
-  [[ "$ENGINE" == "splash" ]] && OTHER_PORTS+=(18938)
-  for p_other in "${OTHER_PORTS[@]}"; do
-    stop_worker "$p_other"
-  done
+  # Free MLX / TensorFold (and Clover if pure splash) backends so GPU RAM stays clean
+  if [[ "${APEX_KEEP_OTHER_BACKENDS:-0}" != "1" ]]; then
+    OTHER_PORTS=(18936 18960)
+    [[ "$ENGINE" == "splash" ]] && OTHER_PORTS+=(18938)
+    for p_other in "${OTHER_PORTS[@]}"; do
+      stop_worker "$p_other"
+    done
+  fi
 
   if [[ -n "${APEX_LLAMA_LORA:-}" ]]; then
     print -u2 "[stack] Notice: Splash ${SPLASH_VER} serve-native does not yet support runtime --lora adapters (skipping APEX_LLAMA_LORA=${APEX_LLAMA_LORA}). Use APEX_ENGINE=llamacpp with llama-server to load a LoRA adapter (e.g. Inkling-2-Mini-pi-lora-F16.gguf for pi / reasoning_effort=none)."
@@ -444,10 +447,12 @@ if [[ "$ENGINE" == "mlx" ]]; then
     BACKEND_PY="$PROXY_PY"
   fi
 
-  # Free Splash / Clover backends if running so GPU RAM stays clean
-  for p_other in 18888 18938; do
-    stop_worker "$p_other"
-  done
+  # Free Splash / Clover / TensorFold backends if running so GPU RAM stays clean
+  if [[ "${APEX_KEEP_OTHER_BACKENDS:-0}" != "1" ]]; then
+    for p_other in 18888 18938 18960; do
+      stop_worker "$p_other"
+    done
+  fi
 
   if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/health" >/dev/null 2>&1; then
     print -r -- "[stack] Backend inkling_lab.server (MLX 0.32.5) already healthy on :$BACKEND_PORT"
@@ -538,10 +543,12 @@ if [[ "$ENGINE" == "llamacpp" ]]; then
     LLAMA_MMPROJ_ARGS=(--mmproj "$LLAMA_MMPROJ")
   fi
 
-  # Free MLX / Clover backends so unified RAM stays clean
-  for p_other in 18936 18938; do
-    stop_worker "$p_other"
-  done
+  # Free MLX / Clover / TensorFold backends so unified RAM stays clean
+  if [[ "${APEX_KEEP_OTHER_BACKENDS:-0}" != "1" ]]; then
+    for p_other in 18936 18938 18960; do
+      stop_worker "$p_other"
+    done
+  fi
 
   if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" >/dev/null 2>&1; then
     print -r -- "[stack] Backend llama-server already healthy on :$BACKEND_PORT"
@@ -569,6 +576,92 @@ if [[ "$ENGINE" == "llamacpp" ]]; then
     done
     curl -fsS -m 3 "http://127.0.0.1:$BACKEND_PORT/v1/models" >/dev/null || {
       print -u2 "[stack] Backend llama-server failed to start. See $LOG_DIR/llamacpp-$BACKEND_PORT.log"
+      exit 1
+    }
+  fi
+fi
+
+if [[ "$ENGINE" == "tensorfold" ]]; then
+  BACKEND_PORT="${APEX_BACKEND_PORT:-18960}"
+  BACKEND_MODEL="${APEX_BACKEND_MODEL:-inkling-2-mini-exl3}"
+
+  TENSORFOLD_BIN="${APEX_TENSORFOLD_BIN:-}"
+  if [[ -z "$TENSORFOLD_BIN" ]]; then
+    for cand in       "$DATA_DIR/runtime/tensorfold-inkling2-exl3/bin/tensorfold-native"       "$RUNTIME_ROOT/runtime/tensorfold-inkling2-exl3/bin/tensorfold-native"       "$RUNTIME_ROOT/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native"       "$HOME/next-lm_v1.0/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native"; do
+      if [[ -n "$cand" && -x "$cand" ]]; then
+        TENSORFOLD_BIN="$cand"
+        break
+      fi
+    done
+  fi
+  if [[ -z "$TENSORFOLD_BIN" || ! -x "$TENSORFOLD_BIN" ]]; then
+    print -u2 "[stack] TensorFold PR5610 binary not found. Run bootstrap_apexswarm.sh --profile exl3 --install first."
+    exit 1
+  fi
+
+  EXL3_MODEL_DIR="${APEX_EXL3_MODEL_DIR:-}"
+  if [[ -z "$EXL3_MODEL_DIR" ]]; then
+    for cand in       "$DATA_DIR/models/inkling-2-mini-exl3"       "$RUNTIME_ROOT/models/Inkling-2-Mini-EXL3"       "$HOME/next-lm_v1.0/models/Inkling-2-Mini-EXL3"; do
+      if [[ -f "$cand/config.json" && -f "$cand/exl3-layer-00.safetensors" ]]; then
+        EXL3_MODEL_DIR="$cand"
+        break
+      fi
+    done
+    if [[ -z "$EXL3_MODEL_DIR" ]]; then
+      EXL3_MODEL_DIR="$(ls -d "$HOME"/.cache/huggingface/hub/models--grant-ai--Inkling-2-Mini-EXL3/snapshots/* 2>/dev/null | tail -n 1 || true)"
+    fi
+  fi
+  if [[ -z "$EXL3_MODEL_DIR" || ! -f "$EXL3_MODEL_DIR/config.json" ]]; then
+    print -u2 "[stack] Inkling-2-Mini EXL3 2.50bpw model not found. Run bootstrap_apexswarm.sh --profile exl3 --install first."
+    exit 1
+  fi
+
+  # Practical sweet-spot cap: max 8 parallel DFlash2 lanes (2L on <24 GB, 4L in Eco mode, 8L on >=24 GB)
+  TF_PARALLEL="${APEX_TENSORFOLD_PARALLEL:-$MAX_CONCURRENT}"
+  if (( TF_PARALLEL > 8 )); then
+    TF_PARALLEL=8
+  elif (( TF_PARALLEL < 1 )); then
+    TF_PARALLEL=1
+  fi
+  TF_CTX="${APEX_TENSORFOLD_CONTEXT:-$MAX_CTX}"
+  if (( RAM_GB < 24 && TF_CTX > 32768 )); then
+    TF_CTX=32768
+  fi
+  TF_VISION_ARGS=()
+  if [[ "${APEX_TENSORFOLD_VISION:-1}" != "0" ]]; then
+    TF_VISION_ARGS=(--vision)
+  fi
+  # On >=32 GB Macs avoid macOS level-2 pressure throttling multi-lane concurrency; keep governor on 16-24 GB Macs
+  if [[ -n "${APEX_TENSORFOLD_MEMORY_PRESSURE:-}" ]]; then
+    TF_MEM_PRESSURE="$APEX_TENSORFOLD_MEMORY_PRESSURE"
+  elif (( RAM_GB >= 32 )); then
+    TF_MEM_PRESSURE="0"
+  else
+    TF_MEM_PRESSURE="1"
+  fi
+
+  # Free Splash / MLX / Clover backends so unified RAM stays clean
+  if [[ "${APEX_KEEP_OTHER_BACKENDS:-0}" != "1" ]]; then
+    for p_other in 18888 18936 18938; do
+      stop_worker "$p_other"
+    done
+  fi
+
+  if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "$BACKEND_MODEL"; then
+    print -r -- "[stack] Backend TensorFold EXL3 already healthy on :$BACKEND_PORT"
+  else
+    prepare_port "$BACKEND_PORT"
+    print -r -- "[stack] Starting TensorFold PR5610 EXL3 2.50bpw (${RAM_GB} GB RAM · ${TF_PARALLEL}L · ctx=${TF_CTX} · DFlash2) on :$BACKEND_PORT..."
+    TENSORFOLD_MEMORY_PRESSURE="$TF_MEM_PRESSURE" nohup "$TENSORFOLD_BIN" serve       "$EXL3_MODEL_DIR"       --host 127.0.0.1       --port "$BACKEND_PORT"       --name "$BACKEND_MODEL"       --context "$TF_CTX"       --parallel "$TF_PARALLEL"       "${TF_VISION_ARGS[@]}"       --no-update-check       < /dev/null > "$LOG_DIR/tensorfold-$BACKEND_PORT.log" 2>&1 &
+    record_worker "$BACKEND_PORT" "$!"
+    for _ in {1..60}; do
+      if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "$BACKEND_MODEL"; then
+        break
+      fi
+      sleep 1
+    done
+    curl -fsS -m 3 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "$BACKEND_MODEL" || {
+      print -u2 "[stack] Backend TensorFold EXL3 failed to start. See $LOG_DIR/tensorfold-$BACKEND_PORT.log"
       exit 1
     }
   fi
