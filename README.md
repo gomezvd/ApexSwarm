@@ -20,6 +20,7 @@ the interactive demos and charts. [Original presentation](ApexSwarm-Presentacion
 
 | Highlight | Reported result |
 | --- | --- |
+| **v0.3.0 (`Agentic Studio, MCP & Frontier Research v2`) (`317/317` Python + `4/4` Swift tests)** | **`LocalHarnessKit` ACP (`OpenCode v2` / `Pi` / `OMP`) + Native `apexswarm-mcp` (`4` tools)** · **Persistent `StudioBrowserLab` + 9-Tool Vision Review Agent & 1-Pass Slot Repair** · **Live-Web Deep Research v2 + 12-Archetype JEV Art Director + Visual Specialist Swarm** · **`TensorFold EXL3` Metal Driver & Automatic Multimodal Vision Routing** |
 | **v0.2.0 (`v6.2 Hydrogen Engine`) Multimodal, 3D/SDF/SVG & Code Swarm (`24.2 GB RAM`)** | **Hydrogen Challenge `6/6 = 100% PASS` (`0` console errs, `0.000` HUD overlap)** · **Plan-Injected `/v1/completions` (`469 tok/s`, `2×–2.7×` speedup)** · **Visual-First `2×2` Concept-to-3D (`Wave 0A→0B→1`), WebGL2 SDF Raymarching, 2.5D Sprite-Stacking, Verlet Continuum, `CIELAB` Neural-Bézier + IK SVG, Deep Research UI & `ComponentSwarm` (`284/284` tests)** |
 | **v0.1.4 (`v5.1 Hybrid-Jev Unified`) full benchmark suite (`24.2 GB RAM`)** | **`v3.1-extreme`: 96.0/100 (`23/24` full pass, 5/6 pillars 100%)** · **LiveCodeBench: `37/40` (`92.5%`)** · **AIME 2025: `26/30` (`86.7%` single-pass)** · **MMLU-Pro STEM: `90/100` (`90.0%` @ `55.8 s`, `1.79×` faster)** · **Real Tool-Calling: `6/6` (`100%`, `0` schema errors)** |
 | **v0.1.3 (v5 Hybrid-Jev Unified) LiveCodeBench record (`40/40`)** | **37/40 (92.5% ± 4.16%)** at `158.0 s/prob` (`+2.5 pts`, `1.27×` faster vs v4 Balanced `36/40 = 90.0%`), with **`24.2–24.7 GB` total RAM** (`Inkling-2-Mini` + unified `Qwen3.5-4B` Jev/Tier-0) and **`0.20–0.60 s`** everyday replies |
@@ -27,7 +28,23 @@ the interactive demos and charts. [Original presentation](ApexSwarm-Presentacion
 | Gain vs single-lane baseline (Splash 1.7.3) | **+44.75 points** (`52.00 → 96.75`), 4/6 pillars at 100%, 27% faster than v3 Balanced |
 | v4 default-model shootout (`24/24` single pass) | **Inkling-2-Mini (96.75 · ~19.5 GB)** beats Hybrid Dual-Brain (`81.08 · ~40 GB`) by **+15.67 pts** and Clover (`64.82 · 23.0m`) by **+31.93 pts** |
 | Four-turn agentic debugging | **9.26 s**, within a six-scenario suite with 6/6 passes and zero ApexSwarm JSON-schema errors |
-| Distributable installers (`v0.2.0`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.2.0.dmg`) + Windows ZIP (`installers/ApexSwarm-Windows-Installer-0.2.0.zip`) + Python wheel (`installers/apexswarm-0.2.0-py3-none-any.whl`) |
+| Distributable installers (`v0.3.0`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.3.0.dmg`) + Windows ZIP (`installers/ApexSwarm-Windows-Installer-0.3.0.zip`) + Python wheel (`installers/apexswarm-0.3.0-py3-none-any.whl`) |
+
+## Release v0.3.0 — Agentic Studio (`LocalHarnessKit` ACP + `apexswarm-mcp`), Persistent `StudioBrowserLab` Review Agent, Frontier Deep Research v2 & `TensorFold EXL3`
+
+`v0.3.0` elevates ApexSwarm into a complete **Agentic Studio & Multi-Engine Orchestration Platform**:
+- **Embedded Agentic Harness (`LocalHarnessKit` ACP) & Native MCP Server (`inkling_lab/mcp_server.py`):** embeds `OpenCode v2`, `Pi`, and `OMP` directly inside `ApexSwarm Control.app` via `ACPHarnessSession` and live `WorkspaceFileWatcher`, backed by a zero-dependency stdio MCP server (`apexswarm-mcp` v0.3.0) exposing `apex_synthesize_artifact`, `apex_visual_audit`, `apex_verify_code`, and `apex_generate_image` with strict HTML5/SVG artifact validation.
+- **Persistent `StudioBrowserLab` & 9-Tool Vision Critic Review Agent (`studio_browser_lab.py`, `studio_review_agent.py`):** persistent headless Chromium inspection lab with `__APEX_DEBUG__` runtime telemetry hooks, 9-tool surgical DOM/JS repair + Vision Critic scoring, 3-layer speculative cascade repair, and 1-pass incremental slot editing for follow-up HTML modifications.
+- **Frontier Deep Research v2, Semantic JEV Art Director & Visual Specialist Swarm (`research_pipeline.py`, `research_visuals.py`, `design_craft.py`):** live multi-source web grounding (Bing News, Google News, arXiv + full-article body extraction), 1-token JEV semantic intent arbiter (local & `/v1/decisions`), 12-archetype editorial Art Director, Lead Frontier Analyst + parallel Visual Specialist Swarm (bespoke SVG diagrams, SVG data charts, and local FLUX hero imagery), progressive SSE executive briefings, and `24K` HTML5 dossier completion guards.
+- **Multi-Engine & Multimodal Hardening (`TensorFold EXL3` + Vision Routing):** native `tensorfold` (`dflash2-nvfp4-32k` EXL3 Metal) backend support, automatic multimodal `image_url` routing to Vision-capable fast lanes when paired with text-only primary reasoners (`DeepSeek`, `Muse`, `Clover`, `Codestral`, `Kimi`), bilingual 3D scene/diorama `web_app` routing, on-demand `.venv-flux` bootstrap, and **`317/317` Python unit/integration tests + `4/4` Swift `LocalHarnessKitTests` passing** (`58/58` SSOT files synchronized with `0` drift).
+
+### Prebuilt Installers (`v0.3.0`)
+
+Prebuilt distributable installers are included under [`installers/`](installers/)
+with checksums in [`installers/SHA256SUMS.txt`](installers/SHA256SUMS.txt):
+- **macOS (Apple Silicon):** `installers/ApexSwarm-Control-Installer-0.3.0.dmg`
+- **Windows (portable bundle):** `installers/ApexSwarm-Windows-Installer-0.3.0.zip`
+- **Python wheel:** `installers/apexswarm-0.3.0-py3-none-any.whl`
 
 ## Release v0.2.0 — ApexSwarm v6.2 Hydrogen Engine (Visual-First 3D/WebGL2 SDF/2.5D/Verlet, CIELAB Neural-Bézier + IK SVG, Fast Plan-Injected Completions & Deep Research Studio)
 

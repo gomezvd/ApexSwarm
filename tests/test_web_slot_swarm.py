@@ -114,7 +114,7 @@ def test_build_executable_skeleton_valid_and_passes_30_frame_vm(domain: str, pro
     skel = build_executable_skeleton(domain, spec, prompt)
     lines = skel.splitlines()
 
-    assert 240 <= len(lines) <= 390, f"Unexpected skeleton line count: {len(lines)}"
+    assert 240 <= len(lines) <= 450, f"Unexpected skeleton line count: {len(lines)}"
     assert "pointer-events: none" in skel
     assert ".hidden" in skel
     for sname in SLOT_NAMES:

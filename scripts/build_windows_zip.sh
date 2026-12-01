@@ -41,9 +41,11 @@ fi
 for sf in "$ROOT/scripts"/apex_*.py(N); do
   cp "$sf" "$STAGE/ApexSwarm-Windows/scripts/${sf:t}"
 done
-if [[ -f "$ROOT/scripts/swarm_code_utils.py" ]]; then
-  cp "$ROOT/scripts/swarm_code_utils.py" "$STAGE/ApexSwarm-Windows/scripts/swarm_code_utils.py"
-fi
+for extra_sf in swarm_code_utils.py mflux_server.py; do
+  if [[ -f "$ROOT/scripts/$extra_sf" ]]; then
+    cp "$ROOT/scripts/$extra_sf" "$STAGE/ApexSwarm-Windows/scripts/$extra_sf"
+  fi
+done
 cp -R "$ROOT/windows/"* "$STAGE/ApexSwarm-Windows/windows/"
 
 # Convenience root launcher inside the zip
