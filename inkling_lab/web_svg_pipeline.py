@@ -673,6 +673,8 @@ async def run_web_app_pipeline(
                 p4_kwargs["backend_url"] = b_url
             if "fast_backend_chat" in p4_params:
                 p4_kwargs["fast_backend_chat"] = fast_chat_fn
+            if "vision_backend_chat" in p4_params and hasattr(proxy, "vision_backend_chat"):
+                p4_kwargs["vision_backend_chat"] = proxy.vision_backend_chat
             p4_res = await web_slot_swarm.run_path4_slot_tournament(
                 lambda pl: proxy._backend_chat(pl, use_fast=False),
                 proxy.backend_model,
@@ -780,14 +782,17 @@ async def run_web_app_pipeline(
             sub_msgs = tool_opt.build_shared_prefix_web_messages(
                 shared_sys_contract, prompt, bp_hint.strip(), angle
             )
+        _bm_low = str(getattr(proxy, "backend_model", "") or "").lower()
+        _lane_eff = "low" if "muse" in _bm_low else web_efforts[i % len(web_efforts)]
+        _lane_tb = 256 if "muse" in _bm_low else cprof.get("web_thinking_budgets", (256, 512, 768, 1024))[i % len(cprof.get("web_thinking_budgets", (256, 512, 768, 1024)))]
         return proxy._backend_chat(
             {
                 "model": proxy.backend_model,
                 "messages": sub_msgs,
                 "max_tokens": max_tok,
                 "temperature": (0.35, 0.5, 0.65, 0.45)[i % 4],
-                "reasoning_effort": web_efforts[i % len(web_efforts)],
-                "thinking_token_budget": cprof.get("web_thinking_budgets", (256, 512, 768, 1024))[i % len(cprof.get("web_thinking_budgets", (256, 512, 768, 1024)))],
+                "reasoning_effort": _lane_eff,
+                "thinking_token_budget": _lane_tb,
             },
             use_fast=False,
         )
@@ -971,8 +976,9 @@ async def run_web_app_pipeline(
                 visual_judge.render_artifact_preview(top_cands[1], kind="web_app", timeout_sec=6.0),
             )
             if r0.ok and r1.ok:
+                _vis_fn = getattr(proxy, "vision_backend_chat", None) or (lambda pl: proxy._backend_chat(pl, use_fast=False))
                 vj = await visual_judge.visual_pairwise_judge(
-                    lambda pl: proxy._backend_chat(pl, use_fast=False),
+                    _vis_fn,
                     proxy.backend_model,
                     prompt,
                     {"code": top_cands[0], "render": r0, "kind": "web_app"},

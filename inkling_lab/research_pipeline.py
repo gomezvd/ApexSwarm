@@ -395,7 +395,11 @@ async def run_research_pipeline(
     )
     k_lanes = 2 if is_eco else (4 if level in ("deep", "ultra") else 3)
     lane_max_tok = 3072 if (is_eco or level == "balanced") else 4096
-    synth_max_tok = min(max(int(body.get("max_tokens") or 0), int(cprof.get("max_tok_exec") or 10240)), 12288)
+    synth_max_tok = (
+        max(int(body.get("max_tokens") or 0), int(cprof.get("max_tok_exec") or 16384), 24576)
+        if wants_html
+        else min(max(int(body.get("max_tokens") or 0), int(cprof.get("max_tok_exec") or 10240)), 12288)
+    )
     allowed_urls = extract_context_urls(messages)
 
     # Phase 1: Orthogonal research decomposition (+ parallel Art Director when HTML is requested -> 0s overhead!)
@@ -474,9 +478,10 @@ async def run_research_pipeline(
     async def _run_research_lane(idx: int) -> dict[str, Any]:
         # Lane 0 ALWAYS uses the frontier backend_model (never downgraded to fast 35B) for true frontier depth!
         lane_use_fast = use_fast_balanced and idx > 0
+        _is_muse_bm = "muse" in str(getattr(proxy, "backend_model", "") or "").lower()
         if level in ("deep", "ultra"):
-            eff = ("medium", "medium", "high", "medium")[idx % 4]
-            tb = 1024
+            eff = ("medium", "low", "low", "low")[idx % 4] if _is_muse_bm else ("medium", "medium", "high", "medium")[idx % 4]
+            tb = 512 if _is_muse_bm else 1024
         else:
             eff = "none" if lane_use_fast else "low"
             tb = 0
@@ -673,8 +678,12 @@ async def run_research_pipeline(
     )
 
     use_fast_phase3 = use_fast_balanced and wants_html
-    synth_effort = "high" if level in ("deep", "ultra") else ("none" if use_fast_phase3 else "medium")
-    synth_think_cap = 0 if use_fast_phase3 else (2048 if level in ("deep", "ultra") else 1024)
+    if wants_html:
+        synth_effort = "none" if use_fast_phase3 else "low"
+        synth_think_cap = 0 if use_fast_phase3 else 512
+    else:
+        synth_effort = "high" if level in ("deep", "ultra") else "medium"
+        synth_think_cap = 2048 if level in ("deep", "ultra") else 1024
     synth_out = await proxy._backend_chat(
         {
             "model": proxy.backend_model,
@@ -699,6 +708,57 @@ async def run_research_pipeline(
             final_txt = await proxy._recover_truncated_scratchpad(prompt, s_reason, agg_usage)
     if not final_txt and analyses:
         final_txt = analyses[0][1]
+
+    # Guard against truncated HTML editorial dossiers (missing closing </html>)
+    if (
+        wants_html
+        and final_txt
+        and ("<!doctype html" in final_txt.lower() or "<html" in final_txt.lower())
+        and "</html>" not in final_txt.lower()
+    ):
+        await on_progress(
+            "[ApexSwarm · Deep Research · HTML Guard] Completing truncated HTML5 editorial dossier cleanly...\n"
+        )
+        m_fence = re.search(r"```(?:html)?\s*\n(.*)", final_txt, flags=re.I | re.S)
+        partial_html = (m_fence.group(1) if m_fence else final_txt).rstrip()
+        partial_html = re.sub(r"\n?```\s*$", "", partial_html)
+        ctx_snip = (
+            partial_html[:4000] + "\n<!-- ... -->\n" + partial_html[-18000:]
+            if len(partial_html) > 22000
+            else partial_html
+        )
+        cont_out = await proxy._backend_chat(
+            {
+                "model": proxy.backend_model,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": "You are completing a truncated self-contained HTML5 research dossier. "
+                        "Output ONLY the exact remaining HTML/CSS/JS lines to append directly after the last line "
+                        "so every open tag, table, section, and script closes cleanly with </body></html>. "
+                        "Do NOT repeat earlier lines or wrap in markdown fences.",
+                    },
+                    {
+                        "role": "user",
+                        "content": f"Truncated HTML5 dossier so far (continue seamlessly from the exact last character):\n{ctx_snip}",
+                    },
+                ],
+                "max_tokens": 12288,
+                "temperature": 0.2,
+                "reasoning_effort": "none" if use_fast_phase3 else "low",
+                "thinking_token_budget": 0,
+            },
+            use_fast=use_fast_phase3,
+        )
+        _add_swarm_usage(agg_usage, cont_out.get("usage") or {})
+        tail_txt = (((cont_out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        tail_txt = re.sub(r"^```(?:html)?\s*\n", "", tail_txt, flags=re.I)
+        tail_txt = re.sub(r"\n?```\s*$", "", tail_txt)
+        merged_html = partial_html + ("\n" + tail_txt if tail_txt else "\n</body>\n</html>")
+        if "</html>" not in merged_html.lower():
+            merged_html += "\n</body>\n</html>"
+        final_txt = f"```html\n{merged_html}\n```"
+        finish = "stop"
 
     # Phase 4: Deterministic anti-hallucination URL/citation gate
     final_txt, removed_urls = audit_fabricated_citations(final_txt, allowed_urls)

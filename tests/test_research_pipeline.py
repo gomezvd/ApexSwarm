@@ -251,3 +251,114 @@ def test_spanish_hard_and_quant_and_typescript_routing():
     })
     assert d_ts.tier == "apex_deep"
     assert d_ts.problem_kind == "general"  # Not misrouted to `node --check` plain JS sandbox
+
+
+def test_muse_text_only_vision_routing_and_image_strip():
+    from inkling_lab import apex_server
+
+    proxy = apex_server.ApexSwarmProxy(
+        backend_url="http://127.0.0.1:18944",
+        backend_model="muse-spark-open-816b-a42b-nvfp4",
+        backend_engine="hybrid",
+        fast_backend_url="http://127.0.0.1:18944",
+        fast_backend_model="qwen3-6-35b-a3b",
+    )
+    assert proxy._primary_model_is_text_only() is True
+    assert proxy._fast_model_supports_vision() is True
+
+    # Multimodal payload sent to use_fast=False strips raw image_url blocks for text-only Muse
+    mm_payload = {
+        "model": proxy.backend_model,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Build layout"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+                ],
+            }
+        ],
+    }
+    prepped_primary = proxy._prepare_backend_payload(mm_payload, use_fast=False)
+    assert isinstance(prepped_primary["messages"][0]["content"], str)
+    assert "Build layout" in prepped_primary["messages"][0]["content"]
+
+    # Multimodal payload sent via vision_backend_chat routes to fast vision lane (preserving image_url!)
+    routed_flags = []
+
+    async def fake_backend_chat(pl, *, use_fast=False):
+        routed_flags.append(use_fast)
+        prepped = proxy._prepare_backend_payload(pl, use_fast=use_fast)
+        return {"prepped": prepped}
+
+    proxy._backend_chat = fake_backend_chat  # type: ignore[method-assign]
+    res = asyncio.run(proxy.vision_backend_chat(mm_payload))
+    assert routed_flags == [True]
+    assert isinstance(res["prepped"]["messages"][0]["content"], list)
+
+
+def test_research_html_dossier_low_effort_and_truncation_guard(monkeypatch):
+    async def fake_live_web(_queries, _on_prog):
+        return "[Live Web Search Results]\n1. [News] RSA Test\n   URL: https://real.org/rsa", {"https://real.org/rsa"}
+
+    monkeypatch.setattr(research_pipeline, "_live_web_search_grounding", fake_live_web)
+    calls = []
+
+    class TruncatingHtmlProxy:
+        backend_model = "muse-spark-open-816b"
+        is_hybrid = False
+
+        async def _backend_chat(self, payload, *, use_fast=False):
+            calls.append((payload, use_fast))
+            sys_c = payload["messages"][0]["content"]
+            if "principal research strategist" in sys_c:
+                return {
+                    "choices": [{"message": {"content": '{"sub_questions":["Q1","Q2"]}'}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 20, "total_tokens": 40},
+                }
+            if "senior research editor" in sys_c:
+                return {
+                    "choices": [{
+                        "message": {
+                            "content": "```html\n<!DOCTYPE html><html><body><h1>RSA-2048</h1><p>See https://real.org/rsa"
+                        },
+                        "finish_reason": "length",
+                    }],
+                    "usage": {"prompt_tokens": 200, "completion_tokens": 500, "total_tokens": 700},
+                }
+            if "completing a truncated self-contained HTML5 research dossier" in sys_c:
+                return {
+                    "choices": [{
+                        "message": {"content": "</p></body></html>"},
+                        "finish_reason": "stop",
+                    }],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
+                }
+            return {
+                "choices": [{"message": {"content": "Analytical notes."}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 40, "total_tokens": 90},
+            }
+
+    async def on_prog(_m):
+        pass
+
+    messages = [{"role": "user", "content": "Investiga RSA-2048 y genera un informe HTML completo"}]
+    cprof = routing.resolve_compute_profile({"model": "apex-swarm-max", "reasoning_effort": "high"})
+    msg, finish, _usage = asyncio.run(
+        research_pipeline.run_research_pipeline(
+            TruncatingHtmlProxy(),
+            {"model": "apex-swarm-max", "messages": messages},
+            messages,
+            messages[0]["content"],
+            "",
+            cprof,
+            on_prog,
+        )
+    )
+    assert finish == "stop"
+    assert "</html>" in msg["content"].lower()
+    assert "https://real.org/rsa" in msg["content"]
+    synth_call = next(p for p, _ in calls if "senior research editor" in p["messages"][0]["content"])
+    assert synth_call["reasoning_effort"] == "low"
+    assert synth_call["max_tokens"] >= 24576
+

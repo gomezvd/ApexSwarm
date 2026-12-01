@@ -3548,6 +3548,7 @@ async def run_path4_slot_tournament(
     run_playtest_guard: bool | None = None,
     enable_visual_tiebreak: bool | None = None,
     fast_backend_chat: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
+    vision_backend_chat: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
     backend_url: str | None = None,
     quorum_grace_sec: float = 6.5,
     domain_override: str | None = None,
@@ -4070,7 +4071,7 @@ async def run_path4_slot_tournament(
             )
             if r0.ok and r1.ok:
                 vj = await visual_judge.visual_pairwise_judge(
-                    backend_chat,
+                    vision_backend_chat or backend_chat,
                     backend_model,
                     prompt,
                     {"code": combo0_html, "render": r0, "kind": "web_app"},

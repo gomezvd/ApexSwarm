@@ -65,10 +65,13 @@ _HARD_PROMPT_RE = re.compile(
     re.I,
 )
 _WEB_APP_RE = re.compile(
-    r"(\bhtml5?\b|\bcanvas\b|\bwebgl\b|\bweb\s+app\b|\bsingle[- ]file\s+html\b|\binteractive\s+(?:app|page|ui|dashboard|visualization|simulator|game|tool|editor)\b|"
-    r"\b(?:create|build|make|design)\s+(?:a|an|the)\s+(?:[\w-]+\s+){0,5}(?:game|clone|app|application|dashboard|webpage|website|widget|simulator|visualizer|calculator|editor|ui)\b|"
+    r"(\bhtml5?\b|\bcanvas\b|\bwebgl\b|\bthree\.?js\b|\bweb\s+app\b|\bsingle[- ]file\s+html\b|"
+    r"\binteractive\s+(?:3d\s+)?(?:app|page|ui|dashboard|visualization|simulator|game|tool|editor|scene|diorama|world)\b|"
+    r"\b(?:escena|scene|mundo|world|entorno|environment|diorama|visor|viewer)\s+(?:interactiva\s+|interactivo\s+)?(?:en\s+)?3d\b|"
+    r"\b3d\s+(?:[\w-]+\s+){0,2}(?:scene|world|diorama|environment|viewer|simulation|game|landscape|bridge|island)\b|"
+    r"\b(?:create|build|make|design|generate)\s+(?:a|an|the)\s+(?:[\w-]+\s+){0,5}(?:game|clone|app|application|dashboard|webpage|website|widget|simulator|visualizer|calculator|editor|ui|3d\s+scene|diorama)\b|"
     r"\b(?:clon|clone|juego|game)\b[^\n]{0,40}\b(?:pac-?man|tetris|snake|pong|breakout|arkanoid|space\s+invaders|flappy|asteroids|minesweeper|2048|sudoku|chess|ajedrez)\b|"
-    r"\b(?:construy[eé](?:me|nos)?|cr[eé]a(?:me|nos)?|haz(?:me|nos)?|diseñ[aá](?:me)?)\b[^\n]{0,50}\b(?:clon|juego|p[aá]gina|web|html|aplicaci[oó]n|simulador|pac-?man|tetris|snake|pong)\b)",
+    r"\b(?:genera(?:me|nos)?|construy[eé](?:me|nos)?|cr[eé]a(?:me|nos)?|haz(?:me|nos)?|diseñ[aá](?:me)?)\b[^\n]{0,55}\b(?:clon|juego|p[aá]gina|web|html|aplicaci[oó]n|simulador|escena\s+3d|diorama|pac-?man|tetris|snake|pong)\b)",
     re.I,
 )
 _IMAGE_GEN_RE = re.compile(
@@ -1005,7 +1008,7 @@ def classify_turn(
         p_kind = "json"
     elif (
         _IMAGE_GEN_RE.search(last_user)
-        and not re.search(r"\b(python|javascript|typescript|c[oó]digo|code|funci[oó]n|html|css|svg)\b", last_user, re.I)
+        and not re.search(r"\b(python|javascript|typescript|c[oó]digo|code|funci[oó]n|html|css|svg|three\.?js|webgl|interactiv[oa]?|escena\s+(?:[\w-]+\s+){0,2}3d|3d\s+(?:[\w-]+\s+){0,2}(?:scene|escena|diorama|world|mundo))\b", last_user, re.I)
         and (not has_images or last_user.lower().startswith(("/image", "/imagen", "/img")))
     ):
         p_kind = "image_gen"

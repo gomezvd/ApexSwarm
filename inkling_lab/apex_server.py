@@ -632,6 +632,13 @@ class ApexSwarmProxy:
             )
         )
 
+    def _primary_model_is_text_only(self) -> bool:
+        bm_low = str(self.backend_model or "").lower()
+        return any(
+            k in bm_low
+            for k in ("deepseek", "muse", "clover", "codestral", "qwen3-coder", "kimi-k3", "inkling-small")
+        )
+
     def _prepare_backend_payload(self, payload: dict[str, Any], *, use_fast: bool = False) -> dict[str, Any]:
         p = dict(payload)
         routed_fast = bool(use_fast and self.is_hybrid)
@@ -639,8 +646,10 @@ class ApexSwarmProxy:
         p["model"] = target_model
         tm_low = str(target_model or "").lower()
         is_fast_nonthink = (self.resolved_engine == "clover") or routed_fast
-        is_text_only_fast = (self.resolved_engine == "clover") or (
-            routed_fast and ("clover" in tm_low) and not self._fast_model_supports_vision()
+        is_text_only_target = (
+            (self.resolved_engine == "clover")
+            or (routed_fast and ("clover" in tm_low) and not self._fast_model_supports_vision())
+            or (not routed_fast and self._primary_model_is_text_only())
         )
         if is_fast_nonthink:
             # Fast backend optimal settings: non-thinking mode + recommended sampling (top_p=0.95, top_k=20)
@@ -649,7 +658,7 @@ class ApexSwarmProxy:
             p.pop("k_schedule", None)
             p.setdefault("top_p", 0.95)
             p.setdefault("top_k", 20)
-        if is_text_only_fast:
+        if is_text_only_target:
             # Strip multimodal image blocks gracefully if any (text-only MoE fast backends like Clover)
             msgs = p.get("messages")
             if isinstance(msgs, list):
@@ -669,9 +678,7 @@ class ApexSwarmProxy:
 
     async def vision_backend_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Route multimodal image_url calls to the Vision-capable lane (preferring multimodal fast lane when primary is text-only)."""
-        bm_low = str(self.backend_model or "").lower()
-        primary_is_text_only = any(k in bm_low for k in ("deepseek", "clover", "codestral", "qwen3-coder"))
-        if primary_is_text_only and self._fast_model_supports_vision():
+        if self._primary_model_is_text_only() and self._fast_model_supports_vision():
             return await self._backend_chat(payload, use_fast=True)
         if self._fast_model_supports_vision() and payload.get("prefer_fast_vision"):
             p2 = dict(payload)
@@ -1261,6 +1268,12 @@ class ApexSwarmProxy:
                 )
                 stage_b_max = max(gen_max_tok, 12288) if cprof["level"] != "balanced" else gen_max_tok
 
+                _route_vis_fast = (
+                    _messages_have_images(messages)
+                    and self._primary_model_is_text_only()
+                    and self._fast_model_supports_vision()
+                )
+
                 async def _run_lane(idx_lane: int) -> dict[str, Any]:
                     return await self._backend_chat(
                         {
@@ -1269,7 +1282,8 @@ class ApexSwarmProxy:
                             "max_tokens": stage_b_max,
                             "temperature": 0.35 if idx_lane == 0 else 0.65,
                             "reasoning_effort": gen_efforts[idx_lane % len(gen_efforts)],
-                        }
+                        },
+                        use_fast=_route_vis_fast,
                     )
 
                 b_coros = [_run_lane(start_idx + j) for j in range(rem_lanes)]
@@ -2007,11 +2021,12 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 )
             )
             # Never delegate tool-calling turns to a secondary fast model without schema verification (fixes T2_strict_schema & T3_lru_agent_loop)
+            _has_imgs_t0 = _messages_have_images(body.get("messages") or [])
+            _vis_fast_t0 = _has_imgs_t0 and proxy._primary_model_is_text_only() and proxy._fast_model_supports_vision()
             use_fast_t0 = bool(
                 proxy.is_hybrid
                 and not _has_tools
-                and not _messages_have_images(body.get("messages") or [])
-                and not _small_fast_blocked
+                and (_vis_fast_t0 or (not _has_imgs_t0 and not _small_fast_blocked))
             )
             t0_url = proxy.fast_backend_url if use_fast_t0 else proxy.backend_url
             t0_body = dict(body)
