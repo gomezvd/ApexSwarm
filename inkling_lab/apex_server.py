@@ -209,6 +209,9 @@ class ApexSwarmProxy:
             self._total_vram_gb = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / (1024 ** 3)
         self._models_ok_cache: bool = False
         self._models_cache_ts: float = 0.0
+        self._backend_context_length: int | None = None
+        self._backend_max_output_tokens: int | None = None
+        self._fast_backend_context_length: int | None = None
         self._backend_pid_cache: int | None = None
         self._backend_mem_cache_gb: float = 0.0
         self._backend_rss_cache_gb: float = 0.0
@@ -218,6 +221,27 @@ class ApexSwarmProxy:
             self.soft_deadline_s: float = max(120.0, float(os.environ.get("APEX_SOFT_DEADLINE_S", "540") or "540"))
         except Exception:
             self.soft_deadline_s = 540.0
+
+    def effective_context_length(self, *, use_fast: bool = False) -> int:
+        try:
+            env_ctx = int(os.environ.get("APEX_MAX_CONTEXT", "0") or 0)
+        except Exception:
+            env_ctx = 0
+        fallback = 65536 if self.resolved_engine in ("splash", "clover", "hybrid", "strata", "llamacpp", "tensorfold") else 131072
+        if use_fast:
+            fast_cap = self._fast_backend_context_length or self._backend_context_length or fallback
+            if env_ctx >= 16384:
+                return min(env_ctx, fast_cap) if self._fast_backend_context_length else env_ctx
+            return fast_cap
+        backend_cap = self._backend_context_length
+        if env_ctx >= 16384:
+            return min(env_ctx, backend_cap) if backend_cap else env_ctx
+        return backend_cap or fallback
+
+    def effective_max_output_tokens(self) -> int:
+        if self._backend_max_output_tokens and self._backend_max_output_tokens >= 4096:
+            return min(32768, self._backend_max_output_tokens)
+        return 32768
 
     def _get_heavy_stage_b_sem(self) -> asyncio.Semaphore:
         loop_id = id(asyncio.get_running_loop())
@@ -433,14 +457,29 @@ class ApexSwarmProxy:
                     ok = True
                     data = await r.json()
                     rows = data.get("data") or []
+                    matched_ctx = 0
+                    matched_out = 0
+                    first_ctx = 0
+                    first_out = 0
+                    target_mid = (self.backend_model or "").strip().lower()
                     for row in rows:
                         if not isinstance(row, dict):
                             continue
                         if isinstance(row.get("telemetry"), dict):
                             self._kapitsa_telemetry = dict(row["telemetry"])
+                        row_ctx = int(row.get("context_length") or row.get("max_input_tokens") or 0)
+                        row_out = int(row.get("max_output_tokens") or 0)
+                        row_mid = str(row.get("id") or "").strip().lower()
+                        if row_ctx > 0:
+                            if first_ctx == 0:
+                                first_ctx = row_ctx
+                                first_out = row_out
+                            if target_mid and row_mid == target_mid:
+                                matched_ctx = row_ctx
+                                matched_out = row_out
                         if self._resolved_engine == "auto":
                             ob = str(row.get("owned_by") or "").lower()
-                            mid = str(row.get("id") or "").lower()
+                            mid = row_mid
                             if ob == "tensorfold":
                                 self._resolved_engine = "tensorfold"
                             elif ob == "strata":
@@ -453,6 +492,12 @@ class ApexSwarmProxy:
                                 self._resolved_engine = "splash"
                             elif sys.platform != "darwin":
                                 self._resolved_engine = "llamacpp"
+                    disc_ctx = matched_ctx or first_ctx
+                    disc_out = matched_out or first_out
+                    if disc_ctx >= 16384:
+                        self._backend_context_length = disc_ctx
+                    if disc_out >= 4096:
+                        self._backend_max_output_tokens = disc_out
         except Exception:
             ok = False
         self._models_ok_cache = ok
@@ -487,6 +532,26 @@ class ApexSwarmProxy:
             async with sess.get(f"{self.fast_backend_url}/v1/models", timeout=aiohttp.ClientTimeout(total=2)) as r:
                 if r.status == 200:
                     ok = True
+                    try:
+                        data = await r.json()
+                        rows = data.get("data") or []
+                        fast_mid = (self.fast_backend_model or "").strip().lower()
+                        matched_ctx = 0
+                        first_ctx = 0
+                        for row in rows:
+                            if not isinstance(row, dict):
+                                continue
+                            row_ctx = int(row.get("context_length") or row.get("max_input_tokens") or 0)
+                            if row_ctx > 0:
+                                if first_ctx == 0:
+                                    first_ctx = row_ctx
+                                if fast_mid and str(row.get("id") or "").strip().lower() == fast_mid:
+                                    matched_ctx = row_ctx
+                        disc_fast = matched_ctx or first_ctx
+                        if disc_fast >= 16384:
+                            self._fast_backend_context_length = disc_fast
+                    except Exception:
+                        pass
         except Exception:
             ok = False
         self._fast_ok_cache = ok
@@ -691,7 +756,7 @@ class ApexSwarmProxy:
                     else:
                         clean_msgs.append(m)
                 p["messages"] = clean_msgs
-        _max_ctx = int(os.environ.get("APEX_MAX_CONTEXT", "65536") or 65536)
+        _max_ctx = self.effective_context_length(use_fast=use_fast)
         if _max_ctx > 0 and isinstance(p.get("messages"), list):
             p, _ctx_meta = tool_opt.fit_request_to_context(p, max_context=_max_ctx, min_completion=1024, safety_margin=512)
         return p
@@ -711,6 +776,10 @@ class ApexSwarmProxy:
     async def _backend_chat(self, payload: dict[str, Any], *, use_fast: bool = False) -> dict[str, Any]:
         sess = await self.session()
         routed_fast = bool(use_fast and self.is_hybrid)
+        if self._backend_context_length is None:
+            await self._probe_splash_ready()
+        if routed_fast and self._fast_backend_context_length is None:
+            await self._probe_fast_ready()
         target_url = self.fast_backend_url if routed_fast else self.backend_url
         p = self._prepare_backend_payload(payload, use_fast=routed_fast)
         p["stream"] = False
@@ -1822,10 +1891,17 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
     @app.get("/v1/models")
     async def list_models():
         # Exact IALocal metadata contract consumed by `ialocal_client_metadata.py`, OpenCode 2, Pi, and omp!
-        ctx_len = 65536 if proxy.resolved_engine in ("splash", "clover", "hybrid", "strata", "llamacpp") else 131072
+        if proxy._backend_context_length is None:
+            await proxy._probe_splash_ready()
+        if proxy.is_hybrid and proxy._fast_backend_context_length is None:
+            await proxy._probe_fast_ready()
+        ctx_len = proxy.effective_context_length(use_fast=False)
+        fast_ctx_len = proxy.effective_context_length(use_fast=True) if proxy.is_hybrid else ctx_len
+        max_out = proxy.effective_max_output_tokens()
         modalities = ["text"] if proxy.resolved_engine == "clover" else ["text", "image"]
 
-        def _row(mid: str, desc: str) -> dict[str, Any]:
+        def _row(mid: str, desc: str, row_ctx: int | None = None) -> dict[str, Any]:
+            c = row_ctx if row_ctx is not None else ctx_len
             return {
                 "id": mid,
                 "object": "model",
@@ -1834,8 +1910,8 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 "state": "ready",
                 "loaded": True,
                 "active": True,
-                "context_length": ctx_len,
-                "max_output_tokens": 32768,
+                "context_length": c,
+                "max_output_tokens": min(max_out, max(4096, c // 2)),
                 "input_modalities": modalities,
                 "reasoning_efforts": ["none", "low", "medium", "high", "xhigh"],
             }
@@ -1843,9 +1919,9 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         return {
             "object": "list",
             "data": [
-                _row(MODEL_AUTO, "Adaptive Compute-Optimal ApexSwarm (Fast 1L / Tool-Swarm / Deep Sandbox Swarm)"),
-                _row(MODEL_MAX, "Full Multi-Lane ApexSwarm (20-lane PlanSearch + Sandbox CodeT + Spec Audit)"),
-                _row(MODEL_FAST, "Direct 1-Lane Speculative Fast Path (for titles, smol, routine reads)"),
+                _row(MODEL_AUTO, "Adaptive Compute-Optimal ApexSwarm (Fast 1L / Tool-Swarm / Deep Sandbox Swarm)", ctx_len),
+                _row(MODEL_MAX, "Full Multi-Lane ApexSwarm (20-lane PlanSearch + Sandbox CodeT + Spec Audit)", ctx_len),
+                _row(MODEL_FAST, "Direct 1-Lane Speculative Fast Path (for titles, smol, routine reads)", fast_ctx_len),
             ],
         }
 
@@ -2062,6 +2138,10 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             )
             if _concise_ov:
                 t0_body.update(_concise_ov)
+            if proxy._backend_context_length is None:
+                await proxy._probe_splash_ready()
+            if use_fast_t0 and proxy._fast_backend_context_length is None:
+                await proxy._probe_fast_ready()
             fwd = proxy._prepare_backend_payload(t0_body, use_fast=use_fast_t0)
             sess = await proxy.session()
             if stream:
@@ -2086,6 +2166,15 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                                 yield raw
                     except (asyncio.CancelledError, ConnectionResetError, aiohttp.ClientConnectionResetError):
                         return
+                    except Exception as exc:
+                        err_chunk = {
+                            "id": f"chatcmpl-err-{int(time.time()*1000)}",
+                            "object": "chat.completion.chunk",
+                            "created": int(time.time()),
+                            "model": proxy.backend_model,
+                            "choices": [{"index": 0, "delta": {"content": f"\n[Error de conexión con el backend: {exc}]"}, "finish_reason": "stop"}],
+                        }
+                        yield f"data: {json.dumps(err_chunk, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode("utf-8")
                     finally:
                         proxy._inflight.pop(rid, None)
                         dt_fast = time.perf_counter() - t_s0
