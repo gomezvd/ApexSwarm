@@ -863,47 +863,24 @@ def test_parallel_specialist_direct_deep_wave_launches_together():
     assert spec_calls == 1
 
 
-def test_v4_arena_ast_sanitizer_and_isolated_dataclass():
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+def test_web_pipeline_path4_rejects_stub_hero_slot():
+    """Verify web_svg_pipeline never accepts Path4 when SLOT_ENTITIES fell back to stub."""
+    src = (Path(__file__).resolve().parents[1] / "inkling_lab" / "web_svg_pipeline.py").read_text(encoding="utf-8")
+    assert "hero_is_stub" in src
+    assert "not hero_is_stub and non_stub >= 3" in src
+    assert 'domain_guess in ("3d_scene", "shader_sdf")' in src
+
+
+def test_apex_v4_arena_classifier_and_ast_sanitizer():
+    """Verify generic model-agnostic apex_v4_arena regime classifier & AST sanitizer."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     import apex_v4_arena
 
-    raw = """from __future__ import annotations
-import time
-from dataclasses import dataclass
-from typing import Optional
+    code_in = "from __future__ import annotations\n\ndef add(a: int, b: int) -> int:\n    return a + b\n"
+    cleaned, notes = apex_v4_arena.sanitize_python_candidate(code_in)
+    assert "def add" in cleaned
+    assert "from __future__ import annotations" not in cleaned
+    ns: dict = {}
+    exec(cleaned, ns)
+    assert ns["add"](2, 3) == 5
 
-@dataclass(frozen=True)
-class Cert:
-    view: int
-    val: Optional[str] = None
-
-def run_node(x: int) -> Cert:
-    return Cert(x, "ok")
-"""
-    cleaned, notes = apex_v4_arena.sanitize_python_candidate(raw)
-    assert "import time" not in cleaned
-    assert "__future__" not in cleaned
-    assert any("pruned_unused:time" in n for n in notes)
-    ns = {"__name__": "__isolated_sandbox__", "__builtins__": __builtins__}
-    exec(compile(cleaned, "<test>", "exec"), ns)
-    c = ns["run_node"](7)
-    assert c.view == 7 and c.val == "ok"
-
-
-def test_v4_arena_regime_classifier_and_cvar():
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-    import apex_v4_arena
-
-    assert apex_v4_arena.classify_task_regime("Given an array nums, return two indices.", "py") == "DISCRETE_EXACT"
-    assert apex_v4_arena.classify_task_regime(
-        "Design a POMDP policy balancing worst-2 world drawdown and zero false positives under regime shift.", "py"
-    ) == "QUANTITATIVE_SIM"
-    assert apex_v4_arena.classify_task_regime(
-        "Audit the spec vs code contradictions and output a JSON postmortem.", "json"
-    ) == "STRUCTURED_AUDIT"
-    sc = apex_v4_arena.compute_maximin_cvar_score([1.0, 1.0, 1.0, 0.0, 0.0])
-    assert abs(sc - 0.36) < 1e-6

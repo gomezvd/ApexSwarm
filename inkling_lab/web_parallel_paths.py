@@ -788,9 +788,9 @@ async def run_path1_visual_grounded(
                 user=str(text_messages[1]["content"]),
                 injected_plan=injected_plan,
                 code_fence_lang="html",
-                max_tokens=11264,
+                max_tokens=14336,
                 temperature=lane_temps[lane_idx % len(lane_temps)],
-                timeout_sec=95.0,
+                timeout_sec=150.0,
             )
         if ref_data_url:
             base_msgs = build_shared_prefix_web_messages(

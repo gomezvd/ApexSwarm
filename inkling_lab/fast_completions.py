@@ -85,7 +85,8 @@ def _normalize_completion_code(raw_text: str, code_fence_lang: str) -> str:
             body_html = "<!DOCTYPE html>\n" + body_html
         if "</html>" not in body_html.lower():
             if "<script" in body_html.lower() and body_html.lower().count("<script") > body_html.lower().count("</script"):
-                body_html += "\n</script>\n</body>\n</html>"
+                # Leave truncated JS unclosed so downstream auto-completion can finish it cleanly
+                pass
             elif "<body" in body_html.lower() and "</body>" not in body_html.lower():
                 body_html += "\n</body>\n</html>"
             else:
@@ -101,7 +102,8 @@ def _normalize_completion_code(raw_text: str, code_fence_lang: str) -> str:
     lang_low = code_fence_lang.lower()
     if lang_low == "html" and ("<!doctype html" in cleaned.lower() or "<html" in cleaned.lower()) and "</html>" not in cleaned.lower():
         if "<script" in cleaned.lower() and cleaned.lower().count("<script") > cleaned.lower().count("</script"):
-            cleaned += "\n</script>\n</body>\n</html>"
+            # Leave truncated JS unclosed so downstream auto-completion can finish it cleanly
+            pass
         elif "<body" in cleaned.lower() and "</body>" not in cleaned.lower():
             cleaned += "\n</body>\n</html>"
         else:

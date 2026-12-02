@@ -1,0 +1,1250 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ApexSwarm — Orquestación Multi-Modelo Verificada en Sandbox · Arquitectura, Versiones y Benchmarks</title>
+<style>
+  :root {
+    --bg: #07090e;
+    --bg2: #0c1018;
+    --card: #111622;
+    --card2: #161d2d;
+    --card3: #1c2538;
+    --border: rgba(148, 163, 184, 0.15);
+    --border-hi: rgba(56, 189, 248, 0.48);
+    --t1: #f1f5f9;
+    --t2: #94a3b8;
+    --t3: #64748b;
+    --blue: #38bdf8;
+    --violet: #a78bfa;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --rose: #fb7185;
+    --cyan: #22d3ee;
+    --radius: 14px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    background:
+      radial-gradient(1100px 540px at 12% -8%, rgba(56, 189, 248, 0.11), transparent 60%),
+      radial-gradient(960px 500px at 88% 4%, rgba(167, 139, 250, 0.10), transparent 58%),
+      radial-gradient(900px 600px at 50% 100%, rgba(52, 211, 153, 0.06), transparent 60%),
+      var(--bg);
+    color: var(--t1);
+    font-family: var(--sans);
+    line-height: 1.62;
+    min-height: 100vh;
+  }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    font-family: var(--mono);
+    font-size: 0.85em;
+    background: rgba(56, 189, 248, 0.10);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    color: #bae6fd;
+    padding: 1px 6px;
+    border-radius: 6px;
+  }
+
+  /* Navigation */
+  .topbar {
+    position: sticky; top: 0; z-index: 80;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    background: rgba(7, 9, 14, 0.84);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1280px; margin: 0 auto; padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; letter-spacing: -0.02em;
+  }
+  .brand-dot {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--blue), var(--violet), var(--emerald));
+    box-shadow: 0 0 16px rgba(56, 189, 248, 0.75);
+  }
+  .brand-pill {
+    font-size: 11px; font-weight: 700; padding: 2px 9px; border-radius: 999px;
+    background: rgba(52, 211, 153, 0.14); border: 1px solid rgba(52, 211, 153, 0.35); color: #a7f3d0;
+  }
+  .nav-links { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 13px; }
+  .nav-links a { color: var(--t2); font-weight: 600; transition: color .15s; }
+  .nav-links a:hover { color: var(--t1); text-decoration: none; }
+  .nav-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn-ghost {
+    font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 9px;
+    border: 1px solid var(--border); background: var(--card); color: var(--t1);
+    transition: all .15s; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn-ghost:hover { border-color: var(--border-hi); background: var(--card2); text-decoration: none; }
+
+  /* Layout */
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 36px 24px 96px; }
+  section { margin-top: 68px; scroll-margin-top: 82px; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.09em;
+    color: var(--blue); margin-bottom: 10px;
+  }
+  h1 {
+    font-size: clamp(30px, 4.4vw, 50px); line-height: 1.1; letter-spacing: -0.03em;
+    font-weight: 850; max-width: 1020px;
+  }
+  .grad {
+    background: linear-gradient(100deg, #38bdf8 0%, #a78bfa 48%, #34d399 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .lead { margin-top: 16px; font-size: 17px; color: var(--t2); max-width: 900px; }
+  h2 { font-size: clamp(22px, 2.6vw, 31px); letter-spacing: -0.02em; font-weight: 800; margin-bottom: 8px; }
+  .sec-sub { color: var(--t2); font-size: 15px; max-width: 880px; margin-bottom: 24px; }
+
+  /* Hero KPI strip */
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 14px; margin-top: 28px;
+  }
+  .kpi {
+    background: linear-gradient(180deg, rgba(22, 29, 45, 0.9), rgba(17, 22, 34, 0.95));
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px;
+    position: relative; overflow: hidden;
+  }
+  .kpi::before {
+    content: ""; position: absolute; inset: 0 auto auto 0; width: 100%; height: 2px;
+    background: linear-gradient(90deg, var(--blue), var(--violet), var(--emerald));
+    opacity: 0.75;
+  }
+  .kpi-val { font-size: 28px; font-weight: 850; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .kpi-lbl { font-size: 12.5px; font-weight: 700; color: var(--t1); margin-top: 4px; }
+  .kpi-note { font-size: 12px; color: var(--t2); margin-top: 4px; }
+
+  /* Cards & Grids */
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; }
+  @media (max-width: 640px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 22px; transition: border-color .18s, transform .18s;
+  }
+  .card:hover { border-color: rgba(148, 163, 184, 0.3); }
+  .card h3 { font-size: 17px; font-weight: 750; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .card p { font-size: 14px; color: var(--t2); }
+  .tag {
+    display: inline-flex; align-items: center; font-size: 11px; font-weight: 700;
+    padding: 2px 8px; border-radius: 999px; letter-spacing: 0.02em;
+  }
+  .tag-blue { background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.32); }
+  .tag-violet { background: rgba(167, 139, 250, 0.14); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.32); }
+  .tag-emerald { background: rgba(52, 211, 153, 0.14); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.32); }
+  .tag-amber { background: rgba(251, 191, 36, 0.14); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.32); }
+  .tag-rose { background: rgba(251, 113, 133, 0.14); color: #fda4af; border: 1px solid rgba(251, 113, 133, 0.32); }
+
+  /* Interactive Architecture Pipeline */
+  .pipe-wrap {
+    background: var(--bg2); border: 1px solid var(--border); border-radius: 16px; padding: 22px;
+  }
+  .pipe-steps {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px;
+  }
+  @media (max-width: 1020px) { .pipe-steps { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 600px) { .pipe-steps { grid-template-columns: repeat(2, 1fr); } }
+  .pipe-node {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 13px 12px; cursor: pointer; text-align: left; color: var(--t1);
+    transition: all .16s; position: relative;
+  }
+  .pipe-node:hover { border-color: var(--border-hi); background: var(--card2); }
+  .pipe-node.active {
+    border-color: var(--blue);
+    background: linear-gradient(180deg, rgba(56, 189, 248, 0.14), rgba(167, 139, 250, 0.08));
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.32);
+  }
+  .pipe-num { font-family: var(--mono); font-size: 11px; color: var(--blue); font-weight: 700; }
+  .pipe-title { font-size: 13.5px; font-weight: 750; margin-top: 3px; }
+  .pipe-meta { font-size: 11.5px; color: var(--t2); margin-top: 3px; }
+  .pipe-detail {
+    margin-top: 16px; background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 20px; display: grid; grid-template-columns: 1.35fr 1fr; gap: 20px;
+  }
+  @media (max-width: 820px) { .pipe-detail { grid-template-columns: 1fr; } }
+  .pipe-code {
+    background: #070a10; border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px; font-family: var(--mono); font-size: 12.2px; color: #cbd5e1;
+    overflow-x: auto; white-space: pre; line-height: 1.55;
+  }
+
+  /* Orthogonality Matrix */
+  .matrix-tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-top: 14px; }
+  .matrix-tbl th, .matrix-tbl td {
+    padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left;
+  }
+  .matrix-tbl th {
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--t2);
+    background: rgba(15, 23, 42, 0.55);
+  }
+  .num { text-align: right !important; font-variant-numeric: tabular-nums; font-family: var(--mono); }
+  .score-hi { color: var(--emerald); font-weight: 700; }
+  .score-mid { color: var(--amber); font-weight: 600; }
+  .score-lo { color: var(--rose); font-weight: 600; }
+
+  /* Version Editions */
+  .edition-card {
+    background: linear-gradient(180deg, var(--card2), var(--card));
+    border: 1px solid var(--border); border-radius: 16px; padding: 24px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .edition-card.featured {
+    border-color: rgba(56, 189, 248, 0.45);
+    box-shadow: 0 12px 36px rgba(8, 145, 178, 0.12);
+  }
+  .spec-list { list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; color: var(--t2); }
+  .spec-list li strong { color: var(--t1); }
+  .sub-profiles {
+    margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border);
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  }
+  .sub-prof {
+    background: rgba(7, 9, 14, 0.55); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 12px; font-size: 12px;
+  }
+  .sub-prof .sp-name { font-weight: 750; color: var(--t1); margin-bottom: 3px; }
+  .sub-prof .sp-desc { color: var(--t2); line-height: 1.45; }
+
+  /* Benchmark Pillars */
+  .pillar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+  .pillar-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px;
+  }
+  .pillar-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .pillar-tasks {
+    margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);
+    font-size: 12.3px; color: var(--t2); display: flex; flex-direction: column; gap: 4px;
+  }
+  .pillar-tasks code { font-size: 11px; }
+
+  /* Interactive Dashboard: Pareto + Pillar Bars + Leaderboard */
+  .dash-controls {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  .filter-group { display: flex; gap: 6px; flex-wrap: wrap; }
+  .flt-btn {
+    border: 1px solid var(--border); background: var(--card); color: var(--t2);
+    font-size: 12.5px; font-weight: 700; padding: 7px 13px; border-radius: 9px; cursor: pointer;
+    transition: all .15s;
+  }
+  .flt-btn:hover { color: var(--t1); border-color: var(--border-hi); }
+  .flt-btn.active {
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(167, 139, 250, 0.22));
+    color: var(--t1); border-color: var(--blue);
+  }
+  .chart-panel {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 20px;
+    position: relative;
+  }
+  .pareto-svg { width: 100%; height: 390px; display: block; overflow: visible; }
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 120; opacity: 0;
+    background: rgba(12, 16, 24, 0.96); border: 1px solid var(--border-hi);
+    border-radius: 10px; padding: 10px 13px; font-size: 12.5px; color: var(--t1);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55); transition: opacity .12s; max-width: 320px;
+  }
+  .pillar-bars-wrap { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; }
+  .pbar-row { display: grid; grid-template-columns: 155px 1fr; gap: 14px; align-items: center; }
+  @media (max-width: 640px) { .pbar-row { grid-template-columns: 1fr; gap: 6px; } }
+  .pbar-label { font-size: 13px; font-weight: 700; color: var(--t1); }
+  .pbar-tracks { display: flex; flex-direction: column; gap: 5px; }
+  .pbar-line { display: grid; grid-template-columns: 185px 1fr 48px; gap: 8px; align-items: center; font-size: 11.5px; }
+  .pbar-name { color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pbar-bg { height: 9px; background: rgba(148, 163, 184, 0.12); border-radius: 999px; overflow: hidden; }
+  .pbar-fill { height: 100%; border-radius: 999px; transition: width .35s ease; }
+
+  .table-wrap {
+    overflow-x: auto; background: var(--card); border: 1px solid var(--border);
+    border-radius: 16px; margin-top: 20px;
+  }
+  .lb-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 880px; }
+  .lb-table th, .lb-table td { padding: 11px 13px; border-bottom: 1px solid var(--border); }
+  .lb-table th {
+    background: rgba(12, 16, 24, 0.85); color: var(--t2); font-size: 11.5px;
+    text-transform: uppercase; letter-spacing: 0.05em; cursor: pointer; user-select: none;
+  }
+  .lb-table th:hover { color: var(--t1); }
+  .lb-table tr.swarm-row { background: rgba(56, 189, 248, 0.05); }
+  .lb-table tr:hover { background: rgba(148, 163, 184, 0.07); }
+
+  .formula-box {
+    background: #070a10; border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px 18px; margin-top: 16px; font-size: 13.5px; color: var(--t2);
+  }
+  footer {
+    margin-top: 72px; padding-top: 26px; border-top: 1px solid var(--border);
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 14px;
+    color: var(--t3); font-size: 13px;
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>ApexSwarm</span>
+      <span class="brand-pill">v5.2 Cross-Family Verified</span>
+    </div>
+    <nav class="nav-links">
+      <a href="#proyecto">Proyecto</a>
+      <a href="#arquitectura">Arquitectura</a>
+      <a href="#versiones">Ediciones Locales (48GB · 128GB)</a>
+      <a href="#benchmarks">Suite v3.1-extreme</a>
+      <a href="#resultados">Resultados &amp; Pareto</a>
+    </nav>
+    <div class="nav-right">
+      <a class="btn-ghost" href="./apexswarm_architecture.html">Deep-Dive Técnico →</a>
+      <a class="btn-ghost" href="./apexswarm_showcase.html">Demos Técnicas →</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- HERO / PROYECTO -->
+  <section id="proyecto" style="margin-top: 12px;">
+    <div class="eyebrow">Ingeniería de Inferencia Test-Time · 100% Local en Apple Silicon</div>
+    <h1>
+       Inteligencia de Frontera Local mediante <span class="grad">Enjambres Ortogonales Verificados en Sandbox</span>
+    </h1>
+    <p class="lead">
+      <strong>ApexSwarm v0.3.1 (v5.2)</strong> combina múltiples modelos locales complementarios en un único servidor OpenAI-compatible
+      (<code>/v1/chat/completions</code>) que planifica desde ángulos disjuntos, escribe sus propias suites de pruebas ciegas,
+      ejecuta código en un sandbox aislado del sistema operativo y desempata mediante <strong>francotiradores inter-familia</strong>
+      sin enviar un solo token a la nube.
+    </p>
+
+    <div class="kpi-grid" id="hero-kpis">
+      <div class="kpi">
+        <div class="kpi-val" style="color: var(--emerald);" id="kpi-max-iq">97.8 / 100</div>
+        <div class="kpi-lbl">Récord Local S-Tier en v3.1-extreme</div>
+        <div class="kpi-note"><code>97.8</code> a <code>53 tok/s</code> en <code>128 GB Max-IQ</code> · <code>94.6</code> en <code>22m</code> (<code>128 GB Turbo</code>) · <code>87.4</code> en <code>48 GB</code>.</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val" style="color: var(--blue);">665 tok/s</div>
+        <div class="kpi-lbl">Throughput Agregado M5 Max (128 GB)</div>
+        <div class="kpi-note">8 carriles <code>EXL3 2.50bpw + DFlash2</code> sobre NAX Tensor Units en solo <code>9.61 GB</code> RSS + especialistas co-residentes.</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val" style="color: var(--violet);">&lt; 1 GiB</div>
+        <div class="kpi-lbl">VRAM en Reposo en Portátil 48 GB</div>
+        <div class="kpi-note">Dual-Splash 1.7.3 con <code>int8-KV</code> + FFN en ANE (2.8× prefill) logrando <strong>100% Algo, 100% Debug y 83.5/100 Real-Work</strong>.</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val" style="color: var(--amber);">100% Local</div>
+        <div class="kpi-lbl">Oráculo Mecánico &amp; Privacidad Total</div>
+        <div class="kpi-note">Sandbox Python 3 / Node.js, auditor dual de aserciones, <code>DiffProbe</code>, <code>Tool-Swarm</code> y <code>0</code> dependencias externas.</div>
+      </div>
+    </div>
+
+    <div class="grid-3" style="margin-top: 22px;">
+      <div class="card">
+        <h3><span class="tag tag-blue">Tesis 01</span> Ortogonalidad &gt; Fuerza Bruta</h3>
+        <p>
+          Muestrear 16 veces el mismo modelo repite sus mismos puntos ciegos. Combinar familias distintas en local
+          (<code>Inkling-2-Mini</code> + <code>Qwen3.8-27B Q4/G64</code> + <code>Qwen3.8-Flash-Next 125B</code>) cubre los fallos correlacionados de cada arquitectura.
+        </p>
+      </div>
+      <div class="card">
+        <h3><span class="tag tag-emerald">Tesis 02</span> Prueba Ejecutable de Cero Confianza</h3>
+        <p>
+          Ningún candidato gana por retórica. El orquestador sintetiza suites atómicas ciegas, audita matemáticamente cada
+          <code>assert</code> con dos auditores independientes, ejecuta todos los cruces en paralelo y construye generadores
+          de contraejemplo con fuerza bruta cuando hay empate.
+        </p>
+      </div>
+      <div class="card">
+        <h3><span class="tag tag-violet">Tesis 03</span> Cómputo Adaptativo + Sabores Multi-Modelo</h3>
+        <p>
+          Un router <code>JEV</code> de 1 token (~60 ms sobre <code>Qwen3.5-4B/9B + DFlash2</code>) responde al instante turnos
+          triviales, inyecta un tercer modelo de acento (<code>--accent-backend-url</code>) para riqueza arquitectónica/web y reserva el enjambre profundo para problemas extremos.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ARQUITECTURA INTERACTIVA -->
+  <section id="arquitectura">
+    <div class="eyebrow">Pipeline Interno · 6 Etapas Deterministas</div>
+    <h2>Arquitectura de Ejecución de ApexSwarm v5.2</h2>
+    <p class="sec-sub">
+      Haz clic en cualquier etapa del pipeline para inspeccionar cómo fluye una petición desde el router de 1 token hasta la
+      verificación inter-familia y la reparación guiada por contraejemplo.
+    </p>
+
+    <div class="pipe-wrap">
+      <div class="pipe-steps" id="pipe-steps"></div>
+      <div class="pipe-detail" id="pipe-detail"></div>
+    </div>
+
+    <!-- Matriz empírica de ortogonalidad -->
+    <div class="card" style="margin-top: 20px;">
+      <h3>Matriz Empírica de Complementariedad Inter-Familia (Por qué 3 Cerebros &gt; 1)</h3>
+      <p style="margin-bottom: 8px;">
+        Puntuaciones reales medidas en solitario frente al enjambre combinado sobre tareas críticas del catálogo
+        <code>v3.1-extreme</code>. Donde una familia tropieza, otra aporta un candidato ejecutable exacto que el sandbox selecciona mecánicamente:
+      </p>
+      <div style="overflow-x: auto;">
+        <table class="matrix-tbl">
+          <thead>
+            <tr>
+              <th>Tarea / Dominio Crítico</th>
+              <th class="num">Inkling-2-Mini (Solo)</th>
+              <th class="num">Qwen3.8-27B Q4 (Solo)</th>
+              <th class="num">Qwen3.8-Flash-Next 125B (Solo)</th>
+              <th class="num">ApexSwarm v5.2 (Combinado)</th>
+              <th>Mecanismo que resuelve el cruce</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>S1_mini_sql_having</code> · Motor SQL en Memoria</td>
+              <td class="num score-mid">50% (2.0 / 4.0)</td>
+              <td class="num score-hi">100% (4.0 / 4.0)</td>
+              <td class="num score-lo">0% (0.0 / 4.0 en 4 quants)</td>
+              <td class="num score-hi">100% (4.0 / 4.0)</td>
+              <td>Francotirador denso <code>Qwen3.8-27B</code> pasa todas las suites SQL de precedencia y <code>HAVING</code></td>
+            </tr>
+            <tr>
+              <td><code>S4_js_nested_tx_store</code> · Store Undo/Redo Node.js</td>
+              <td class="num score-hi">100% (4.0 / 4.0)</td>
+              <td class="num score-lo">25% (1.0 / 4.0)</td>
+              <td class="num score-hi">100% (4.0 / 4.0)</td>
+              <td class="num score-hi">100% (4.0 / 4.0)</td>
+              <td>Carriles paralelos de <code>Inkling-2-Mini</code> + <code>Flash-Next 125B</code> validados en <code>node:assert/strict</code></td>
+            </tr>
+            <tr>
+              <td><code>T1_mvcc_tx_5bugs_surgical</code> · 5 Bugs Ocultos MVCC</td>
+              <td class="num score-hi">100% (4.0 / 4.0)</td>
+              <td class="num score-mid">75% (3.0 / 4.0)</td>
+              <td class="num score-hi">100% (4.0 / 4.0)</td>
+              <td class="num score-hi">100% (4.0 / 4.0)</td>
+              <td>Candidatos de parche paralelos (primario + especialista + acento) probados contra suite reproductora</td>
+            </tr>
+            <tr>
+              <td><code>B2_sliding_window_limiter</code> · Clock Skew Bugfix</td>
+              <td class="num score-mid">75% en v5.1 (3.8 / 5.0)</td>
+              <td class="num score-hi">100% (5.0 / 5.0)</td>
+              <td class="num score-mid">75% (3.8 / 5.0)</td>
+              <td class="num score-hi">100% (5.0 / 5.0)</td>
+              <td><code>DiffProbe</code> detecta divergencia en timestamps no monótonos y selecciona la cota exacta</td>
+            </tr>
+            <tr>
+              <td><code>E. Mate/Geom</code> (<code>M1–M3</code> Olímpica + 3D)</td>
+              <td class="num score-mid">39–56% Solo</td>
+              <td class="num score-lo">25% Solo</td>
+              <td class="num score-mid">17–58% Solo</td>
+              <td class="num score-hi">100% (12.0 / 12.0)</td>
+              <td><code>structured()</code> escribe scripts Python exactos y exige consenso entre programas con AST distinto</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- VERSIONES DEFINITIVAS DE APEXSWARM -->
+  <section id="versiones">
+    <div class="eyebrow">Ediciones Definitivas · ApexSwarm v0.3.1 (v5.2) · 100% Local Apple Silicon</div>
+    <h2>Las 3 Configuraciones Definitivas de ApexSwarm</h2>
+    <p class="sec-sub">
+      <code>start_apexswarm_stack.sh</code> selecciona automáticamente la configuración óptima según la memoria unificada y la generación de GPU Apple Silicon.
+    </p>
+
+    <div class="grid-3">
+      <!-- 48 GB ECO-VRAM -->
+      <div class="edition-card">
+        <div>
+          <span class="tag tag-violet">Portátil · Apple M1–M4 · 48 GB</span>
+          <h3 style="margin-top: 10px; font-size: 20px;">ApexSwarm 48 GB · Eco-VRAM</h3>
+        </div>
+        <p style="font-size: 13.8px; color: var(--t2);">
+          Diseñada para trabajar todo el día en un MacBook Pro de 48 GB con <strong>&lt; 1 GiB de VRAM en reposo</strong> y recarga en frío en 6s.
+        </p>
+        <ul class="spec-list">
+          <li><strong>Primario (<code>:18888</code>):</strong> <code>Splash 1.7.3</code> · <code>Inkling-2-Mini NVFP4 + DFlash2</code> (<code>4L</code>, <code>int8-KV</code>, <code>idle-release=30s</code>).</li>
+          <li><strong>Especialista (<code>:18962</code>):</strong> <code>Splash 1.7.3</code> · <code>Qwen3.8-27B Q4/G64 --language-only</code> (<code>int8-KV</code>, <strong>ANE-FFN 2.8× prefill</strong>, <code>idle-release=12s</code>).</li>
+          <li><strong>Router JEV (<code>:18938</code>):</strong> <code>Qwen3.5-4B + DFlash2</code> (<code>openai_1tok</code>).</li>
+          <li><strong>Resultados Certificados:</strong> <strong>87.4 / 100</strong> en 24 tareas full (<code>100%</code> Algo &amp; Debug) y <strong>83.5 / 100</strong> en Trabajo Real (<code>30/30</code> WebApp Canvas).</li>
+        </ul>
+        <div class="sub-profiles">
+          <div class="sub-prof">
+            <div class="sp-name">⚡ Perfil Definitivo</div>
+            <div class="sp-desc"><code>APEX_AGGRESSIVE_CASCADE_EXIT=1</code> activado por defecto en <code>v0.3.1</code>.</div>
+          </div>
+          <div class="sub-prof">
+            <div class="sp-name">🧊 0.82 GiB Idle</div>
+            <div class="sp-desc">Libera ambos modelos tras inactividad sin afectar al resto de apps.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 128 GB MAX-IQ -->
+      <div class="edition-card featured">
+        <div>
+          <span class="tag tag-blue">Workstation · Apple M5 Max · 128 GB</span>
+          <h3 style="margin-top: 10px; font-size: 20px;">ApexSwarm 128 GB · Max-IQ &amp; Turbo</h3>
+        </div>
+        <p style="font-size: 13.8px; color: var(--t2);">
+          Explota los 128 GB unificados y las Tensor Units NAX de M5 Max con todos los cerebros cableados en VRAM (<code>0 ms</code> swap).
+        </p>
+        <ul class="spec-list">
+          <li><strong>Modo Max-IQ (<code>APEX_128GB_MODE=maxiq</code>):</strong> <code>Splash-Inkling 8L</code> + <code>Qwen3.8-Flash-Next 125B 4bpw</code> + <code>Qwen3.5-9B</code> → <strong>97.8 / 100 a 53.0 tok/s</strong> (<code>Efic. 60.5</code>).</li>
+          <li><strong>Modo Turbo (<code>APEX_128GB_MODE=turbo</code>):</strong> <code>TensorFold EXL3 2.50bpw 8L</code> (<code>665 agg tok/s</code>) + <code>Qwen3.8-27B Q4/G64</code> + <code>Qwen3.5-9B</code> → <strong>94.6 / 100 en 22.1 min</strong>.</li>
+          <li><strong>Contexto:</strong> <code>65.536</code> tokens en primario y <code>32K–65K</code> en especialista (<code>100%</code> en auditoría 28K 5-saltos).</li>
+        </ul>
+        <div class="sub-profiles">
+          <div class="sub-prof">
+            <div class="sp-name">🏆 128GB Max-IQ</div>
+            <div class="sp-desc"><strong>97.8 IQ</strong> · 100% en 5 de los 6 pilares a <code>53 tok/s</code>.</div>
+          </div>
+          <div class="sub-prof">
+            <div class="sp-name">🚀 128GB Turbo</div>
+            <div class="sp-desc"><strong>94.6 IQ en 22 min</strong> · 665 agg tok/s sobre M5 NAX.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 128 GB COUNCIL -->
+      <div class="edition-card">
+        <div>
+          <span class="tag tag-emerald">Workstation Agéntica · Apple M5 Max · 128 GB</span>
+          <h3 style="margin-top: 10px; font-size: 20px;">ApexSwarm 128 GB · Council 4-Modelos</h3>
+        </div>
+        <p style="font-size: 13.8px; color: var(--t2);">
+          Activa <code>--accent-backend-url</code> para combinar en paralelo los 4 modelos complementarios en sesiones diarias de ingeniería con herramientas.
+        </p>
+        <ul class="spec-list">
+          <li><strong>Primario (<code>:18888</code>):</strong> <code>Splash-Inkling 8L</code> (razonamiento profundo y verificación).</li>
+          <li><strong>Especialista (<code>:18962</code>):</strong> <code>Qwen3.8-27B Q4/G64</code> (precisión procedimental, SQL y `tool_calls`).</li>
+          <li><strong>Acento (<code>:18895</code>):</strong> <code>Qwen3.8-Flash-Next 125B 4bpw</code> (riqueza arquitectónica y síntesis Web/ES).</li>
+          <li><strong>Router JEV (<code>:18939</code>):</strong> <code>Qwen3.5-9B + DFlash2</code> (respuestas instantáneas en <code>2.3s</code>).</li>
+        </ul>
+        <div class="sub-profiles">
+          <div class="sub-prof">
+            <div class="sp-name">🛠️ 30/30 Tool-Bugfix</div>
+            <div class="sp-desc">Única arquitectura 128 GB con pleno en parches multi-turno con `tools`.</div>
+          </div>
+          <div class="sub-prof">
+            <div class="sp-name">📐 25/25 Arq-ES</div>
+            <div class="sp-desc">Mayor riqueza léxica (<code>TTR=0.77</code>) y <strong>78.0/100</strong> en Trabajo Real.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- EXPLICACIÓN DE LOS BENCHMARKS -->
+  <section id="benchmarks">
+    <div class="eyebrow">Metodología de Evaluación · Cero Jueces Subjetivos</div>
+    <h2>El Catálogo <code>v3.1-extreme</code>: 6 Pilares, 24 Pruebas Extremas, 100 Puntos</h2>
+    <p class="sec-sub">
+      A diferencia de benchmarks saturados o contaminados en preentrenamiento, <code>llm_eval_catalog_v3.py</code> evalúa cada modelo
+      y cada versión de <code>ApexSwarm</code> mediante <strong>verificadores deterministas y suites ocultas ejecutables</strong> con restricciones acopladas.
+    </p>
+
+    <div class="pillar-grid">
+      <div class="pillar-card">
+        <div class="pillar-head">
+          <h3>A · Lógica Formal y Epistémica</h3>
+          <span class="tag tag-blue">16 pts · 4 tareas</span>
+        </div>
+        <p style="font-size: 13.5px; color: var(--t2);">Deducción exacta en espacios de estados acoplados donde un único desliz invalida toda la estructura.</p>
+        <div class="pillar-tasks">
+          <div><code>L1</code> Skyscraper 5×5 Latin Square (25 celdas acopladas, solución única)</div>
+          <div><code>L2</code> Lógica epistémica 8 agentes × 4 roles (65.536 estados)</div>
+          <div><code>L3</code> Traza exacta de VM recursiva con estado global y XOR (15 llamadas)</div>
+          <div><code>L4</code> 5 sistemas formales: Grundy 4-pilas, Bayes, #SAT 8-vars, Markov y Kripke S4</div>
+        </div>
+      </div>
+
+      <div class="pillar-card">
+        <div class="pillar-head">
+          <h3>B · Algoritmos y Lenguajes</h3>
+          <span class="tag tag-violet">24 pts · 5 tareas</span>
+        </div>
+        <p style="font-size: 13.5px; color: var(--t2);">Algoritmia competitiva de complejidad estricta e implementación completa de intérpretes sin atajos.</p>
+        <div class="pillar-tasks">
+          <div><code>A1</code> Min-Cost Max-Flow con costes negativos, aristas paralelas y grandes capacidades</div>
+          <div><code>A2</code> Dijkstra espacio-temporal con semáforos periódicos y <em>k</em> teleports</div>
+          <div><code>A3</code> Intérprete funcional con closures léxicos, <code>let rec</code> y cortocircuito</div>
+          <div><code>A4</code> Segment Tree Lazy (<code>assign</code> + <code>add</code> + <code>sum</code> + <code>max</code> + walk O(log N))</div>
+          <div><code>A5</code> Tarjan SCC + condensación DAG + camino máximo lex-mínimo y puentes</div>
+        </div>
+      </div>
+
+      <div class="pillar-card">
+        <div class="pillar-head">
+          <h3>C · Debugging Quirúrgico</h3>
+          <span class="tag tag-emerald">18 pts · 4 tareas</span>
+        </div>
+        <p style="font-size: 13.5px; color: var(--t2);">Localización y reparación de múltiples bugs sutiles interactuando entre sí en código de producción.</p>
+        <div class="pillar-tasks">
+          <div><code>B1</code> Búsqueda y mínimo en arrays rotados con duplicados + <code>lower/upper bound</code></div>
+          <div><code>B2</code> Rate limiter de ventana deslizante con espera exacta y <em>clock skew</em></div>
+          <div><code>B3</code> Parser CSV RFC-4180 estricto (comillas escapadas, CRLF, campos vacíos)</div>
+          <div><code>B4</code> Serializador de grafos cíclicos con JSON Pointer exacto (<code>#/a/0</code>)</div>
+        </div>
+      </div>
+
+      <div class="pillar-card">
+        <div class="pillar-head">
+          <h3>D · Ingeniería SWE (Python &amp; JS)</h3>
+          <span class="tag tag-amber">16 pts · 4 tareas</span>
+        </div>
+        <p style="font-size: 13.5px; color: var(--t2);">Construcción desde cero de motores completos cumpliendo especificaciones industriales repletas de casos borde.</p>
+        <div class="pillar-tasks">
+          <div><code>S1</code> Motor SQL en memoria (<code>WHERE</code>, <code>LIKE</code>, <code>GROUP BY</code>, <code>AVG</code>, <code>HAVING</code>)</div>
+          <div><code>S2</code> SemVer 2.0 completo con uniones <code>||</code> y regla npm prerelease opt-in</div>
+          <div><code>S3</code> Motor Git 3-Way Merge con detección exacta y marcadores de conflicto</div>
+          <div><code>S4</code> Store reactivo Node.js con Undo/Redo, transacciones anidadas y <code>subscribe</code></div>
+        </div>
+      </div>
+
+      <div class="pillar-card">
+        <div class="pillar-head">
+          <h3>E · Matemáticas y Geometría 3D</h3>
+          <span class="tag tag-rose">12 pts · 3 tareas</span>
+        </div>
+        <p style="font-size: 13.5px; color: var(--t2);">Combinatoria algebraica, teoría de números modular de exponentes gigantes y geometría computacional 3D.</p>
+        <div class="pillar-tasks">
+          <div><code>M1</code> Collares diedrales D8 (≥2/color) + Permanente 6×6 + Catalan sin <code>RRR</code></div>
+          <div><code>M2</code> Torre 7^(3^(2^11)) mod 10000 + Frobenius 4-monedas + raíces mod 315</div>
+          <div><code>M3</code> Volumen/interior de tetraedro + Möller-Trumbore Ray-Triangle + segmentos alabeados 3D</div>
+        </div>
+      </div>
+
+      <div class="pillar-card">
+        <div class="pillar-head">
+          <h3>F · Agéntico, Parches y Contexto 28K</h3>
+          <span class="tag tag-blue">14 pts · 4 tareas</span>
+        </div>
+        <p style="font-size: 13.5px; color: var(--t2);">Edición quirúrgica <code>SEARCH/REPLACE</code>, auditoría transaccional desordenada y rastreo multi-salto en repositorios largos.</p>
+        <div class="pillar-tasks">
+          <div><code>T1</code> Parche quirúrgico de 5 bugs en base de datos MVCC Snapshot-Isolation sin pistas</div>
+          <div><code>T2</code> Auditoría financiera multi-divisa FX dinámico con 23 eventos Hold/Capture/Release</div>
+          <div><code>T3</code> Planificador óptimo de DAG (12 tareas × 3 workers × 3 locks + cooldown)</div>
+          <div><code>T4</code> Auditoría de 2 bugs acoplados a 5 saltos en ~28K tokens (14 módulos + 3 pistas falsas)</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="formula-box">
+      <strong style="color: var(--t1);">Clasificación y Métricas Oficiales:</strong>
+      <strong>IQ Score (0–100)</strong> suma los puntos verificados exactamente sobre 100.0 (<code>S-Tier ≥ 85</code> · <code>A-Tier 75–84.9</code> · <code>B-Tier 60–74.9</code>).
+      El <strong>Índice de Eficiencia</strong> pondera calidad e interactividad logarítmica para comparar de forma justa modelos ultrarrápidos frente a enjambres profundos, midiendo tanto <code>Decode tok/s</code> del motor como <code>Tiempo Wall-Clock Total (s)</code> de las 24 pruebas.
+    </div>
+  </section>
+
+  <!-- RESULTADOS INTERACTIVOS Y FRONTERA DE PARETO -->
+  <section id="resultados">
+    <div class="eyebrow">Datos Empíricos Verificados · 100% Local Apple Silicon · M5 Max (128 GB) &amp; M4 Pro (48 GB)</div>
+    <h2>Resultados Comparativos y Frontera de Pareto</h2>
+    <p class="sec-sub">
+      Todos los puntos provienen directamente de ejecuciones locales verificadas en Apple Silicon. Filtra por plataforma, pasa el cursor sobre la frontera de Pareto y ordena por cualquier columna.
+    </p>
+
+    <div class="dash-controls">
+      <div class="filter-group" id="hw-filters">
+        <button class="flt-btn active" data-filter="all">Todos los Sistemas</button>
+        <button class="flt-btn" data-filter="swarm">Solo Enjambres ApexSwarm</button>
+        <button class="flt-btn" data-filter="128gb">Apple M5 Max · 128 GB</button>
+        <button class="flt-btn" data-filter="48gb">Apple M4 Pro · 48 GB</button>
+        <button class="flt-btn" data-filter="solo">Modelos Individuales (Baseline)</button>
+      </div>
+      <div style="font-size: 12.5px; color: var(--t2);">
+        Eje X: <strong style="color: var(--t1);">Velocidad Wall-Clock (más rápido a la derecha →)</strong> · Eje Y: <strong style="color: var(--t1);">IQ Score (0–100)</strong>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="chart-panel">
+        <h3 style="font-size: 16px; margin-bottom: 6px;">Frontera de Pareto: Inteligencia (IQ) vs Tiempo Total Suite</h3>
+        <p style="font-size: 12.5px; color: var(--t2); margin-bottom: 10px;">
+          Azul = <code>128 GB M5 Max</code> · Violeta = <code>48 GB M4 Pro</code> · Ámbar = <code>Modelos Individuales</code>.
+        </p>
+        <svg class="pareto-svg" id="pareto-svg" viewBox="0 0 600 360"></svg>
+      </div>
+
+      <div class="chart-panel">
+        <h3 style="font-size: 16px; margin-bottom: 6px;">Desglose por los 6 Pilares (% de Acierto Exacto)</h3>
+        <p style="font-size: 12.5px; color: var(--t2); margin-bottom: 8px;">
+          Comparación directa entre nuestras ediciones locales definitivas (128 GB y 48 GB) y sus modelos base en solitario.
+        </p>
+        <div class="pillar-bars-wrap" id="pillar-bars"></div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="lb-table" id="lb-table">
+        <thead>
+          <tr>
+            <th data-sort="rank">#</th>
+            <th data-sort="name">Sistema / Configuración</th>
+            <th data-sort="hw">Hardware</th>
+            <th class="num" data-sort="iq">IQ (0-100) ↓</th>
+            <th class="num" data-sort="A">A. Lógica</th>
+            <th class="num" data-sort="B">B. Algo</th>
+            <th class="num" data-sort="C">C. Debug</th>
+            <th class="num" data-sort="D">D. SWE</th>
+            <th class="num" data-sort="E">E. Mate</th>
+            <th class="num" data-sort="F">F. Agéntico</th>
+            <th class="num" data-sort="tps">Decode tok/s</th>
+            <th class="num" data-sort="sec">Tiempo Suite</th>
+            <th class="num" data-sort="eff">Índ. Efic.</th>
+          </tr>
+        </thead>
+        <tbody id="lb-tbody"></tbody>
+      </table>
+    </div>
+
+    <!-- Trabajo Diario Real & Escalado Local -->
+    <div class="grid-3" style="margin-top: 22px;">
+      <div class="card">
+        <h3><span class="tag tag-violet">48 GB Eco-VRAM</span> Trabajo Diario Real</h3>
+        <ul class="spec-list">
+          <li><strong>Real-Work v1:</strong> <span class="score-hi">83.5 / 100</span> (<code>30/30</code> WebApp Canvas 35 frames, <code>25/25</code> Arq-ES).</li>
+          <li><strong>v3.1-extreme (24t full):</strong> <span class="score-hi">87.4 / 100</span> (<code>100%</code> Algo &amp; Debug, <code>82.5%</code> SWE).</li>
+          <li><strong>Huella en reposo:</strong> <code>0.82 GiB</code> VRAM con <code>idle-release</code> automático + ANE-FFN.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="tag tag-blue">128 GB M5 Max</span> Récord Local &amp; Council</h3>
+        <ul class="spec-list">
+          <li><strong>128 GB Max-IQ:</strong> <span class="score-hi">97.8 / 100</span> a <code>53.0 tok/s</code> (<code>100%</code> en 5 de los 6 pilares).</li>
+          <li><strong>128 GB Turbo (M5-NAX):</strong> <span class="score-hi">94.6 / 100</span> en solo <code>22.1 min</code> (<code>1.329s</code>).</li>
+          <li><strong>128 GB Council 4-Modelos:</strong> <span class="score-hi">78.0 / 100</span> Real-Work con <strong>30/30 en Tool-Bugfix</strong> y <code>TTR=0.77</code>.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="tag tag-emerald">Escalado Físico</span> M5 NAX 1L → 20L</h3>
+        <ul class="spec-list">
+          <li><strong>1 carril (1L):</strong> <code>228.0 tok/s</code> decode · TTFT <code>0.12s</code> · <code>9.60 GB</code> RSS.</li>
+          <li><strong>8 carriles (8L):</strong> <span class="score-hi">665.3 tok/s</span> agregados (<code>116.5 tok/s</code>/carril) en <code>9.61 GB</code> RSS.</li>
+          <li><strong>Instalador <code>v0.3.1</code>:</strong> Mac <code>.dmg</code>, Windows <code>.zip</code> y rueda Python <code>.whl</code> listos.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div>
+      <strong>ApexSwarm v0.3.1</strong> · Orquestación Local Multi-Modelo en Apple Silicon con Verificación Ejecutable en Sandbox.
+    </div>
+    <div>
+      Documentación complementaria:
+      <a href="./apexswarm_architecture.html">Arquitectura Detallada</a> ·
+      <a href="./apexswarm_showcase.html">Demos Técnicas Interactivas</a>
+    </div>
+  </footer>
+</main>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+// === BENCHMARK_DATA_START ===
+const BENCHMARK_RUNS = [
+  {
+    id: "m5_v52_maxiq",
+    name: "ApexSwarm v5.2 · 128 GB Max-IQ (Splash-Inkling 8L + Qwen3.8-Flash-Next 125B + Qwen3.5-9B)",
+    short: "128GB Max-IQ",
+    hw: "128gb",
+    hwLabel: "M5 Max · 128 GB",
+    isSwarm: true,
+    featuredBar: true,
+    barColor: "#38bdf8",
+    iq: 97.8,
+    pillars: { A: 100, B: 100, C: 86, D: 100, E: 100, F: 100 },
+    tps: 53.0,
+    sec: 2997.2,
+    eff: 60.5,
+    statusNote: "Récord Local S-Tier · 100% en 5 de 6 pilares a 53.0 tok/s"
+  },
+  {
+    id: "m5_v52_turbo",
+    name: "ApexSwarm v5.2 · 128 GB Turbo (M5-NAX EXL3-2.50bpw 8L + Qwen3.8-27B + Qwen3.5-9B)",
+    short: "128GB Turbo NAX",
+    hw: "128gb",
+    hwLabel: "M5 Max · 128 GB",
+    isSwarm: true,
+    featuredBar: true,
+    barColor: "#22d3ee",
+    iq: 94.6,
+    pillars: { A: 100, B: 100, C: 100, D: 88, E: 88, F: 88 },
+    tps: 37.1,
+    sec: 1329.0,
+    eff: 53.4,
+    statusNote: "S-Tier local más rápido (22.1 min) · 665 agg tok/s · 73.0/100 Trabajo Real"
+  },
+  {
+    id: "m5_v51_full",
+    name: "ApexSwarm · 128 GB Suite Completa 24 Tareas (Inkling 8L + JEV)",
+    short: "128GB Full 24t",
+    hw: "128gb",
+    hwLabel: "M5 Max · 128 GB",
+    isSwarm: true,
+    featuredBar: false,
+    barColor: "#0ea5e9",
+    iq: 93.8,
+    pillars: { A: 100, B: 79, C: 93, D: 100, E: 100, F: 100 },
+    tps: 29.6,
+    sec: 4609.9,
+    eff: 49.8,
+    statusNote: "Suite completa 24 tareas verificada en M5 Max 128 GB"
+  },
+  {
+    id: "m5_v52_council",
+    name: "ApexSwarm v5.2 · 128 GB Council 4-Modelos (Inkling + Qwen3.8-27B + Flash-125B + Qwen3.5-9B)",
+    short: "128GB Council",
+    hw: "128gb",
+    hwLabel: "M5 Max · 128 GB",
+    isSwarm: true,
+    featuredBar: false,
+    barColor: "#6366f1",
+    iq: 90.6,
+    pillars: { A: 100, B: 100, C: 86, D: 100, E: 100, F: 50 },
+    tps: 36.2,
+    sec: 3201.1,
+    eff: 50.8,
+    statusNote: "Líder 128 GB en Trabajo Diario Real (78.0/100 · 30/30 Tool-Bugfix)"
+  },
+  {
+    id: "solo_sq20",
+    name: "Inkling-2-Mini SQ-20 Solo (Strata 0.2.19 · 24t full)",
+    short: "Inkling SQ-20 (Solo)",
+    hw: "128gb",
+    hwLabel: "M5 Max · 128 GB",
+    isSwarm: false,
+    featuredBar: true,
+    barColor: "#fbbf24",
+    iq: 88.0,
+    pillars: { A: 75, B: 83, C: 100, D: 100, E: 67, F: 100 },
+    tps: 62.9,
+    sec: 2394.6,
+    eff: 56.7,
+    statusNote: "Mejor modelo monolítico local individual"
+  },
+  {
+    id: "m4_v52_eco48",
+    name: "ApexSwarm v5.2 · 48 GB Eco-VRAM (Dual-Splash ANE + int8-KV · 24t full)",
+    short: "48GB Eco-VRAM",
+    hw: "48gb",
+    hwLabel: "M4 Pro · 48 GB",
+    isSwarm: true,
+    featuredBar: true,
+    barColor: "#a78bfa",
+    iq: 87.4,
+    pillars: { A: 82, B: 100, C: 100, D: 82, E: 83, F: 64 },
+    tps: 14.9,
+    sec: 5702.8,
+    eff: 37.5,
+    statusNote: "24t full · 100% Algo & Debug · 83.5/100 Real-Work (<1 GiB reposo)"
+  },
+  {
+    id: "solo_nvfp4",
+    name: "Inkling-2-Mini NVFP4+MXFP8 DFlash2 Solo (Splash · 24t full)",
+    short: "Inkling NVFP4 (Solo)",
+    hw: "128gb",
+    hwLabel: "M5 Max · 128 GB",
+    isSwarm: false,
+    featuredBar: false,
+    barColor: "#94a3b8",
+    iq: 76.0,
+    pillars: { A: 74, B: 70, C: 100, D: 68, E: 39, F: 100 },
+    tps: 112.0,
+    sec: 1092.1,
+    eff: 55.7,
+    statusNote: "Motor base primario Splash en solitario (+21.8 IQ al pasar a Max-IQ)"
+  },
+  {
+    id: "solo_qwen_next",
+    name: "Qwen3.8 Flash Next 125B-A6B 4bpw MTP Solo (24t full)",
+    short: "Qwen3.8 Flash-125B (Solo)",
+    hw: "128gb",
+    hwLabel: "M5 Max · 128 GB",
+    isSwarm: false,
+    featuredBar: false,
+    barColor: "#94a3b8",
+    iq: 75.0,
+    pillars: { A: 75, B: 79, C: 89, D: 75, E: 50, F: 71 },
+    tps: 61.1,
+    sec: 1849.3,
+    eff: 48.0,
+    statusNote: "MoE 125B-A6B en solitario"
+  },
+  {
+    id: "solo_exl3_25",
+    name: "Inkling-2-Mini EXL3 2.50bpw DFlash2 Solo (TensorFold PR5610)",
+    short: "Inkling EXL3 2.5b (Solo)",
+    hw: "128gb",
+    hwLabel: "M5 Max · 128 GB",
+    isSwarm: false,
+    featuredBar: false,
+    barColor: "#94a3b8",
+    iq: 70.4,
+    pillars: { A: 54, B: 79, C: 100, D: 31, E: 47, F: 100 },
+    tps: 144.1,
+    sec: 973.2,
+    eff: 54.4,
+    statusNote: "144 tok/s 1L · base ultrarrápida M5 (+24.2 IQ al pasar a Turbo NAX)"
+  },
+  {
+    id: "solo_qwen27",
+    name: "Qwen3.8-27B Q4/G64 DFlash2 Solo (TensorFold)",
+    short: "Qwen3.8-27B Q4 (Solo)",
+    hw: "128gb",
+    hwLabel: "M5 Max · 128 GB",
+    isSwarm: false,
+    featuredBar: true,
+    barColor: "#fb7185",
+    iq: 69.6,
+    pillars: { A: 54, B: 79, C: 89, D: 81, E: 25, F: 71 },
+    tps: 124.2,
+    sec: 1202.6,
+    eff: 52.1,
+    statusNote: "Especialista francotirador en solitario"
+  }
+];
+// === BENCHMARK_DATA_END ===
+
+const PIPELINE_STAGES = [
+  {
+    num: "01 · SYSTEM-1",
+    title: "JEV 1-Token Router",
+    meta: "~60 ms · Qwen3.5-4B",
+    desc: "Antes de gastar miles de tokens de razonamiento, el clasificador JEV evalúa complejidad esperada E[diff] y verificabilidad objetiva en una única pasada de 1 token (~60 ms). Clasifica la intención (general, web_app, svg, research, image_gen) y decide entre tres rutas: passthrough instantáneo Tier-0 (fast_direct), cascada adaptativa (hybrid_cascade) o inmersión profunda (strong_direct).",
+    guard: "Guardarraíl clave: is_small_fast_model() impide que routers compactos <=4B inyecten borradores de código en Stage-A para evitar contaminación de contexto.",
+    code: `// Ruteo probabilístico 1-token sin sobrecoste de memoria
+route = decide_jev_route(probs, policy="balanced")
+// fast_direct    -> respuesta directa 1-carril en <0.3s
+// hybrid_cascade -> Stage A rápido + salida temprana verificada
+// strong_direct  -> Direct Deep Wave + francotirador especialista`
+  },
+  {
+    num: "02 · EXPLORACIÓN",
+    title: "Parallel PlanSearch",
+    meta: "Ángulos Cognitivos Disjuntos",
+    desc: "Cuando la tarea requiere diseño algorítmico, síntesis web/SVG o razonamiento complejo, ApexSwarm lanza planes breves (60 palabras) forzando perspectivas ortogonales: invariantes algebraicos, descomposición en grafos/DP, programación defensiva de casos borde, o simulación exacta constructiva.",
+    guard: "Cancelación por quórum (gather_with_quorum): en cuanto el 70% de los carriles termina, una ventana corta de gracia corta cualquier hebra lenta rezagada.",
+    code: `ANGLES = [
+  "Focus on asymptotic complexity & exact data-structure invariants",
+  "Focus on boundary inputs, empty/singleton cases & overflow",
+  "Focus on clean state-machine transitions & referential isolation",
+  "Model via exact discrete math / constructive DP formulation"
+]`
+  },
+  {
+    num: "03 · SANDBOX CODET",
+    title: "Matriz CodeT + Auditor Dual",
+    meta: "Python 3 & Node.js Aislados",
+    desc: "El enjambre genera en paralelo tanto candidatos de solución como suites independientes de tests ciegos ejecutables. Como un LLM también puede equivocarse al inventar un assert esperado, cuando un test es disputado (algunos candidatos pasan y otros fallan), dos auditores independientes verifican a mano la aritmética del test antes de darle voto.",
+    guard: "En tareas cuantitativas y lógicas (structured), el enjambre prohíbe calcular a mano: escribe scripts Python autónomos y exige coincidencia de JSON entre programas con AST distinto.",
+    code: `# Ejecución real en sandbox OS-isolated (sin red ni escritura externa)
+matrix[cand_i][suite_j] = sandbox.execute(cand_i + "\\n" + suite_j)
+# Solo los tests matemáticamente sanos ponderan por dificultad empírica`
+  },
+  {
+    num: "04 · INTER-FAMILIA",
+    title: "Francotirador Clean-Room",
+    meta: "Qwen3.8-27B Q4/G64 · 0 Contención",
+    desc: "Aquí ocurre el salto de v5.2: una segunda familia de modelos (Qwen3.8-27B Q4/G64 a temp=0.15, serializada con _specialist_lock para 0 contención de ancho de banda Metal) genera un candidato limpio desde cero sin ver los intentos de Inkling. Cubre exactamente los puntos ciegos procedimentales (SQL HAVING, Git 3-way merge, clock skew).",
+    guard: "Doble atajo de velocidad: Wave S1 cierra al instante (cross_family_fast_hit) si Stage-A y el especialista coinciden al 100% en >=3 suites; tras Stage-B, cross_family_agrees salta rondas caras de fuzzing.",
+    code: `if stage_a_perfect and specialist_passes_all_suites:
+    # Dos familias distintas coinciden al 100% en el sandbox -> cierre inmediato
+    return emit_verified(winner, stage="cross_family_fast_hit")`
+  },
+  {
+    num: "05 · CAZA DE BUGS",
+    title: "DiffProbe & Brute Oracle",
+    meta: "Contraejemplos Exactos + ce_repair",
+    desc: "Si varios candidatos empatan al 100% en las suites iniciales, DiffProbe sintetiza entradas adversarias diseñadas específicamente para hacer divergir sus salidas. Además, Sound Brute-Force Fuzzer escribe un generador aleatorio pequeño junto con un oráculo ingenuo de fuerza bruta 100% obvio para cazar fallos ocultos.",
+    guard: "Si el fuzzer encuentra un contraejemplo real, la reparación guiada por contraejemplo (ce_repair) se envía al especialista 4-bit con el input exacto, el output esperado y el output erróneo.",
+    code: `# Contraejemplo verificado -> reparación quirúrgica inter-familia
+ce = brute_fuzzer.find_mismatch(top_candidate, naive_oracle)
+if ce:
+    fixed = await ask("ce_repair", counterexample=ce, use_specialist=True)`
+  },
+  {
+    num: "06 · AGÉNTICO",
+    title: "Tool-Swarm & Anti-Spiral",
+    meta: "OpenCode · Pi · StudioBrowserLab",
+    desc: "En sesiones de programación reales con herramientas (read, edit, write, bash, MCP), Tool-Swarm valida cada tool_call contra el JSON Schema estricto y comprueba sintaxis Python/JS antes de permitir la llamada. Si detecta un bucle de errores repetidos (Death-Spiral), inyecta un rescate limpio desde el especialista con enable_thinking=False.",
+    guard: "Para artefactos HTML/Canvas/3D, StudioBrowserLab abre el resultado en navegador headless, captura errores de consola y pasa un crítico visual multimodal.",
+    code: `// Validación previa a ejecutar cualquier herramienta en el repo del usuario
+validate_tool_calls(candidate.tool_calls, tools_schema)
+if detect_death_spiral(messages):
+    rescue = await specialist_rescue_lane(messages, enable_thinking=False)`
+  }
+];
+
+function renderPipeline() {
+  const stepsEl = document.getElementById("pipe-steps");
+  const detailEl = document.getElementById("pipe-detail");
+  let activeIdx = 3; // Highlight Stage 04 Cross-Family Sniper by default
+
+  function draw() {
+    stepsEl.innerHTML = PIPELINE_STAGES.map((s, idx) => `
+      <button class="pipe-node ${idx === activeIdx ? "active" : ""}" data-idx="${idx}">
+        <div class="pipe-num">${s.num}</div>
+        <div class="pipe-title">${s.title}</div>
+        <div class="pipe-meta">${s.meta}</div>
+      </button>
+    `).join("");
+
+    const cur = PIPELINE_STAGES[activeIdx];
+    detailEl.innerHTML = `
+      <div>
+        <div class="eyebrow" style="margin-bottom:6px;">${cur.num} · ${cur.meta}</div>
+        <h3 style="font-size:19px; margin-bottom:8px;">${cur.title}</h3>
+        <p style="font-size:14.2px; color:var(--t2); margin-bottom:12px;">${cur.desc}</p>
+        <div style="font-size:13px; color:#a7f3d0; background:rgba(52,211,153,0.09); border:1px solid rgba(52,211,153,0.28); padding:10px 12px; border-radius:9px;">
+          <strong>✓ Invariante de fiabilidad:</strong> ${cur.guard}
+        </div>
+      </div>
+      <div class="pipe-code">${cur.code}</div>
+    `;
+
+    stepsEl.querySelectorAll(".pipe-node").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activeIdx = Number(btn.dataset.idx);
+        draw();
+      });
+    });
+  }
+  draw();
+}
+
+let currentFilter = "all";
+let sortKey = "iq";
+let sortAsc = false;
+
+function filteredRuns() {
+  return BENCHMARK_RUNS.filter(r => {
+    if (currentFilter === "swarm") return r.isSwarm;
+    if (currentFilter === "solo") return !r.isSwarm;
+    if (currentFilter === "128gb") return r.hw === "128gb";
+    if (currentFilter === "48gb") return r.hw === "48gb";
+    return true;
+  });
+}
+
+function renderPareto() {
+  const svg = document.getElementById("pareto-svg");
+  const tooltip = document.getElementById("tooltip");
+  const runs = filteredRuns();
+  const W = 600, H = 360;
+  const pad = { l: 52, r: 26, t: 22, b: 44 };
+  const pw = W - pad.l - pad.r;
+  const ph = H - pad.t - pad.b;
+
+  const minSec = 850, maxSec = 6200;
+  const minIQ = 65, maxIQ = 100;
+  // Right = faster (smaller total suite seconds, log scale)
+  const xOf = sec => {
+    const clamped = Math.max(minSec, Math.min(maxSec, sec));
+    const ratio = (Math.log(maxSec) - Math.log(clamped)) / (Math.log(maxSec) - Math.log(minSec));
+    return pad.l + ratio * pw;
+  };
+  const yOf = iq => {
+    const clamped = Math.max(minIQ, Math.min(maxIQ, iq));
+    return pad.t + (1 - (clamped - minIQ) / (maxIQ - minIQ)) * ph;
+  };
+
+  let html = "";
+  // Grid lines Y (IQ)
+  [70, 75, 85, 95, 100].forEach(v => {
+    const y = yOf(v);
+    const isSTier = v === 85;
+    html += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="${isSTier ? "rgba(52,211,153,0.35)" : "rgba(148,163,184,0.12)"}" stroke-dasharray="${isSTier ? "5,4" : "none"}"/>`;
+    html += `<text x="${pad.l - 8}" y="${y + 4}" text-anchor="end" fill="#94a3b8" font-size="11" font-family="monospace">${v}</text>`;
+    if (isSTier) {
+      html += `<text x="${pad.l + 6}" y="${y - 5}" fill="#34d399" font-size="10.5" font-weight="700">Umbral S-Tier (85+)</text>`;
+    }
+  });
+  // Grid lines X (suite time)
+  [6000, 4000, 2500, 1500, 1000].forEach(s => {
+    const x = xOf(s);
+    html += `<line x1="${x}" y1="${pad.t}" x2="${x}" y2="${H - pad.b}" stroke="rgba(148,163,184,0.10)"/>`;
+    html += `<text x="${x}" y="${H - pad.b + 18}" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="monospace">${Math.round(s / 60)}m (${s}s)</text>`;
+  });
+  html += `<text x="${pad.l + pw / 2}" y="${H - 6}" text-anchor="middle" fill="#64748b" font-size="11.5">Tiempo Wall-Clock Suite (Escala Log · Derecha = Más Rápido →)</text>`;
+
+  // Pareto frontier polyline across visible points
+  const sortedBySpeed = [...runs].sort((a, b) => a.sec - b.sec);
+  const frontier = [];
+  let bestIqSoFar = -1;
+  // Walk from fastest (smallest sec, rightmost) to slowest (largest sec, leftmost)
+  for (const r of sortedBySpeed) {
+    if (r.iq > bestIqSoFar) {
+      frontier.push(r);
+      bestIqSoFar = r.iq;
+    }
+  }
+  if (frontier.length >= 2) {
+    const pts = frontier.map(r => `${xOf(r.sec).toFixed(1)},${yOf(r.iq).toFixed(1)}`).join(" ");
+    html += `<polyline points="${pts}" fill="none" stroke="rgba(56,189,248,0.5)" stroke-width="2" stroke-dasharray="4,3"/>`;
+  }
+
+  runs.forEach(r => {
+    const cx = xOf(r.sec);
+    const cy = yOf(r.iq);
+    const color = r.isSwarm ? (r.hw === "48gb" ? "#a78bfa" : "#38bdf8") : "#fbbf24";
+    const rad = r.isSwarm ? 7.5 : 5.5;
+    html += `
+      <g class="pt-node" data-id="${r.id}" style="cursor:pointer;">
+        ${r.isSwarm ? `<circle cx="${cx}" cy="${cy}" r="${rad + 4}" fill="${color}" opacity="0.18"/>` : ""}
+        <circle cx="${cx}" cy="${cy}" r="${rad}" fill="${color}" stroke="#07090e" stroke-width="2"/>
+        ${(r.featuredBar || r.iq >= 90) ? `<text x="${cx}" y="${cy - 11}" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="700">${r.short}</text>` : ""}
+      </g>
+    `;
+  });
+
+  svg.innerHTML = html;
+  svg.querySelectorAll(".pt-node").forEach(g => {
+    const run = BENCHMARK_RUNS.find(x => x.id === g.dataset.id);
+    g.addEventListener("mouseenter", ev => {
+      tooltip.style.opacity = "1";
+      tooltip.innerHTML = `
+        <div style="font-weight:800; color:#f8fafc; margin-bottom:4px;">${run.name}</div>
+        <div style="color:#94a3b8; font-size:11.5px; margin-bottom:6px;">${run.hwLabel} · ${run.statusNote}</div>
+        <div>IQ Score: <strong style="color:#34d399;">${run.iq.toFixed(1)} / 100</strong> · Eficiencia: <strong>${run.eff.toFixed(1)}</strong></div>
+        <div>Velocidad: <strong>${run.tps.toFixed(1)} tok/s</strong> · Suite: <strong>${run.sec.toFixed(0)}s</strong></div>
+      `;
+    });
+    g.addEventListener("mousemove", ev => {
+      tooltip.style.left = Math.min(window.innerWidth - 340, ev.clientX + 14) + "px";
+      tooltip.style.top = Math.max(12, ev.clientY - 24) + "px";
+    });
+    g.addEventListener("mouseleave", () => { tooltip.style.opacity = "0"; });
+  });
+}
+
+function renderPillarBars() {
+  const container = document.getElementById("pillar-bars");
+  const pillarMeta = [
+    ["A", "A · Lógica Formal"],
+    ["B", "B · Algoritmos"],
+    ["C", "C · Debugging"],
+    ["D", "D · SWE (Py/JS)"],
+    ["E", "E · Mate / Geom 3D"],
+    ["F", "F · Agéntico 28K"]
+  ];
+  const barRuns = BENCHMARK_RUNS.filter(r => r.featuredBar);
+  container.innerHTML = pillarMeta.map(([key, label]) => `
+    <div class="pbar-row">
+      <div class="pbar-label">${label}</div>
+      <div class="pbar-tracks">
+        ${barRuns.map(r => {
+          const v = r.pillars[key] ?? 0;
+          return `
+            <div class="pbar-line">
+              <span class="pbar-name">${r.short}</span>
+              <div class="pbar-bg"><div class="pbar-fill" style="width:${v}%; background:${r.barColor};"></div></div>
+              <span class="num" style="color:var(--t1); font-weight:700;">${v}%</span>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    </div>
+  `).join("");
+}
+
+function scoreClass(v) {
+  if (v >= 90) return "score-hi";
+  if (v >= 70) return "score-mid";
+  return "score-lo";
+}
+
+function tierBadge(iq) {
+  if (iq >= 85) return `<span class="tag tag-emerald">S-Tier</span>`;
+  if (iq >= 75) return `<span class="tag tag-blue">A-Tier</span>`;
+  return `<span class="tag tag-amber">B-Tier</span>`;
+}
+
+function renderTable() {
+  const tbody = document.getElementById("lb-tbody");
+  const rows = [...filteredRuns()].sort((a, b) => {
+    let va, vb;
+    if (["A", "B", "C", "D", "E", "F"].includes(sortKey)) {
+      va = a.pillars[sortKey] ?? 0; vb = b.pillars[sortKey] ?? 0;
+    } else if (sortKey === "name" || sortKey === "hw") {
+      return sortAsc ? a[sortKey].localeCompare(b[sortKey]) : b[sortKey].localeCompare(a[sortKey]);
+    } else {
+      va = a[sortKey] ?? 0; vb = b[sortKey] ?? 0;
+    }
+    return sortAsc ? va - vb : vb - va;
+  });
+
+  tbody.innerHTML = rows.map((r, idx) => `
+    <tr class="${r.isSwarm ? "swarm-row" : ""}">
+      <td class="num">${idx + 1}</td>
+      <td>
+        <div style="font-weight:750; color:var(--t1); display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span>${r.name}</span> ${tierBadge(r.iq)}
+        </div>
+        <div style="font-size:11.5px; color:var(--t3); margin-top:2px;">${r.statusNote}</div>
+      </td>
+      <td><span class="tag ${r.hw === "48gb" ? "tag-violet" : "tag-blue"}">${r.hwLabel}</span></td>
+      <td class="num" style="font-size:14.5px; font-weight:850; color:var(--t1);">${r.iq.toFixed(1)}</td>
+      <td class="num ${scoreClass(r.pillars.A)}">${r.pillars.A}%</td>
+      <td class="num ${scoreClass(r.pillars.B)}">${r.pillars.B}%</td>
+      <td class="num ${scoreClass(r.pillars.C)}">${r.pillars.C}%</td>
+      <td class="num ${scoreClass(r.pillars.D)}">${r.pillars.D}%</td>
+      <td class="num ${scoreClass(r.pillars.E)}">${r.pillars.E}%</td>
+      <td class="num ${scoreClass(r.pillars.F)}">${r.pillars.F}%</td>
+      <td class="num">${r.tps.toFixed(1)}</td>
+      <td class="num">${r.sec.toFixed(1)}s</td>
+      <td class="num" style="font-weight:700; color:var(--cyan);">${r.eff.toFixed(1)}</td>
+    </tr>
+  `).join("");
+
+  const maxRun = BENCHMARK_RUNS.reduce((best, r) => r.iq > best.iq ? r : best, BENCHMARK_RUNS[0]);
+  const kpiMax = document.getElementById("kpi-max-iq");
+  if (kpiMax && maxRun) kpiMax.textContent = `${maxRun.iq.toFixed(1)} / 100`;
+}
+
+document.querySelectorAll("#hw-filters .flt-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#hw-filters .flt-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    currentFilter = btn.dataset.filter;
+    renderPareto();
+    renderTable();
+  });
+});
+
+document.querySelectorAll("#lb-table th[data-sort]").forEach(th => {
+  th.addEventListener("click", () => {
+    const k = th.dataset.sort;
+    if (k === "rank") return;
+    if (sortKey === k) {
+      sortAsc = !sortAsc;
+    } else {
+      sortKey = k;
+      sortAsc = (k === "sec" || k === "name");
+    }
+    renderTable();
+  });
+});
+
+renderPipeline();
+renderPareto();
+renderPillarBars();
+renderTable();
+</script>
+</body>
+</html>

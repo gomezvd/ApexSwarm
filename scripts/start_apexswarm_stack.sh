@@ -906,6 +906,14 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
 
   export APEX_MAX_CONTEXT="$TF_CTX"
   export APEX_SPECIALIST_MAX_CONTEXT="$SPEC_CTX"
+  export APEX_V4_ENABLED="${APEX_V4_ENABLED:-1}"
+  export APEX_FAST_SWARM_ALLOW="${APEX_FAST_SWARM_ALLOW:-0}"
+  export APEX_TURBO_DIRECT_PRIMARY="${APEX_TURBO_DIRECT_PRIMARY:-1}"
+  if (( RAM_GB >= 96 )); then
+    export APEX_PARALLEL_SPECIALIST="${APEX_PARALLEL_SPECIALIST:-1}"
+  else
+    export APEX_PARALLEL_SPECIALIST="${APEX_PARALLEL_SPECIALIST:-0}"
+  fi
   FAST_BACKEND_ARGS=(--fast-backend-url "http://127.0.0.1:$CLOVER_PORT" --fast-backend-model "$CLOVER_MODEL")
   if [[ "$MODE_128" == "maxiq" ]] && curl -fsS -m 2 "http://127.0.0.1:$FLASH125_PORT/v1/models" >/dev/null 2>&1; then
     export APEX_SPECIALIST_MAX_CONTEXT="65536"

@@ -651,7 +651,7 @@ async def run_web_app_pipeline(
         if domain_guess == "interactive_app" and re.search(r"\b(?:verlet|cloth|pendulum|boids|fluid|navier|particle\s+sim|wind\s+tunnel|physics\s+sim)\b", prompt, re.I):
             domain_guess = "game_2d"
         prefer_path4 = raw_strat in ("slot_tournament", "path4") or (
-            raw_strat == "auto" and domain_guess in ("game_2d", "3d_scene", "shader_sdf")
+            raw_strat == "auto" and domain_guess in ("3d_scene", "shader_sdf")
         )
         fast_chat_fn = (
             (lambda pl: proxy._backend_chat(pl, use_fast=True))
@@ -683,7 +683,11 @@ async def run_web_app_pipeline(
             )
             sel_combo = ((p4_res.get("stats") or {}).get("selected_combo")) or {}
             non_stub = sum(1 for v in sel_combo.values() if v and v != "stub")
-            if p4_res.get("html") and (non_stub >= 2 or raw_strat in ("slot_tournament", "path4")):
+            hero_slot_val = sel_combo.get("SLOT_ENTITIES") or sel_combo.get("entities")
+            hero_is_stub = (hero_slot_val == "stub") or ("SLOT_ENTITIES" in sel_combo and not hero_slot_val)
+            if p4_res.get("html") and (
+                (not hero_is_stub and non_stub >= 3) or raw_strat in ("slot_tournament", "path4")
+            ):
                 p1_res = p4_res
             elif isinstance(p4_res.get("usage"), dict):
                 _add_swarm_usage(agg_usage, p4_res["usage"])
