@@ -47,7 +47,7 @@ while (( $# > 0 )); do
       shift
       ;;
     *)
-      print -u2 "Usage: $0 [--check|--install] [--profile auto|exl3|nvfp4|gguf_gsq_iq3s|gguf_gsq_q2]"
+      print -u2 "Usage: $0 [--check|--install] [--profile auto|48gb_v52|128gb_maxiq|128gb_turbo|128gb_council|exl3|nvfp4|gguf_gsq_iq3s|gguf_gsq_q2]"
       exit 2
       ;;
   esac
@@ -68,7 +68,43 @@ detect_ram_gb() {
 
 RAM_GB="$(detect_ram_gb)"
 ENGINE_PROFILE="splash"
+INSTALL_QWEN27_SPEC="0"
+QWEN27_REPO="mlx-community/Qwen3.8-27B-4bit"
+QWEN27_DRAFT_REPO="z-lab/Qwen3.8-27B-DFlash2"
 case "${REQUESTED_PROFILE:l}" in
+  48gb_v52|eco48)
+    MODEL_PROFILE="48gb_v52"
+    ENGINE_PROFILE="splash"
+    MODEL_REPO="thinkingmachines/Inkling-2-Mini"
+    GGUF_FILE=""
+    INSTALL_QWEN27_SPEC="1"
+    MODEL_LABEL="ApexSwarm v5.2 · 48 GB Eco-VRAM (Inkling NVFP4 + Qwen3.8-27B ANE)"
+    MODEL_SOURCE="Hugging Face · thinkingmachines/Inkling-2-Mini + mlx-community/Qwen3.8-27B-4bit (~36 GB disco · <1 GiB reposo)"
+    REQUIRED_DISK_GB="40"
+    RECOMMENDED_ECO="true"
+    ;;
+  128gb_turbo)
+    MODEL_PROFILE="128gb_turbo"
+    ENGINE_PROFILE="tensorfold"
+    MODEL_REPO="$EXL3_REPO"
+    GGUF_FILE=""
+    INSTALL_QWEN27_SPEC="1"
+    MODEL_LABEL="ApexSwarm v5.2 · 128 GB Turbo M5-NAX (EXL3 2.50bpw + Qwen3.8-27B)"
+    MODEL_SOURCE="Hugging Face · grant-ai/Inkling-2-Mini-EXL3 + mlx-community/Qwen3.8-27B-4bit (~28 GB disco)"
+    REQUIRED_DISK_GB="32"
+    RECOMMENDED_ECO="false"
+    ;;
+  128gb_maxiq|128gb_council)
+    MODEL_PROFILE="${REQUESTED_PROFILE:l}"
+    ENGINE_PROFILE="splash"
+    MODEL_REPO="thinkingmachines/Inkling-2-Mini"
+    GGUF_FILE=""
+    INSTALL_QWEN27_SPEC="1"
+    MODEL_LABEL="ApexSwarm v5.2 · 128 GB Max-IQ / Council (Inkling 8L + Qwen3.8 Specialist)"
+    MODEL_SOURCE="Hugging Face · thinkingmachines/Inkling-2-Mini + mlx-community/Qwen3.8-27B-4bit (+ Flash-Next 125B opcional)"
+    REQUIRED_DISK_GB="42"
+    RECOMMENDED_ECO="false"
+    ;;
   exl3|tensorfold|exl3_2.50bpw)
     MODEL_PROFILE="exl3"
     ENGINE_PROFILE="tensorfold"
@@ -554,6 +590,23 @@ PY
   DRAFT_DIR="$TARGET_DRAFT"
 else
   emit_progress 96 "Drafter DFlash2 ya disponible."
+fi
+
+# 5. Optional Cross-Family Specialist (Qwen3.8-27B Q4/G64 + DFlash2) for v5.2 multi-model profiles
+if [[ "$INSTALL_QWEN27_SPEC" == "1" ]]; then
+  if ls -d "$HOME"/.cache/huggingface/hub/models--mlx-community--Qwen3.8-27B-4bit/snapshots/* >/dev/null 2>&1 || [[ -d "$DATA_DIR/models/qwen38-27b-4bit" ]]; then
+    emit_progress 98 "Especialista Qwen3.8-27B Q4/G64 ya disponible."
+  else
+    emit_progress 96 "Descargando especialista inter-familia Qwen3.8-27B-4bit + DFlash2..."
+    "$SPLASH_PY" -u - "$QWEN27_REPO" "$QWEN27_DRAFT_REPO" <<'PY'
+import sys
+from huggingface_hub import snapshot_download
+for repo in sys.argv[1:]:
+    print(f"[download] Fetching {repo} -> Hugging Face cache", flush=True)
+    snapshot_download(repo_id=repo, max_workers=4)
+print("[download] Specialist Qwen3.8-27B + DFlash2 ready", flush=True)
+PY
+  fi
 fi
 
 emit_progress 100 "Instalación completada (${RAM_GB} GB RAM · perfil ${MODEL_PROFILE})."

@@ -785,6 +785,17 @@ async def run_web_app_pipeline(
         _bm_low = str(getattr(proxy, "backend_model", "") or "").lower()
         _lane_eff = "low" if "muse" in _bm_low else web_efforts[i % len(web_efforts)]
         _lane_tb = 256 if "muse" in _bm_low else cprof.get("web_thinking_budgets", (256, 512, 768, 1024))[i % len(cprof.get("web_thinking_budgets", (256, 512, 768, 1024)))]
+        if getattr(proxy, "accent_backend_url", None) and getattr(proxy, "accent_backend_model", None) and i == 1 and not user_imgs:
+            return proxy._backend_accent_chat(
+                {
+                    "model": proxy.accent_backend_model,
+                    "messages": sub_msgs,
+                    "max_tokens": max_tok,
+                    "temperature": 0.45,
+                    "reasoning_effort": "low",
+                    "thinking_token_budget": 512,
+                }
+            )
         return proxy._backend_chat(
             {
                 "model": proxy.backend_model,

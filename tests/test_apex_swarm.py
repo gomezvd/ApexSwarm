@@ -145,6 +145,8 @@ def test_patch_applies_and_validates_in_sandbox():
 
 
 def test_pooled_kv_shrink_if_idle():
+    import pytest
+    pytest.importorskip("mlx_lm.kernels")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from inkling_lab.kv_cache import PooledQuantKVCache
 
@@ -333,6 +335,8 @@ def test_structured_cascade_stage_b_blackboard_shares_errors_and_split():
 
 
 def test_radix_prefix_tree_incremental_extension_and_lru_reuse():
+    import pytest
+    pytest.importorskip("mlx_lm.kernels")
     from collections import OrderedDict
     import mlx.core as mx
 
@@ -717,3 +721,189 @@ def test_sandbox_scope_kills_lingering_children_on_cancel():
     t.join(timeout=3.0)
     assert not t.is_alive()
     assert res_holder["proc"].returncode != 0
+
+
+def test_cross_family_specialist_fast_hit_skips_stage_b():
+    """When 1 Stage-A solver + the independent specialist model pass >=3 valid tests, close before Stage B."""
+    swarm = apex_swarm.Swarm(
+        None,
+        "http://127.0.0.1:18960",
+        "inkling-2-mini-exl3",
+        apex_swarm.Problem("Python", "Write f(x) returning x + 1."),
+        12,
+        specialist_endpoint="http://127.0.0.1:18962",
+        specialist_model="qwen38-27b-q4g64-dflash2",
+    )
+    calls = []
+
+    async def ask(stage, *args, **kwargs):
+        use_spec = bool(kwargs.get("use_specialist"))
+        calls.append((stage, use_spec))
+        if stage == "fast_solver":
+            idx = ask.f_idx
+            ask.f_idx += 1
+            # Only 1 of 4 Stage-A solvers gets it right -> Stage A alone cannot trigger 3/4 fast-hit
+            if idx == 0:
+                return "```python\ndef f(x):\n    return x + 1\n```"
+            return f"```python\ndef f(x):\n    return x + {10 + idx}\n```"
+        if stage == "blind_test":
+            return "```python\nassert f(0) == 1\nassert f(2) == 3\nassert f(-5) == -4\n```"
+        if stage == "solver" and use_spec:
+            return "```python\ndef f(x):\n    # Qwen 4-bit clean-room\n    return x + 1\n```"
+        raise AssertionError(f"Unexpected Stage B call: stage={stage}, use_specialist={use_spec}")
+
+    ask.f_idx = 0
+    with patch.object(swarm, "ask", ask):
+        winner = asyncio.run(swarm.code(["plan"]))
+    assert "Qwen 4-bit clean-room" in winner
+    assert swarm.matrix[-1]["stage"] == "cross_family_fast_hit"
+    assert ("solver", False) not in calls
+
+
+def test_direct_deep_wave_specialist_sniper_wins_swe():
+    """In Direct Deep Wave (skip_stage_a=True), sequential 4-bit specialist rescues buggy 2.5bpw candidates."""
+    swarm = apex_swarm.Swarm(
+        None,
+        "http://127.0.0.1:18960",
+        "inkling-2-mini-exl3",
+        apex_swarm.Problem("Python", "Write clamp_positive(x)."),
+        8,
+        skip_stage_a=True,
+        specialist_endpoint="http://127.0.0.1:18962",
+        specialist_model="qwen38-27b-q4g64-dflash2",
+    )
+
+    async def ask(stage, *args, **kwargs):
+        use_spec = bool(kwargs.get("use_specialist"))
+        if stage == "solver" and not use_spec:
+            # Primary 2.5bpw misses x == 0 boundary
+            return "```python\ndef clamp_positive(x):\n    return x if x > 0 else 1\n```"
+        if stage == "solver" and use_spec:
+            return "```python\ndef clamp_positive(x):\n    return x if x > 0 else 0\n```"
+        if stage == "blind_test":
+            return "```python\nassert clamp_positive(5) == 5\nassert clamp_positive(0) == 0\nassert clamp_positive(-3) == 0\n```"
+        if stage in ("discriminator", "repair", "repair_clean_room", "diff_probe"):
+            return "```python\ndef clamp_positive(x):\n    return x if x > 0 else 0\n```"
+        return ""
+
+    with patch.object(swarm, "ask", ask):
+        winner = asyncio.run(swarm.code(["plan"]))
+    assert "else 0" in winner
+
+
+
+def test_parallel_specialist_wave1_fast_hit_skips_stage_b():
+    """With parallel_specialist=True, Wave 1A + blind tests + clean-room specialist run concurrently at t=0 and close in 1 wave."""
+    swarm = apex_swarm.Swarm(
+        None,
+        "http://127.0.0.1:18944",
+        "primary-fast",
+        apex_swarm.Problem("Python", "Write g(x) returning x * 2."),
+        8,
+        specialist_endpoint="http://127.0.0.1:18944",
+        specialist_model="frontier-specialist",
+        parallel_specialist=True,
+    )
+    calls = []
+
+    async def ask(stage, *args, **kwargs):
+        use_spec = bool(kwargs.get("use_specialist"))
+        calls.append((stage, use_spec))
+        if stage == "fast_solver":
+            idx = ask.f_idx
+            ask.f_idx += 1
+            if idx == 0:
+                return "```python\ndef g(x):\n    return x * 2\n```"
+            return f"```python\ndef g(x):\n    return x * {3 + idx}\n```"
+        if stage == "blind_test":
+            return "```python\nassert g(0) == 0\nassert g(3) == 6\nassert g(-4) == -8\n```"
+        if stage == "solver" and use_spec:
+            return "```python\ndef g(x):\n    # frontier clean-room\n    return x * 2\n```"
+        raise AssertionError(f"Unexpected Stage B call: stage={stage}, use_specialist={use_spec}")
+
+    ask.f_idx = 0
+    with patch.object(swarm, "ask", ask):
+        winner = asyncio.run(swarm.code(["plan"]))
+    assert "frontier clean-room" in winner
+    assert swarm.matrix[-1]["stage"] == "cross_family_fast_hit"
+    assert ("solver", False) not in calls
+    assert calls.count(("solver", True)) == 1
+
+
+def test_parallel_specialist_direct_deep_wave_launches_together():
+    """With parallel_specialist=True in Direct Deep Wave, specialist runs once in parallel with deep solvers."""
+    swarm = apex_swarm.Swarm(
+        None,
+        "http://127.0.0.1:18944",
+        "primary-deep",
+        apex_swarm.Problem("Python", "Write abs_val(x)."),
+        8,
+        skip_stage_a=True,
+        specialist_endpoint="http://127.0.0.1:18944",
+        specialist_model="frontier-specialist",
+        parallel_specialist=True,
+    )
+    spec_calls = 0
+
+    async def ask(stage, *args, **kwargs):
+        nonlocal spec_calls
+        use_spec = bool(kwargs.get("use_specialist"))
+        if stage == "solver" and use_spec:
+            spec_calls += 1
+            return "```python\ndef abs_val(x):\n    return -x if x < 0 else x\n```"
+        if stage == "solver" and not use_spec:
+            return "```python\ndef abs_val(x):\n    return x if x > 0 else 0\n```"
+        if stage == "blind_test":
+            return "```python\nassert abs_val(5) == 5\nassert abs_val(0) == 0\nassert abs_val(-3) == 3\n```"
+        return "```python\ndef abs_val(x):\n    return -x if x < 0 else x\n```"
+
+    with patch.object(swarm, "ask", ask):
+        winner = asyncio.run(swarm.code(["plan"]))
+    assert "-x if x < 0" in winner
+    assert spec_calls == 1
+
+
+def test_v4_arena_ast_sanitizer_and_isolated_dataclass():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+    import apex_v4_arena
+
+    raw = """from __future__ import annotations
+import time
+from dataclasses import dataclass
+from typing import Optional
+
+@dataclass(frozen=True)
+class Cert:
+    view: int
+    val: Optional[str] = None
+
+def run_node(x: int) -> Cert:
+    return Cert(x, "ok")
+"""
+    cleaned, notes = apex_v4_arena.sanitize_python_candidate(raw)
+    assert "import time" not in cleaned
+    assert "__future__" not in cleaned
+    assert any("pruned_unused:time" in n for n in notes)
+    ns = {"__name__": "__isolated_sandbox__", "__builtins__": __builtins__}
+    exec(compile(cleaned, "<test>", "exec"), ns)
+    c = ns["run_node"](7)
+    assert c.view == 7 and c.val == "ok"
+
+
+def test_v4_arena_regime_classifier_and_cvar():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+    import apex_v4_arena
+
+    assert apex_v4_arena.classify_task_regime("Given an array nums, return two indices.", "py") == "DISCRETE_EXACT"
+    assert apex_v4_arena.classify_task_regime(
+        "Design a POMDP policy balancing worst-2 world drawdown and zero false positives under regime shift.", "py"
+    ) == "QUANTITATIVE_SIM"
+    assert apex_v4_arena.classify_task_regime(
+        "Audit the spec vs code contradictions and output a JSON postmortem.", "json"
+    ) == "STRUCTURED_AUDIT"
+    sc = apex_v4_arena.compute_maximin_cvar_score([1.0, 1.0, 1.0, 0.0, 0.0])
+    assert abs(sc - 0.36) < 1e-6

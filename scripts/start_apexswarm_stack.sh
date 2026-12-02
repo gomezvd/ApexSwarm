@@ -667,10 +667,264 @@ if [[ "$ENGINE" == "tensorfold" ]]; then
   fi
 fi
 
+SPECIALIST_BACKEND_ARGS=()
+ACCENT_BACKEND_ARGS=()
+PROXY_ENGINE_ARG="$ENGINE"
+if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "v52" ]]; then
+  PROXY_ENGINE_ARG="hybrid"
+  CPU_BRAND="$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)"
+  SPEC_PORT="${APEX_SPECIALIST_PORT:-18962}"
+  SPEC_MODEL="${APEX_SPECIALIST_MODEL:-qwen38-27b-q4g64-dflash2}"
+  FLASH125_PORT="${APEX_FLASH125_PORT:-18895}"
+  FLASH125_MODEL="${APEX_FLASH125_MODEL:-qwen38-flash-next-4bpw}"
+  CLOVER_PORT="${APEX_CLOVER_PORT:-18938}"
+  CLOVER_MODEL="${APEX_CLOVER_MODEL:-qwen35-4b}"
+  NEXTLM_CAND=""
+  for nr in "${RUNTIME_ROOT:h}" "$HOME/Documents/next-lm_v1.0" "$HOME/next-lm_v1.0"; do
+    if [[ -d "$nr/output/mtplx/models/Qwen3.8-27B-Q4G64-NextLM" || -d "$nr/models/Inkling-2-Mini-EXL3" ]]; then
+      NEXTLM_CAND="$nr"
+      break
+    fi
+  done
+  if [[ -z "$NEXTLM_CAND" ]]; then
+    print -u2 "[stack] Could not find next-lm_v1.0 root for ENGINE=$ENGINE."
+    exit 1
+  fi
+  TF_QWEN_BIN=""
+  for tfb in \
+    "$NEXTLM_CAND/.runtime/tensorfold-1.3.7/tensorfold-1.3.7-macos-arm64/bin/tensorfold-native" \
+    "$NEXTLM_CAND/.runtime/tensorfold-1.3.5/bin/tensorfold-native" \
+    "$NEXTLM_CAND/.runtime/tensorfold-1.3.5/bin/tensorfold"; do
+    [[ -x "$tfb" ]] && TF_QWEN_BIN="$tfb" && break
+  done
+  INK_DRAFT="$(ls -d "$HOME"/.cache/huggingface/hub/models--incoai--Inkling-2-Mini-DFlash2/snapshots/* 2>/dev/null | tail -n 1 || true)"
+  QWEN_DRAFT="$(ls -d "$HOME"/.cache/huggingface/hub/models--z-lab--Qwen3.8-27B-DFlash2/snapshots/* 2>/dev/null | tail -n 1 || true)"
+  TF_PAR=$(( RAM_GB >= 64 ? 8 : 4 ))
+  SPEC_CTX=$(( RAM_GB >= 64 ? 32768 : 16384 ))
+  SPEC_IDLE_UNLOAD=$(( RAM_GB >= 64 ? 0 : 12 ))
+
+  # Definitive ApexSwarm v5.2 profiles by unified memory tier:
+  # - 128 GB (RAM >= 96 GB): maxiq (97.8 IQ: Splash Inkling 8L + Qwen3.8-Flash-Next 125B + Qwen3.5-9B),
+  #                          turbo (94.6 IQ in 22m: M5-NAX EXL3-2.50bpw 8L + Qwen3.8-27B + Qwen3.5-9B),
+  #                          council (78.0 Real-Work / 30/30 Tools: Splash Inkling + Qwen3.8-27B + Flash-125B accent + Qwen3.5-9B)
+  # - 48 GB (RAM < 96 GB):   Dual-Splash 1.7.3 ANE Eco-VRAM + Aggressive Cascade Turbo (87.4 IQ / 83.5 Real-Work, <1 GiB idle)
+  MODE_128="${APEX_128GB_MODE:-auto}"
+  FLASH125_MODEL_DIR="${APEX_FLASH125_MODEL_DIR:-$NEXTLM_CAND/models/Qwen3.8-Flash-Next-EXL3-4bpw}"
+  SUSHI_BIN="${APEX_SUSHI_BIN:-$NEXTLM_CAND/.runtime/sushi/bin/sushi}"
+  if (( RAM_GB >= 96 )); then
+    if [[ "$MODE_128" == "auto" ]]; then
+      if [[ -x "$SUSHI_BIN" && -d "$FLASH125_MODEL_DIR" ]]; then
+        MODE_128="maxiq"
+      else
+        MODE_128="turbo"
+      fi
+    fi
+    if [[ -d "$NEXTLM_CAND/output/models/qwen35-9b-mlx4-dflash" ]]; then
+      CLOVER_PORT="${APEX_CLOVER_PORT:-18939}"
+      CLOVER_MODEL="${APEX_CLOVER_MODEL:-qwen35-9b}"
+    fi
+  else
+    MODE_128="eco48"
+    export APEX_AGGRESSIVE_CASCADE_EXIT="${APEX_AGGRESSIVE_CASCADE_EXIT:-1}"
+  fi
+
+  # Hardware-aware primary engine selection:
+  # M5+ Turbo uses grant-ai/Inkling-2-Mini-EXL3 (2.50bpw, 665 agg tok/s on NAX);
+  # 128GB Max-IQ / Council and 48GB Eco-VRAM use Splash 1.7.3 NVFP4 + DFlash2.
+  USE_EXL3_PRIMARY="${APEX_FORCE_EXL3:-0}"
+  if [[ "$ENGINE" == "tensorfold_dual" || "$MODE_128" == "turbo" ]]; then
+    USE_EXL3_PRIMARY="1"
+    export APEX_AGGRESSIVE_CASCADE_EXIT="${APEX_AGGRESSIVE_CASCADE_EXIT:-1}"
+  fi
+
+  if [[ "$USE_EXL3_PRIMARY" == "1" ]]; then
+    BACKEND_PORT="${APEX_BACKEND_PORT:-18960}"
+    BACKEND_MODEL="${APEX_BACKEND_MODEL:-inkling-2-mini-exl3}"
+    TF_CTX=$(( RAM_GB >= 64 ? 65536 : 12288 ))
+    INK_LOAD_CAP=$(( RAM_GB >= 64 ? 32 : 26 ))
+    TF_INK_BIN="${APEX_TENSORFOLD_BIN:-}"
+    for tf_ic in "$NEXTLM_CAND/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native" "$NEXTLM_CAND/runtime/TensorFold-inkling2-exl3/zig-out/native/native/bin/tensorfold-native"; do
+      [[ -x "$tf_ic" ]] && [[ -z "$TF_INK_BIN" ]] && TF_INK_BIN="$tf_ic"
+    done
+    EXL3_OPT2_DIR="${APEX_EXL3_MODEL_DIR:-}"
+    if [[ -z "$EXL3_OPT2_DIR" ]]; then
+      EXL3_OPT2_DIR="$NEXTLM_CAND/models/Inkling-2-Mini-EXL3"
+    fi
+    if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/health" >/dev/null 2>&1; then
+      print -r -- "[stack] Inkling-2-Mini EXL3 already healthy on :$BACKEND_PORT"
+    else
+      prepare_port "$BACKEND_PORT"
+      print -r -- "[stack] Starting Inkling-2-Mini EXL3 (${TF_PAR}L · ctx=${TF_CTX} · cap=${INK_LOAD_CAP}GB) on :$BACKEND_PORT..."
+      env INKLING2_LOAD_LIMIT_GB="$INK_LOAD_CAP" TENSORFOLD_MEMORY_PRESSURE=0 nohup "$TF_INK_BIN" serve \
+        "$EXL3_OPT2_DIR" \
+        --host 127.0.0.1 --port "$BACKEND_PORT" \
+        --name "$BACKEND_MODEL" \
+        --drafter "$INK_DRAFT" \
+        --parallel "$TF_PAR" --context "$TF_CTX" --keep-warm 0 --max-tokens 16384 --no-update-check \
+        < /dev/null > "$LOG_DIR/tensorfold-inkling-$BACKEND_PORT.log" 2>&1 &
+      record_worker "$BACKEND_PORT" "$!"
+      for _ in {1..45}; do
+        curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/health" >/dev/null 2>&1 && break
+        sleep 1
+      done
+    fi
+  else
+    stop_worker 18960 || true
+    BACKEND_PORT="${APEX_BACKEND_PORT:-18888}"
+    BACKEND_MODEL="${APEX_BACKEND_MODEL:-thinkingmachines/Inkling-2-Mini}"
+    TF_CTX=$(( RAM_GB >= 64 ? 65536 : 32768 ))
+    SPLASH_DIR=""
+    for cand in \
+      "$NEXTLM_CAND/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
+      "$DATA_DIR/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
+      "$RUNTIME_ROOT/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26"; do
+      [[ -x "$cand/python/bin/python3" ]] && SPLASH_DIR="$cand" && break
+    done
+    SPLASH_MODEL_DIR=""
+    for m_cand in "$DATA_DIR/models/inkling-2-mini-nvfp4" "$HOME/.cache/kapitsa/models/inkling-2-mini-nvfp4"; do
+      [[ -f "$m_cand/config.json" ]] && SPLASH_MODEL_DIR="$m_cand" && break
+    done
+    if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini"; then
+      print -r -- "[stack] Splash 1.7.3 already healthy on :$BACKEND_PORT"
+    else
+      prepare_port "$BACKEND_PORT"
+      INK_ECO_ARGS=()
+      if (( RAM_GB < 64 )); then
+        INK_ECO_ARGS=(--kv-format int8 --idle-release 30s)
+      fi
+      print -r -- "[stack] Starting Splash 1.7.3 (${CPU_BRAND} · ${TF_PAR}L · ctx=${TF_CTX} · DFlash2 + Vision) on :$BACKEND_PORT..."
+      (
+        cd "$SPLASH_DIR" && exec nohup "$SPLASH_DIR/python/bin/python3" -m install.launcher serve \
+          --model "$BACKEND_MODEL" \
+          --model-dir "$SPLASH_MODEL_DIR" \
+          --draft-model "$INK_DRAFT" \
+          --offline --host 127.0.0.1 --port "$BACKEND_PORT" \
+          --max-context "$TF_CTX" --max-concurrent-requests "$TF_PAR" \
+          "${INK_ECO_ARGS[@]}" --verify-rows all --decode-share 1.0 --no-webui
+      ) < /dev/null > "$LOG_DIR/splash-$BACKEND_PORT.log" 2>&1 &
+      record_worker "$BACKEND_PORT" "$!"
+      for _ in {1..45}; do
+        curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini" && break
+        sleep 1
+      done
+    fi
+  fi
+
+  if curl -fsS -m 2 "http://127.0.0.1:$SPEC_PORT/v1/models" 2>/dev/null | grep -q "$SPEC_MODEL"; then
+    print -r -- "[stack] Qwen3.8-27B Q4/G64 Specialist already healthy on :$SPEC_PORT"
+  else
+    prepare_port "$SPEC_PORT"
+    SPEC_ENGINE="${APEX_SPECIALIST_ENGINE:-}"
+    if [[ -z "$SPEC_ENGINE" ]]; then
+      if [[ "$USE_EXL3_PRIMARY" == "1" ]]; then
+        SPEC_ENGINE="tensorfold"
+      elif [[ -x "$NEXTLM_CAND/.runtime/splash-1.7.3/engine/splash" && -f "$NEXTLM_CAND/scripts/serve_qwen38_splash.py" ]]; then
+        SPEC_ENGINE="splash"
+      else
+        SPEC_ENGINE="tensorfold"
+      fi
+    fi
+    if [[ "$SPEC_ENGINE" == "splash" ]]; then
+      SPLASH_SPEC_RT="$NEXTLM_CAND/.runtime/splash-1.7.3"
+      IDLE_REL_ARGS=()
+      if (( SPEC_IDLE_UNLOAD > 0 )); then
+        IDLE_REL_ARGS=(--idle-release "${SPEC_IDLE_UNLOAD}s")
+      else
+        IDLE_REL_ARGS=(--idle-release off)
+      fi
+      print -r -- "[stack] Starting Qwen3.8-27B Q4/G64 Specialist via Splash 1.7.3 (1L · ctx=${SPEC_CTX} · text-only · int8-KV · ANE-FFN · idle-release=${SPEC_IDLE_UNLOAD}s) on :$SPEC_PORT..."
+      PREP_SPEC_JSON="$(PYTHONPATH="$SPLASH_SPEC_RT" "$SPLASH_SPEC_RT/python/bin/python3" "$NEXTLM_CAND/scripts/serve_qwen38_splash.py" --variant q4g64 --language-only --prepare-only)"
+      PREP_SPEC_DIR="$(print -r -- "$PREP_SPEC_JSON" | "$SPLASH_SPEC_RT/python/bin/python3" -c 'import sys,json; print(json.load(sys.stdin)["model"])')"
+      env PYTHONPATH="$SPLASH_SPEC_RT" nohup "$SPLASH_SPEC_RT/python/bin/python3" -P -m server.server "$PREP_SPEC_DIR" \
+        --model mlx-community/Qwen3.8-27B-4bit \
+        --served-model-name "$SPEC_MODEL" --announce-served-name \
+        --binary "$SPLASH_SPEC_RT/engine/splash" \
+        --host 127.0.0.1 --port "$SPEC_PORT" \
+        --max-context "$SPEC_CTX" --max-concurrent-requests 1 \
+        --kv-format int8 --state-format bf16 --verify-rows all \
+        --default-reasoning-effort none --max-cache-disk 0 "${IDLE_REL_ARGS[@]}" --no-webui \
+        < /dev/null > "$LOG_DIR/splash-qwen27b-$SPEC_PORT.log" 2>&1 &
+      record_worker "$SPEC_PORT" "$!"
+    else
+      print -r -- "[stack] Starting Qwen3.8-27B Q4/G64 Specialist via TensorFold (1L · ctx=${SPEC_CTX} · idle-unload=${SPEC_IDLE_UNLOAD}s · DFlash2) on :$SPEC_PORT..."
+      env TENSORFOLD_MEMORY_PRESSURE=0 nohup "$TF_QWEN_BIN" serve \
+        "${QWEN_OPT2_DIR:-$(ls -d "$NEXTLM_CAND/output/mtplx/models/Qwen3.8-27B-Q4G64-NextLM" "$HOME"/.cache/huggingface/hub/models--mlx-community--Qwen3.8-27B-4bit/snapshots/* 2>/dev/null | head -n 1)}" \
+        --host 127.0.0.1 --port "$SPEC_PORT" \
+        --name "$SPEC_MODEL" \
+        --drafter "$QWEN_DRAFT" --drafter-bits 4 \
+        --parallel 1 --context "$SPEC_CTX" --prompt-cache-gib 0.5 --keep-warm 0 --idle-unload "$SPEC_IDLE_UNLOAD" --max-tokens 16384 --no-update-check \
+        < /dev/null > "$LOG_DIR/tensorfold-qwen27b-$SPEC_PORT.log" 2>&1 &
+      record_worker "$SPEC_PORT" "$!"
+    fi
+    for _ in {1..120}; do
+      curl -fsS -m 2 "http://127.0.0.1:$SPEC_PORT/v1/models" 2>/dev/null | grep -q "$SPEC_MODEL" && break
+      sleep 1
+    done
+  fi
+
+  if ! curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" >/dev/null 2>&1; then
+    KAP_BIN=""
+    for kb in "$NEXTLM_CAND/.runtime/kapitsa-0.2.40/bin/kapitsa" "$NEXTLM_CAND/.runtime/kapitsa-0.2.39/bin/kapitsa"; do
+      [[ -x "$kb" ]] && KAP_BIN="$kb" && break
+    done
+    KAP_MODEL_DIR="$NEXTLM_CAND/output/models/qwen35-4b-mlx4-dflash"
+    if [[ "$CLOVER_MODEL" == "qwen35-9b" && -d "$NEXTLM_CAND/output/models/qwen35-9b-mlx4-dflash" ]]; then
+      KAP_MODEL_DIR="$NEXTLM_CAND/output/models/qwen35-9b-mlx4-dflash"
+    fi
+    if [[ -n "$KAP_BIN" && -d "$KAP_MODEL_DIR" ]]; then
+      prepare_port "$CLOVER_PORT"
+      print -r -- "[stack] Starting ${CLOVER_MODEL} JEV Router on :$CLOVER_PORT..."
+      nohup "$KAP_BIN" serve \
+        --model "$KAP_MODEL_DIR" \
+        --model-id "$CLOVER_MODEL" --private --local --host 127.0.0.1 --port "$CLOVER_PORT" \
+        --context 32768 --slots 4 --profile fast \
+        --dflash "$KAP_MODEL_DIR/dflash2" \
+        < /dev/null > "$LOG_DIR/kapitsa-jev-$CLOVER_PORT.log" 2>&1 &
+      record_worker "$CLOVER_PORT" "$!"
+      for _ in {1..25}; do
+        curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" >/dev/null 2>&1 && break
+        sleep 1
+      done
+    fi
+  fi
+
+  # Optional Qwen3.8-Flash-Next 125B-A6B (4bpw Sushi) for 128 GB Max-IQ (specialist) or Council (accent)
+  if [[ "$MODE_128" == "maxiq" || "$MODE_128" == "council" ]] && [[ -x "$SUSHI_BIN" && -d "$FLASH125_MODEL_DIR" ]]; then
+    if ! curl -fsS -m 2 "http://127.0.0.1:$FLASH125_PORT/v1/models" >/dev/null 2>&1; then
+      prepare_port "$FLASH125_PORT"
+      print -r -- "[stack] Starting Qwen3.8-Flash-Next 125B 4bpw (Sushi MTP) on :$FLASH125_PORT..."
+      nohup "$SUSHI_BIN" serve --model "$FLASH125_MODEL_DIR" --model-id "$FLASH125_MODEL" \
+        --host 127.0.0.1 --port "$FLASH125_PORT" --context 65536 \
+        < /dev/null > "$LOG_DIR/sushi-flash125b-$FLASH125_PORT.log" 2>&1 &
+      record_worker "$FLASH125_PORT" "$!"
+      for _ in {1..60}; do
+        curl -fsS -m 2 "http://127.0.0.1:$FLASH125_PORT/v1/models" >/dev/null 2>&1 && break
+        sleep 1
+      done
+    fi
+  fi
+
+  export APEX_MAX_CONTEXT="$TF_CTX"
+  export APEX_SPECIALIST_MAX_CONTEXT="$SPEC_CTX"
+  FAST_BACKEND_ARGS=(--fast-backend-url "http://127.0.0.1:$CLOVER_PORT" --fast-backend-model "$CLOVER_MODEL")
+  if [[ "$MODE_128" == "maxiq" ]] && curl -fsS -m 2 "http://127.0.0.1:$FLASH125_PORT/v1/models" >/dev/null 2>&1; then
+    export APEX_SPECIALIST_MAX_CONTEXT="65536"
+    SPECIALIST_BACKEND_ARGS=(--specialist-backend-url "http://127.0.0.1:$FLASH125_PORT" --specialist-backend-model "$FLASH125_MODEL")
+  else
+    SPECIALIST_BACKEND_ARGS=(--specialist-backend-url "http://127.0.0.1:$SPEC_PORT" --specialist-backend-model "$SPEC_MODEL")
+    if [[ "$MODE_128" == "council" ]] && curl -fsS -m 2 "http://127.0.0.1:$FLASH125_PORT/v1/models" >/dev/null 2>&1; then
+      export APEX_ACCENT_MAX_CONTEXT="65536"
+      ACCENT_BACKEND_ARGS=(--accent-backend-url "http://127.0.0.1:$FLASH125_PORT" --accent-backend-model "$FLASH125_MODEL")
+    fi
+  fi
+  DEEP_LANES="${APEX_DEEP_LANES:-$(( RAM_GB >= 64 ? 8 : 6 ))}"
+  TOOL_LANES="${APEX_TOOL_LANES:-$(( RAM_GB >= 64 ? 6 : 4 ))}"
+fi
+
 JEV_ROUTER_ARGS=()
 if [[ -n "${APEX_JEV_ROUTER_URL:-}" ]]; then
   JEV_ROUTER_ARGS+=(--jev-router-url "$APEX_JEV_ROUTER_URL")
-elif [[ "$ENGINE" == "hybrid" ]]; then
+elif [[ "$ENGINE" == "hybrid" || "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" ]]; then
   # Unified single-process Jev System-1 router: reuses the fast Kapitsa backend (0 extra RAM, ~61 ms p50!)
   JEV_ROUTER_ARGS+=(--jev-router-url self --jev-mode openai_1tok)
 fi
@@ -678,7 +932,7 @@ fi
 [[ -n "${APEX_JEV_MODE:-}" ]] && JEV_ROUTER_ARGS+=(--jev-mode "$APEX_JEV_MODE")
 
 # Always ensure proxy points to the chosen backend engine/port
-if curl -fsS -m 2 "http://127.0.0.1:$PROXY_PORT/health" 2>/dev/null | grep -q "\"backend_engine\":\"$ENGINE\""; then
+if curl -fsS -m 2 "http://127.0.0.1:$PROXY_PORT/health" 2>/dev/null | grep -q "\"backend_engine\":\"$PROXY_ENGINE_ARG\""; then
   print -r -- "[stack] ApexSwarm proxy already healthy on :$PROXY_PORT -> :$BACKEND_PORT ($ENGINE)"
 else
   prepare_port "$PROXY_PORT"
@@ -687,8 +941,10 @@ else
     --host 127.0.0.1 --port "$PROXY_PORT" \
     --backend-url "http://127.0.0.1:$BACKEND_PORT" \
     --backend-model "$BACKEND_MODEL" \
-    --backend-engine "$ENGINE" \
+    --backend-engine "$PROXY_ENGINE_ARG" \
     "${FAST_BACKEND_ARGS[@]}" \
+    "${SPECIALIST_BACKEND_ARGS[@]}" \
+    "${ACCENT_BACKEND_ARGS[@]}" \
     "${JEV_ROUTER_ARGS[@]}" \
     --deep-lanes "$DEEP_LANES" --tool-lanes "$TOOL_LANES" \
     "${ECO_FLAG[@]}" \

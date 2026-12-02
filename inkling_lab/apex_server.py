@@ -152,6 +152,10 @@ class ApexSwarmProxy:
         eco_mode: bool = False,
         fast_backend_url: str | None = None,
         fast_backend_model: str | None = None,
+        specialist_backend_url: str | None = None,
+        specialist_backend_model: str | None = None,
+        accent_backend_url: str | None = None,
+        accent_backend_model: str | None = None,
         jev_router_url: str | None = None,
         jev_policy: str = "balanced",
         jev_mode: str = "auto",
@@ -160,6 +164,12 @@ class ApexSwarmProxy:
         self.backend_model = backend_model
         self.fast_backend_url = fast_backend_url.rstrip("/") if fast_backend_url else None
         self.fast_backend_model = fast_backend_model or None
+        self.specialist_backend_url = specialist_backend_url.rstrip("/") if specialist_backend_url else None
+        self.specialist_backend_model = specialist_backend_model or None
+        self._specialist_lock = asyncio.Lock()
+        self.accent_backend_url = accent_backend_url.rstrip("/") if accent_backend_url else None
+        self.accent_backend_model = accent_backend_model or None
+        self._accent_lock = asyncio.Lock()
         raw_jev = (jev_router_url or "").strip()
         if raw_jev.lower() in ("off", "none", "disabled"):
             resolved_jev_url = None
@@ -729,12 +739,14 @@ class ApexSwarmProxy:
             # Fast backend optimal settings: non-thinking mode + recommended sampling (top_p=0.95, top_k=20)
             p["reasoning_effort"] = "none"
             p.pop("thinking_token_budget", None)
+            p.pop("thinking_budget", None)
             p.pop("k_schedule", None)
             p.setdefault("top_p", 0.95)
             p.setdefault("top_k", 20)
-        elif self.resolved_engine == "tensorfold" and not routed_fast:
-            # TensorFold uses `thinking_budget` (not Splash's `thinking_token_budget`) and rejects unknown MLX fields.
-            tb = p.pop("thinking_token_budget", None)
+        elif (self.resolved_engine == "tensorfold" or "exl3" in tm_low or "qwen" in tm_low) and not routed_fast:
+            # TensorFold / EXL3 / Qwen backends use `thinking_budget`; strip unknown MLX fields on TensorFold/EXL3.
+            is_tf_target = self.resolved_engine == "tensorfold" or "exl3" in tm_low
+            tb = p.pop("thinking_token_budget", None) if is_tf_target else p.get("thinking_token_budget")
             if tb is not None and "thinking_budget" not in p:
                 try:
                     tb_int = int(tb)
@@ -742,7 +754,8 @@ class ApexSwarmProxy:
                         p["thinking_budget"] = tb_int
                 except (TypeError, ValueError):
                     pass
-            p.pop("k_schedule", None)
+            if is_tf_target:
+                p.pop("k_schedule", None)
         if is_text_only_target:
             # Strip multimodal image blocks gracefully if any (text-only MoE fast backends like Clover)
             msgs = p.get("messages")
@@ -760,6 +773,91 @@ class ApexSwarmProxy:
         if _max_ctx > 0 and isinstance(p.get("messages"), list):
             p, _ctx_meta = tool_opt.fit_request_to_context(p, max_context=_max_ctx, min_completion=1024, safety_margin=512)
         return p
+
+    async def _backend_accent_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Serialized 1-stream call to optional 3rd accent/architect backend (e.g. Qwen3.8-Flash-Next / DaisyRose / Gemma)."""
+        if not (self.accent_backend_url and self.accent_backend_model):
+            return await self._backend_chat(payload, use_fast=False)
+        sess = await self.session()
+        p = dict(payload)
+        p["model"] = self.accent_backend_model
+        p["stream"] = False
+        p.pop("k_schedule", None)
+        tb = int(p.get("thinking_token_budget") or p.get("thinking_budget") or 0)
+        p.pop("thinking_token_budget", None)
+        if p.get("tools"):
+            p["chat_template_kwargs"] = {"enable_thinking": False}
+            p.pop("reasoning_effort", None)
+            p.pop("thinking_budget", None)
+        elif tb > 0:
+            p["thinking_budget"] = tb
+        _par_acc = os.environ.get("APEX_PARALLEL_SPECIALIST", "").strip().lower() in ("1", "true", "yes")
+        _default_acc_ctx = "0" if _par_acc else "32768"
+        _max_ctx = int(os.environ.get("APEX_ACCENT_MAX_CONTEXT", _default_acc_ctx) or 0)
+        if _max_ctx > 0 and isinstance(p.get("messages"), list):
+            p, _ = tool_opt.fit_request_to_context(p, max_context=_max_ctx, min_completion=1024, safety_margin=512)
+
+        async def _do_accent_post() -> dict[str, Any]:
+            for attempt in range(2):
+                try:
+                    async with sess.post(f"{self.accent_backend_url}/v1/chat/completions", json=p) as resp:
+                        if resp.status == 200:
+                            return await resp.json()
+                except Exception:
+                    if attempt == 0:
+                        await asyncio.sleep(0.4)
+            return await self._backend_chat(payload, use_fast=False)
+
+        if _par_acc:
+            return await _do_accent_post()
+        async with self._accent_lock:
+            return await _do_accent_post()
+
+    async def _backend_specialist_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Serialized 1-stream call to the optional cross-family specialist backend (e.g. Qwen3.8-27B Q4/G64)."""
+        if not (self.specialist_backend_url and self.specialist_backend_model):
+            return await self._backend_chat(payload, use_fast=False)
+        sess = await self.session()
+        p = dict(payload)
+        p["model"] = self.specialist_backend_model
+        p["stream"] = False
+        p.pop("k_schedule", None)
+        eff = str(p.get("reasoning_effort") or "").strip().lower()
+        tb = int(p.get("thinking_token_budget") or p.get("thinking_budget") or 0)
+        if (bool(p.get("tools")) or eff in ("none", "off")) and "qwen" in self.specialist_backend_model.lower():
+            p["chat_template_kwargs"] = {"enable_thinking": False}
+            p["thinking_budget"] = 0
+            p["thinking_token_budget"] = 0
+        elif tb > 0:
+            p["thinking_budget"] = tb
+            p["thinking_token_budget"] = tb
+        p.setdefault("top_p", 0.95)
+        p.setdefault("top_k", 20)
+        _max_ctx = int(os.environ.get("APEX_SPECIALIST_MAX_CONTEXT", os.environ.get("APEX_MAX_CONTEXT", "24576")) or 24576)
+        if _max_ctx > 0 and isinstance(p.get("messages"), list):
+            p, _ = tool_opt.fit_request_to_context(p, max_context=_max_ctx, min_completion=1024, safety_margin=512)
+        async def _do_specialist_post() -> dict[str, Any]:
+            for attempt in range(3):
+                try:
+                    async with sess.post(f"{self.specialist_backend_url}/v1/chat/completions", json=p) as resp:
+                        if resp.status in (429, 502, 503, 504) and attempt < 2:
+                            await asyncio.sleep(0.5 * (attempt + 1))
+                            continue
+                        if resp.status != 200:
+                            raise RuntimeError(f"Specialist HTTP {resp.status}: {(await resp.text())[:300]}")
+                        return await resp.json()
+                except (aiohttp.ClientError, asyncio.TimeoutError):
+                    if attempt == 2:
+                        raise
+                    await asyncio.sleep(0.5 * (attempt + 1))
+            raise RuntimeError("Specialist backend chat failed")
+
+        _par_spec = os.environ.get("APEX_PARALLEL_SPECIALIST", "").strip().lower() in ("1", "true", "yes")
+        if _par_spec:
+            return await _do_specialist_post()
+        async with self._specialist_lock:
+            return await _do_specialist_post()
+        raise RuntimeError("Specialist backend chat failed")
 
     async def vision_backend_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Route multimodal image_url calls to the Vision-capable lane (preferring multimodal fast lane when primary is text-only)."""
@@ -1364,6 +1462,23 @@ class ApexSwarmProxy:
                 )
 
                 async def _run_lane(idx_lane: int) -> dict[str, Any]:
+                    if (
+                        self.accent_backend_url
+                        and self.accent_backend_model
+                        and rem_lanes >= 2
+                        and idx_lane == start_idx + rem_lanes - 1
+                        and not _messages_have_images(messages)
+                    ):
+                        return await self._backend_accent_chat(
+                            {
+                                "model": self.accent_backend_model,
+                                "messages": _make_general_msgs(angles[idx_lane % len(angles)], blueprint),
+                                "max_tokens": stage_b_max,
+                                "temperature": 0.55,
+                                "reasoning_effort": "medium",
+                                "thinking_token_budget": 1536,
+                            }
+                        )
                     return await self._backend_chat(
                         {
                             "model": self.backend_model,
@@ -1502,7 +1617,13 @@ class ApexSwarmProxy:
 
         # Executable / structured problem (python / js / json / patch) -> full ApexSwarm with sandbox!
         prob = apex_swarm.Problem(contract, prompt, kind_override=decision.problem_kind)
-        allow_fast_swarm = bool(self.is_hybrid and (decision.use_fast_wave1a is not False))
+        _allow_fast_env = os.environ.get("APEX_FAST_SWARM_ALLOW", "").strip().lower()
+        allow_fast_swarm = bool(
+            self.is_hybrid
+            and _allow_fast_env not in ("0", "false", "no")
+            and (decision.use_fast_wave1a is not False)
+            and not jev_router.is_small_fast_model(self.fast_backend_model)
+        )
         swarm_lanes = (
             min(int(cprof["swarm_lanes"]), int(decision.lanes))
             if decision.route_mode == "hybrid_cascade"
@@ -1522,15 +1643,23 @@ class ApexSwarmProxy:
             ),
             fast_endpoint=self.fast_backend_url if allow_fast_swarm else None,
             fast_model=self.fast_backend_model if allow_fast_swarm else None,
-            strict_fast_hit=(decision.route_mode in ("strong_direct", "hybrid_cascade")),
+            strict_fast_hit=(
+                decision.route_mode == "strong_direct"
+                if os.environ.get("APEX_AGGRESSIVE_CASCADE_EXIT", "").strip().lower() in ("1", "true", "yes")
+                else (decision.route_mode in ("strong_direct", "hybrid_cascade"))
+            ),
             fast_cascade_exit=(
                 decision.route_mode == "hybrid_cascade"
-                and decision.use_fast_wave1a is False
+                and (decision.use_fast_wave1a is False or not allow_fast_swarm)
                 and os.environ.get("APEX_AGGRESSIVE_CASCADE_EXIT", "").strip().lower() in ("1", "true", "yes")
             ),
             fast_transcribe_endpoint=self.fast_backend_url if self.is_hybrid else None,
             fast_transcribe_model=self.fast_backend_model if self.is_hybrid else None,
             skip_stage_a=(decision.route_mode == "strong_direct"),
+            specialist_endpoint=self.specialist_backend_url,
+            specialist_model=self.specialist_backend_model,
+            accent_endpoint=self.accent_backend_url,
+            accent_model=self.accent_backend_model,
         )
         with apex_sandbox.sandbox_scope():
             answer = await swarm.solve()
@@ -1579,6 +1708,8 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             "is_hybrid": proxy.is_hybrid,
             "fast_backend_url": proxy.fast_backend_url,
             "fast_backend_model": proxy.fast_backend_model,
+            "specialist_backend_url": proxy.specialist_backend_url,
+            "specialist_backend_model": proxy.specialist_backend_model,
             "eco_mode": proxy.eco_mode,
             "models": [MODEL_AUTO, MODEL_MAX, MODEL_FAST],
         }
@@ -2523,6 +2654,10 @@ def main():
     )
     p.add_argument("--fast-backend-url", default="", help="Optional fast draft backend URL for hybrid Dual-Brain mode (e.g. Clover on :18938)")
     p.add_argument("--fast-backend-model", default="", help="Optional fast draft model ID for hybrid Dual-Brain mode (e.g. clover-35b-a3b, qwen35-4b, qwen3.6-35b-a3b)")
+    p.add_argument("--specialist-backend-url", default="", help="Optional cross-family specialist backend URL (e.g. Qwen3.8-27B Q4/G64 on :18962)")
+    p.add_argument("--accent-backend-url", default="", help="Optional 3rd accent/architect backend URL")
+    p.add_argument("--accent-backend-model", default="", help="Optional 3rd accent/architect model ID")
+    p.add_argument("--specialist-backend-model", default="", help="Optional cross-family specialist model ID (e.g. qwen38-27b-q4g64-dflash2)")
     p.add_argument("--jev-router-url", default="", help="Optional System-1 Jev router URL (SemIf /score_shared, e.g. http://127.0.0.1:8099)")
     p.add_argument("--jev-policy", choices=list(jev_router.VALID_POLICIES), default="", help="Jev router confidence policy (conservative, balanced, aggressive)")
     p.add_argument("--jev-mode", choices=list(jev_router.VALID_MODES), default="", help="Jev router protocol mode (auto, openai_1tok, semif, decisions)")
@@ -2533,6 +2668,10 @@ def main():
     args = p.parse_args()
 
     eco_flag = bool(args.eco_mode or os.environ.get("APEX_ECO_MODE", "").strip().lower() in ("1", "true", "yes"))
+    spec_url = args.specialist_backend_url or os.environ.get("APEX_SPECIALIST_BACKEND_URL", "").strip() or None
+    spec_model = args.specialist_backend_model or os.environ.get("APEX_SPECIALIST_BACKEND_MODEL", "").strip() or None
+    acc_url = args.accent_backend_url or os.environ.get("APEX_ACCENT_BACKEND_URL", "").strip() or None
+    acc_model = args.accent_backend_model or os.environ.get("APEX_ACCENT_BACKEND_MODEL", "").strip() or None
     proxy = ApexSwarmProxy(
         args.backend_url,
         args.backend_model,
@@ -2542,15 +2681,20 @@ def main():
         eco_mode=eco_flag,
         fast_backend_url=args.fast_backend_url or None,
         fast_backend_model=args.fast_backend_model or None,
+        specialist_backend_url=spec_url,
+        specialist_backend_model=spec_model,
+        accent_backend_url=acc_url,
+        accent_backend_model=acc_model,
         jev_router_url=(args.jev_router_url or os.environ.get("APEX_JEV_ROUTER_URL", "").strip() or None),
         jev_policy=(args.jev_policy or os.environ.get("APEX_JEV_POLICY", "").strip() or "balanced"),
         jev_mode=(args.jev_mode or os.environ.get("APEX_JEV_MODE", "").strip() or "auto"),
     )
     fast_tag = f" + fast={args.fast_backend_url} ({args.fast_backend_model})" if (args.fast_backend_url and args.fast_backend_model) else ""
+    spec_tag = f" + specialist={spec_url} ({spec_model})" if (spec_url and spec_model) else ""
     jev_tag = f" + jev={proxy.jev_router_url} ({proxy.jev_router.mode}/{proxy.jev_policy})" if (proxy.jev_router and proxy.jev_router.enabled) else ""
     print(
         f"[apex_server] Listening on http://{args.host}:{args.port}/v1 | engine={args.backend_engine} | backend={args.backend_url} "
-        f"({args.backend_model}){fast_tag}{jev_tag} | models=[{MODEL_AUTO}, {MODEL_MAX}, {MODEL_FAST}] "
+        f"({args.backend_model}){fast_tag}{spec_tag}{jev_tag} | models=[{MODEL_AUTO}, {MODEL_MAX}, {MODEL_FAST}] "
         f"| deep_lanes={args.deep_lanes} tool_lanes={args.tool_lanes}",
         flush=True,
     )

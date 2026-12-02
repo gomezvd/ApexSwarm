@@ -48,7 +48,7 @@ POLICY_THRESHOLDS: dict[str, tuple[float, float, float]] = {
 }
 
 _SMALL_FAST_MODEL_RE = re.compile(
-    r"(?:^|[-_/:])(0\.5b|0\.8b|1b|1\.5b|1\.7b|2b|2\.6b|3b|4b|qwen35-4b|qwen3\.5-4b|smollm|dory|nano-4b)(?:$|[-_/:.])",
+    r"(?:^|[-_/:])(0\.5b|0\.8b|1b|1\.5b|1\.7b|2b|2\.6b|3b|4b|7b|8b|9b|qwen35-4b|qwen3\.5-4b|qwen35-9b|qwen3\.5-9b|smollm|dory|nano-4b)(?:$|[-_/:.])",
     re.I,
 )
 

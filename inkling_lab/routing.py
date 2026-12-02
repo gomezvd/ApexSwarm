@@ -994,6 +994,16 @@ def classify_turn(
         or ("[Active Studio Artifact" in last_user and ("HTML5" in last_user or "SVG" in last_user or "```html" in last_user.lower()))
     ) and not re.search(r"\bpython\b", last_user, re.I):
         p_kind = "web_app"
+    elif re.search(
+        r"(?:return|output|emit|respond\s+with)\s+only\s+(?:a\s+)?(?:valid\s+|single\s+)?json\b",
+        combined_contract,
+        re.I,
+    ) and not re.search(
+        r"(?:return|output|emit)\s+only\s+(?:valid\s+|self-contained\s+)?(?:python|javascript|js)\b",
+        combined_contract,
+        re.I,
+    ):
+        p_kind = "json"
     elif (
         re.search(r"\b(javascript|node\.js)\b", combined_contract, re.I)
         and not re.search(r"\btypescript\b", last_user, re.I)

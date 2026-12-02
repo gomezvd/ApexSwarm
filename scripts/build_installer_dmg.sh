@@ -35,8 +35,9 @@ ApexSwarm Control — Instalador Ligero para Apple Silicon (macOS)
    desde fuentes oficiales (con verificación SHA256 y reanudación):
      - Motor Splash 1.7.3 (~103 MB, incluye Python 3.13)
      - Entorno del proxy (~15 MB)
-     - Modelo Inkling-2-Mini NVFP4 + Visión (~18.6 GB)
+     - Modelo Inkling-2-Mini NVFP4 + Visión (~18.6 GB) o EXL3 2.50bpw (M5 NAX)
      - Acelerador especulativo DFlash2 (~944 MB)
+     - Perfiles v5.2 multi-modelo: 48 GB Eco-VRAM (Dual-Splash ANE + Qwen3.8-27B) y 128 GB M5 Max (Max-IQ Flash-Next 125B / Turbo EXL3 / Council 4-Modelos)
 
 Requisitos recomendados:
   - Mac Apple Silicon (M1–M5), macOS compatible con Splash 1.7.3

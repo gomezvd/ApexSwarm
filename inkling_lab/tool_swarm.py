@@ -214,6 +214,27 @@ async def run_tool_swarm(
             continue
         valid_candidates.append((msg, fin, bonus, _candidate_signature(msg), c_tok))
 
+    if (is_spiral or not valid_candidates) and getattr(proxy, "specialist_backend_url", None) and getattr(proxy, "specialist_backend_model", None):
+        spec_sub = dict(rescue_body if is_spiral else base_body)
+        spec_sub["stream"] = False
+        spec_sub["max_tokens"] = min(max_tokens, 16384)
+        spec_sub["temperature"] = 0.2
+        spec_sub["reasoning_effort"] = "none"
+        try:
+            spec_res = await proxy._backend_specialist_chat(spec_sub)
+            s_ch = (spec_res.get("choices") or [{}])[0]
+            s_msg = s_ch.get("message") or {}
+            s_fin = s_ch.get("finish_reason") or "stop"
+            s_ctok = int((spec_res.get("usage") or {}).get("completion_tokens") or 0)
+            swarm_total_tokens += int((spec_res.get("usage") or {}).get("total_tokens") or s_ctok)
+            if s_fin != "length":
+                s_tcs = s_msg.get("tool_calls") or []
+                s_ok, _, s_bonus = validate_tool_calls(s_tcs, tools)
+                if s_ok and (s_tcs or (s_msg.get("content") or "").strip()):
+                    valid_candidates.append((s_msg, s_fin, s_bonus + 0.35, _candidate_signature(s_msg), s_ctok))
+        except Exception:
+            pass
+
     def _make_usage(comp_tok: int) -> dict[str, int]:
         return {
             "prompt_tokens": lane_prompt_tokens,
