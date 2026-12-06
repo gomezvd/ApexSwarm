@@ -735,12 +735,17 @@ class ApexSwarmProxy:
             or (routed_fast and ("clover" in tm_low) and not self._fast_model_supports_vision())
             or (not routed_fast and self._primary_model_is_text_only())
         )
+        _mlx_only_keys = ("k_schedule", "moe_top_k", "loop_cd", "omega_max", "apc_beta", "expert_profile")
         if is_fast_nonthink:
             # Fast backend optimal settings: non-thinking mode + recommended sampling (top_p=0.95, top_k=20)
             p["reasoning_effort"] = "none"
-            p.pop("thinking_token_budget", None)
+            if self.resolved_engine == "mlx":
+                p["thinking_token_budget"] = 0
+            else:
+                p.pop("thinking_token_budget", None)
             p.pop("thinking_budget", None)
-            p.pop("k_schedule", None)
+            for _mk in _mlx_only_keys:
+                p.pop(_mk, None)
             p.setdefault("top_p", 0.95)
             p.setdefault("top_k", 20)
         elif (self.resolved_engine == "tensorfold" or "exl3" in tm_low or "qwen" in tm_low) and not routed_fast:
@@ -755,7 +760,15 @@ class ApexSwarmProxy:
                 except (TypeError, ValueError):
                     pass
             if is_tf_target:
-                p.pop("k_schedule", None)
+                for _mk in _mlx_only_keys:
+                    p.pop(_mk, None)
+        elif self.resolved_engine == "mlx":
+            if str(p.get("reasoning_effort") or "").strip().lower() in ("none", "off", "0", "false"):
+                p.setdefault("thinking_token_budget", 0)
+        elif self.resolved_engine != "mlx":
+            for _mk in _mlx_only_keys:
+                if _mk != "k_schedule":
+                    p.pop(_mk, None)
         if is_text_only_target:
             # Strip multimodal image blocks gracefully if any (text-only MoE fast backends like Clover)
             msgs = p.get("messages")
@@ -782,7 +795,8 @@ class ApexSwarmProxy:
         p = dict(payload)
         p["model"] = self.accent_backend_model
         p["stream"] = False
-        p.pop("k_schedule", None)
+        for _mk in ("k_schedule", "moe_top_k", "loop_cd", "omega_max", "apc_beta", "expert_profile"):
+            p.pop(_mk, None)
         tb = int(p.get("thinking_token_budget") or p.get("thinking_budget") or 0)
         p.pop("thinking_token_budget", None)
         if p.get("tools"):
@@ -821,7 +835,8 @@ class ApexSwarmProxy:
         p = dict(payload)
         p["model"] = self.specialist_backend_model
         p["stream"] = False
-        p.pop("k_schedule", None)
+        for _mk in ("k_schedule", "moe_top_k", "loop_cd", "omega_max", "apc_beta", "expert_profile"):
+            p.pop(_mk, None)
         eff = str(p.get("reasoning_effort") or "").strip().lower()
         tb = int(p.get("thinking_token_budget") or p.get("thinking_budget") or 0)
         if (bool(p.get("tools")) or eff in ("none", "off")) and "qwen" in self.specialist_backend_model.lower():

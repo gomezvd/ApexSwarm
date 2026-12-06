@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import mlx.core as mx
@@ -9,6 +10,7 @@ from mlx import nn
 from mlx_lm.models.cache import ArraysCache, CacheList, KVCache, RotatingKVCache
 
 from .config import ModelArgs, TextArgs
+from .loopcd import LoopCDConfig, compute_loopcd_logits
 from .kv_cache import HadamardQuantKVCache, QuantRotatingKVCache, SinkWindowQuantKVCache
 from .layers import (
     BlockAttentionResidual,
@@ -70,20 +72,26 @@ class TextModel(nn.Module):
         taps: dict[int, mx.array] | None = None,
         record_conv_windows: list | None = None,
         top_k: int | None = None,
+        expert_bias_masks: dict[str | int, mx.array] | None = None,
     ) -> mx.array:
         core = self.args.loop_core
         dtype = hidden_states.dtype
         for j, layer in enumerate(self.layers[core.stop :]):
             visit_idx = visit_offset + j
+            v_key = f"coda_L{layer.layer_idx}"
+            b_ovr = None
+            if expert_bias_masks is not None:
+                b_ovr = expert_bias_masks.get(v_key, expert_bias_masks.get(layer.layer_idx))
             hidden_states, block_states = layer(
                 hidden_states,
                 block_states,
                 cache=coda_caches[j],
                 conv_mask=conv_mask,
                 probe=probe,
-                probe_key=f"coda_L{layer.layer_idx}" if probe is not None else None,
+                probe_key=v_key if probe is not None else None,
                 record_conv_windows=record_conv_windows,
                 top_k=top_k,
+                bias_override=b_ovr,
             )
             if tap_indices and visit_idx in tap_indices and taps is not None:
                 taps[visit_idx] = hidden_states
@@ -108,7 +116,9 @@ class TextModel(nn.Module):
         bank_extrap_alpha: float = 0.0,
         record_conv_windows: list | None = None,
         k_schedule: tuple[int, int, int, int, int] | None = None,
-    ) -> mx.array:
+        expert_bias_masks: dict[str | int, mx.array] | None = None,
+        capture_amateur_pass: int | None = None,
+    ) -> mx.array | tuple[mx.array, tuple[mx.array, mx.array] | None]:
         if input_embeddings is None:
             input_embeddings = self.embed(inputs)
         hidden_states = input_embeddings
@@ -129,15 +139,20 @@ class TextModel(nn.Module):
 
         # Prelude: layers[0 : core.start] (visits 0..5)
         for layer in self.layers[: core.start]:
+            v_key = f"pre_L{layer.layer_idx}"
+            b_ovr = None
+            if expert_bias_masks is not None:
+                b_ovr = expert_bias_masks.get(v_key, expert_bias_masks.get(layer.layer_idx))
             hidden_states, block_states = layer(
                 hidden_states,
                 block_states,
                 cache=cache[c_idx],
                 conv_mask=conv_mask,
                 probe=probe,
-                probe_key=f"pre_L{layer.layer_idx}" if probe is not None else None,
+                probe_key=v_key if probe is not None else None,
                 record_conv_windows=record_conv_windows,
                 top_k=k_pre,
+                bias_override=b_ovr,
             )
             if tap_indices and c_idx in tap_indices and taps is not None:
                 taps[c_idx] = hidden_states
@@ -145,6 +160,7 @@ class TextModel(nn.Module):
 
         prelude = (hidden_states, block_states)
         prev_bank = None
+        amateur_core: tuple[mx.array, mx.array] | None = None
 
         # Looped core: layers[core.start : core.stop] x n_passes
         for loop_pass in range(n_passes):
@@ -168,6 +184,10 @@ class TextModel(nn.Module):
             for i, layer in enumerate(self.layers[core.start : core.stop]):
                 messages = None if bank is None else self.message_input(bank, i)
                 slot = cache[c_idx] if c_idx < len(cache) - (len(self.layers) - core.stop) else None
+                v_key = f"p{loop_pass}_L{layer.layer_idx}"
+                b_ovr = None
+                if expert_bias_masks is not None:
+                    b_ovr = expert_bias_masks.get(v_key, expert_bias_masks.get(layer.layer_idx))
                 hidden_states, block_states = layer(
                     hidden_states,
                     block_states,
@@ -175,13 +195,17 @@ class TextModel(nn.Module):
                     conv_mask=conv_mask,
                     messages=messages,
                     probe=probe,
-                    probe_key=f"p{loop_pass}_L{layer.layer_idx}" if probe is not None else None,
+                    probe_key=v_key if probe is not None else None,
                     record_conv_windows=record_conv_windows,
                     top_k=kp,
+                    bias_override=b_ovr,
                 )
                 if tap_indices and c_idx in tap_indices and taps is not None:
                     taps[c_idx] = hidden_states
                 c_idx += 1
+
+            if capture_amateur_pass is not None and loop_pass == capture_amateur_pass and loop_pass < n_passes - 1:
+                amateur_core = (hidden_states, block_states)
 
             if probe is not None:
                 probe.setdefault("pass_hidden", []).append(hidden_states)
@@ -189,7 +213,7 @@ class TextModel(nn.Module):
 
         coda_len = len(self.layers) - core.stop
         coda_caches = cache[-coda_len:]
-        return self._run_coda_and_norm(
+        final_h = self._run_coda_and_norm(
             hidden_states,
             block_states,
             coda_caches,
@@ -200,7 +224,11 @@ class TextModel(nn.Module):
             taps=taps,
             record_conv_windows=record_conv_windows,
             top_k=k_coda,
+            expert_bias_masks=expert_bias_masks,
         )
+        if capture_amateur_pass is not None:
+            return final_h, amateur_core
+        return final_h
 
 
 def rollback_inkling_cache(
@@ -252,10 +280,51 @@ class Model(nn.Module):
         bank_extrap_alpha: float = 0.0,
         record_conv_windows: list | None = None,
         k_schedule: tuple[int, int, int, int, int] | None = None,
+        moe_top_k: int | None = None,
+        expert_bias_masks: dict[str | int, mx.array] | None = None,
+        loop_cd: LoopCDConfig | None = None,
+        loop_cd_policies: Sequence[tuple[bool, float]] | None = None,
         return_logits: bool = True,
         last_token_only: bool = False,
     ) -> mx.array | None:
-        hidden_states = self.language_model(
+        eff_k_sched = k_schedule
+        if eff_k_sched is None and moe_top_k is not None:
+            k_val = max(1, min(int(moe_top_k), self.args.text.n_routed_experts))
+            eff_k_sched = (k_val, k_val, k_val, k_val, k_val)
+
+        n_passes = self.args.text.num_passes if num_passes is None else num_passes
+        cd_active = (
+            return_logits
+            and loop_cd is not None
+            and loop_cd.is_active
+            and n_passes >= 2
+            and (
+                loop_cd_policies is None
+                or any(allow and sc > 0.0 for allow, sc in loop_cd_policies)
+            )
+        )
+        if not cd_active:
+            hidden_states = self.language_model(
+                inputs,
+                cache=cache,
+                input_embeddings=input_embeddings,
+                num_passes=num_passes,
+                probe=probe,
+                tap_indices=tap_indices,
+                taps=taps,
+                bank_extrap_alpha=bank_extrap_alpha,
+                record_conv_windows=record_conv_windows,
+                k_schedule=eff_k_sched,
+                expert_bias_masks=expert_bias_masks,
+            )
+            if not return_logits:
+                return None
+            if last_token_only:
+                hidden_states = hidden_states[:, -1:, :]
+            return self.project_logits(hidden_states)
+
+        am_pass = max(0, min(loop_cd.amateur_pass, n_passes - 2))
+        out_pair = self.language_model(
             inputs,
             cache=cache,
             input_embeddings=input_embeddings,
@@ -265,13 +334,48 @@ class Model(nn.Module):
             taps=taps,
             bank_extrap_alpha=bank_extrap_alpha,
             record_conv_windows=record_conv_windows,
-            k_schedule=k_schedule,
+            k_schedule=eff_k_sched,
+            expert_bias_masks=expert_bias_masks,
+            capture_amateur_pass=am_pass,
         )
-        if not return_logits:
-            return None
+        hidden_states, amateur_core = out_pair  # type: ignore[misc]
+        if amateur_core is None:
+            if last_token_only:
+                hidden_states = hidden_states[:, -1:, :]
+            return self.project_logits(hidden_states)
+
+        am_h, am_blocks = amateur_core
+        am_normed = unweighted_rms_norm(am_h.astype(mx.float32))
+        am_out = self.language_model.final_input(am_blocks, am_normed)[..., 0, :]
+        h_amateur = self.language_model.norm(am_out).astype(hidden_states.dtype)
+
         if last_token_only:
             hidden_states = hidden_states[:, -1:, :]
-        return self.project_logits(hidden_states)
+            h_amateur = h_amateur[:, -1:, :]
+            if loop_cd_policies is not None and len(loop_cd_policies) > 1:
+                loop_cd_policies = [loop_cd_policies[-1]]
+
+        # Single-read fused lm_head projection (zero extra 926 MB DRAM read!)
+        L_seq = hidden_states.shape[1]
+        both_logits = self.project_logits(mx.concatenate([hidden_states, h_amateur], axis=1))
+        z_final = both_logits[:, :L_seq, :]
+        z_amateur = both_logits[:, L_seq:, :]
+        return compute_loopcd_logits(z_final, z_amateur, loop_cd, policies=loop_cd_policies)
+
+    def prune_experts_physical(self, keep_map: dict[int | str, list[int]]) -> dict[int, int]:
+        """Physically slice routed experts per layer along axis 0 (e.g. 128 -> 64 saves ~7.3 GiB)."""
+        kept: dict[int, int] = {}
+        for i, layer in enumerate(self.language_model.layers):
+            inds = keep_map.get(i) or keep_map.get(str(i))
+            if inds is not None:
+                kept[i] = layer.prune_physical(inds)
+        if self.language_model.layers:
+            self.args.text.n_routed_experts = min(
+                layer.mlp.gate.weight.shape[0] for layer in self.language_model.layers
+            )
+        mx.eval(self.parameters())
+        mx.clear_cache()
+        return kept
 
     def make_cache(
         self,

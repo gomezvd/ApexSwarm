@@ -9,7 +9,10 @@ from typing import Any
 import mlx.core as mx
 from mlx import nn
 
-from mlx_lm.kernels import expert_routing
+try:
+    from mlx_lm.kernels import expert_routing
+except ImportError:
+    expert_routing = None  # Fallback for mlx_lm <= 0.31.x
 from mlx_lm.models.cache import BatchRotatingKVCache, RotatingKVCache
 from mlx_lm.models.switch_layers import _gather_sort, _scatter_unsort
 
@@ -31,6 +34,27 @@ from .kv_cache import (
 
 _ROUTER_SCORE_EPS = 1e-20
 _INV_SQRT_5 = 5.0 ** -0.5
+
+
+def _detect_m5_nax() -> bool:
+    if not mx.metal.is_available():
+        return False
+    try:
+        info = mx.device_info()
+        dev_name = str(info.get("device_name", ""))
+        arch = str(info.get("architecture", ""))
+        if any(tag in dev_name for tag in ("M5", "M6", "M7")):
+            return True
+        if arch.startswith("applegpu_g"):
+            digits = "".join(ch for ch in arch[10:] if ch.isdigit())
+            if digits and int(digits) >= 17:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+_IS_M5_NAX: bool = _detect_m5_nax()
 
 
 def _use_kernels() -> bool:
@@ -887,18 +911,20 @@ class Experts(nn.Module):
         )
         self.gate_softcap = args.mlp_gate_softcap
         self.up_softcap = args.mlp_up_softcap
+        self.enable_m5_pad64: bool = _IS_M5_NAX
 
     def __call__(
         self, x: mx.array, indices: mx.array, routing_weights: mx.array
     ) -> mx.array:
-        # Apple M5 Max MLX gather_qmm NAX fast-path:
-        # For 11 <= M < 64 tokens, MLX gather_qmm falls back to slow row-by-row qmv (up to 165 ms at M=56!),
-        # whereas M >= 64 dispatches the M5 Max NAX tensor-core qmm kernel (47-59 ms -> up to 2.80x faster, 100% exact!).
+        # Hardware-aware Apple M5+ MLX gather_qmm NAX fast-path:
+        # - Disabled on M1-M4 (`_IS_M5_NAX=False`), avoiding 1.96x non-NAX dummy padding slowdown.
+        # - On M5+ NAX (`24 <= M < 64`), dispatches NAX tensor-core qmm (up to 4.74x faster at 8L+DFlash2)
+        #   while avoiding dummy expert-0 contention at smaller M < 24 (+11.7% faster 4L+DFlash2).
         orig_shape = x.shape[:-1]
         M = 1
         for s in orig_shape:
             M *= s
-        padded = 11 <= M < 64
+        padded = self.enable_m5_pad64 and (24 <= M < 64)
         if padded:
             pad = 64 - M
             xf = x.reshape(M, x.shape[-1])
@@ -910,7 +936,7 @@ class Experts(nn.Module):
 
         x = mx.expand_dims(x, (-2, -3))
         indices = mx.stop_gradient(indices)
-        do_sort = indices.size >= 64
+        do_sort = indices.size >= 16
         idx, inv_order = indices, None
         if do_sort:
             x, idx, inv_order = _gather_sort(x, indices)
@@ -949,21 +975,29 @@ class TopKRouter(nn.Module):
         self.weight = mx.zeros((num_experts, dims), dtype=mx.float32)
         self.e_score_correction_bias = mx.zeros((num_experts,), dtype=mx.float32)
 
-    def __call__(self, hidden_states: mx.array, *, top_k: int | None = None) -> tuple[mx.array, mx.array]:
-        k = self.top_k if top_k is None else top_k
+    def __call__(
+        self,
+        hidden_states: mx.array,
+        *,
+        top_k: int | None = None,
+        bias_override: mx.array | None = None,
+    ) -> tuple[mx.array, mx.array]:
+        num_e = self.weight.shape[0]
+        k = min(self.top_k if top_k is None else top_k, num_e)
         logits = hidden_states.astype(mx.float32) @ self.weight.T
-        if _use_kernels():
+        eff_bias = self.e_score_correction_bias if bias_override is None else (self.e_score_correction_bias + bias_override)
+        if _use_kernels() and expert_routing is not None and eff_bias.ndim == 1:
             return expert_routing(
                 logits,
-                self.e_score_correction_bias,
+                eff_bias,
                 top_k=k,
                 multiplier=1.0,
                 score_eps=_ROUTER_SCORE_EPS,
                 route_scale=self.routed_scaling_factor,
             )
         scores = mx.sigmoid(logits)
-        biased = scores + self.e_score_correction_bias
-        indices = mx.argpartition(-biased, kth=k - 1, axis=-1)[..., :k]
+        biased = scores + eff_bias
+        indices = mx.stop_gradient(mx.argpartition(-biased, kth=k - 1, axis=-1)[..., :k])
         weights = mx.take_along_axis(scores, indices, axis=-1)
         weights = weights / (weights.sum(axis=-1, keepdims=True) + _ROUTER_SCORE_EPS)
         return indices, weights * self.routed_scaling_factor
@@ -981,8 +1015,9 @@ class SparseMoeBlock(nn.Module):
         probe: dict | None = None,
         probe_key: str | None = None,
         top_k: int | None = None,
+        bias_override: mx.array | None = None,
     ) -> mx.array:
-        selected_experts, routing_weights = self.gate(hidden_states, top_k=top_k)
+        selected_experts, routing_weights = self.gate(hidden_states, top_k=top_k, bias_override=bias_override)
         if probe is not None and probe_key is not None:
             probe.setdefault("experts", {})[probe_key] = selected_experts
             probe.setdefault("router_weights", {})[probe_key] = routing_weights
@@ -1150,6 +1185,7 @@ class DecoderLayer(nn.Module):
         probe_key: str | None = None,
         record_conv_windows: list | None = None,
         top_k: int | None = None,
+        bias_override: mx.array | None = None,
     ) -> tuple[mx.array, mx.array]:
         dtype = hidden_states.dtype
         conv = cache[1] if cache is not None else None
@@ -1204,6 +1240,7 @@ class DecoderLayer(nn.Module):
             probe=probe,
             probe_key=probe_key,
             top_k=top_k,
+            bias_override=bias_override,
         )
         if conv_rollbacks is not None:
             conv_rollbacks[3] = (conv_states[3], hidden_states) if conv_states[3] is not None else None
@@ -1225,6 +1262,31 @@ class DecoderLayer(nn.Module):
             conv.advance(block_residual.shape[1])
         hidden_states = residual + hidden_states.astype(mx.float32)
         return hidden_states.astype(dtype), block_states
+
+    def prune_physical(self, keep_indices: list[int] | mx.array) -> int:
+        """Physically slice routed experts along axis 0 to free unified RAM."""
+        if isinstance(keep_indices, mx.array):
+            uniq = sorted({int(i) for i in keep_indices.tolist()})
+        else:
+            uniq = sorted({int(i) for i in keep_indices})
+        if not uniq:
+            raise ValueError("keep_indices must be non-empty")
+        idx = mx.array(uniq, dtype=mx.uint32)
+        m = len(uniq)
+        gate = self.mlp.gate
+        gate.weight = gate.weight[idx]
+        gate.e_score_correction_bias = gate.e_score_correction_bias[idx]
+        gate.top_k = min(gate.top_k, m)
+        for proj in (self.mlp.experts.gate_up_proj, self.mlp.experts.down_proj):
+            proj.weight = proj.weight[idx]
+            proj.scales = proj.scales[idx]
+            if getattr(proj, "biases", None) is not None:
+                proj.biases = proj.biases[idx]
+            if getattr(proj, "expert_scale", None) is not None:
+                proj.expert_scale = proj.expert_scale[idx]
+            proj.num_experts = m
+        self._physical_expert_map = uniq
+        return m
 
 
 class SlidingDecoderLayer(DecoderLayer):

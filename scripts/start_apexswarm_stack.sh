@@ -191,14 +191,25 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
   SPLASH_DIR=""
   SPLASH_VER="1.7.3"
   for cand in \
+    "$DATA_DIR/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+    "$RUNTIME_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+    "${RUNTIME_ROOT:h}/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+    "$HOME/next-lm_v1.0/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
     "$DATA_DIR/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
     "$RUNTIME_ROOT/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
+    "${RUNTIME_ROOT:h}/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
     "$HOME/next-lm_v1.0/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
     "$DATA_DIR/runtime/splash-1.7.2/splash-1.7.2-arm64-macos26" \
     "$RUNTIME_ROOT/runtime/splash-1.7.2/splash-1.7.2-arm64-macos26"; do
     if [[ -x "$cand/python/bin/python3" ]]; then
       SPLASH_DIR="$cand"
-      [[ "$cand" == *"1.7.2"* ]] && SPLASH_VER="1.7.2"
+      if [[ "$cand" == *"1.7.7"* ]]; then
+        SPLASH_VER="1.7.7"
+      elif [[ "$cand" == *"1.7.2"* ]]; then
+        SPLASH_VER="1.7.2"
+      else
+        SPLASH_VER="1.7.3"
+      fi
       break
     fi
   done
@@ -587,7 +598,15 @@ if [[ "$ENGINE" == "tensorfold" ]]; then
 
   TENSORFOLD_BIN="${APEX_TENSORFOLD_BIN:-}"
   if [[ -z "$TENSORFOLD_BIN" ]]; then
-    for cand in       "$DATA_DIR/runtime/tensorfold-inkling2-exl3/bin/tensorfold-native"       "$RUNTIME_ROOT/runtime/tensorfold-inkling2-exl3/bin/tensorfold-native"       "$RUNTIME_ROOT/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native"       "$HOME/next-lm_v1.0/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native"; do
+    for cand in \
+      "$DATA_DIR/runtime/tensorfold-1.3.10/tensorfold-1.3.10-macos-arm64/bin/tensorfold-native" \
+      "$RUNTIME_ROOT/runtime/tensorfold-1.3.10/tensorfold-1.3.10-macos-arm64/bin/tensorfold-native" \
+      "${RUNTIME_ROOT:h}/runtime/tensorfold-1.3.10/tensorfold-1.3.10-macos-arm64/bin/tensorfold-native" \
+      "$HOME/next-lm_v1.0/runtime/tensorfold-1.3.10/tensorfold-1.3.10-macos-arm64/bin/tensorfold-native" \
+      "$DATA_DIR/runtime/tensorfold-inkling2-exl3/bin/tensorfold-native" \
+      "$RUNTIME_ROOT/runtime/tensorfold-inkling2-exl3/bin/tensorfold-native" \
+      "$RUNTIME_ROOT/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native" \
+      "$HOME/next-lm_v1.0/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native"; do
       if [[ -n "$cand" && -x "$cand" ]]; then
         TENSORFOLD_BIN="$cand"
         break
@@ -651,8 +670,16 @@ if [[ "$ENGINE" == "tensorfold" ]]; then
     print -r -- "[stack] Backend TensorFold EXL3 already healthy on :$BACKEND_PORT"
   else
     prepare_port "$BACKEND_PORT"
-    print -r -- "[stack] Starting TensorFold PR5610 EXL3 2.50bpw (${RAM_GB} GB RAM · ${TF_PARALLEL}L · ctx=${TF_CTX} · DFlash2) on :$BACKEND_PORT..."
-    TENSORFOLD_MEMORY_PRESSURE="$TF_MEM_PRESSURE" nohup "$TENSORFOLD_BIN" serve       "$EXL3_MODEL_DIR"       --host 127.0.0.1       --port "$BACKEND_PORT"       --name "$BACKEND_MODEL"       --context "$TF_CTX"       --parallel "$TF_PARALLEL"       "${TF_VISION_ARGS[@]}"       --no-update-check       < /dev/null > "$LOG_DIR/tensorfold-$BACKEND_PORT.log" 2>&1 &
+    TF_STANDALONE_GUARDS=()
+    TF_STANDALONE_HELP="$("$TENSORFOLD_BIN" serve --help 2>&1 || true)"
+    if [[ "${APEX_TF_LOOP_GUARD:-1}" != "0" && "$TF_STANDALONE_HELP" == *"--loop-guard"* ]]; then
+      TF_STANDALONE_GUARDS+=(--loop-guard)
+    fi
+    if [[ "${APEX_TF_TOOL_THINK_CLOSE:-1}" != "0" && "$TF_STANDALONE_HELP" == *"--tool-think-close"* ]]; then
+      TF_STANDALONE_GUARDS+=(--tool-think-close)
+    fi
+    print -r -- "[stack] Starting TensorFold PR5610 EXL3 2.50bpw (${RAM_GB} GB RAM · ${TF_PARALLEL}L · ctx=${TF_CTX} · DFlash2 ${TF_STANDALONE_GUARDS[*]}) on :$BACKEND_PORT..."
+    TENSORFOLD_MEMORY_PRESSURE="$TF_MEM_PRESSURE" nohup "$TENSORFOLD_BIN" serve "$EXL3_MODEL_DIR" --host 127.0.0.1 --port "$BACKEND_PORT" --name "$BACKEND_MODEL" --context "$TF_CTX" --parallel "$TF_PARALLEL" "${TF_VISION_ARGS[@]}" "${TF_STANDALONE_GUARDS[@]}" --no-update-check < /dev/null > "$LOG_DIR/tensorfold-$BACKEND_PORT.log" 2>&1 &
     record_worker "$BACKEND_PORT" "$!"
     for _ in {1..60}; do
       if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "$BACKEND_MODEL"; then
@@ -692,6 +719,9 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
   fi
   TF_QWEN_BIN=""
   for tfb in \
+    "$NEXTLM_CAND/runtime/tensorfold-1.3.10/tensorfold-1.3.10-macos-arm64/bin/tensorfold-native" \
+    "$NEXTLM_CAND/.runtime/tensorfold-1.3.10/tensorfold-1.3.10-macos-arm64/bin/tensorfold-native" \
+    "$NEXTLM_CAND/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native" \
     "$NEXTLM_CAND/.runtime/tensorfold-1.3.7/tensorfold-1.3.7-macos-arm64/bin/tensorfold-native" \
     "$NEXTLM_CAND/.runtime/tensorfold-1.3.5/bin/tensorfold-native" \
     "$NEXTLM_CAND/.runtime/tensorfold-1.3.5/bin/tensorfold"; do
@@ -709,8 +739,31 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
   #                          council (78.0 Real-Work / 30/30 Tools: Splash Inkling + Qwen3.8-27B + Flash-125B accent + Qwen3.5-9B)
   # - 48 GB (RAM < 96 GB):   Dual-Splash 1.7.3 ANE Eco-VRAM + Aggressive Cascade Turbo (87.4 IQ / 83.5 Real-Work, <1 GiB idle)
   MODE_128="${APEX_128GB_MODE:-auto}"
-  FLASH125_MODEL_DIR="${APEX_FLASH125_MODEL_DIR:-$NEXTLM_CAND/models/Qwen3.8-Flash-Next-EXL3-4bpw}"
-  SUSHI_BIN="${APEX_SUSHI_BIN:-$NEXTLM_CAND/.runtime/sushi/bin/sushi}"
+  FLASH125_MODEL_DIR="${APEX_FLASH125_MODEL_DIR:-}"
+  if [[ -z "$FLASH125_MODEL_DIR" ]]; then
+    for fm_cand in \
+      "$NEXTLM_CAND/output/sushi/models/Qwen3.8-Flash-Next-Sushi-4bpw" \
+      "$NEXTLM_CAND/models/Qwen3.8-Flash-Next-EXL3-4bpw"; do
+      if [[ -d "$fm_cand" ]]; then
+        FLASH125_MODEL_DIR="$fm_cand"
+        break
+      fi
+    done
+    FLASH125_MODEL_DIR="${FLASH125_MODEL_DIR:-$NEXTLM_CAND/output/sushi/models/Qwen3.8-Flash-Next-Sushi-4bpw}"
+  fi
+  SUSHI_BIN="${APEX_SUSHI_BIN:-}"
+  if [[ -z "$SUSHI_BIN" ]]; then
+    for sb_cand in \
+      "$NEXTLM_CAND/output/sushi/runtime-v1.9.2/sushi-macos-arm64/sushi" \
+      "$NEXTLM_CAND/output/sushi/runtime-v1.7.0-dev2/sushi-macos-arm64/sushi" \
+      "$NEXTLM_CAND/.runtime/sushi/bin/sushi"; do
+      if [[ -x "$sb_cand" ]]; then
+        SUSHI_BIN="$sb_cand"
+        break
+      fi
+    done
+    SUSHI_BIN="${SUSHI_BIN:-$NEXTLM_CAND/output/sushi/runtime-v1.9.2/sushi-macos-arm64/sushi}"
+  fi
   if (( RAM_GB >= 96 )); then
     if [[ "$MODE_128" == "auto" ]]; then
       if [[ -x "$SUSHI_BIN" && -d "$FLASH125_MODEL_DIR" ]]; then
@@ -741,9 +794,13 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     BACKEND_PORT="${APEX_BACKEND_PORT:-18960}"
     BACKEND_MODEL="${APEX_BACKEND_MODEL:-inkling-2-mini-exl3}"
     TF_CTX=$(( RAM_GB >= 64 ? 65536 : 12288 ))
-    INK_LOAD_CAP=$(( RAM_GB >= 64 ? 32 : 26 ))
+    INK_LOAD_CAP=$(( RAM_GB >= 96 ? 48 : (RAM_GB >= 64 ? 32 : 26) ))
     TF_INK_BIN="${APEX_TENSORFOLD_BIN:-}"
-    for tf_ic in "$NEXTLM_CAND/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native" "$NEXTLM_CAND/runtime/TensorFold-inkling2-exl3/zig-out/native/native/bin/tensorfold-native"; do
+    for tf_ic in \
+      "$NEXTLM_CAND/runtime/tensorfold-1.3.10/tensorfold-1.3.10-macos-arm64/bin/tensorfold-native" \
+      "$NEXTLM_CAND/.runtime/tensorfold-1.3.10/tensorfold-1.3.10-macos-arm64/bin/tensorfold-native" \
+      "$NEXTLM_CAND/.runtime/tensorfold-inkling2-exl3/zig-out/native/bin/tensorfold-native" \
+      "$NEXTLM_CAND/runtime/TensorFold-inkling2-exl3/zig-out/native/native/bin/tensorfold-native"; do
       [[ -x "$tf_ic" ]] && [[ -z "$TF_INK_BIN" ]] && TF_INK_BIN="$tf_ic"
     done
     EXL3_OPT2_DIR="${APEX_EXL3_MODEL_DIR:-}"
@@ -754,13 +811,21 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
       print -r -- "[stack] Inkling-2-Mini EXL3 already healthy on :$BACKEND_PORT"
     else
       prepare_port "$BACKEND_PORT"
-      print -r -- "[stack] Starting Inkling-2-Mini EXL3 (${TF_PAR}L · ctx=${TF_CTX} · cap=${INK_LOAD_CAP}GB) on :$BACKEND_PORT..."
+      TF_INK_GUARDS=()
+      TF_INK_HELP="$("$TF_INK_BIN" serve --help 2>&1 || true)"
+      if [[ "${APEX_TF_LOOP_GUARD:-1}" != "0" && "$TF_INK_HELP" == *"--loop-guard"* ]]; then
+        TF_INK_GUARDS+=(--loop-guard)
+      fi
+      if [[ "${APEX_TF_TOOL_THINK_CLOSE:-1}" != "0" && "$TF_INK_HELP" == *"--tool-think-close"* ]]; then
+        TF_INK_GUARDS+=(--tool-think-close)
+      fi
+      print -r -- "[stack] Starting Inkling-2-Mini EXL3 (${TF_PAR}L · ctx=${TF_CTX} · cap=${INK_LOAD_CAP}GB ${TF_INK_GUARDS[*]}) on :$BACKEND_PORT..."
       env INKLING2_LOAD_LIMIT_GB="$INK_LOAD_CAP" TENSORFOLD_MEMORY_PRESSURE=0 nohup "$TF_INK_BIN" serve \
         "$EXL3_OPT2_DIR" \
         --host 127.0.0.1 --port "$BACKEND_PORT" \
         --name "$BACKEND_MODEL" \
         --drafter "$INK_DRAFT" \
-        --parallel "$TF_PAR" --context "$TF_CTX" --keep-warm 0 --max-tokens 16384 --no-update-check \
+        --parallel "$TF_PAR" --context "$TF_CTX" --keep-warm 0 --max-tokens 16384 "${TF_INK_GUARDS[@]}" --no-update-check \
         < /dev/null > "$LOG_DIR/tensorfold-inkling-$BACKEND_PORT.log" 2>&1 &
       record_worker "$BACKEND_PORT" "$!"
       for _ in {1..45}; do
@@ -772,27 +837,42 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     stop_worker 18960 || true
     BACKEND_PORT="${APEX_BACKEND_PORT:-18888}"
     BACKEND_MODEL="${APEX_BACKEND_MODEL:-thinkingmachines/Inkling-2-Mini}"
-    TF_CTX=$(( RAM_GB >= 64 ? 65536 : 32768 ))
     SPLASH_DIR=""
+    SPLASH_VER="1.7.3"
     for cand in \
+      "$NEXTLM_CAND/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+      "$DATA_DIR/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+      "$RUNTIME_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
       "$NEXTLM_CAND/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
       "$DATA_DIR/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
       "$RUNTIME_ROOT/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26"; do
-      [[ -x "$cand/python/bin/python3" ]] && SPLASH_DIR="$cand" && break
+      if [[ -x "$cand/python/bin/python3" ]]; then
+        SPLASH_DIR="$cand"
+        [[ "$cand" == *"1.7.7"* ]] && SPLASH_VER="1.7.7"
+        break
+      fi
     done
+    # Splash >= 1.7.4 adds Inkling SWA KV auto-release: safely raise 48 GB ctx 32768 -> 49152 (fixes 33.3K T4 overflow)
+    if (( RAM_GB >= 64 )); then
+      TF_CTX="${APEX_MAX_CONTEXT:-65536}"
+    elif [[ "$SPLASH_VER" == 1.7.<4-> || "$SPLASH_VER" == 1.<8->.* || "$SPLASH_VER" == <2->.* ]]; then
+      TF_CTX="${APEX_MAX_CONTEXT:-49152}"
+    else
+      TF_CTX="${APEX_MAX_CONTEXT:-32768}"
+    fi
     SPLASH_MODEL_DIR=""
     for m_cand in "$DATA_DIR/models/inkling-2-mini-nvfp4" "$HOME/.cache/kapitsa/models/inkling-2-mini-nvfp4"; do
       [[ -f "$m_cand/config.json" ]] && SPLASH_MODEL_DIR="$m_cand" && break
     done
     if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini"; then
-      print -r -- "[stack] Splash 1.7.3 already healthy on :$BACKEND_PORT"
+      print -r -- "[stack] Splash ${SPLASH_VER} already healthy on :$BACKEND_PORT"
     else
       prepare_port "$BACKEND_PORT"
       INK_ECO_ARGS=()
       if (( RAM_GB < 64 )); then
         INK_ECO_ARGS=(--kv-format int8 --idle-release 30s)
       fi
-      print -r -- "[stack] Starting Splash 1.7.3 (${CPU_BRAND} · ${TF_PAR}L · ctx=${TF_CTX} · DFlash2 + Vision) on :$BACKEND_PORT..."
+      print -r -- "[stack] Starting Splash ${SPLASH_VER} (${CPU_BRAND} · ${TF_PAR}L · ctx=${TF_CTX} · DFlash2 + Vision) on :$BACKEND_PORT..."
       (
         cd "$SPLASH_DIR" && exec nohup "$SPLASH_DIR/python/bin/python3" -m install.launcher serve \
           --model "$BACKEND_MODEL" \
@@ -814,25 +894,38 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     print -r -- "[stack] Qwen3.8-27B Q4/G64 Specialist already healthy on :$SPEC_PORT"
   else
     prepare_port "$SPEC_PORT"
+    SPLASH_SPEC_RT=""
+    SPLASH_SPEC_VER="1.7.3"
+    for sp_cand in \
+      "$NEXTLM_CAND/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+      "$NEXTLM_CAND/.runtime/splash-1.7.7" \
+      "$NEXTLM_CAND/.runtime/splash-1.7.3" \
+      "$NEXTLM_CAND/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26"; do
+      if [[ -x "$sp_cand/engine/splash" && -x "$sp_cand/python/bin/python3" ]]; then
+        SPLASH_SPEC_RT="$sp_cand"
+        [[ "$sp_cand" == *"1.7.7"* ]] && SPLASH_SPEC_VER="1.7.7"
+        break
+      fi
+    done
     SPEC_ENGINE="${APEX_SPECIALIST_ENGINE:-}"
     if [[ -z "$SPEC_ENGINE" ]]; then
       if [[ "$USE_EXL3_PRIMARY" == "1" ]]; then
         SPEC_ENGINE="tensorfold"
-      elif [[ -x "$NEXTLM_CAND/.runtime/splash-1.7.3/engine/splash" && -f "$NEXTLM_CAND/scripts/serve_qwen38_splash.py" ]]; then
+      elif [[ -n "$SPLASH_SPEC_RT" && -f "$NEXTLM_CAND/scripts/serve_qwen38_splash.py" ]]; then
         SPEC_ENGINE="splash"
       else
         SPEC_ENGINE="tensorfold"
       fi
     fi
     if [[ "$SPEC_ENGINE" == "splash" ]]; then
-      SPLASH_SPEC_RT="$NEXTLM_CAND/.runtime/splash-1.7.3"
+      SPLASH_SPEC_RT="${SPLASH_SPEC_RT:-$NEXTLM_CAND/.runtime/splash-1.7.3}"
       IDLE_REL_ARGS=()
       if (( SPEC_IDLE_UNLOAD > 0 )); then
         IDLE_REL_ARGS=(--idle-release "${SPEC_IDLE_UNLOAD}s")
       else
         IDLE_REL_ARGS=(--idle-release off)
       fi
-      print -r -- "[stack] Starting Qwen3.8-27B Q4/G64 Specialist via Splash 1.7.3 (1L · ctx=${SPEC_CTX} · text-only · int8-KV · ANE-FFN · idle-release=${SPEC_IDLE_UNLOAD}s) on :$SPEC_PORT..."
+      print -r -- "[stack] Starting Qwen3.8-27B Q4/G64 Specialist via Splash ${SPLASH_SPEC_VER} (1L · ctx=${SPEC_CTX} · text-only · int8-KV · ANE-FFN · idle-release=${SPEC_IDLE_UNLOAD}s) on :$SPEC_PORT..."
       PREP_SPEC_JSON="$(PYTHONPATH="$SPLASH_SPEC_RT" "$SPLASH_SPEC_RT/python/bin/python3" "$NEXTLM_CAND/scripts/serve_qwen38_splash.py" --variant q4g64 --language-only --prepare-only)"
       PREP_SPEC_DIR="$(print -r -- "$PREP_SPEC_JSON" | "$SPLASH_SPEC_RT/python/bin/python3" -c 'import sys,json; print(json.load(sys.stdin)["model"])')"
       env PYTHONPATH="$SPLASH_SPEC_RT" nohup "$SPLASH_SPEC_RT/python/bin/python3" -P -m server.server "$PREP_SPEC_DIR" \
@@ -846,13 +939,22 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
         < /dev/null > "$LOG_DIR/splash-qwen27b-$SPEC_PORT.log" 2>&1 &
       record_worker "$SPEC_PORT" "$!"
     else
-      print -r -- "[stack] Starting Qwen3.8-27B Q4/G64 Specialist via TensorFold (1L · ctx=${SPEC_CTX} · idle-unload=${SPEC_IDLE_UNLOAD}s · DFlash2) on :$SPEC_PORT..."
+      SPEC_CACHE_GIB="${APEX_SPEC_PROMPT_CACHE_GIB:-$( (( RAM_GB >= 96 )) && print 8 || print 0.5 )}"
+      TF_SPEC_GUARDS=()
+      TF_SPEC_HELP="$("$TF_QWEN_BIN" serve --help 2>&1 || true)"
+      if [[ "${APEX_TF_LOOP_GUARD:-1}" != "0" && "$TF_SPEC_HELP" == *"--loop-guard"* ]]; then
+        TF_SPEC_GUARDS+=(--loop-guard)
+      fi
+      if [[ "${APEX_TF_TOOL_THINK_CLOSE:-1}" != "0" && "$TF_SPEC_HELP" == *"--tool-think-close"* ]]; then
+        TF_SPEC_GUARDS+=(--tool-think-close)
+      fi
+      print -r -- "[stack] Starting Qwen3.8-27B Q4/G64 Specialist via TensorFold (1L · ctx=${SPEC_CTX} · cache=${SPEC_CACHE_GIB}GiB · idle-unload=${SPEC_IDLE_UNLOAD}s · DFlash2 ${TF_SPEC_GUARDS[*]}) on :$SPEC_PORT..."
       env TENSORFOLD_MEMORY_PRESSURE=0 nohup "$TF_QWEN_BIN" serve \
         "${QWEN_OPT2_DIR:-$(ls -d "$NEXTLM_CAND/output/mtplx/models/Qwen3.8-27B-Q4G64-NextLM" "$HOME"/.cache/huggingface/hub/models--mlx-community--Qwen3.8-27B-4bit/snapshots/* 2>/dev/null | head -n 1)}" \
         --host 127.0.0.1 --port "$SPEC_PORT" \
         --name "$SPEC_MODEL" \
         --drafter "$QWEN_DRAFT" --drafter-bits 4 \
-        --parallel 1 --context "$SPEC_CTX" --prompt-cache-gib 0.5 --keep-warm 0 --idle-unload "$SPEC_IDLE_UNLOAD" --max-tokens 16384 --no-update-check \
+        --parallel 1 --context "$SPEC_CTX" --prompt-cache-gib "$SPEC_CACHE_GIB" --keep-warm 0 --idle-unload "$SPEC_IDLE_UNLOAD" --max-tokens 16384 "${TF_SPEC_GUARDS[@]}" --no-update-check \
         < /dev/null > "$LOG_DIR/tensorfold-qwen27b-$SPEC_PORT.log" 2>&1 &
       record_worker "$SPEC_PORT" "$!"
     fi

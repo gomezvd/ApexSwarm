@@ -210,3 +210,103 @@ def load_inkling(
             f"dense={quantize_dense_bits or 'bf16'} head={quantize_lm_head_bits or 'bf16'} mxfp8->{quantize_mxfp8_bits or 'mxfp8'}"
         )
     return model, tokenizer
+
+
+def save_expert_adapter(
+    model: Model,
+    out_path: str | Path,
+    keep_map: dict[int, list[int]],
+    *,
+    metadata: dict[str, str] | None = None,
+) -> Path:
+    """Save physically pruned MoE keep-indices + KL-healed router weights/biases (~13.5 MB)."""
+    dst = Path(out_path)
+    if dst.suffix != ".safetensors":
+        dst.mkdir(parents=True, exist_ok=True)
+        sf_file = dst / "router_code_m64.safetensors"
+    else:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        sf_file = dst
+
+    tensors: dict[str, mx.array] = {}
+    for i, layer in enumerate(model.language_model.layers):
+        inds = keep_map.get(i)
+        if inds is not None:
+            tensors[f"layers.{i}.keep_indices"] = mx.array([int(x) for x in inds], dtype=mx.int32)
+        tensors[f"layers.{i}.gate.weight"] = layer.mlp.gate.weight.astype(mx.float32)
+        tensors[f"layers.{i}.gate.e_score_correction_bias"] = (
+            layer.mlp.gate.e_score_correction_bias.astype(mx.float32)
+        )
+    mx.save_safetensors(str(sf_file), tensors, metadata=metadata or {"format": "inkling_moe_router_adapter_v1"})
+    return sf_file
+
+
+def apply_expert_adapter(
+    model: Model,
+    adapter_path: str | Path,
+    *,
+    verbose: bool = True,
+) -> dict[str, Any]:
+    """Apply physical MoE expert compaction + KL-healed router weights/biases in place."""
+    t0 = time.perf_counter()
+    p = Path(adapter_path).expanduser()
+    if p.is_dir():
+        cand = p / "router_code_m64.safetensors"
+        if not cand.is_file():
+            sfs = sorted(p.glob("*.safetensors"))
+            if not sfs:
+                raise FileNotFoundError(f"No .safetensors adapter found in {p}")
+            cand = sfs[0]
+        sf_file = cand
+    else:
+        if not p.is_file():
+            raise FileNotFoundError(f"Expert adapter file not found: {p}")
+        sf_file = p
+
+    before_gb = mx.get_active_memory() / 1e9
+    tensors = mx.load(str(sf_file))
+    keep_map: dict[int, list[int]] = {}
+    for i in range(len(model.language_model.layers)):
+        k_idx = f"layers.{i}.keep_indices"
+        if k_idx in tensors:
+            keep_map[i] = [int(x) for x in tensors[k_idx].tolist()]
+
+    kept_counts = model.prune_experts_physical(keep_map) if keep_map else {}
+    restored_layers = 0
+    for i, layer in enumerate(model.language_model.layers):
+        kw = f"layers.{i}.gate.weight"
+        kb = f"layers.{i}.gate.e_score_correction_bias"
+        if kw in tensors:
+            w = tensors[kw].astype(mx.float32)
+            if w.shape != layer.mlp.gate.weight.shape:
+                raise ValueError(
+                    f"Layer {i} router weight shape mismatch: {w.shape} vs {layer.mlp.gate.weight.shape}"
+                )
+            layer.mlp.gate.weight = w
+            restored_layers += 1
+        if kb in tensors:
+            b = tensors[kb].astype(mx.float32)
+            if b.shape != layer.mlp.gate.e_score_correction_bias.shape:
+                raise ValueError(
+                    f"Layer {i} router bias shape mismatch: {b.shape} vs {layer.mlp.gate.e_score_correction_bias.shape}"
+                )
+            layer.mlp.gate.e_score_correction_bias = b
+
+    mx.eval(model.parameters())
+    mx.clear_cache()
+    after_gb = mx.get_active_memory() / 1e9
+    elapsed = time.perf_counter() - t0
+    if verbose:
+        print(
+            f"[inkling_lab] Applied expert adapter {sf_file.name} in {elapsed:.2f}s | "
+            f"experts={model.args.text.n_routed_experts} | restored_routers={restored_layers} | "
+            f"active GPU mem {before_gb:.2f} -> {after_gb:.2f} GB ({after_gb - before_gb:+.2f} GB)"
+        )
+    return {
+        "adapter_file": str(sf_file),
+        "n_routed_experts": model.args.text.n_routed_experts,
+        "kept_counts": kept_counts,
+        "restored_routers": restored_layers,
+        "active_gb_before": round(before_gb, 3),
+        "active_gb_after": round(after_gb, 3),
+    }

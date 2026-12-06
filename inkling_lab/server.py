@@ -25,7 +25,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from .batch_engine import BatchRequest, ContinuousBatchEngine
 from .dflash2 import DFlash2Drafter, find_local_dflash2_dir, load_dflash2
 from .dspark import DSparkDrafter, load_dspark
-from .loader import DEFAULT_MODEL_DIR, load_inkling
+import os
+
+from .loader import DEFAULT_MODEL_DIR, apply_expert_adapter, load_inkling
+from .loopcd import LoopCDConfig, parse_loopcd_config
 from .model import Model
 from .spec_decode import (
     GenStats,
@@ -125,6 +128,8 @@ class InklingEngine:
         quantize_mxfp8_bits: int | None = 5,
         soft_boundary_grace: int = 0,
         use_suffix: bool = False,
+        default_loop_cd: LoopCDConfig | None = None,
+        expert_adapter: str | None = None,
         model_name: str = "inkling-2-mini-lab",
     ):
         self.max_lanes = max_lanes
@@ -132,6 +137,7 @@ class InklingEngine:
         self.sliding_kv_mode = sliding_kv_mode
         self.k_schedule = k_schedule
         self.bank_extrap_alpha = bank_extrap_alpha
+        self.default_loop_cd = default_loop_cd if default_loop_cd is not None else parse_loopcd_config(os.environ.get("APEX_MLX_LOOP_CD"))
         self.model_name = model_name
 
         self.model: Model
@@ -144,6 +150,9 @@ class InklingEngine:
             fuse=True,
             verbose=True,
         )
+        eff_adapter = expert_adapter or os.environ.get("APEX_MLX_EXPERT_ADAPTER")
+        if eff_adapter:
+            apply_expert_adapter(self.model, eff_adapter, verbose=True)
         self.dspark: DSparkDrafter | DFlash2Drafter | None = None
         if use_dspark and drafter_kind != "none":
             if drafter_kind == "dflash2" or (drafter_kind == "auto" and find_local_dflash2_dir() is not None):
@@ -163,7 +172,10 @@ class InklingEngine:
             soft_boundary_grace=soft_boundary_grace,
             use_suffix=use_suffix,
         )
-        mx.set_cache_limit(2 * 1024 * 1024 * 1024)  # Cap idle allocator pool at 2 GB (fast B=64 + compact ~24 GB footprint)
+        # Hardware-aware Metal buffer cache cap: 1 GiB on <= 48 GB Macs prevents DFlash2 wired-RAM swap cliffs (4.33x long-ctx fix).
+        _total_mem = int(mx.device_info().get("memory_size", 64 * 1024**3)) if mx.metal.is_available() else (64 * 1024**3)
+        _cache_cap = (1 * 1024**3) if _total_mem < (64 * 1024**3) else (2 * 1024**3)
+        mx.set_cache_limit(_cache_cap)
         mx.clear_cache()
         self.active_gb = mx.get_active_memory() / 1e9
         print(
@@ -253,12 +265,27 @@ def create_app(engine: InklingEngine) -> FastAPI:
         if think_budget is None:
             think_budget = body.get("reasoning_budget_tokens")
         think_budget = int(think_budget) if think_budget is not None else None
+        # Prevent hidden <|content_thinking|> token burn when reasoning_effort="none"
+        if think_budget is None and isinstance(reasoning_effort, str) and reasoning_effort.strip().lower() == "none":
+            think_budget = 0
         raw_ks = body.get("k_schedule")
         req_k_schedule = None
         if isinstance(raw_ks, str) and raw_ks.strip():
             req_k_schedule = _parse_k_schedule(raw_ks)
         elif isinstance(raw_ks, list) and len(raw_ks) == 5:
             req_k_schedule = tuple(int(x) for x in raw_ks)  # type: ignore[assignment]
+        raw_moe_k = body.get("moe_top_k")
+        req_moe_top_k = max(1, min(int(raw_moe_k), 8)) if raw_moe_k is not None else None
+        raw_lcd = body.get("loop_cd")
+        req_loop_cd = (
+            parse_loopcd_config(
+                raw_lcd,
+                omega_max=body.get("omega_max"),
+                apc_beta=body.get("apc_beta"),
+            )
+            if raw_lcd is not None
+            else engine.default_loop_cd
+        )
         req_model = body.get("model") or engine.model_name
         req_id = f"chatcmpl-{uuid.uuid4().hex[:16]}"
         created = int(time.time())
@@ -276,6 +303,8 @@ def create_app(engine: InklingEngine) -> FastAPI:
             loop=loop,
             out_queue=out_q,
             k_schedule=req_k_schedule,
+            moe_top_k=req_moe_top_k,
+            loop_cd=req_loop_cd,
         )
         engine.batcher.submit(breq)
 
@@ -513,10 +542,14 @@ def main():
     p.add_argument("--mxfp8-bits", type=int, default=5)
     p.add_argument("--soft-boundary", type=int, default=0)
     p.add_argument("--use-suffix", action="store_true")
+    p.add_argument("--default-loop-cd", default=None, help="Optional default LoopCD mode (off, post_think, logits_skip_coda, logits)")
+    p.add_argument("--expert-adapter", default=None, help="Optional path to compact KL-healed MoE router adapter (.safetensors or dir)")
     args = p.parse_args()
 
     engine = InklingEngine(
         args.model_dir,
+        default_loop_cd=parse_loopcd_config(args.default_loop_cd),
+        expert_adapter=args.expert_adapter,
         max_lanes=args.max_lanes,
         kv_mode=args.kv_mode,
         sliding_kv_mode=args.sliding_kv_mode,

@@ -188,6 +188,8 @@ class BatchRequest:
     out_queue: asyncio.Queue  # receives ("tok", int) or ("done", finish_reason, GenStats) or ("err", str)
     cancelled: threading.Event = field(default_factory=threading.Event)
     k_schedule: tuple[int, int, int, int, int] | None = None
+    moe_top_k: int | None = None
+    loop_cd: Any = None
 
 
 @dataclass
@@ -571,7 +573,10 @@ class ContinuousBatchEngine:
             reqs = [lane.req for lane in self.active_lanes]
         if not reqs:
             return self.k_schedule
-        ks_list = [r.k_schedule for r in reqs]
+        ks_list = [
+            r.k_schedule if r.k_schedule is not None else ((r.moe_top_k,) * 5 if r.moe_top_k is not None else None)
+            for r in reqs
+        ]
         if any(ks is None for ks in ks_list):
             return self.k_schedule
         return tuple(max(ks[j] for ks in ks_list) for j in range(5))  # type: ignore[return-value]
@@ -595,6 +600,9 @@ class ContinuousBatchEngine:
                 max_draft=7,
                 bank_extrap_alpha=self.bank_extrap_alpha,
                 k_schedule=req.k_schedule if req.k_schedule is not None else self.k_schedule,
+                moe_top_k=req.moe_top_k,
+                loop_cd=req.loop_cd,
+                tok_decoder=self.tok,
                 thinking_token_budget=req.thinking_token_budget,
                 soft_boundary_token_ids=self.soft_boundary_token_ids,
                 soft_boundary_grace=self.soft_boundary_grace,

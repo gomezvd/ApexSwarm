@@ -25,9 +25,21 @@ from .dspark import (
     rollback_inkling_cache_exact,
     snapshot_sliding_rings,
 )
+from .loopcd import CTRL_TOKEN_END, CTRL_TOKEN_START, LoopCDConfig, LoopCDGuardState
 from .model import Model
 
 DEFAULT_TAPS = (4, 22, 40, 48)
+
+
+def resolve_taps_for_passes(num_passes: int) -> tuple[int, int, int, int]:
+    """Map semantic DFlash2 tap positions across 1, 2, or 3 recurrent passes."""
+    if num_passes == 3:
+        return DEFAULT_TAPS
+    if num_passes == 2:
+        return (4, 10, 28, 36)
+    if num_passes == 1:
+        return (4, 10, 16, 24)
+    raise ValueError(f"Unsupported num_passes={num_passes} for DFlash2 tap mapping")
 
 # Inkling-2-Mini verified special token IDs
 TOK_MESSAGE_MODEL = 200001
@@ -155,6 +167,10 @@ def generate_stream(
     tap_ids: tuple[int, ...] = DEFAULT_TAPS,
     bank_extrap_alpha: float = 0.0,
     k_schedule: tuple[int, int, int, int, int] | None = None,
+    moe_top_k: int | None = None,
+    expert_bias_masks: dict[str | int, mx.array] | None = None,
+    loop_cd: LoopCDConfig | None = None,
+    tok_decoder: Any = None,
     thinking_token_budget: int | None = None,
     thinking_close_cue_ids: list[int] | None = None,
     soft_boundary_token_ids: set[int] | None = None,
@@ -184,6 +200,20 @@ def generate_stream(
     thinking_closed = False
     last_think_tok = -1
 
+    guard_state = LoopCDGuardState(loop_cd) if (loop_cd is not None and loop_cd.is_active) else None
+    if guard_state is not None and prompt_ids:
+        for pid in prompt_ids[-8:]:
+            guard_state.advance_token(int(pid))
+
+    def _advance_guard(tid: int):
+        if guard_state is None:
+            return
+        txt = ""
+        if tok_decoder is not None and not (CTRL_TOKEN_START <= int(tid) <= CTRL_TOKEN_END):
+            if guard_state.state.value in ("S4_JSON_STRUCT", "S5_JSON_VAL_STR"):
+                txt = tok_decoder.decode([int(tid)], skip_special_tokens=False)
+        guard_state.advance_token(int(tid), txt)
+
     def _track_thinking(tid: int):
         nonlocal in_thinking, thinking_closed, last_think_tok
         if tid == TOK_CONTENT_THINKING:
@@ -194,6 +224,7 @@ def generate_stream(
         elif in_thinking:
             stats.thinking_tokens += 1
             last_think_tok = tid
+        _advance_guard(tid)
 
     def _should_close_thinking() -> bool:
         if thinking_token_budget is None or not in_thinking or thinking_closed:
@@ -215,6 +246,7 @@ def generate_stream(
         chunk = prompt_ids[s0:s1]
         xc = mx.array([chunk], dtype=mx.int32)
         taps: dict[int, mx.array] = {}
+        prefill_pol = [guard_state.step_policy()] if (is_last and guard_state is not None) else None
         lg = model(
             xc,
             cache=cache,
@@ -222,6 +254,10 @@ def generate_stream(
             taps=taps if tap_set else None,
             bank_extrap_alpha=bank_extrap_alpha,
             k_schedule=k_schedule,
+            moe_top_k=moe_top_k,
+            expert_bias_masks=expert_bias_masks,
+            loop_cd=loop_cd if is_last else None,
+            loop_cd_policies=prefill_pol,
             return_logits=is_last,
             last_token_only=is_last,
         )
@@ -253,6 +289,7 @@ def generate_stream(
         cue = list(thinking_close_cue_ids) if thinking_close_cue_ids else []
         seq = [cur_anchor] + cue + [TOK_END_MESSAGE, TOK_MESSAGE_MODEL, TOK_CONTENT_TEXT]
         taps_c: dict[int, mx.array] = {}
+        cut_pol = guard_state.preview_chunk_policies(seq, tok_decoder) if guard_state is not None else None
         lg_c = model(
             mx.array([seq], dtype=mx.int32),
             cache=cache,
@@ -260,12 +297,18 @@ def generate_stream(
             taps=taps_c if tap_set else None,
             bank_extrap_alpha=bank_extrap_alpha,
             k_schedule=k_schedule,
+            moe_top_k=moe_top_k,
+            expert_bias_masks=expert_bias_masks,
+            loop_cd=loop_cd,
+            loop_cd_policies=cut_pol,
         )
         if dspark is not None and tap_set is not None:
             taps_4 = mx.stack([taps_c[k] for k in tap_ids], axis=2)
             dspark.add_ctx(taps_4)
         nxt = _sample_token(lg_c[0, -1], temperature, top_p)
         emitted_cut = cue + [TOK_END_MESSAGE, TOK_MESSAGE_MODEL, TOK_CONTENT_TEXT, nxt]
+        for ct_id in emitted_cut:
+            _advance_guard(ct_id)
         if suffix is not None:
             suffix.extend(emitted_cut)
         return nxt, emitted_cut
@@ -288,7 +331,17 @@ def generate_stream(
                     if hit_end:
                         break
                     continue
-                lg = model(mx.array([[cur_id]], dtype=mx.int32), cache=cache, bank_extrap_alpha=bank_extrap_alpha, k_schedule=k_schedule)
+                step_pol = guard_state.preview_chunk_policies([cur_id], tok_decoder) if guard_state is not None else None
+                lg = model(
+                    mx.array([[cur_id]], dtype=mx.int32),
+                    cache=cache,
+                    bank_extrap_alpha=bank_extrap_alpha,
+                    k_schedule=k_schedule,
+                    moe_top_k=moe_top_k,
+                    expert_bias_masks=expert_bias_masks,
+                    loop_cd=loop_cd,
+                    loop_cd_policies=step_pol,
+                )
                 tid = _sample_token(lg[0, -1], temperature, top_p)
                 stats.generated_tokens += 1
                 stats.verify_steps += 1
@@ -362,6 +415,7 @@ def generate_stream(
             taps = {}
 
             tv0 = time.perf_counter()
+            chunk_pol = guard_state.preview_chunk_policies(chunk_ids, tok_decoder) if guard_state is not None else None
             logits = model(
                 mx.array([chunk_ids], dtype=mx.int32),
                 cache=cache,
@@ -370,6 +424,10 @@ def generate_stream(
                 bank_extrap_alpha=bank_extrap_alpha,
                 record_conv_windows=conv_wins,
                 k_schedule=k_schedule,
+                moe_top_k=moe_top_k,
+                expert_bias_masks=expert_bias_masks,
+                loop_cd=loop_cd,
+                loop_cd_policies=chunk_pol,
             )
             if temperature <= 0.0:
                 preds = mx.argmax(logits[0], axis=-1)
