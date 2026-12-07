@@ -674,6 +674,7 @@ class ConvexHierarchicalKVCache:
         self._active_k: mx.array | None = None
         self._active_v: mx.array | None = None
         self._active_log_mass: mx.array | None = None
+        self._active_pos: mx.array | None = None
         self._active_cap: int = 0
         self._sink_len: int = 0
         self._prefix_len: int = 0
@@ -715,6 +716,7 @@ class ConvexHierarchicalKVCache:
         self._active_k = None
         self._active_v = None
         self._active_log_mass = None
+        self._active_pos = None
         self._active_cap = 0
         self._sink_len = 0
         self._prefix_len = 0
@@ -957,6 +959,7 @@ class ConvexHierarchicalKVCache:
         self._active_v = mx.concatenate(v_parts, axis=2)
         self._active_log_mass = mx.concatenate(lm_parts, axis=2)
         self._active_cap = int(self._active_k.shape[2])
+        self._active_pos = self._build_slot_positions_array(extra_slack=slack)
 
     def _has_backing(self, block_id: int) -> bool:
         return (block_id in self._promoted_cache) or (
@@ -1149,8 +1152,8 @@ class ConvexHierarchicalKVCache:
         self.offset += L
         self._rebuild_active_arena(sink_k, sink_v, parent_k, parent_v, recent_k, recent_v)
 
-    def slot_positions(self) -> mx.array:
-        """Return int32 token positions `(active_slots,)` matching `fetch_with_log_mass()` ordering."""
+    def _build_slot_positions_array(self, *, extra_slack: int = 0) -> mx.array:
+        """Build int32 token positions `(active_slots + extra_slack,)` matching the active GPU arena."""
         pos: list[int] = []
         # 1. Sink slots
         if self._sink_len > 0:
@@ -1191,11 +1194,19 @@ class ConvexHierarchicalKVCache:
                     continue
                 b_start_tok = self._sink_len + b_id * cb
                 pos.extend(range(b_start_tok, b_start_tok + cb))
-        # 6. Recent raw tail (exact token positions!)
-        if self._recent_len > 0:
+        # 6. Recent raw tail + pre-filled decode slack (exact consecutive token positions!)
+        rec_total = self._recent_len + max(0, int(extra_slack))
+        if rec_total > 0:
             rec_start = max(0, self.offset - self._recent_len)
-            pos.extend(range(rec_start, rec_start + self._recent_len))
+            pos.extend(range(rec_start, rec_start + rec_total))
         return mx.array(pos, dtype=mx.int32)
+
+    def slot_positions(self) -> mx.array:
+        """Return O(1) cached int32 token positions `(active_slots,)` matching `fetch_with_log_mass()`."""
+        s_act = self.active_slots
+        if self._active_pos is not None and s_act <= int(self._active_pos.shape[0]):
+            return self._active_pos[:s_act]
+        return self._build_slot_positions_array(extra_slack=0)
 
     def fetch_with_log_mass(self) -> tuple[mx.array, mx.array, mx.array]:
         """Return active `(keys, values, log_mass)` for mass-aware attention.
@@ -1533,6 +1544,7 @@ class ConvexHierarchicalKVCache:
         out._active_k = _rep(self._active_k)
         out._active_v = _rep(self._active_v)
         out._active_log_mass = _rep(self._active_log_mass)
+        out._active_pos = None if self._active_pos is None else mx.array(self._active_pos)
         out._parent_m = _rep(self._parent_m)
         out._tail_leaf_k = _rep(self._tail_leaf_k)
         out._tail_leaf_v = _rep(self._tail_leaf_v)

@@ -1435,3 +1435,186 @@ def relative_decode_attention_qkv_batched(
         output_shapes=[(B, L, Hq, D)],
         output_dtypes=[q.dtype],
     )[0]
+
+
+# ---------------------------------------------------------------------------
+# Vía 6: Fused Zero-Breaker ConvexKV FlashDecoding Metal Kernel
+# Single-pass online softmax fusing:
+#   dot(q, k) * scale + position_bias[dist] + log_mass + sinks
+# Directly indexes preallocated ConvexHierarchicalKVCache arenas via strides
+# (zero slice copies, skips -inf unpacked parent slots with zero K/V DRAM reads).
+# Grid: (L * (NSG * 32), HQ, B)  |  Output: (B, L, HQ, D)
+# ---------------------------------------------------------------------------
+_CONVEX_DECODE_SOURCE = """
+    constexpr float LOG2E = 1.4426950408889634f;
+    constexpr int ELEMS = D / 32;
+    const int L = params[0];
+    const int S = params[1];
+    const int q_start_pos = params[2];
+
+    const int q_idx = threadgroup_position_in_grid.x;
+    const int head = threadgroup_position_in_grid.y;
+    const int batch = threadgroup_position_in_grid.z;
+    const int kv_head = head / (HQ / HKV);
+    const uint sg = simdgroup_index_in_threadgroup;
+    const uint lane = thread_index_in_simdgroup;
+
+    const int q_pos = q_start_pos + q_idx;
+    const float qscale = scale * LOG2E;
+
+    const device T* qp = q + size_t(batch) * q_strides[0] + size_t(head) * q_strides[1] + size_t(q_idx) * q_strides[2];
+    float qv[ELEMS];
+    #pragma unroll
+    for (int e = 0; e < ELEMS; ++e) {
+        qv[e] = float(qp[lane * ELEMS + e]) * qscale;
+    }
+
+    const device T* bias = rel + (size_t(batch * L + q_idx) * HQ + head) * R;
+    const size_t k_base = size_t(batch) * k_strides[0] + size_t(kv_head) * k_strides[1];
+    const size_t v_base = size_t(batch) * v_strides[0] + size_t(kv_head) * v_strides[1];
+    const size_t lm_base = size_t(batch) * log_mass_strides[0] + size_t(kv_head) * log_mass_strides[1];
+    const size_t k_s2 = k_strides[2];
+    const size_t v_s2 = v_strides[2];
+    const size_t lm_s2 = log_mass_strides[2];
+
+    float m_sg = -INFINITY;
+    float l_sg = 0.0f;
+    float acc[ELEMS];
+    #pragma unroll
+    for (int e = 0; e < ELEMS; ++e) {
+        acc[e] = 0.0f;
+    }
+
+    for (int k_slot = int(sg); k_slot < S; k_slot += NSG) {
+        int k_pos = key_pos[k_slot];
+        int dist = q_pos - k_pos;
+        if (k_pos < 0 || dist < 0 || (WINDOW > 0 && dist >= WINDOW)) continue;
+        float lm = float(log_mass[lm_base + size_t(k_slot) * lm_s2]);
+        if (!isfinite(lm)) continue;
+
+        const device T* kp = k + k_base + size_t(k_slot) * k_s2 + lane * ELEMS;
+        float dot = 0.0f;
+        #pragma unroll
+        for (int e = 0; e < ELEMS; ++e) {
+            dot += qv[e] * float(kp[e]);
+        }
+        float score = simd_sum(dot) + lm * LOG2E;
+        if (dist < R) {
+            score += float(bias[dist]) * LOG2E;
+        }
+
+        float new_m = max(m_sg, score);
+        float alpha = (m_sg == -INFINITY) ? 0.0f : fast::exp2(m_sg - new_m);
+        float p = fast::exp2(score - new_m);
+        l_sg = l_sg * alpha + p;
+        m_sg = new_m;
+
+        const device T* vp = v + v_base + size_t(k_slot) * v_s2 + lane * ELEMS;
+        #pragma unroll
+        for (int e = 0; e < ELEMS; ++e) {
+            acc[e] = acc[e] * alpha + float(vp[e]) * p;
+        }
+    }
+
+    threadgroup float sm_max[NSG];
+    threadgroup float sm_sum[NSG];
+    threadgroup float sm_acc[NSG][D];
+    if (lane == 0) {
+        sm_max[sg] = m_sg;
+        sm_sum[sg] = l_sg;
+    }
+    #pragma unroll
+    for (int e = 0; e < ELEMS; ++e) {
+        sm_acc[sg][lane * ELEMS + e] = acc[e];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (sg == 0) {
+        float sink_logit = float(sinks[(batch * L + q_idx) * HQ + head]) * LOG2E;
+        float g_max = sink_logit;
+        for (int s = 0; s < NSG; ++s) {
+            g_max = max(g_max, sm_max[s]);
+        }
+        float g_sum = fast::exp2(sink_logit - g_max);
+        float out_v[ELEMS];
+        #pragma unroll
+        for (int e = 0; e < ELEMS; ++e) {
+            out_v[e] = 0.0f;
+        }
+        for (int s = 0; s < NSG; ++s) {
+            if (sm_max[s] > -INFINITY) {
+                float w = fast::exp2(sm_max[s] - g_max);
+                g_sum += sm_sum[s] * w;
+                #pragma unroll
+                for (int e = 0; e < ELEMS; ++e) {
+                    out_v[e] += sm_acc[s][lane * ELEMS + e] * w;
+                }
+            }
+        }
+        float inv_sum = 1.0f / g_sum;
+        device T* op = out + (size_t(batch * L + q_idx) * HQ + head) * D;
+        #pragma unroll
+        for (int e = 0; e < ELEMS; ++e) {
+            op[lane * ELEMS + e] = T(out_v[e] * inv_sum);
+        }
+    }
+"""
+
+_convex_decode_kernel = mx.fast.metal_kernel(
+    name="inkling_convex_decode_attn",
+    input_names=["q", "k", "v", "log_mass", "key_pos", "rel", "sinks", "params", "scale"],
+    output_names=["out"],
+    source=_CONVEX_DECODE_SOURCE,
+    ensure_row_contiguous=False,
+)
+
+
+def convex_relative_decode_attention(
+    q: mx.array,
+    k: mx.array,
+    v: mx.array,
+    log_mass: mx.array,
+    key_pos: mx.array,
+    rel: mx.array,
+    sinks: mx.array,
+    *,
+    scale: float,
+    q_start_pos: int,
+    num_slots: int | None = None,
+    window: int = 0,
+    nsg: int | None = None,
+) -> mx.array:
+    """Fused Metal FlashDecoding kernel for ConvexHierarchicalKVCache (log_mass + relative bias + sinks)."""
+    B, Hq, L, D = q.shape
+    Hkv = k.shape[1]
+    S = int(k.shape[2]) if num_slots is None else int(num_slots)
+    if nsg is None:
+        # Use 8 simdgroups for B==1 long arenas to saturate M5 GPU bandwidth; 4 for larger batches
+        nsg = 8 if (B == 1 and L <= 2 and S >= 512) else _DECODE_NSG
+    tg = int(nsg) * 32
+    return _convex_decode_kernel(
+        inputs=[
+            q,
+            k,
+            v,
+            log_mass.astype(mx.float32) if log_mass.dtype != mx.float32 else log_mass,
+            mx.contiguous(key_pos.astype(mx.int32)),
+            mx.contiguous(rel),
+            mx.contiguous(sinks.astype(mx.float32)),
+            mx.array([L, S, int(q_start_pos)], dtype=mx.int32),
+            scalar(scale),
+        ],
+        template=[
+            ("T", q.dtype),
+            ("D", D),
+            ("HQ", Hq),
+            ("HKV", Hkv),
+            ("R", rel.shape[-1]),
+            ("WINDOW", int(window)),
+            ("NSG", int(nsg)),
+        ],
+        grid=(L * tg, Hq, B),
+        threadgroup=(tg, 1, 1),
+        output_shapes=[(B, L, Hq, D)],
+        output_dtypes=[q.dtype],
+    )[0]

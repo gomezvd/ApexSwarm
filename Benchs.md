@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **113** · Última actualización: `2026-12-07T19:40:00+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **113** · Última actualización: `2026-12-07T19:52:00+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -502,3 +502,20 @@ _Fecha: `2026-12-07` · Máquina: `Apple M5 Max · 128 GB (tb)` · Módulo: `ink
 | **Turn 4** | **Cold Engine Restart desde NVMe** *(RAM vacía → recarga disco)* | `1` | `Alpha @ 20%` | **`98.47%`** (`nvme_hits=1`) | **`575.2 ms`** | **`40.40×`** *(**`19.8×`**)* | **`9.8 ms`** (`4.0 ms` NVMe) | **`129.5 MB`** *(Tier-0 + 3 blk)* | `26.5 MB` | **`17.40 GB`** | **✅** | `[102, 103, 104]` | **`1/1 (100%)`** |
 | **Turn 5** | **Post-Restart Multi-Lane Burst** | **`8`** | `Beta @ 50%` | **`98.47%`** | **`2,465.0 ms`** | **`9.43×`** *(**`4.6×`**)* | `23.7 ms` (`4.1 ms` NVMe) | **`1.30 MB`** | `212.0 MB` | **`21.62 GB`** | **✅** | `[261, 262, 263]` | **`8/8 (100%)`** |
 <!-- PHOTON-VIA8-IPC:END -->
+
+<!-- PHOTON-VIA6-METAL:START -->
+### Vía 6 — Kernel Metal Fusionado `convex_relative_decode_attention` (`inkling_lab/kernels.py` + `layers.py` + `slot_positions()` `O(1)`)
+
+_Fecha: `2026-12-07` · Máquina: `Apple M5 Max · 128 GB (tb)` · Verificación: **`149/149 pytest PASS`** · **ParityGate `ε_A` en `Inkling-2-Mini` `16,942` tok**: **`PASS`** (`KL = 0.000986 nats`, `top1 = 1.000`, `conf_top1 = 1.000`, `exact_text_match = True`, **`25/25 (100%)`** aguja fría en `N=1,8,16`) · Fuente JSON: `output/photon_convex_metal/bench_results.json`_
+
+| Geometría (`8` visitas globales, `Hq=24, Hkv=8, D=128, R=128`) | Contexto Lógico | Slots Activos (`S`) | `B` (lanes) | Referencia MLX (`8` visitas) | Kernel Metal Fusionado (`8` visitas) | Latencia / Capa | Speedup Kernel | `bf16` Mean Abs Diff |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`16K · B=1`** | `16,384` tok | `768` | `1` | `1.163 ms` | **`0.289 ms`** | **`0.0362 ms`** | **`4.02×`** | `0.000036` |
+| **`16K · B=8`** | `16,384` tok | `768` | `8` | `3.264 ms` | **`0.727 ms`** | **`0.0909 ms`** | **`4.49×`** | `0.000036` |
+| **`16K · B=16`** | `16,384` tok | `768` | `16` | `6.439 ms` | **`1.222 ms`** | **`0.1527 ms`** | **`5.27×`** | `0.000035` |
+| **`65K · B=1`** | `65,536` tok | `1,088` | `1` | `1.312 ms` | **`0.476 ms`** | **`0.0595 ms`** | **`2.76×`** | `0.000035` |
+| **`65K · B=8`** | `65,536` tok | `1,088` | `8` | `4.984 ms` | **`1.705 ms`** | **`0.2132 ms`** | **`2.92×`** | `0.000035` |
+| **`65K · B=16`** | `65,536` tok | `1,088` | `16` | `8.402 ms` | **`2.870 ms`** | **`0.3588 ms`** | **`2.93×`** | `0.000034` |
+
+_Nota de Ley de Amdahl en `Inkling-2-Mini` completo (`16K` E2E): al reducir la atención global `ConvexKV` de `1.16–6.44 ms` a `0.29–1.22 ms` (`< 1.5%` del paso total de `48` visitas), la atención global deja de ser cuello de botella (`+3.4%` a `+4.5%` E2E bajo carga concurrente en `N=1..8`; el `95%+` restante son los FFNs MoE y las 40 capas sliding)._
+<!-- PHOTON-VIA6-METAL:END -->

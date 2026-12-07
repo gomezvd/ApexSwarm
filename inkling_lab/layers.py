@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 from functools import partial
 from typing import Any
 
@@ -23,6 +24,7 @@ from .kernels import (
     fused_sconv4_step,
     fused_sliding_qkv_prepare,
     relative_attention,
+    convex_relative_decode_attention,
     relative_decode_attention,
 )
 from .kv_cache import (
@@ -521,8 +523,30 @@ class Attention(nn.Module):
         prev_off = int(cache.offset)
         if L <= cache.recent_window:
             cache.update(key, value)
-            k_a, v_a, lm_a = cache.fetch_with_log_mass()
             pos_a = cache.slot_positions()
+            s_act = cache.active_slots
+            use_fused = (
+                L <= 32
+                and (query.shape[-1] % 32 == 0)
+                and cache._active_k is not None
+                and cache._active_k.dtype == query.dtype
+                and os.environ.get("APEX_CONVEX_METAL_KERNEL", "1") != "0"
+            )
+            if use_fused:
+                return convex_relative_decode_attention(
+                    query,
+                    cache._active_k,
+                    cache._active_v,
+                    cache._active_log_mass,
+                    pos_a,
+                    position_bias,
+                    sinks,
+                    scale=self.scaling,
+                    q_start_pos=cache.offset - L,
+                    num_slots=s_act,
+                    window=self.sliding_window,
+                )
+            k_a, v_a, lm_a = cache.fetch_with_log_mass()
             q_pos = _positions(cache.offset - L, L)
             return _attention_reference(
                 query,

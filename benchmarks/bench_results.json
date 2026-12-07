@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-07T19:40:00+01:00",
+  "updated_at": "2026-12-07T19:52:00+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -7411,6 +7411,146 @@
               "IPC-BETA-50PCT-M9\"\n# [Lane 01] Question: What is"
             ],
             "speedup_vs_cold": 9.43
+          }
+        ]
+      }
+    },
+    {
+      "id": "photon-via6-convex-metal-kernel-m5max-2026-12-07",
+      "date": "2026-12-07T19:52:00+01:00",
+      "machine": "MacBook-Pro-de-Victor.local (tb)",
+      "chip": "Apple M5 Max · 128 GB",
+      "apex_commit": "2bf542c+",
+      "engine": "MLX 0.32.2 GPU + Custom Metal Kernel (inkling_convex_decode_attn)",
+      "pytest_verified": "149/149 PASS (14 suites)",
+      "summary": "Vía 6 (Fused ConvexKV Metal Kernel + O(1) cached slot_positions): Single-pass online-softmax Metal kernel fusing dot(q,k)*scale + position_bias + log_mass + sinks directly over strided ConvexHierarchicalKVCache arenas (zero slice copy, skips -inf parent slots without DRAM reads). Micro 8-visit global attention speedup: 4.02x at 16K B=1 (1.163->0.289 ms, 0.0362 ms/layer), 4.49x at 16K B=8, 5.27x at 16K B=16 (6.439->1.222 ms), 2.76x-2.93x at 65K B=1..16 (0.0595 ms/layer at B=1). Real Inkling-2-Mini 16K ParityGate ε_A PASS: KL=0.000986 nats, top1=1.000, conf_top1=1.000, 100% exact text match, 25/25 (100%) cold needle hits across N=1,8,16.",
+      "via_6_convex_metal_kernel": {
+        "benchmark": "via6_convex_metal_kernel",
+        "model": "thinkingmachines/Inkling-2-Mini",
+        "micro_8visit_attention": [
+          {
+            "config": "16K_B1",
+            "B": 1,
+            "S_active": 768,
+            "logical_ctx": 16384,
+            "ref_8visit_ms": 1.163,
+            "metal_8visit_ms": 0.289,
+            "ref_per_layer_ms": 0.1454,
+            "metal_per_layer_ms": 0.0362,
+            "speedup_x": 4.02,
+            "bf16_max_abs_diff": 0.00049,
+            "bf16_mean_abs_diff": 3.6e-05
+          },
+          {
+            "config": "16K_B8",
+            "B": 8,
+            "S_active": 768,
+            "logical_ctx": 16384,
+            "ref_8visit_ms": 3.264,
+            "metal_8visit_ms": 0.727,
+            "ref_per_layer_ms": 0.408,
+            "metal_per_layer_ms": 0.0909,
+            "speedup_x": 4.49,
+            "bf16_max_abs_diff": 0.00049,
+            "bf16_mean_abs_diff": 3.6e-05
+          },
+          {
+            "config": "16K_B16",
+            "B": 16,
+            "S_active": 768,
+            "logical_ctx": 16384,
+            "ref_8visit_ms": 6.439,
+            "metal_8visit_ms": 1.222,
+            "ref_per_layer_ms": 0.8049,
+            "metal_per_layer_ms": 0.1527,
+            "speedup_x": 5.27,
+            "bf16_max_abs_diff": 0.00049,
+            "bf16_mean_abs_diff": 3.5e-05
+          },
+          {
+            "config": "65K_B1",
+            "B": 1,
+            "S_active": 1088,
+            "logical_ctx": 65536,
+            "ref_8visit_ms": 1.312,
+            "metal_8visit_ms": 0.476,
+            "ref_per_layer_ms": 0.164,
+            "metal_per_layer_ms": 0.0595,
+            "speedup_x": 2.76,
+            "bf16_max_abs_diff": 0.00049,
+            "bf16_mean_abs_diff": 3.5e-05
+          },
+          {
+            "config": "65K_B8",
+            "B": 8,
+            "S_active": 1088,
+            "logical_ctx": 65536,
+            "ref_8visit_ms": 4.984,
+            "metal_8visit_ms": 1.705,
+            "ref_per_layer_ms": 0.623,
+            "metal_per_layer_ms": 0.2132,
+            "speedup_x": 2.92,
+            "bf16_max_abs_diff": 0.00049,
+            "bf16_mean_abs_diff": 3.5e-05
+          },
+          {
+            "config": "65K_B16",
+            "B": 16,
+            "S_active": 1088,
+            "logical_ctx": 65536,
+            "ref_8visit_ms": 8.402,
+            "metal_8visit_ms": 2.87,
+            "ref_per_layer_ms": 1.0503,
+            "metal_per_layer_ms": 0.3588,
+            "speedup_x": 2.93,
+            "bf16_max_abs_diff": 0.00049,
+            "bf16_mean_abs_diff": 3.4e-05
+          }
+        ],
+        "parity_gate_16k": {
+          "passed": true,
+          "mean_kl_nats": 0.0009855532101425979,
+          "top1_agreement": 1.0,
+          "confident_top1_agreement": 1.0,
+          "exact_text_match": true,
+          "needle_hit": true
+        },
+        "e2e_inkling_16k_decode": [
+          {
+            "n_lanes": 1,
+            "prompt_tokens": 16942,
+            "decode_tokens": 64,
+            "ref_agg_tok_s": 15.5,
+            "metal_agg_tok_s": 16.2,
+            "ref_per_lane_tok_s": 15.5,
+            "metal_per_lane_tok_s": 16.2,
+            "e2e_speedup_x": 1.045,
+            "e2e_gain_pct": 4.52,
+            "needle_hits": "1/1"
+          },
+          {
+            "n_lanes": 8,
+            "prompt_tokens": 16942,
+            "decode_tokens": 64,
+            "ref_agg_tok_s": 55.9,
+            "metal_agg_tok_s": 57.8,
+            "ref_per_lane_tok_s": 6.99,
+            "metal_per_lane_tok_s": 7.22,
+            "e2e_speedup_x": 1.034,
+            "e2e_gain_pct": 3.4,
+            "needle_hits": "8/8"
+          },
+          {
+            "n_lanes": 16,
+            "prompt_tokens": 16942,
+            "decode_tokens": 64,
+            "ref_agg_tok_s": 66.3,
+            "metal_agg_tok_s": 65.4,
+            "ref_per_lane_tok_s": 4.14,
+            "metal_per_lane_tok_s": 4.09,
+            "e2e_speedup_x": 0.986,
+            "e2e_gain_pct": -1.36,
+            "needle_hits": "16/16"
           }
         ]
       }
