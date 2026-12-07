@@ -265,6 +265,17 @@ const makeCtx = () => new Proxy({
   get(t, k) { return (k in t) ? t[k] : noop; },
   set(t, k, v) { t[k] = v; return true; }
 });
+const makeStyle = () => {
+  const props = Object.create(null);
+  return new Proxy({
+    setProperty: (k, v) => { props[String(k)] = String(v ?? ""); },
+    getPropertyValue: (k) => props[String(k)] || "",
+    removeProperty: (k) => { const old = props[String(k)] || ""; delete props[String(k)]; return old; },
+  }, {
+    get(t, k) { return (k in t) ? t[k] : (k in props ? props[k] : ""); },
+    set(_t, k, v) { props[k] = String(v ?? ""); return true; }
+  });
+};
 const makeEl = () => {
   const cls = new Set();
   const kids = [];
@@ -276,7 +287,7 @@ const makeEl = () => {
     set innerHTML(v) { _html = String(v ?? ""); if (!_html) kids.length = 0; },
     children: kids, childNodes: kids, rows: kids, cells: kids, tBodies: kids, options: kids,
     firstElementChild: null, lastElementChild: null, parentElement: null, parentNode: null,
-    style: new Proxy({}, { get: () => "", set: () => true }),
+    style: makeStyle(),
     classList: {
       add: (...cs) => cs.forEach((c) => cls.add(c)),
       remove: (...cs) => cs.forEach((c) => cls.delete(c)),
@@ -319,7 +330,7 @@ globalThis.matchMedia = (q) => ({ matches: false, media: String(q || ''), addLis
 globalThis.ResizeObserver = class { observe(){} unobserve(){} disconnect(){} };
 globalThis.IntersectionObserver = class { observe(){} unobserve(){} disconnect(){} };
 globalThis.MutationObserver = class { observe(){} disconnect(){} takeRecords(){ return []; } };
-globalThis.getComputedStyle = () => new Proxy({}, { get: (_t, k) => k === "getPropertyValue" ? (() => "") : "" });
+globalThis.getComputedStyle = () => makeStyle();
 globalThis.document = {
   getElementById: getEl,
   querySelector: getEl,

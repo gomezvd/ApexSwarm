@@ -67,6 +67,28 @@ def is_inkling_model(model_name: str) -> bool:
     return "inkling" in (model_name or "").lower()
 
 
+
+def _resolve_fast_slot_ctx() -> int:
+    """Resolve per-slot context ceiling for `/v1/completions` without choking 32K/64K servers to 8192."""
+    explicit = os.environ.get("APEX_FAST_SLOT_CTX", "").strip()
+    if explicit:
+        try:
+            val = int(explicit)
+            if val >= 2048:
+                return val
+        except ValueError:
+            pass
+    max_ctx_raw = os.environ.get("APEX_MAX_CONTEXT", "").strip()
+    if max_ctx_raw:
+        try:
+            val = int(max_ctx_raw)
+            if val >= 4096:
+                return min(val, 32768)
+        except ValueError:
+            pass
+    return 16384
+
+
 def _resolve_completions_url(backend_url: str) -> str:
     base = backend_url.strip().rstrip("/")
     if base.endswith("/v1"):
@@ -162,7 +184,7 @@ async def plan_injected_code_completion(
             )
             eff_max_toks = int(max_tokens)
             if not _allow_in_pytest and not os.environ.get("PYTEST_CURRENT_TEST"):
-                slot_ctx = int(os.environ.get("APEX_FAST_SLOT_CTX", "8192") or 8192)
+                slot_ctx = _resolve_fast_slot_ctx()
                 est_in = int(len(formatted_prompt) / 3.0) + 128
                 if est_in < slot_ctx - 640:
                     eff_max_toks = min(eff_max_toks, slot_ctx - est_in)

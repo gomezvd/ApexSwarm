@@ -1781,9 +1781,31 @@ def call_llm_bench_v3(
     }
 
 
-def select_tasks(profile: str, pillars_arg: str | None) -> list[v2.EvalTask]:
+def select_tasks(
+    profile: str,
+    pillars_arg: str | None,
+    tasks_arg: str | None = None,
+) -> list[v2.EvalTask]:
     tasks = build_tasks()
-    if profile == "quick":
+    if tasks_arg:
+        wanted = [x.strip().lower() for x in tasks_arg.split(",") if x.strip()]
+        wanted_set = set(wanted)
+        matched_tokens: set[str] = set()
+        filtered: list[v2.EvalTask] = []
+        for t in tasks:
+            tid_low = t.task_id.lower()
+            short_low = tid_low.split("_", 1)[0]
+            if tid_low in wanted_set or short_low in wanted_set:
+                filtered.append(t)
+                if tid_low in wanted_set:
+                    matched_tokens.add(tid_low)
+                if short_low in wanted_set:
+                    matched_tokens.add(short_low)
+        missing = [tok for tok in wanted if tok not in matched_tokens]
+        if missing:
+            print(f"WARNING: --tasks no encontró coincidencia para: {missing}", file=sys.stderr)
+        tasks = filtered
+    elif profile == "quick":
         tasks = [t for t in tasks if t.quick]
     if pillars_arg:
         raw = {x.strip().lower() for x in pillars_arg.split(",") if x.strip()}
@@ -1839,6 +1861,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--thinking", choices=["off", "on", "auto", "hybrid"], default="hybrid")
     p.add_argument("--profile", choices=["full", "quick"], default="full")
     p.add_argument("--pillars", default=None)
+    p.add_argument("--tasks", default=None, help="CSV de task_id o prefijos cortos (ej: B2,A3,S1,S3,M3,T1)")
     p.add_argument("--temperature", type=float, default=None)
     p.add_argument("--api-key", default=None)
     p.add_argument("--engine-hint", choices=["auto", "kapitsa", "sushi", "strata", "ijah", "mlx-serve", "tensorfold", "generic"], default="auto")
@@ -1862,7 +1885,7 @@ def main(argv: list[str] | None = None) -> int:
         print(render_leaderboard_v3(entries))
         return 0
 
-    tasks = select_tasks(args.profile, args.pillars)
+    tasks = select_tasks(args.profile, args.pillars, args.tasks)
     if not tasks:
         print("No hay tareas seleccionadas con esos filtros.", file=sys.stderr)
         return 2

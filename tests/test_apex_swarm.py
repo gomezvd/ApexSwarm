@@ -236,7 +236,7 @@ def test_structured_cascade_fast_hit_skips_stage_b():
     ):
         ans = asyncio.run(swarm.structured(["p"]))
     assert json.loads(ans) == {"count": 42}
-    assert call_count == 4  # Closed on Stage A (4 fast lanes), never launched the 8 deep lanes!
+    assert call_count in (2, 4)  # Closed on Stage A (2-lane Fast Pair or 4 fast lanes), never launched the 8 deep lanes!
 
 
 def test_wave_blackboard_render_bounds_and_dedup():

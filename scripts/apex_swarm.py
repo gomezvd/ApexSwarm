@@ -21,8 +21,99 @@ import apex_brute_fuzzer
 import apex_component_swarm
 import apex_review
 import apex_sandbox
+import apex_utils
 import apex_v4_arena
 import apex_verify_guards
+
+
+def _env_flag(name: str, default: bool = True) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off")
+
+
+_LOGPROBS_STAGES = frozenset({
+    "program",
+    "fast_program",
+    "direct_candidate",
+    "solver",
+    "fast_solver",
+    "direct_high",
+    "repair",
+    "ce_repair",
+    "repair_clean_room",
+})
+
+# Only fire scratchpad-commit recovery on actual answer/code generation stages
+# (NEVER on judge/referee/audit/plan/blind_test/fast_solver).
+_COMMIT_RECOVERY_STAGES = frozenset({
+    "solver",
+    "program",
+    "direct_candidate",
+    "direct_high",
+    "patch",
+    "repair",
+    "ce_repair",
+    "repair_clean_room",
+    "tir_repair",
+    "inline_code_tir",
+})
+
+# Process-wide capability & rejected-feature caches so new Swarm instances
+# per HTTP request never repeat HTTP 400 probes against Splash/TensorFold/Kapitsa.
+_CAPS_CACHE: dict[tuple[str, str], dict] = {}
+_CAPS_LOCKS: dict[tuple[int, str, str], asyncio.Lock] = {}
+_LOOP_GUARD_REJECTED: set[str] = set()
+_LOGPROBS_REJECTED: set[str] = set()
+_CORTHEON_FLAG_REJECTED: set[str] = set()
+
+class _TransientBackendError(RuntimeError):
+    """Transient HTTP 502/503/504 backend error eligible for bounded retry."""
+
+
+_UNFENCED_PY_PREFIXES = ("class ", "def ", "async def ", "import ", "from ", "@")
+
+
+def _extract_unfenced_embedded_python(prompt: str) -> str:
+    """Generic fallback extracting an unfenced Python module embedded in a patch prompt."""
+    if not prompt or not prompt.strip():
+        return ""
+    lines = prompt.splitlines()
+    n = len(lines)
+    for start in range(n):
+        line = lines[start]
+        stripped = line.lstrip()
+        if not stripped or line != stripped:
+            continue
+        if not any(stripped.startswith(p) for p in _UNFENCED_PY_PREFIXES):
+            continue
+        min_end = max(start + 8, n - 40)
+        for end in range(n, min_end - 1, -1):
+            snippet = "\n".join(lines[start:end]).strip()
+            non_empty = [ln for ln in snippet.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+            if len(non_empty) < 8:
+                break
+            try:
+                tree = ast.parse(snippet)
+            except SyntaxError:
+                continue
+            if any(isinstance(nd, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) for nd in tree.body):
+                return snippet
+    return ""
+
+
+def _parse_audit_verdict_label(text: str) -> str:
+    """Parse explicit VALID vs INVALID auditor verdict; returns '' when empty/ambiguous."""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    up = s.upper()
+    if re.search(r"\bINVALID\b", up):
+        return "INVALID"
+    if re.search(r"\bVALID\b", up):
+        return "VALID"
+    return "" 
 
 try:
     from swarm_code_utils import (
@@ -128,6 +219,19 @@ class Swarm:
         self.v4_enabled = os.environ.get("APEX_V4_ENABLED", "").strip().lower() in ("1", "true", "yes")
         self.test_synth_model = os.environ.get("APEX_TEST_SYNTH_MODEL", "").strip() or None
         self.arbiter_model = os.environ.get("APEX_ARBITER_MODEL", "").strip() or None
+        self.frontier_salvage = _env_flag("APEX_FRONTIER_SALVAGE", True)
+        self.warm_prefix_enabled = self.frontier_salvage and _env_flag("APEX_WARM_PREFIX", True)
+        self.adaptive_consensus = _env_flag("APEX_ADAPTIVE_CONSENSUS", True)
+        self.fast_pair_enabled = self.adaptive_consensus and _env_flag("APEX_FAST_PAIR", True)
+        self.zero_grace_quorum = self.adaptive_consensus and _env_flag("APEX_ZERO_GRACE_QUORUM", True)
+        self.v4v_guard_enabled = _env_flag("APEX_V4V_GUARD", True)
+        self.logprobs_conf_enabled = _env_flag("APEX_LOGPROBS_CONF", True)
+        self.ast_hygiene_enabled = _env_flag("APEX_AST_HYGIENE", True)
+        self._caps_cache: dict[tuple[str, str], dict] = _CAPS_CACHE
+        self._warmed_prefixes: set[tuple[str, str, int]] = set()
+        self._loop_guard_rejected: set[str] = _LOOP_GUARD_REJECTED
+        self._logprobs_rejected: set[str] = _LOGPROBS_REJECTED
+        self._cortheon_flag_rejected: set[str] = _CORTHEON_FLAG_REJECTED
         self.trace = []
         self.matrix = []
         self.blackboards = []
@@ -152,6 +256,166 @@ class Swarm:
             res = self.on_progress(text)
             if asyncio.iscoroutine(res):
                 await res
+
+    async def _probe_caps(self, endpoint: str | None, model: str | None = None) -> dict:
+        """Probe /v1/models once per (endpoint, model) for loop_guard, prompt_cache, thinking_budget, logprobs & context_length."""
+        ep = (endpoint or "").rstrip("/")
+        if not self.frontier_salvage or self.session is None or not ep:
+            return {}
+        get_fn = getattr(self.session, "get", None)
+        if not callable(get_fn):
+            return {}
+        mdl = str(model or "")
+        key = (ep, mdl)
+        cached = self._caps_cache.get(key)
+        if cached is not None:
+            return cached
+        loop_id = id(asyncio.get_running_loop())
+        if len(_CAPS_LOCKS) > 128:
+            _CAPS_LOCKS.clear()
+        lock = _CAPS_LOCKS.setdefault((loop_id, ep, mdl), asyncio.Lock())
+        async with lock:
+            cached = self._caps_cache.get(key)
+            if cached is not None:
+                return cached
+            caps_out: dict = {}
+            try:
+                try:
+                    ctx_mgr = get_fn(ep + "/v1/models", timeout=aiohttp.ClientTimeout(total=3.0))
+                except TypeError:
+                    ctx_mgr = get_fn(ep + "/v1/models")
+                async with ctx_mgr as resp:
+                    if getattr(resp, "status", 0) == 200:
+                        data_obj = await resp.json()
+                        items = data_obj.get("data", []) if isinstance(data_obj, dict) else []
+                        entry = None
+                        if mdl and items:
+                            for it in items:
+                                if not isinstance(it, dict):
+                                    continue
+                                if it.get("id") == mdl:
+                                    entry = it
+                                    break
+                                aliases = it.get("aliases")
+                                if isinstance(aliases, (list, tuple)) and mdl in aliases:
+                                    entry = it
+                                    break
+                                if it.get("alias") == mdl:
+                                    entry = it
+                                    break
+                        if entry is None and items and isinstance(items[0], dict):
+                            entry = items[0]
+                        if isinstance(entry, dict):
+                            caps_raw = entry.get("capabilities")
+                            caps_dict = caps_raw if isinstance(caps_raw, dict) else {}
+                            caps_list = (
+                                {str(x).lower() for x in caps_raw if isinstance(x, str)}
+                                if isinstance(caps_raw, list)
+                                else set()
+                            )
+                            reasoning_raw = entry.get("reasoning")
+                            reasoning_info = reasoning_raw if isinstance(reasoning_raw, dict) else {}
+                            meta_raw = entry.get("meta")
+                            meta = meta_raw if isinstance(meta_raw, dict) else {}
+                            tf_keys = {"structures", "thinking_budget", "reasoning_optional", "thinking_switch", "loop_guard", "prompt_cache"}
+                            is_tf = (entry.get("owned_by") == "tensorfold") or bool(caps_dict.keys() & tf_keys)
+                            efforts_raw = reasoning_info.get("supported_efforts") or reasoning_info.get("efforts")
+                            efforts = [str(e) for e in efforts_raw] if isinstance(efforts_raw, (list, tuple)) else []
+                            ctx_len = int(
+                                entry.get("context_length")
+                                or entry.get("max_model_len")
+                                or meta.get("n_ctx")
+                                or 0
+                            )
+                            caps_out = {
+                                "model_id": str(entry.get("id") or mdl),
+                                "is_tensorfold": is_tf,
+                                "loop_guard": bool(caps_dict.get("loop_guard", False)),
+                                "prompt_cache": bool(caps_dict.get("prompt_cache", False)),
+                                "thinking_budget": bool(caps_dict.get("thinking_budget", False)),
+                                "thinking_switch": bool(caps_dict.get("thinking_switch", False)),
+                                "reasoning_optional": bool(caps_dict.get("reasoning_optional", True)),
+                                "logprobs": bool(caps_dict.get("logprobs", False)) or ("logprobs" in caps_list),
+                                "logprobs_explicit": ("logprobs" in caps_dict) or ("logprobs" in caps_list),
+                                "context_length": ctx_len,
+                                "supported_efforts": efforts,
+                            }
+            except Exception:
+                caps_out = {}
+            self._caps_cache[key] = caps_out
+            return caps_out
+
+    async def warm_prefix(
+        self,
+        messages: list[dict] | None = None,
+        *,
+        endpoint: str | None = None,
+        model: str | None = None,
+    ) -> bool:
+        """1-token KV prefix primer before multi-lane fan-outs (best-effort, deduped, >=256-char guard)."""
+        if not self.warm_prefix_enabled or self.session is None:
+            return False
+        ep = (endpoint or self.endpoint or "").rstrip("/")
+        mdl = model or self.model
+        if not ep or not mdl or not callable(getattr(self.session, "post", None)):
+            return False
+        prefix_msgs = messages or [
+            dict(role="system", content=SHARED_SYSTEM),
+            dict(role="user", content="<problem>\n" + self.p.prompt + "\n</problem>\n"),
+        ]
+        total_chars = sum(len(str(m.get("content") or "")) for m in prefix_msgs)
+        if total_chars < 256:
+            return False
+        sig = hash(tuple((str(m.get("role") or ""), str(m.get("content") or "")) for m in prefix_msgs))
+        warm_key = (ep, str(mdl), sig)
+        if warm_key in self._warmed_prefixes:
+            return False
+        self._warmed_prefixes.add(warm_key)
+        caps = await self._probe_caps(ep, mdl)
+        warm_req: dict = {
+            "model": mdl,
+            "messages": prefix_msgs,
+            "max_tokens": 1,
+            "temperature": 0.0,
+        }
+        mdl_low = str(mdl).lower()
+        is_qwen_warm = "qwen" in mdl_low
+        if caps.get("thinking_switch") or is_qwen_warm:
+            warm_req["chat_template_kwargs"] = {"enable_thinking": False}
+        if caps.get("thinking_budget"):
+            warm_req["thinking_budget"] = 0
+        efforts = caps.get("supported_efforts") or []
+        if "none" in efforts:
+            warm_req["reasoning_effort"] = "none"
+        elif "minimal" in efforts:
+            warm_req["reasoning_effort"] = "minimal"
+        elif not is_qwen_warm and not caps.get("thinking_switch"):
+            warm_req["reasoning_effort"] = "low" if "muse" in mdl_low else "minimal"
+            warm_req["thinking_token_budget"] = 0
+        if caps.get("is_tensorfold") and ep not in self._cortheon_flag_rejected:
+            warm_req["cortheon"] = False
+        t0_w = time.monotonic()
+        try:
+            async with self.session.post(ep + "/v1/chat/completions", json=warm_req) as resp:
+                ok_w = getattr(resp, "status", 0) == 200
+                if ok_w:
+                    try:
+                        await resp.json()
+                    except Exception:
+                        pass
+                    self.trace.append(
+                        dict(
+                            stage="warm_prefix",
+                            model=mdl,
+                            chars=total_chars,
+                            seconds=round(time.monotonic() - t0_w, 3),
+                            finish="stop",
+                        )
+                    )
+                    return True
+        except Exception:
+            pass
+        return False
 
     async def ask(
         self,
@@ -312,8 +576,11 @@ class Swarm:
         # (a blind char cap kills ALL lanes on hard formal-systems tasks like L4).
         use_stream_watchdog = False
         think_char_cap = 0
+        caps = await self._probe_caps(target_endpoint, target_model)
         ctx_env_key = "APEX_SPECIALIST_MAX_CONTEXT" if routed_specialist else "APEX_MAX_CONTEXT"
         srv_ctx = int(os.environ.get(ctx_env_key) or os.environ.get("APEX_MAX_CONTEXT") or "0")
+        if srv_ctx <= 0 and caps.get("context_length", 0) > 0:
+            srv_ctx = int(caps["context_length"])
         if srv_ctx > 0:
             est_prompt_chars = sum(len(str(m.get("content") or "")) for m in messages)
             est_prompt_toks = max(256, est_prompt_chars // 3 + 256)
@@ -343,20 +610,34 @@ class Swarm:
         else:
             eff_budget = int(budget)
             if eff == "none":
-                if is_qwen_target:
+                if is_qwen_target or caps.get("thinking_switch"):
                     req["chat_template_kwargs"] = {"enable_thinking": False}
                     req.pop("reasoning_effort", None)
                     eff_budget = 0
                 elif "exl3" in tm_low:
                     eff_budget = min(max(32, eff_budget), 64)
             req["thinking_token_budget"] = eff_budget
-            if eff_budget > 0 and (is_qwen_target or "exl3" in tm_low):
+            if eff_budget > 0 and (is_qwen_target or "exl3" in tm_low or caps.get("thinking_budget")):
                 req["thinking_budget"] = eff_budget
             if is_qwen_target:
                 req["top_p"] = 0.95
                 req["top_k"] = 20
             elif ks is not None:
                 req["k_schedule"] = ks
+        ep_key = str(target_endpoint or "").rstrip("/")
+        if self.frontier_salvage and caps.get("loop_guard") and ep_key not in self._loop_guard_rejected:
+            req["loop_guard"] = True
+        if self.frontier_salvage and caps.get("is_tensorfold") and ep_key not in self._cortheon_flag_rejected:
+            req["cortheon"] = False
+        _want_logprobs = (
+            self.logprobs_conf_enabled
+            and stage in _LOGPROBS_STAGES
+            and ep_key not in self._logprobs_rejected
+            and not (caps.get("logprobs_explicit") and not caps.get("logprobs"))
+        )
+        if _want_logprobs:
+            req["logprobs"] = True
+            req["top_logprobs"] = 5
         row = dict(
             stage=stage,
             operation=operation,
@@ -372,20 +653,52 @@ class Swarm:
         reason_txt = ""
         usage = None
         fin_reason = "stop"
+        lp_content = None
 
         async def _post_once():
-            nonlocal answer, reason_txt, usage, fin_reason
-            for _clamp_try in range(2):
+            nonlocal answer, reason_txt, usage, fin_reason, lp_content
+            for _clamp_try in range(4):
                 async with self.session.post(
                     target_endpoint + "/v1/chat/completions", json=req
                 ) as response:
                     if response.status != 200:
                         err_txt = await response.text()
-                        if response.status == 400 and _clamp_try == 0:
+                        if response.status in (400, 422) and _clamp_try < 3:
+                            err_low = err_txt.lower()
+                            stripped_any = False
+                            if "logprobs" in req and ("logprob" in err_low or "unsupported" in err_low or "extra_forbidden" in err_low or "unknown field" in err_low):
+                                req.pop("logprobs", None)
+                                req.pop("top_logprobs", None)
+                                self._logprobs_rejected.add(ep_key)
+                                stripped_any = True
+                            if "loop_guard" in req and ("loop_guard" in err_low or "extra_forbidden" in err_low or "unknown field" in err_low):
+                                req.pop("loop_guard", None)
+                                self._loop_guard_rejected.add(ep_key)
+                                stripped_any = True
+                            if "cortheon" in req and ("cortheon" in err_low or "extra_forbidden" in err_low or "unknown field" in err_low):
+                                req.pop("cortheon", None)
+                                self._cortheon_flag_rejected.add(ep_key)
+                                stripped_any = True
+                            if stripped_any:
+                                continue
                             m_room = re.search(r"request at most (\d+) reply tokens", err_txt)
                             if m_room and int(m_room.group(1)) >= 128:
                                 req["max_tokens"] = max(128, int(m_room.group(1)) - 64)
                                 continue
+                            # Broad fallback: if optional frontier fields were added and server returned 400/422, drop them once
+                            if any(k in req for k in ("logprobs", "top_logprobs", "loop_guard", "cortheon")):
+                                if req.pop("logprobs", None) is not None:
+                                    self._logprobs_rejected.add(ep_key)
+                                req.pop("top_logprobs", None)
+                                if req.pop("loop_guard", None) is not None:
+                                    self._loop_guard_rejected.add(ep_key)
+                                if req.pop("cortheon", None) is not None:
+                                    self._cortheon_flag_rejected.add(ep_key)
+                                continue
+                        if response.status in (502, 503, 504):
+                            raise _TransientBackendError(
+                                f"HTTP {response.status}: {err_txt[:300]}"
+                            )
                         raise RuntimeError(
                             f"HTTP {response.status}: {err_txt[:300]}"
                         )
@@ -393,6 +706,7 @@ class Swarm:
                     if use_stream_watchdog and "text/event-stream" in ctype:
                         content_parts: list[str] = []
                         reason_parts: list[str] = []
+                        stream_lps: list[dict] = []
                         reason_chars = 0
                         aborted_think = False
                         async for raw_line in response.content:
@@ -411,6 +725,9 @@ class Swarm:
                             ch0 = (ev.get("choices") or [{}])[0]
                             if ch0.get("finish_reason"):
                                 fin_reason = str(ch0["finish_reason"])
+                            ch_lp = ch0.get("logprobs")
+                            if isinstance(ch_lp, dict) and isinstance(ch_lp.get("content"), list):
+                                stream_lps.extend(ch_lp["content"])
                             delta = ch0.get("delta") or {}
                             c_chunk = delta.get("content")
                             if c_chunk:
@@ -426,6 +743,8 @@ class Swarm:
                                     break
                         answer = "" if aborted_think else "".join(content_parts).strip()
                         reason_txt = "".join(reason_parts).strip()
+                        if stream_lps:
+                            lp_content = stream_lps
                     else:
                         obj = await response.json()
                         choice = obj["choices"][0]
@@ -434,6 +753,9 @@ class Swarm:
                         reason_txt = str(msg0.get("reasoning_content") or msg0.get("reasoning") or "").strip()
                         usage = obj.get("usage")
                         fin_reason = choice.get("finish_reason") or "stop"
+                        ch_lp = choice.get("logprobs")
+                        if isinstance(ch_lp, dict) and isinstance(ch_lp.get("content"), list):
+                            lp_content = ch_lp["content"]
                     return
 
         for attempt_idx in range(3):
@@ -444,13 +766,23 @@ class Swarm:
                 else:
                     await _post_once()
                 break
-            except (aiohttp.ClientOSError, aiohttp.ServerDisconnectedError):
+            except (
+                _TransientBackendError,
+                aiohttp.ClientOSError,
+                aiohttp.ClientConnectorError,
+                aiohttp.ServerDisconnectedError,
+                aiohttp.ClientPayloadError,
+                ConnectionResetError,
+            ):
                 if attempt_idx == 2:
+                    if routed_accent:
+                        fin_reason = "accent_skip"
+                        break
                     if routed_specialist and use_specialist:
                         fin_reason = "specialist_skip"
                         break
                     raise
-                await asyncio.sleep(0.25 * (attempt_idx + 1))
+                await asyncio.sleep(1.5 * (attempt_idx + 1))
             except RuntimeError:
                 if routed_accent:
                     fin_reason = "accent_skip"
@@ -471,6 +803,78 @@ class Swarm:
                     row["model"] = target_model
                     continue
                 raise
+        # Cortheon Scratchpad-Commit Recovery: when reasoning exhausts max_tokens leaving empty content,
+        # fire one fast enable_thinking=False commit pass seeded with the reasoning tail.
+        if (
+            self.frontier_salvage
+            and fin_reason == "length"
+            and not answer.strip()
+            and reason_txt.strip()
+            and stage in _COMMIT_RECOVERY_STAGES
+            and self.session is not None
+            and callable(getattr(self.session, "post", None))
+        ):
+            commit_prompt = (
+                "Your reasoning scratchpad reached the token limit before emitting the final answer. "
+                "Do not continue brainstorming. Output ONLY the final requested answer/code directly now.\n\n"
+                f"Scratchpad excerpt:\n{reason_txt[-2400:]}"
+            )
+            commit_msgs = [dict(m) for m in messages]
+            if commit_msgs and commit_msgs[-1].get("role") == "user":
+                commit_msgs[-1]["content"] = f"{commit_msgs[-1].get('content', '')}\n\n{commit_prompt}"
+            else:
+                commit_msgs.append(dict(role="user", content=commit_prompt))
+            commit_req: dict = {
+                "model": target_model,
+                "messages": commit_msgs,
+                "max_tokens": min(max(1024, eff_max_tok // 4), 2048),
+                "temperature": min(temp_val, 0.25),
+            }
+            if is_qwen_target or caps.get("thinking_switch"):
+                commit_req["chat_template_kwargs"] = {"enable_thinking": False}
+            if caps.get("thinking_budget"):
+                commit_req["thinking_budget"] = 0
+            efforts = caps.get("supported_efforts") or []
+            if "none" in efforts:
+                commit_req["reasoning_effort"] = "none"
+            elif "minimal" in efforts or "exl3" in tm_low:
+                commit_req["reasoning_effort"] = "minimal"
+            elif not is_qwen_target and not caps.get("thinking_switch"):
+                # Splash/Inkling falls back to unbounded thinking if reasoning_effort is omitted!
+                commit_req["reasoning_effort"] = "low" if "muse" in tm_low else "minimal"
+                commit_req["thinking_token_budget"] = 0
+            if caps.get("is_tensorfold") and ep_key not in self._cortheon_flag_rejected:
+                commit_req["cortheon"] = False
+            try:
+                async with self.session.post(target_endpoint + "/v1/chat/completions", json=commit_req) as c_resp:
+                    if c_resp.status == 200:
+                        c_obj = await c_resp.json()
+                        c_ch = (c_obj.get("choices") or [{}])[0]
+                        c_msg = c_ch.get("message") or {}
+                        c_txt = (c_msg.get("content") or "").strip()
+                        if c_txt:
+                            answer = c_txt
+                            fin_reason = str(c_ch.get("finish_reason") or "stop")
+                            row["scratchpad_recovered"] = True
+                            c_lp = c_ch.get("logprobs")
+                            if isinstance(c_lp, dict) and isinstance(c_lp.get("content"), list):
+                                lp_content = c_lp["content"]
+            except Exception:
+                pass
+
+        if self.frontier_salvage and answer:
+            rescued_ans = apex_utils.rescue_stray_tool_calls(answer)
+            if rescued_ans != answer:
+                answer = rescued_ans
+                row["stray_rescued"] = True
+
+        if req.get("logprobs") and not lp_content and ep_key:
+            self._logprobs_rejected.add(ep_key)
+
+        if lp_content and self.logprobs_conf_enabled:
+            row["consilience_w"] = round(apex_verify_guards.consilience_weight(lp_content), 4)
+            row["surprisal"] = round(apex_verify_guards.length_norm_surprisal(lp_content), 4)
+
         row.update(
             output=answer,
             usage=usage,
@@ -511,39 +915,91 @@ class Swarm:
         normalized = [_parse_vote(v) for v in votes]
         return b if normalized == ["B", "A"] else a
 
-    async def audit_test_suite(self, suite: str, observed_errs: list[str]) -> bool:
-        """Dual-auditor gate for 0%-pass tests: audits asserts AND helper functions, requiring 2/2 VALID."""
+    async def audit_test_suite(self, suite: str, observed_errs: list[str], *, contested: bool = False) -> bool:
+        """Dual-auditor V4V gate for 0%-pass or contested minority blind tests: requires 2/2 VALID."""
         err_note = "\n".join(f"- {e}" for e in observed_errs[:3]) if observed_errs else "- AssertionError"
         foci = (
             "Check API signature, input types/shapes, fixtures, and any helper/reference functions (e.g. brute-force helpers) literally against <problem>.",
-            "Recompute every asserted expected value and boundary/edge-case rule strictly from <problem> (reject if any helper or expected value has a bug).",
+            "Recompute every asserted expected value and boundary/edge-case rule strictly from <problem> (reject if any helper, expected value, or extra rejection requirement is NOT explicitly demanded by <problem>).",
         )
-        verdicts = await asyncio.gather(
-            *(
-                self.ask(
-                    "audit_test",
-                    "Every candidate implementation failed this test. Decide whether the test itself (including ALL fixtures and helper functions) "
-                    "is 100% faithful to <problem>, or if the test has a bug/wrong assumption.\n"
-                    f"Audit focus: {focus}\n"
-                    f"Observed candidate failures:\n{err_note}\n"
-                    f"Test code:\n{suite[:2400]}\n"
-                    "Keep reasoning very brief (do NOT re-implement the solution). Start immediately with ONLY VALID or INVALID.",
-                    4096,
-                    64,
-                )
-                for focus in foci
+        header = (
+            "This generated blind test SPLIT candidate implementations (only a minority passed while other otherwise-valid candidates failed). "
+            if contested
+            else "Every candidate implementation failed this test. "
+        )
+        starter_note = (
+            "If <problem> contains starter/buggy code, interpret negative constraints in the context of fixing that original bug — "
+            "REJECT (INVALID) any test that invents extra rejection/early-return branches or stricter invariants not stated in <problem>.\n"
+            if self.v4v_guard_enabled
+            else ""
+        )
+        audit_budget = 192 if self.v4v_guard_enabled else 64
+        audit_effort = "low" if self.v4v_guard_enabled else None
+        use_spec_second = bool(self.v4v_guard_enabled and self.specialist_endpoint and self.specialist_model)
+
+        async def _run_auditor(idx_a: int, focus: str) -> str:
+            kw: dict = {}
+            if idx_a == 1 and use_spec_second:
+                spec_eff = self._specialist_effort(aggressive=False)
+                kw["use_specialist"] = True
+                kw["effort"] = spec_eff
+                bud = 0 if spec_eff == "none" else audit_budget
+            else:
+                if audit_effort is not None:
+                    kw["effort"] = audit_effort
+                bud = audit_budget
+            return await self.ask(
+                "audit_test",
+                header
+                + "Decide whether the test itself (including ALL fixtures and helper functions) "
+                "is 100% faithful to <problem>, or if the test has a bug/wrong assumption.\n"
+                + starter_note
+                + f"Audit focus: {focus}\n"
+                f"Observed candidate failures:\n{err_note}\n"
+                f"Test code:\n{suite[:2400]}\n"
+                "Keep reasoning very brief (do NOT re-implement the solution). Start immediately with ONLY VALID or INVALID.",
+                4096,
+                bud,
+                **kw,
             )
-        )
-        return all(_parse_valid_verdict(v) for v in verdicts)
+
+        verdicts = await asyncio.gather(*(_run_auditor(i, focus) for i, focus in enumerate(foci)))
+        if not contested:
+            return all(_parse_valid_verdict(v) for v in verdicts)
+        parsed = [_parse_audit_verdict_label(v) for v in verdicts]
+        # For >0%-pass contested suites, only quarantine on explicit INVALID (never on empty/truncated replies)
+        if any(p == "INVALID" for p in parsed) and not all(p == "VALID" for p in parsed):
+            return False
+        return True
 
     async def referee_diff(self, cand_a: str, cand_b: str, probe_code: str, out_a: str, out_b: str) -> str:
         """Position-swapped dual referee on an observed behavioral divergence -> 'A', 'B', 'NEITHER', or 'TIE'."""
-        async def _call(left_c: str, right_c: str, left_o: str, right_o: str) -> str:
+        ref_budget = 192 if self.v4v_guard_enabled else 64
+        ref_effort = "low" if self.v4v_guard_enabled else None
+        starter_note = (
+            "If <problem> contains starter/buggy code, interpret negative constraints in the context of fixing that original bug — "
+            "do NOT favor an over-defensive rejection/early-return guard unless <problem> explicitly requires rejecting the call.\n"
+            if self.v4v_guard_enabled
+            else ""
+        )
+
+        async def _call(left_c: str, right_c: str, left_o: str, right_o: str, *, use_spec: bool = False) -> str:
+            kw: dict = {}
+            if use_spec:
+                spec_eff = self._specialist_effort(aggressive=False)
+                kw["use_specialist"] = True
+                kw["effort"] = spec_eff
+                bud = 0 if spec_eff == "none" else ref_budget
+            else:
+                if ref_effort is not None:
+                    kw["effort"] = ref_effort
+                bud = ref_budget
             raw = await self.ask(
                 "diff_referee",
                 "Two implementations passed all assertions but produced DIFFERENT outputs on a behavioral probe.\n"
                 "Inspect the probe, both observed outputs, and both implementations against <problem>.\n"
-                "Start immediately with ONLY one word: A (if A matches <problem> and B is wrong), "
+                + starter_note
+                + "Start immediately with ONLY one word: A (if A matches <problem> and B is wrong), "
                 "B (if B matches <problem> and A is wrong), or NEITHER (if both have bugs on this probe).\n"
                 f"Probe:\n{probe_code[:1800]}\n\n"
                 f"Output A:\n{left_o[:1200]}\n\n"
@@ -551,20 +1007,40 @@ class Swarm:
                 f"Candidate A:\n{left_c[:3200]}\n\n"
                 f"Candidate B:\n{right_c[:3200]}",
                 2560,
-                64,
+                bud,
+                **kw,
             )
             return _parse_referee_verdict(raw)
 
-        v_fwd, v_rev = await asyncio.gather(
-            _call(cand_a, cand_b, out_a, out_b),
-            _call(cand_b, cand_a, out_b, out_a),
+        has_spec = bool(self.v4v_guard_enabled and self.specialist_endpoint and self.specialist_model)
+        calls = [
+            _call(cand_a, cand_b, out_a, out_b, use_spec=False),
+            _call(cand_b, cand_a, out_b, out_a, use_spec=False),
+        ]
+        if has_spec:
+            calls.append(_call(cand_a, cand_b, out_a, out_b, use_spec=True))
+            calls.append(_call(cand_b, cand_a, out_b, out_a, use_spec=True))
+        res_v = await asyncio.gather(*calls)
+        v_fwd, v_rev = res_v[0], res_v[1]
+        prim_verdict = (
+            "A" if (v_fwd == "A" and v_rev == "B")
+            else ("B" if (v_fwd == "B" and v_rev == "A")
+                  else ("NEITHER" if (v_fwd == "NEITHER" and v_rev == "NEITHER") else "TIE"))
         )
-        if v_fwd == "A" and v_rev == "B":
-            return "A"
-        if v_fwd == "B" and v_rev == "A":
-            return "B"
-        if v_fwd == "NEITHER" and v_rev == "NEITHER":
-            return "NEITHER"
+        if not has_spec:
+            return prim_verdict
+        sv_fwd, sv_rev = res_v[2], res_v[3]
+        spec_verdict = (
+            "A" if (sv_fwd == "A" and sv_rev == "B")
+            else ("B" if (sv_fwd == "B" and sv_rev == "A")
+                  else ("NEITHER" if (sv_fwd == "NEITHER" and sv_rev == "NEITHER") else "TIE"))
+        )
+        if prim_verdict == spec_verdict:
+            return prim_verdict
+        if prim_verdict == "TIE" and spec_verdict in ("A", "B"):
+            return spec_verdict
+        if spec_verdict == "TIE" and prim_verdict in ("A", "B"):
+            return prim_verdict
         return "TIE"
 
     async def tournament(self, items: list[str]) -> str:
@@ -586,6 +1062,7 @@ class Swarm:
         return top[best_idx]
 
     async def plans(self):
+        await self.warm_prefix()
         count = min(6, max(2, self.lanes // 4))
         ideas = await asyncio.gather(
             *(
@@ -648,6 +1125,7 @@ class Swarm:
                 budget = (512, 768, 896)[i % 3] if tool else (512, 640, 768)[i % 3]
                 stage_name = "program" if tool else "direct_candidate"
             op_prefix = (blackboard + "\n\n") if blackboard else ""
+            t0_ask = len(self.trace)
             answer = await self.ask(
                 stage_name,
                 op_prefix
@@ -729,52 +1207,217 @@ class Swarm:
                 if isinstance(data, dict)
                 else ""
             )
-            return source, result
+            cand_w = 1.0
+            if self.logprobs_conf_enabled:
+                for tr_r in reversed(self.trace[t0_ask:]):
+                    if tr_r.get("consilience_w") is not None:
+                        cand_w = float(tr_r["consilience_w"])
+                        break
+            return source, result, cand_w
 
+        await self.warm_prefix()
         eff_lanes = min(self.lanes, 8) if len(self.p.prompt) > 30000 else self.lanes
         is_hybrid_sv = bool(self.fast_endpoint and self.fast_model)
-        answers = []
-        evidence = {}
-        # Adaptive 2-stage Cascade (Fast-4 probe -> Deep escalation ONLY on disagreement / missing consensus!)
+        answers: list[tuple[str, str]] = []
+        evidence: dict[str, tuple[str, str]] = {}
+        evidence_weights: dict[str, float] = {}
+
+        def _record_structured_item(item) -> tuple[str, str, float] | None:
+            if not isinstance(item, tuple) or len(item) < 2:
+                return None
+            src_i = item[0]
+            res_i = item[1]
+            w_i = float(item[2]) if len(item) >= 3 else 1.0
+            answers.append((src_i, res_i))
+            if src_i and res_i:
+                try:
+                    ast_k = ast.dump(ast.parse(src_i))
+                    if ast_k not in evidence:
+                        evidence[ast_k] = (src_i, res_i)
+                        evidence_weights[ast_k] = w_i
+                except SyntaxError:
+                    pass
+            return src_i, res_i, w_i
+
+        def _cluster_structured_results(pairs: list[tuple[str, float]]) -> list[tuple[str, int, float]]:
+            """Group structured JSON strings by exact rational/symbolic equivalence when adaptive_consensus is on."""
+            clusters: list[list] = []  # [rep_str, count, weight_sum]
+            for res_s, w_s in pairs:
+                if not res_s:
+                    continue
+                placed = False
+                for cl in clusters:
+                    same = (
+                        apex_verify_guards.answers_equivalent(cl[0], res_s)
+                        if self.adaptive_consensus
+                        else (cl[0] == res_s)
+                    )
+                    if same:
+                        cl[0] = apex_verify_guards.prefer_canonical_answer(cl[0], res_s) if self.adaptive_consensus else cl[0]
+                        cl[1] += 1
+                        cl[2] += float(w_s)
+                        placed = True
+                        break
+                if not placed:
+                    clusters.append([res_s, 1, float(w_s)])
+            clusters.sort(key=lambda c: (round(c[2], 6), c[1]), reverse=True)
+            return [(c[0], c[1], c[2]) for c in clusters]
+
+        def _has_irreversible_lead(clusters: list[tuple[str, int, float]], remaining: int) -> bool:
+            if not clusters:
+                return False
+            top_ans, top_cnt, _ = clusters[0]
+            if _is_suspicious_empty_zero_json(top_ans):
+                return False
+            second_cnt = clusters[1][1] if len(clusters) >= 2 else 0
+            return top_cnt > (second_cnt + remaining)
+
+        async def _run_structured_wave(
+            coros: list,
+            *,
+            min_done: int,
+            grace_sec: float,
+            prior_exec_pairs: list[tuple[str, float]] | None = None,
+            min_lead_votes: int = 2,
+        ) -> list[tuple[str, str, float]]:
+            if not coros:
+                return []
+            if not self.zero_grace_quorum:
+                raw_g = await gather_with_quorum(coros, min_done=min_done, grace_sec=grace_sec)
+                return [x for x in raw_g if isinstance(x, tuple)]
+            tasks = [asyncio.create_task(c) for c in coros]
+            pending = set(tasks)
+            collected: list[tuple[str, str, float]] = []
+            running_pairs = list(prior_exec_pairs or [])
+            done_cnt = 0
+            try:
+                while pending:
+                    done_s, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    for t in done_s:
+                        done_cnt += 1
+                        if t.cancelled() or t.exception() is not None:
+                            continue
+                        val = t.result()
+                        if isinstance(val, tuple) and len(val) >= 2:
+                            collected.append(val)
+                            if val[0] and val[1]:
+                                running_pairs.append((val[1], float(val[2]) if len(val) >= 3 else 1.0))
+                    if not pending:
+                        break
+                    if done_cnt >= min_done:
+                        cl_now = _cluster_structured_results(running_pairs)
+                        if cl_now and cl_now[0][1] >= min_lead_votes and _has_irreversible_lead(cl_now, len(pending)):
+                            for pt in pending:
+                                pt.cancel()
+                            await asyncio.gather(*pending, return_exceptions=True)
+                            self.trace.append(
+                                dict(
+                                    stage="zero_grace_irreversible_abort",
+                                    cancelled=len(pending),
+                                    leader_votes=cl_now[0][1],
+                                )
+                            )
+                            pending.clear()
+                            break
+                        if done_cnt >= len(tasks):
+                            break
+                        # Quorum reached without irreversible lead: short settle only (never 10-12s stall)
+                        if grace_sec > 0:
+                            _, pending = await asyncio.wait(pending, timeout=min(grace_sec, 1.5))
+                        for pt in pending:
+                            pt.cancel()
+                        if pending:
+                            await asyncio.gather(*pending, return_exceptions=True)
+                        pending.clear()
+                        break
+            except BaseException:
+                for pt in pending:
+                    pt.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                raise
+            return collected
+
+        # Adaptive 2-stage Cascade (Stage-1A B=2 Fast Pair -> remaining Stage-A -> Deep escalation ONLY on disagreement!)
         _aggr_struct = os.environ.get("APEX_AGGRESSIVE_CASCADE_EXIT", "").strip().lower() in ("1", "true", "yes")
         if eff_lanes >= 8 or (_aggr_struct and eff_lanes >= 6):
             fast_n = 3 if (_aggr_struct and eff_lanes < 8) else 4
             t0_fast_exec = len(self.trace)
-            fast_gathered = await gather_with_quorum(
-                [attempt(i, fast=True) for i in range(fast_n)],
-                min_done=min(3, fast_n),
-                grace_sec=12.0,
+            fast_raw: list[tuple[str, str, float]] = []
+            fast_pair_hit = False
+
+            if self.fast_pair_enabled and len(self.p.prompt) < 40000 and fast_n >= 3:
+                # Stage 1A: B=2 Fast Pair -> instant 2-call exit when 2 distinct-AST verified scripts agree!
+                pair_res = await asyncio.gather(attempt(0, fast=True), attempt(1, fast=True))
+                for item in pair_res:
+                    rec = _record_structured_item(item)
+                    if rec is not None:
+                        fast_raw.append(rec)
+                pair_exec_pairs = [(r, w) for s, r, w in fast_raw if s and r]
+                pair_clusters = _cluster_structured_results(pair_exec_pairs)
+                if (
+                    len(pair_exec_pairs) >= 2
+                    and len(evidence) >= 2
+                    and len(pair_clusters) == 1
+                    and not _is_suspicious_empty_zero_json(pair_clusters[0][0])
+                ):
+                    fast_pair_hit = True
+                    self.trace.append(
+                        dict(
+                            stage="fast_pair_hit",
+                            calls=2,
+                            answer=pair_clusters[0][0],
+                        )
+                    )
+                else:
+                    # Stage 1B: launch remaining Stage-A slots with zero-grace irreversible-lead early-abort
+                    rem_fast = await _run_structured_wave(
+                        [attempt(i, fast=True) for i in range(2, fast_n)],
+                        min_done=max(1, min(3, fast_n) - 2),
+                        grace_sec=12.0,
+                        prior_exec_pairs=pair_exec_pairs,
+                        min_lead_votes=2,
+                    )
+                    for item in rem_fast:
+                        rec = _record_structured_item(item)
+                        if rec is not None:
+                            fast_raw.append(rec)
+            else:
+                fast_gathered = await _run_structured_wave(
+                    [attempt(i, fast=True) for i in range(fast_n)],
+                    min_done=min(3, fast_n),
+                    grace_sec=12.0,
+                    min_lead_votes=2 if (_aggr_struct and not is_hybrid_sv) else 3,
+                )
+                for item in fast_gathered:
+                    rec = _record_structured_item(item)
+                    if rec is not None:
+                        fast_raw.append(rec)
+
+            fast_exec_pairs = [(r, w) for s, r, w in fast_raw if s and r]
+            fast_exec_clusters = _cluster_structured_results(fast_exec_pairs)
+            ev_clusters = _cluster_structured_results(
+                [(res_e, evidence_weights.get(k, 1.0)) for k, (_, res_e) in evidence.items()]
             )
-            fast_raw = [a for a in fast_gathered if isinstance(a, tuple)]
-            answers.extend(fast_raw)
-            for source, result in fast_raw:
-                if source and result:
-                    try:
-                        evidence.setdefault(ast.dump(ast.parse(source)), (source, result))
-                    except SyntaxError:
-                        pass
-            fast_exec_all_votes = Counter(r for s, r in fast_raw if s and r)
-            fast_exec_votes = Counter(r for _, r in evidence.values())
-            fast_direct_votes = Counter(r for s, r in fast_raw if (not s) and r)
-            sole_fast_exec = next(iter(fast_exec_all_votes)) if len(fast_exec_all_votes) == 1 else ""
+            fast_direct_clusters = _cluster_structured_results([(r, w) for s, r, w in fast_raw if (not s) and r])
+            sole_fast_exec = fast_exec_clusters[0][0] if len(fast_exec_clusters) == 1 else ""
             # Empty-Zero Sentinel Guard: never early-close on degenerate all-zero/empty JSON dicts
             empty_zero_blocked = bool(sole_fast_exec and _is_suspicious_empty_zero_json(sole_fast_exec))
-            # SpecVerify in Hybrid mode (or 2-vote Turbo mode) requires >=2 distinct-AST executed solvers
-            # so a single fast-brain or duplicate-AST error cannot bypass deep verification.
             min_votes_for_hit = 2 if (_aggr_struct and not is_hybrid_sv) else 3
             min_distinct_for_hit = 2 if (is_hybrid_sv or _aggr_struct) else 1
             fast_hit = (
-                (
-                    len(fast_exec_all_votes) == 1
-                    and sum(fast_exec_all_votes.values()) >= min_votes_for_hit
+                fast_pair_hit
+                or (
+                    len(fast_exec_clusters) == 1
+                    and fast_exec_clusters[0][1] >= min_votes_for_hit
                     and len(evidence) >= min_distinct_for_hit
                     and not empty_zero_blocked
                 )
                 or (
                     len(self.p.prompt) >= 40000
-                    and fast_direct_votes
-                    and fast_direct_votes.most_common(1)[0][1] >= min_votes_for_hit
-                    and not _is_suspicious_empty_zero_json(fast_direct_votes.most_common(1)[0][0])
+                    and fast_direct_clusters
+                    and fast_direct_clusters[0][1] >= min_votes_for_hit
+                    and not _is_suspicious_empty_zero_json(fast_direct_clusters[0][0])
                 )
             )
             if not fast_hit:
@@ -789,13 +1432,20 @@ class Swarm:
                     # discard fast-brain answers/evidence so they NEVER contaminate Inkling's votes!
                     answers.clear()
                     evidence.clear()
+                    evidence_weights.clear()
                     self.trace.append(dict(stage="spec_verify_escalate", kind="structured"))
                 for row in self.trace[t0_fast_exec:]:
                     if row.get("stage") == "execution" and row.get("status", 0) != 0 and row.get("error"):
-                        bb.add_error(str(row["error"]))
-                if len(fast_exec_votes) > 1:
+                        err_s = (
+                            apex_verify_guards.non_anchoring_error_hint(str(row["error"]))
+                            if self.adaptive_consensus
+                            else str(row["error"])
+                        )
+                        if err_s:
+                            bb.add_error(err_s)
+                if len(ev_clusters) > 1:
                     bb.add_note(
-                        f"Stage A split across {len(fast_exec_votes)} distinct executed JSON outputs — "
+                        f"Stage A split across {len(ev_clusters)} distinct executed JSON outputs — "
                         "re-check every quantifier, boundary, and equivalence rule in <problem>."
                     )
                 elif len(evidence) == 0 and len(self.p.prompt) < 40000:
@@ -805,48 +1455,69 @@ class Swarm:
                     )
                 bb_text = bb.render()
                 rem_n = eff_lanes - fast_n
-                n_clean = max(1, rem_n // 3) if (bb_text and rem_n >= 3) else 0
-                n_informed = (rem_n - n_clean) if bb_text else 0
+                if bb_text and rem_n >= 3:
+                    if self.adaptive_consensus:
+                        # Keep >= 2/3 of Wave-2 slots strictly unanchored (Cortheon ReasonForge v5 anti-anchoring),
+                        # placing informed blackboard only on <= 1/3 program lanes so wrong Stage-A priors never dominate.
+                        target_informed = max(1, rem_n // 3)
+                        prog_offsets = [idx_o for idx_o in range(rem_n) if (fast_n + idx_o) % 5 != 4]
+                        informed_offsets = set(prog_offsets[:target_informed])
+                        n_informed = len(informed_offsets)
+                        n_clean = rem_n - n_informed
+                    else:
+                        n_clean = max(1, rem_n // 3)
+                        n_informed = rem_n - n_clean
+                        informed_offsets = set(range(n_informed))
+                else:
+                    n_clean = 0
+                    n_informed = 0
+                    informed_offsets = set()
                 if bb_text:
                     bb_rec = dict(stage="blackboard", kind="structured", informed=n_informed, clean_room=n_clean, text=bb_text)
                     self.blackboards.append(bb_rec)
                     self.trace.append(bb_rec)
                 bb_note = f" + blackboard ({n_informed}/{rem_n} informed, {n_clean} clean-room)" if bb_text else ""
                 await self._progress(
-                    f"[ApexSwarm · Cascade] Stage A fast-4 had {len(evidence)} exec / {len(fast_exec_votes)} distinct -> "
+                    f"[ApexSwarm · Cascade] Stage A fast-4 had {len(evidence)} exec / {len(ev_clusters)} distinct -> "
                     f"escalating {rem_n} deep lanes{bb_note}...\n"
                 )
                 quorum = max(3, (rem_n * 7 + 9) // 10)
-                deep_raw = await gather_with_quorum(
+                deep_valid = await _run_structured_wave(
                     [
-                        attempt(fast_n + i, fast=False, blackboard=(bb_text if i < n_informed else ""))
+                        attempt(fast_n + i, fast=False, blackboard=(bb_text if i in informed_offsets else ""))
                         for i in range(rem_n)
                     ],
                     min_done=quorum,
                     grace_sec=10.0,
+                    prior_exec_pairs=[(r, evidence_weights.get(k, 1.0)) for k, (_, r) in evidence.items()],
+                    min_lead_votes=2,
                 )
-                deep_valid = [a for a in deep_raw if isinstance(a, tuple)]
-                answers.extend(deep_valid)
-                for source, result in deep_valid:
-                    if source and result:
-                        try:
-                            evidence.setdefault(ast.dump(ast.parse(source)), (source, result))
-                        except SyntaxError:
-                            pass
+                for item in deep_valid:
+                    _record_structured_item(item)
             else:
+                hit_label = "Stage 1A Fast Pair (2 lanes)" if fast_pair_hit else f"Stage A ({len(fast_raw)} fast lanes)"
                 await self._progress(
-                    f"[ApexSwarm · Cascade Fast-Hit] Closed on Stage A (4 fast lanes, {len(evidence)} executed programs)!\n"
+                    f"[ApexSwarm · Cascade Fast-Hit] Closed on {hit_label} ({len(evidence)} executed programs)!\n"
                 )
         else:
             raw_answers = await asyncio.gather(*(attempt(i, fast=False) for i in range(eff_lanes)))
-            answers.extend(raw_answers)
-            for source, result in raw_answers:
-                if source and result:
-                    try:
-                        evidence.setdefault(ast.dump(ast.parse(source)), (source, result))
-                    except SyntaxError:
-                        pass
-        votes = Counter(result for _, result in evidence.values())
+            for item in raw_answers:
+                _record_structured_item(item)
+        # Canonicalize evidence keys using equivalence clustering + Consilience confidence weights
+        _ev_clusters = _cluster_structured_results(
+            [(res_e, evidence_weights.get(k, 1.0)) for k, (_, res_e) in evidence.items()]
+        )
+        votes = Counter()
+        weighted_votes: dict[str, float] = {}
+        for rep_ans, cnt_ans, w_ans in _ev_clusters:
+            votes[rep_ans] = cnt_ans
+            weighted_votes[rep_ans] = w_ans
+            # Re-bind equivalent evidence entries to the canonical representative so downstream lookups match
+            for k_e, (s_e, r_e) in list(evidence.items()):
+                if r_e != rep_ans and (
+                    apex_verify_guards.answers_equivalent(rep_ans, r_e) if self.adaptive_consensus else (rep_ans == r_e)
+                ):
+                    evidence[k_e] = (s_e, rep_ans)
         await self._progress(
             f"[ApexSwarm · Wave 2] Executed {len(evidence)} distinct Python programs -> {len(votes)} distinct result(s).\n"
         )
@@ -988,10 +1659,22 @@ class Swarm:
                         _d_v4s = extract_json_object(_raw_v4s)
                         if isinstance(_d_v4s, dict) and not apex_verify_guards.check_answer_format_gate(self.p.prompt, _d_v4s):
                             _j_v4s = json.dumps(_d_v4s, sort_keys=True, ensure_ascii=False)
-                            votes[_j_v4s] += 1
-                            evidence[f"v4-cross-{_idx_v4s}"] = ("", _j_v4s)
+                            _matched_rep = next(
+                                (
+                                    rk for rk in list(votes.keys())
+                                    if (apex_verify_guards.answers_equivalent(rk, _j_v4s) if self.adaptive_consensus else rk == _j_v4s)
+                                ),
+                                _j_v4s,
+                            )
+                            votes[_matched_rep] += 1
+                            weighted_votes[_matched_rep] = weighted_votes.get(_matched_rep, 0.0) + 1.0
+                            evidence[f"v4-cross-{_idx_v4s}"] = ("", _matched_rep)
 
-        ranked = votes.most_common()
+        ranked = sorted(
+            votes.items(),
+            key=lambda kv: (round(weighted_votes.get(kv[0], float(kv[1])), 6), kv[1]),
+            reverse=True,
+        )
         if (
             self.v4_enabled
             and len(ranked) >= 2
@@ -1035,10 +1718,20 @@ class Swarm:
                 arb_src, arb_data = await execute(arb_raw, "exec-arbiter")
                 if arb_src and isinstance(arb_data, dict):
                     arb_json = json.dumps(arb_data, sort_keys=True, ensure_ascii=False)
-                    if arb_json in (top_a, top_b):
-                        self.trace.append(dict(stage="exec_arbiter_hit", picked=arb_json))
-                        await self._progress(f"[ApexSwarm · Exec Arbiter] Mechanical tie-break selected: {arb_json}\n")
-                        return arb_json
+                    _arb_match = (
+                        top_a
+                        if (arb_json == top_a or (self.adaptive_consensus and apex_verify_guards.answers_equivalent(arb_json, top_a)))
+                        else (
+                            top_b
+                            if (arb_json == top_b or (self.adaptive_consensus and apex_verify_guards.answers_equivalent(arb_json, top_b)))
+                            else ""
+                        )
+                    )
+                    if _arb_match:
+                        _picked_arb = apex_verify_guards.prefer_canonical_answer(_arb_match, arb_json) if self.adaptive_consensus else _arb_match
+                        self.trace.append(dict(stage="exec_arbiter_hit", picked=_picked_arb))
+                        await self._progress(f"[ApexSwarm · Exec Arbiter] Mechanical tie-break selected: {_picked_arb}\n")
+                        return _picked_arb
             return await self.judge(ranked[0][0], ranked[1][0])
         return ranked[0][0]
 
@@ -1144,6 +1837,12 @@ class Swarm:
                 128,
             )
 
+        prim_family = apex_verify_guards.model_family_key(str(self.model or ""))
+        spec_family = apex_verify_guards.model_family_key(str(self.specialist_model or "")) if self.specialist_model else prim_family
+        cand_family: dict[str, str] = {}
+        cand_surprisal: dict[str, float] = {}
+        suite_family: dict[str, str] = {}
+
         def _ingest_solvers(raw_list, buds, rows, cand_list, cand_trunc, cand_budget):
             for idx_s, raw_s in enumerate(raw_list):
                 if not raw_s:
@@ -1155,30 +1854,40 @@ class Swarm:
                     code_s = _sanitize_cand(code_s)
                 if not code_s:
                     continue
-                is_trunc = idx_s < len(rows) and rows[idx_s].get("finish") == "length"
+                row_s = rows[idx_s] if idx_s < len(rows) else {}
+                is_trunc = row_s.get("finish") == "length"
                 bud_s = buds[idx_s]
+                fam_s = apex_verify_guards.model_family_key(str(row_s.get("model") or self.model or ""))
+                surp_s = float(row_s.get("surprisal") or 0.0)
                 if code_s not in cand_trunc:
                     cand_list.append(code_s)
                     cand_trunc[code_s] = is_trunc
                     cand_budget[code_s] = bud_s
+                    cand_family[code_s] = fam_s
+                    cand_surprisal[code_s] = surp_s
                 else:
                     cand_trunc[code_s] = cand_trunc[code_s] and is_trunc
                     cand_budget[code_s] = max(cand_budget[code_s], bud_s)
+                    if surp_s > cand_surprisal.get(code_s, 0.0):
+                        cand_surprisal[code_s] = surp_s
 
-        def _expand_suites(raw_test_list, existing=None):
+        def _expand_suites(raw_test_list, existing=None, family: str | None = None):
             seen = list(existing or [])
+            sfam = family or prim_family
             for x in raw_test_list:
                 if not x:
                     continue
                 s = extract_code_block(x, kind)
                 if not s:
                     continue
-                if not js:
-                    seen.extend(split_python_test_suite(s))
-                else:
-                    seen.append(s)
+                parts = split_python_test_suite(s) if not js else [s]
+                for part in parts:
+                    if part:
+                        suite_family.setdefault(part, sfam)
+                        seen.append(part)
             return list(dict.fromkeys(s for s in seen if s))[:14]
 
+        await self.warm_prefix()
         candidates: list[str] = []
         cand_trunc: dict[str, bool] = {}
         cand_budget: dict[str, int] = {}
@@ -1595,6 +2304,9 @@ class Swarm:
                             return False, tot_ms, diffs
                     return True, tot_ms, diffs
 
+                w1_tir_state = {"perfect": 0, "repairs": 0}
+                max_w1_repairs = 2
+
                 async def _run_stream_slot(slot_i: int) -> tuple[str, bool, bool, float]:
                     raw_ans = await _make_solver_coro(slot_i, fast_buds[slot_i], True, effort_override=_stage_a_effort(slot_i))
                     fast_rows_now = [r for r in self.trace[t0_fast:] if r.get("stage") == "fast_solver"]
@@ -1603,9 +2315,16 @@ class Swarm:
                     if not code_s:
                         return "", trunc_now, False, 0.0
                     ok_io, ms_io, diffs = await _check_stdio_timed(code_s)
-                    # CodeForge v8 Inline Wave-1 Executable TIR Self-Repair (zero cross-slot anchoring):
-                    # Cancelled immediately if >=2 other slots already pass 100% first.
-                    if (not ok_io) and self.enable_inline_code_tir and diffs and not trunc_now:
+                    if ok_io and not trunc_now:
+                        w1_tir_state["perfect"] += 1
+                    # CodeForge v9 Budgeted Inline Wave-1 Executable TIR Self-Repair (zero cross-slot anchoring):
+                    # Skips redundant repairs once >=2 slots already pass or max_wave1_repairs_total (2) is exhausted.
+                    _tir_budget_ok = (
+                        not self.adaptive_consensus
+                        or (w1_tir_state["perfect"] < 2 and w1_tir_state["repairs"] < max_w1_repairs)
+                    )
+                    if (not ok_io) and self.enable_inline_code_tir and diffs and not trunc_now and _tir_budget_ok:
+                        w1_tir_state["repairs"] += 1
                         tir_prompt = apex_brute_fuzzer.build_inline_tir_repair_prompt(
                             self.p.prompt, code_s, diffs, stdin_mode=True
                         )
@@ -1618,6 +2337,7 @@ class Swarm:
                             )
                             if rep_ok:
                                 code_s, ok_io, ms_io = rep_code, True, rep_ms
+                                w1_tir_state["perfect"] += 1
                     return code_s, trunc_now, ok_io, ms_io
 
                 fsol_map = {
@@ -1786,6 +2506,7 @@ class Swarm:
                         _p_scode = re.sub(r"^\s*export\s+(?:default\s+)?", "", _p_scode, flags=re.M)
                     if _p_scode:
                         specialist_cands.add(_p_scode)
+                        cand_family[_p_scode] = spec_family
                         cand_non_minimal.add(_p_scode)
                         if _p_scode not in candidates:
                             candidates.append(_p_scode)
@@ -1844,10 +2565,30 @@ class Swarm:
                 _aggr = os.environ.get("APEX_AGGRESSIVE_CASCADE_EXIT", "").strip().lower() in ("1", "true", "yes")
                 _min_tests_hit = 3 if (_aggr and self.fast_cascade_exit and not self.strict_fast_hit) else 4
                 _min_solvers_hit = 2 if (_aggr and self.fast_cascade_exit and not self.strict_fast_hit) else 3
+                _prim_fast_rows = [
+                    r for r in self.trace[t0_fast:]
+                    if r.get("stage") == "fast_solver" and not r.get("specialist")
+                ]
+                _prim_fast_trunc = sum(1 for r in _prim_fast_rows if r.get("finish") == "length")
+                _stage_a_high_trunc = bool(
+                    self.adaptive_consensus
+                    and len(_prim_fast_rows) >= 2
+                    and _prim_fast_trunc * 2 >= len(_prim_fast_rows)
+                    and not stdio_public_ex
+                    and fast_nt <= 2
+                )
+                if _stage_a_high_trunc and perfect_idx:
+                    self.trace.append(
+                        dict(
+                            stage="stage_a_high_trunc_escalate",
+                            prim_trunc=_prim_fast_trunc,
+                            prim_total=len(_prim_fast_rows),
+                        )
+                    )
                 _spec_perfect_idx = [i for i in perfect_idx if candidates[i] in specialist_cands]
                 _prim_perfect_idx = [i for i in perfect_idx if candidates[i] not in specialist_cands]
                 _prefer_prim_sa = os.environ.get("APEX_CROSS_FAMILY_PREFER", "specialist").strip().lower() == "primary"
-                if _spec_perfect_idx and _prim_perfect_idx and (len(fast_useful) + len(stdio_public_ex)) >= 3:
+                if (not _stage_a_high_trunc) and _spec_perfect_idx and _prim_perfect_idx and (len(fast_useful) + len(stdio_public_ex)) >= 3:
                     _pick_pool_sa = _prim_perfect_idx if _prefer_prim_sa else _spec_perfect_idx
                     best_s = max(_pick_pool_sa, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
                     self.matrix.append(
@@ -1865,7 +2606,7 @@ class Swarm:
                         f"[ApexSwarm · Parallel Cross-Family Fast-Hit] {self.specialist_model} + Stage-A agreed on 100% of {len(fast_useful) + len(stdio_public_ex)} tests in Wave 1 (prefer={"primary" if _prefer_prim_sa else "specialist"}) -> instant close!\n"
                     )
                     return candidates[best_s]
-                if _spec_perfect_idx and (not _prefer_prim_sa) and self.parallel_specialist and _aggr and (len(fast_useful) + len(stdio_public_ex)) >= 4:
+                if (not _stage_a_high_trunc) and _spec_perfect_idx and (not _prefer_prim_sa) and self.parallel_specialist and _aggr and (len(fast_useful) + len(stdio_public_ex)) >= 4:
                     best_s = max(_spec_perfect_idx, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
                     self.matrix.append(
                         dict(
@@ -1883,7 +2624,7 @@ class Swarm:
                     )
                     return candidates[best_s]
                 _strict_ok = (not self.strict_fast_hit) or any(candidates[i] in cand_non_minimal for i in perfect_idx)
-                if len(fast_useful) >= _min_tests_hit and len(perfect_idx) >= _min_solvers_hit and _strict_ok:
+                if (not _stage_a_high_trunc) and len(fast_useful) >= _min_tests_hit and len(perfect_idx) >= _min_solvers_hit and _strict_ok:
                     best_f = max(perfect_idx, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
                     self.matrix.append(
                         dict(
@@ -2017,6 +2758,7 @@ class Swarm:
                                 prior_agree = True
                                 break
                     specialist_cands.add(spec_code)
+                    cand_family[spec_code] = spec_family
                     if spec_code not in candidates:
                         candidates.append(spec_code)
                         cand_trunc[spec_code] = spec_trunc
@@ -2282,7 +3024,26 @@ class Swarm:
         n_stdio = len(stdio_public_ex)
         valid_cands_idx = [i for i, v in enumerate(vectors) if v and v[0]]
         rescued_suites: list[str] = []
+        kept_suite_weights: list[float] = [1.0] * len(useful)
         if useful and valid_cands_idx:
+            # Ensure specialist_cands carry orthogonal family labels even if ingested via post-wave sniper
+            for sc in specialist_cands:
+                cand_family[sc] = spec_family
+
+            v4v_weights = [1.0] * len(useful)
+            contested_idx: list[int] = []
+            if self.v4v_guard_enabled:
+                pass_mat = [
+                    [1 if vectors[ci][1 + j] else 0 for j in range(len(useful))]
+                    for ci in valid_cands_idx
+                ]
+                c_fams = [
+                    spec_family if candidates[ci] in specialist_cands else cand_family.get(candidates[ci], prim_family)
+                    for ci in valid_cands_idx
+                ]
+                s_fams = [suite_family.get(s, prim_family) for s in useful]
+                v4v_weights, contested_idx = apex_verify_guards.v4v_suite_weights(pass_mat, c_fams, s_fams)
+
             passing_idx = [
                 j
                 for j in range(len(useful))
@@ -2291,13 +3052,19 @@ class Swarm:
             all_fail_idx = [j for j in range(len(useful)) if j not in passing_idx]
             rescued_idx: list[int] = []
             if all_fail_idx:
+                # V4V Cross-Family 0%-pass quarantine: when >=2 orthogonal model families and >=3 candidates
+                # ALL fail an unpinned blind test (v4v_weights[j] == 0.0), quarantine it directly.
+                v4v_zero_q = [j for j in all_fail_idx if self.v4v_guard_enabled and v4v_weights[j] == 0.0]
+                if v4v_zero_q:
+                    self.trace.append(dict(stage="v4v_zero_pass_quarantined", count=len(v4v_zero_q), indices=v4v_zero_q))
+                auditable_zero = [j for j in all_fail_idx if j not in v4v_zero_q]
                 _struct_err_re = re.compile(
                     r"(SyntaxError|NameError|ImportError|ModuleNotFoundError|AttributeError|"
                     r"time limit exceeded|missing \d+ required positional|takes \d+ positional argument|unexpected keyword argument)",
                     re.I,
                 )
                 audit_candidates: list[tuple[int, list[str]]] = []
-                for j in all_fail_idx:
+                for j in auditable_zero:
                     errs_j = [_summarize_sandbox_error(cand_errs[ci][1 + j]) for ci in valid_cands_idx]
                     errs_j = [e for e in errs_j if e and not _struct_err_re.search(e)]
                     if not errs_j:
@@ -2312,6 +3079,7 @@ class Swarm:
                         if keep_valid:
                             rescued_idx.append(j)
                             rescued_suites.append(useful[j])
+                            v4v_weights[j] = 1.0
                     if rescued_idx:
                         self.trace.append(
                             dict(stage="audit_test_rescued", count=len(rescued_idx), indices=rescued_idx)
@@ -2319,7 +3087,45 @@ class Swarm:
                         await self._progress(
                             f"[ApexSwarm · Test Audit] Rescued {len(rescued_idx)} verified 0%-pass test(s) exposing a shared bug!\n"
                         )
-            keep_idx = sorted(set(passing_idx) | set(rescued_idx))
+
+            # V4V Contested-Suite Audit: audit minority blind tests that split otherwise-valid candidates
+            # (e.g. a hyper-literal same-family blind test rejecting an orthogonal specialist or majority).
+            quarantined_contested: set[int] = set()
+            if self.v4v_guard_enabled and contested_idx:
+                to_audit_c = contested_idx[:2]
+                c_err_lists = [
+                    [
+                        _summarize_sandbox_error(cand_errs[ci][1 + j])
+                        for ci in valid_cands_idx
+                        if not vectors[ci][1 + j] and cand_errs[ci][1 + j]
+                    ]
+                    for j in to_audit_c
+                ]
+                c_flags = await asyncio.gather(
+                    *(self.audit_test_suite(useful[j], errs_j, contested=True) for j, errs_j in zip(to_audit_c, c_err_lists))
+                )
+                for j, is_valid_c in zip(to_audit_c, c_flags):
+                    if is_valid_c:
+                        v4v_weights[j] = 1.0
+                    else:
+                        v4v_weights[j] = 0.0
+                        quarantined_contested.add(j)
+                if quarantined_contested:
+                    self.trace.append(
+                        dict(
+                            stage="v4v_contested_quarantined",
+                            count=len(quarantined_contested),
+                            indices=sorted(quarantined_contested),
+                        )
+                    )
+                    await self._progress(
+                        f"[ApexSwarm · V4V Guard] Quarantined {len(quarantined_contested)} contested minority blind test(s)!\n"
+                    )
+
+            keep_idx = sorted((set(passing_idx) - quarantined_contested) | set(rescued_idx))
+            if not keep_idx and passing_idx:
+                keep_idx = passing_idx
+            kept_suite_weights = [v4v_weights[j] for j in keep_idx]
             if len(keep_idx) < len(useful):
                 n_old_useful = len(useful)
                 useful = [useful[j] for j in keep_idx]
@@ -2365,21 +3171,43 @@ class Swarm:
                         else:
                             w2_cvar[ci] -= 0.5
 
+        cand_hygiene_issues = [
+            [] if (js or not self.ast_hygiene_enabled) else apex_verify_guards.check_python_hygiene(c)
+            for c in candidates
+        ]
+        cand_hygiene_clean = [len(iss) == 0 for iss in cand_hygiene_issues]
+        cand_no_fatal_static = [not apex_verify_guards.has_fatal_python_hygiene(iss) for iss in cand_hygiene_issues]
+
         def _rank_key(i: int):
-            # Prioritize: syntax valid -> non-truncated -> safe imports (v4) -> public stdio passes -> total passes -> Wave-2 CVaR (v4) -> deep budget -> consensus -> speed tier
+            # Prioritize: syntax valid -> non-truncated -> no fatal static regex error -> safe imports (v4) -> public stdio passes -> V4V weighted passes -> total passes -> Wave-2 CVaR -> deep budget -> consensus -> speed tier -> AST hygiene -> Surprisal (100%-passing AST-clean only)
             v = vectors[i]
             stdio_passes = sum(v[-n_stdio:]) if n_stdio else 0
             safe_ok = (not cand_unsafe_imp.get(candidates[i], False)) if self.v4_enabled else True
+            n_u = len(useful)
+            w_suite = (
+                round(sum(w for ok, w in zip(v[1 : 1 + n_u], kept_suite_weights) if ok), 4)
+                if (self.v4v_guard_enabled and n_u > 0 and len(kept_suite_weights) == n_u)
+                else float(sum(v[1 : 1 + n_u]))
+            )
+            surp_tb = (
+                round(cand_surprisal.get(candidates[i], 0.0), 4)
+                if (self.logprobs_conf_enabled and v and all(v) and not trunc_flags[i] and cand_hygiene_clean[i])
+                else 0.0
+            )
             return (
                 v[0],
                 not trunc_flags[i],
+                cand_no_fatal_static[i],
                 safe_ok,
                 stdio_passes,
+                w_suite,
                 sum(v),
                 round(w2_cvar[i], 4) if w2_quant_used > 0 else 0.0,
                 budget_scores[i] >= 1024,
                 groups[v],
                 _speed_tier(cand_ms[i]),
+                cand_hygiene_clean[i],
+                surp_tb,
             )
 
         ranked = sorted(range(len(candidates)), key=_rank_key, reverse=True)
@@ -2785,6 +3613,10 @@ class Swarm:
 
     async def patch(self, plans):
         base_code, base_kind = extract_embedded_source(self.p.prompt)
+        if not base_code and self.frontier_salvage:
+            unfenced_py = _extract_unfenced_embedded_python(self.p.prompt)
+            if unfenced_py:
+                base_code, base_kind = unfenced_py, "python"
         js = base_kind == "js"
         lang = "JavaScript" if js else "Python"
         n_patch = min(8, max(4, self.lanes // 2))
@@ -2929,6 +3761,10 @@ class Swarm:
                     return applied_items[tied[0]][0]
                 return await self.tournament([applied_items[i][0] for i in tied[:4]])
 
+        if len(raw_patches) > 4 and extra_patch_jobs:
+            spec_raws = [x for x in results[n_patch:n_total_patch] if x and x.strip()]
+            top_fallback = list(dict.fromkeys([*raw_patches[:3], *spec_raws, *raw_patches[3:]]))[:4]
+            return await self.tournament(top_fallback)
         return await self.tournament(raw_patches[:4])
 
     async def draft(self):

@@ -188,17 +188,20 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
   BACKEND_PORT="${APEX_BACKEND_PORT:-18888}"
   BACKEND_MODEL="${APEX_BACKEND_MODEL:-thinkingmachines/Inkling-2-Mini}"
 
+  # Pin Primary Inkling-2-Mini to Splash 1.7.3 ahead of 1.7.7: Splash 1.7.4-1.7.7 SWA KV auto-release
+  # hits a deterministic assertion ("a state's tail holds a block without its window unit") under
+  # concurrent Inkling tool-calling bursts; Specialist Qwen3.8-27B stays on Splash 1.7.7 (0 crashes).
   SPLASH_DIR=""
   SPLASH_VER="1.7.3"
   for cand in \
-    "$DATA_DIR/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
-    "$RUNTIME_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
-    "${RUNTIME_ROOT:h}/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
-    "$HOME/next-lm_v1.0/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
     "$DATA_DIR/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
     "$RUNTIME_ROOT/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
     "${RUNTIME_ROOT:h}/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
     "$HOME/next-lm_v1.0/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
+    "$DATA_DIR/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+    "$RUNTIME_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+    "${RUNTIME_ROOT:h}/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+    "$HOME/next-lm_v1.0/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
     "$DATA_DIR/runtime/splash-1.7.2/splash-1.7.2-arm64-macos26" \
     "$RUNTIME_ROOT/runtime/splash-1.7.2/splash-1.7.2-arm64-macos26"; do
     if [[ -x "$cand/python/bin/python3" ]]; then
@@ -837,15 +840,18 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     stop_worker 18960 || true
     BACKEND_PORT="${APEX_BACKEND_PORT:-18888}"
     BACKEND_MODEL="${APEX_BACKEND_MODEL:-thinkingmachines/Inkling-2-Mini}"
+    # Pin Primary Inkling-2-Mini to Splash 1.7.3 ahead of 1.7.7: Splash 1.7.4-1.7.7 SWA KV auto-release
+    # hits a deterministic assertion ("a state's tail holds a block without its window unit") under
+    # concurrent Inkling tool-calling bursts; Specialist Qwen3.8-27B stays on Splash 1.7.7 (0 crashes).
     SPLASH_DIR=""
     SPLASH_VER="1.7.3"
     for cand in \
-      "$NEXTLM_CAND/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
-      "$DATA_DIR/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
-      "$RUNTIME_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
       "$NEXTLM_CAND/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
       "$DATA_DIR/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
-      "$RUNTIME_ROOT/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26"; do
+      "$RUNTIME_ROOT/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
+      "$NEXTLM_CAND/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+      "$DATA_DIR/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+      "$RUNTIME_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26"; do
       if [[ -x "$cand/python/bin/python3" ]]; then
         SPLASH_DIR="$cand"
         [[ "$cand" == *"1.7.7"* ]] && SPLASH_VER="1.7.7"

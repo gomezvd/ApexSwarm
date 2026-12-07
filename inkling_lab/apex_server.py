@@ -114,6 +114,39 @@ from inkling_lab.web_svg_pipeline import (  # noqa: E402
 )
 
 
+
+def _should_skip_prose_stage_b(
+    *,
+    is_quant: bool,
+    stage_a_all_truncated: bool,
+    has_images: bool,
+    level: str,
+    a_texts: list[str],
+    a_finishes: list[str],
+    allow_fast_wave1a: bool,
+) -> bool:
+    """v5.3.2 Open-Ended Prose Fast-Synthesis Gate.
+
+    When Stage A already produced >=2 complete, non-truncated, substantial drafts
+    on the primary strong model for a balanced non-quantitative open-ended prompt
+    (with no short-answer/MCQ canonical conflict), skip redundant Stage-B high-effort
+    lanes and go straight to minimal-effort synthesis.
+    """
+    if os.environ.get("APEX_PROSE_FAST_SYNTH", "1").strip().lower() in ("0", "false", "no"):
+        return False
+    if allow_fast_wave1a or is_quant or stage_a_all_truncated or has_images:
+        return False
+    if level != "balanced":
+        return False
+    if len(a_texts) < 2 or not a_finishes or any(f == "length" for f in a_finishes):
+        return False
+    if min(len(t) for t in a_texts[:2]) < 400:
+        return False
+    if _extract_canonical_answer(a_texts[0]) is not None or _extract_canonical_answer(a_texts[1]) is not None:
+        return False
+    return True
+
+
 @dataclass
 class ProxyStats:
     tier0_fast: int = 0
@@ -1233,6 +1266,8 @@ class ApexSwarmProxy:
                 return sub_msgs
 
             cands: list[tuple[str, str]] = []
+            a_texts: list[str] = []
+            a_finishes: list[str] = []
             fallback_stage_a_reasons: list[str] = []
             stage_a_all_truncated = False
             allow_fast_wave1a = bool(self.is_hybrid and (decision.use_fast_wave1a is not False))
@@ -1346,10 +1381,19 @@ class ApexSwarmProxy:
                             )
                             return {"role": "assistant", "content": a_texts[0]}, "stop", agg_usage
 
-            # Stage B: Escalate on disagreement, truncation, open-ended prompts, or deep/ultra!
+            # Stage B: Escalate on disagreement, truncation, quantitative/short-answer prompts, or deep/ultra!
             is_quant = _looks_quantitative_reasoning(prompt)
             py_evidence: list[tuple[str, str]] = []
             repl_answers: list[str] = []
+            prose_fast_synth = _should_skip_prose_stage_b(
+                is_quant=is_quant,
+                stage_a_all_truncated=stage_a_all_truncated,
+                has_images=_messages_have_images(messages),
+                level=str(cprof["level"]),
+                a_texts=a_texts,
+                a_finishes=a_finishes,
+                allow_fast_wave1a=allow_fast_wave1a,
+            )
 
             if stage_a_all_truncated:
                 # All-Truncated Headroom Escalation: instead of burning 2-4 more short 8K lanes that also cut off,
@@ -1450,6 +1494,12 @@ class ApexSwarmProxy:
                     if rec:
                         cands.append((rec, "stop"))
                 stage_b_max = max(gen_max_tok, 12288)
+            elif prose_fast_synth:
+                stage_b_max = gen_max_tok
+                await on_progress(
+                    f"[ApexSwarm · Prose Fast-Synth] Stage A produced {len(a_texts)} complete orthogonal drafts "
+                    "-> skipping Stage B & synthesizing directly!\n"
+                )
             else:
                 blueprint = ""
                 if (len(prompt) >= 100 and not cands) or cprof["level"] != "balanced":

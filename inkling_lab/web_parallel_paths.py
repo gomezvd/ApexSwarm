@@ -632,6 +632,32 @@ def _parse_path1_blueprint(raw_text: str, prompt: str, domain: str) -> dict[str,
     }
 
 
+
+def _merge_html_continuation(best_partial: str, cont_raw: str) -> str:
+    """Merge an HTML truncation continuation safely without double-document corruption or tail overlap."""
+    partial = (best_partial or "").rstrip()
+    cont = (cont_raw or "").strip()
+    if not cont:
+        return partial
+    cont_clean = re.sub(r"^```(?:html|javascript|js)?\s*\n", "", cont, flags=re.IGNORECASE)
+    cont_clean = re.sub(r"\n```\s*$", "", cont_clean).strip()
+    low = cont_clean.lower()
+    if ("<!doctype html" in low or low.startswith("<html")) and "</html>" in low:
+        return cont_clean
+    p_lines = partial.splitlines()
+    c_lines = cont_clean.splitlines()
+    max_ov = min(12, len(p_lines), len(c_lines))
+    overlap = 0
+    for k in range(max_ov, 0, -1):
+        if [x.strip() for x in p_lines[-k:]] == [x.strip() for x in c_lines[:k]]:
+            overlap = k
+            break
+    if overlap > 0:
+        cont_clean = "\n".join(c_lines[overlap:])
+    sep = "\n" if (cont_clean and not partial.endswith("\n") and (overlap > 0 or partial.endswith((";", "}", ">")))) else ""
+    return partial + sep + cont_clean
+
+
 async def run_path1_visual_grounded(
     backend_chat: Any,
     backend_model: str,
@@ -643,6 +669,7 @@ async def run_path1_visual_grounded(
     *,
     backend_url: str | None = None,
     fast_backend_chat: Any = None,
+    specialist_backend_chat: Any = None,
 ) -> dict[str, Any]:
     """Path 1: Fast Blueprint + FLUX Concept Sheet + Vision-Grounded Shared-KV Parallel Builders."""
     t0 = time.perf_counter()
@@ -877,47 +904,81 @@ async def run_path1_visual_grounded(
                 if len(best_partial) > 22000
                 else best_partial
             )
+            cont_msgs = [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are completing a truncated self-contained HTML5 file. "
+                        "Output ONLY the exact remaining lines to append directly after the last line "
+                        "so the JavaScript/CSS/HTML is 100% valid and closes cleanly with </script></body></html>. "
+                        "Do not repeat earlier code or wrap in markdown fences."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Original request:\n{prompt[:4000]}\n\n"
+                        f"Truncated HTML file (continue seamlessly from the exact final character):\n{tail_window}"
+                    ),
+                },
+            ]
+            use_spec_cont = specialist_backend_chat is not None
+            cont_payload: dict[str, Any] = {
+                "model": backend_model,
+                "messages": cont_msgs,
+                "max_tokens": 8192,
+                "temperature": 0.2,
+            }
+            if use_spec_cont:
+                cont_payload["reasoning_effort"] = "none"
+                cont_payload["chat_template_kwargs"] = {"enable_thinking": False}
+            else:
+                cont_payload["reasoning_effort"] = "minimal"
+                cont_payload["thinking_token_budget"] = 128
             try:
-                cont_resp = await backend_chat(
-                    {
-                        "model": backend_model,
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": (
-                                    "You are completing a truncated self-contained HTML5 file. "
-                                    "Output ONLY the exact remaining lines to append directly after the last line "
-                                    "so the JavaScript/CSS/HTML is 100% valid and closes cleanly with </script></body></html>. "
-                                    "Do not repeat earlier code or wrap in markdown fences."
-                                ),
-                            },
-                            {
-                                "role": "user",
-                                "content": (
-                                    f"Original request:\n{prompt[:4000]}\n\n"
-                                    f"Truncated HTML file (continue seamlessly from the exact final character):\n{tail_window}"
-                                ),
-                            },
-                        ],
-                        "max_tokens": 8192,
-                        "temperature": 0.2,
-                        "reasoning_effort": "none",
-                    }
-                )
+                cont_resp = await (specialist_backend_chat(cont_payload) if use_spec_cont else backend_chat(cont_payload))
             except Exception:
                 cont_resp = {}
             if isinstance(cont_resp, dict) and isinstance(cont_resp.get("usage"), dict):
                 _add_swarm_usage(agg_usage, cont_resp["usage"])
             cont_txt, _ = _extract_choice_text_and_finish(cont_resp)
-            cont_clean = re.sub(r"^```(?:html|javascript|js)?\s*\n", "", cont_txt, flags=re.IGNORECASE)
-            cont_clean = re.sub(r"\n```\s*$", "", cont_clean)
-            merged_html = best_partial + ("\n" if (cont_clean and not best_partial.endswith("\n") and best_partial.rstrip().endswith((";", "}", ">"))) else "") + cont_clean
+            merged_html = _merge_html_continuation(best_partial, cont_txt)
             ok_m, _errs_m, bonus_m = await asyncio.to_thread(validate_web_artifact, merged_html, "index.html")
             auto_completed = True
             if ok_m and "</html>" in merged_html.lower():
                 valid_pool.append((True, True, bonus_m, len(merged_html), merged_html))
             else:
                 scored.insert(0, (ok_m, "</html>" in merged_html.lower(), bonus_m, len(merged_html), merged_html))
+                if specialist_backend_chat is not None:
+                    try:
+                        rescue_msgs = build_shared_prefix_web_messages(
+                            shared_sys,
+                            prompt,
+                            shared_blueprint_text,
+                            "Write a crisp, complete ~300-420 line single-file HTML5/CSS3/JS app that closes cleanly through </script></body></html> with zero truncation.",
+                        )
+                        rescue_resp = await specialist_backend_chat(
+                            {
+                                "model": backend_model,
+                                "messages": rescue_msgs,
+                                "max_tokens": 11264,
+                                "temperature": 0.2,
+                                "reasoning_effort": "none",
+                                "chat_template_kwargs": {"enable_thinking": False},
+                            }
+                        )
+                        if isinstance(rescue_resp, dict) and isinstance(rescue_resp.get("usage"), dict):
+                            _add_swarm_usage(agg_usage, rescue_resp["usage"])
+                        r_txt, _ = _extract_choice_text_and_finish(rescue_resp)
+                        r_html = _extract_html_artifact(r_txt)
+                        if r_html and "</html>" in r_html.lower():
+                            ok_sp, _, bonus_sp = await asyncio.to_thread(validate_web_artifact, r_html, "index.html")
+                            if ok_sp:
+                                valid_pool.append((True, True, bonus_sp, len(r_html), r_html))
+                            else:
+                                scored.insert(0, (False, True, bonus_sp, len(r_html), r_html))
+                    except Exception:
+                        pass
         else:
             _, errs_p, _ = await asyncio.to_thread(validate_web_artifact, best_partial, "index.html")
             repaired_html, rep_u, did_rep = await surgical_search_replace_fix(
