@@ -138,7 +138,7 @@ async def run_tool_swarm(
     budgets = [512, 768, 384, 768, 512, 640] if is_spiral else [256, 512, 192, 640, 384, 512, 256, 768]
     is_splash = proxy.resolved_engine == "splash"
     is_clover = proxy.resolved_engine == "clover"
-    temps = (0.4, 0.55, 0.65, 0.5, 0.6, 0.7) if is_clover else ((0.2, 0.35, 0.5, 0.25, 0.4, 0.55) if is_splash else (0.0,))
+    temps = (0.4, 0.55, 0.65, 0.5, 0.6, 0.7) if is_clover else ((0.2, 0.35, 0.5, 0.25, 0.4, 0.55) if is_splash else (0.0, 0.2, 0.35, 0.15, 0.3, 0.45))
 
     async def _one_lane(idx: int):
         use_rescue = is_spiral and idx < (lanes - n_clean_rescue)
@@ -183,6 +183,7 @@ async def run_tool_swarm(
     # parallel lanes!), otherwise coding harnesses (OMP, Pi, OpenCode) think the context window is full and trigger
     # infinite compaction loops! Keep total parallel compute in `swarm_total_tokens`.
     lane_prompt_tokens = 0
+    lane_cached_tokens = 0
     swarm_total_tokens = 0
     valid_candidates: list[tuple[dict[str, Any], str, float, str, int]] = []  # (msg, finish, bonus, sig, comp_tok)
     invalid_count = 0
@@ -195,6 +196,9 @@ async def run_tool_swarm(
         c_tok = int(u.get("completion_tokens") or 0)
         t_tok = int(u.get("total_tokens") or (p_tok + c_tok))
         lane_prompt_tokens = max(lane_prompt_tokens, p_tok)
+        _pdet = u.get("prompt_tokens_details") if isinstance(u, dict) else None
+        if isinstance(_pdet, dict):
+            lane_cached_tokens = max(lane_cached_tokens, int(_pdet.get("cached_tokens") or 0))
         swarm_total_tokens += t_tok
         ch = (res.get("choices") or [{}])[0]
         msg = ch.get("message") or {}
@@ -235,13 +239,16 @@ async def run_tool_swarm(
         except Exception:
             pass
 
-    def _make_usage(comp_tok: int) -> dict[str, int]:
-        return {
+    def _make_usage(comp_tok: int) -> dict[str, Any]:
+        u_out: dict[str, Any] = {
             "prompt_tokens": lane_prompt_tokens,
             "completion_tokens": comp_tok,
             "total_tokens": lane_prompt_tokens + comp_tok,
             "swarm_total_tokens": swarm_total_tokens,
         }
+        if lane_cached_tokens > 0:
+            u_out["prompt_tokens_details"] = {"cached_tokens": lane_cached_tokens}
+        return u_out
 
     if not valid_candidates:
         # Fallback to first raw non-error response if every lane tripped a strict check

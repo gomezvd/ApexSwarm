@@ -1156,6 +1156,8 @@ class ApexSwarmProxy:
         sys_parts = [_text_of(m.get("content")) for m in messages if m.get("role") in ("system", "developer")]
         non_sys = [m for m in messages if m.get("role") not in ("system", "developer")]
 
+        _cur_q_hint = _text_of(non_sys[-1].get("content")).strip()[:1000] if non_sys else ""
+
         def _compact_prior_turn(role_s: str, text_s: str) -> str:
             t = (text_s or "").strip()
             if role_s == "assistant":
@@ -1169,7 +1171,12 @@ class ApexSwarmProxy:
                 if len(t) > 900 and ("<!doctype html" in low or "<html" in low or low.startswith("<svg")):
                     t = "[Previous generated HTML/SVG artifact omitted]"
             if len(t) > 1600:
-                t = t[:1600] + " ...[trimmed]"
+                try:
+                    from inkling_lab.photon_context import compact_text_with_engram
+
+                    t = compact_text_with_engram(t, query=_cur_q_hint, max_chars=1600)
+                except Exception:
+                    t = t[:1600] + " ...[trimmed]"
             return t
 
         current_request = ""

@@ -2355,3 +2355,57 @@ def retrieve_query_evidence_spans(
         "rescued_terms": rescued,
         "block_scores": [round(s, 4) for s in boosted],
     }
+
+
+def compact_text_with_engram(
+    text: str,
+    *,
+    query: str = "",
+    max_chars: int = 1600,
+    block_chars: int = 320,
+) -> str:
+    """Query-aware RecGen + ByteEngram compaction for a single oversized turn or tool output.
+
+    Preserves the opening head, the highest-scoring Byte-Engram blocks matching `query`,
+    and the closing tail (typically stack traces / return values).
+    """
+    t = text or ""
+    budget = max(256, int(max_chars))
+    if len(t) <= budget:
+        return t
+
+    head_cap = min(budget // 4, 420)
+    tail_cap = min(budget // 4, 420)
+    mid_budget = max(128, budget - head_cap - tail_cap - 48)
+    head = t[:head_cap].rstrip()
+    tail = t[-tail_cap:].lstrip()
+    middle = t[head_cap : max(head_cap, len(t) - tail_cap)]
+
+    selected_mid = ""
+    if middle and query and query.strip():
+        blocks = chunk_text_for_engram(
+            middle, block_chars=max(128, min(int(block_chars), mid_budget // 2 or 128))
+        )
+        if blocks:
+            idx = ByteEngramIndex(blocks)
+            scores = idx.score_blocks(query)
+            ranked = [i for i in sorted(range(len(scores)), key=lambda j: -scores[j]) if scores[i] > 0.0]
+            chosen_indices: list[int] = []
+            used = 0
+            for bi in ranked:
+                btxt = blocks[bi].strip()
+                if not btxt:
+                    continue
+                if used + len(btxt) + 6 > mid_budget and chosen_indices:
+                    continue
+                chosen_indices.append(bi)
+                used += len(btxt) + 6
+                if used >= mid_budget:
+                    break
+            if chosen_indices:
+                chosen_indices.sort()
+                selected_mid = "\n...\n".join(blocks[i].strip() for i in chosen_indices)[:mid_budget]
+
+    if selected_mid:
+        return f"{head}\n...[engram-rescued]...\n{selected_mid}\n...[tail]...\n{tail}"[: budget + 64]
+    return f"{head}\n...[compacted {len(t) - len(head) - len(tail)} chars]...\n{tail}"[: budget + 64]

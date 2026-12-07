@@ -424,8 +424,45 @@ class Swarm:
         except Exception:
             return False
 
+    _ZONE4_DIVERSITY_FRAMES: tuple[str, ...] = (
+        "Diversity lens: derive from first principles and verify boundary/edge cases independently.",
+        "Diversity lens: stress-test invariants and counterexamples before finalizing the solution.",
+        "Diversity lens: decompose sub-problems cleanly and cross-check every intermediate result.",
+        "Diversity lens: prefer minimal, exact logic and double-check all constraints and types.",
+        "Diversity lens: examine alternative formulations and confirm exact equivalence with the spec.",
+        "Diversity lens: check failure modes, corner inputs, and off-by-one risks systematically.",
+        "Diversity lens: prioritize clarity, precision, and strict adherence to every output requirement.",
+    )
+
+    def _photon_zone4_suffix(self, lane_idx: int, total_lanes: int) -> str:
+        """Cache-safe Zone-4 diversity lens for long prompts (>= 1200 chars) to preserve 99% prefix KV cache."""
+        mode = self.photon_perturb_mode
+        if not mode or mode in ("0", "false", "no", "off") or lane_idx <= 0:
+            return ""
+        cache_safe = os.environ.get("APEX_PHOTON_PERTURB_CACHE_SAFE", "1").strip().lower() not in ("0", "false", "no")
+        if not cache_safe or len(self.p.prompt) < 1200:
+            return ""
+        n_eff = max(2, int(total_lanes))
+        if mode == "auto" and n_eff < 4:
+            return ""
+        frame = self._ZONE4_DIVERSITY_FRAMES[(lane_idx - 1) % len(self._ZONE4_DIVERSITY_FRAMES)]
+        self.trace.append(
+            dict(
+                stage="photon_perturb",
+                lane=lane_idx,
+                strategy="zone4_cache_safe",
+                protected_ok=True,
+            )
+        )
+        return "\n" + frame
+
     def _photon_variant_prompt(self, lane_idx: int, total_lanes: int) -> str | None:
-        """Return a PHOTON Table-5 perturbed prompt for lane >= 1 when APEX_PHOTON_PERTURB is enabled."""
+        """Return a PHOTON Table-5 perturbed prompt for lane >= 1 when APEX_PHOTON_PERTURB is enabled.
+
+        For long prompts (>= 1200 chars) under cache-safe mode (default ON), returns None so the shared
+        <problem> prefix remains 100% byte-identical for upstream/local prefix KV caching (83%-99.5% hit)
+        and diversity is injected in Zone 4 via `_photon_zone4_suffix()` instead.
+        """
         mode = self.photon_perturb_mode
         if not mode or mode in ("0", "false", "no", "off"):
             return None
@@ -434,6 +471,9 @@ class Swarm:
         if lane_idx <= 0 or _photon_build_perturbed_variants_with_meta is None:
             return None
         if len(self.p.prompt) >= 40000:
+            return None
+        cache_safe = os.environ.get("APEX_PHOTON_PERTURB_CACHE_SAFE", "1").strip().lower() not in ("0", "false", "no")
+        if cache_safe and len(self.p.prompt) >= 1200:
             return None
         n_eff = max(2, int(total_lanes))
         if mode == "auto":
@@ -1509,6 +1549,7 @@ class Swarm:
             op_prefix = (blackboard + "\n\n") if blackboard else ""
             t0_ask = len(self.trace)
             _p_override = self._photon_variant_prompt(i, self.lanes)
+            _z4_suf = "" if _p_override is not None else self._photon_zone4_suffix(i, self.lanes)
             _p_kw = {"prompt_override": _p_override} if _p_override is not None else {}
             answer = await self.ask(
                 stage_name,
@@ -1517,7 +1558,8 @@ class Swarm:
                 + "\nPlan: "
                 + plan
                 + "\nCheck: "
-                + ANGLES[(i // len(plans) + i) % len(ANGLES)],
+                + ANGLES[(i // len(plans) + i) % len(ANGLES)]
+                + _z4_suf,
                 3072 if tool else 2304,
                 budget,
                 **_p_kw,
@@ -2194,6 +2236,7 @@ class Swarm:
             op_prefix = (blackboard + "\n\n") if blackboard else ""
             kw = {"effort": effort_override} if effort_override is not None else {}
             _p_override = self._photon_variant_prompt(idx, self.lanes)
+            _z4_suf = "" if _p_override is not None else self._photon_zone4_suffix(idx, self.lanes)
             if _p_override is not None:
                 kw["prompt_override"] = _p_override
             return self.ask(
@@ -2203,7 +2246,8 @@ class Swarm:
                 "(avoid verbose boilerplate or long comments so it never truncates). Deliver only the final source.\nPlan: "
                 + plans[idx % len(plans)]
                 + "\nCheck: "
-                + ANGLES[idx % len(ANGLES)],
+                + ANGLES[idx % len(ANGLES)]
+                + _z4_suf,
                 max(4608, bud + 3840),
                 bud,
                 **kw,

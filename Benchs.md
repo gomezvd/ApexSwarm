@@ -519,3 +519,17 @@ _Fecha: `2026-12-07` · Máquina: `Apple M5 Max · 128 GB (tb)` · Verificación
 
 _Nota de Ley de Amdahl en `Inkling-2-Mini` completo (`16K` E2E): al reducir la atención global `ConvexKV` de `1.16–6.44 ms` a `0.29–1.22 ms` (`< 1.5%` del paso total de `48` visitas), la atención global deja de ser cuello de botella (`+3.4%` a `+4.5%` E2E bajo carga concurrente en `N=1..8`; el `95%+` restante son los FFNs MoE y las 40 capas sliding)._
 <!-- PHOTON-VIA6-METAL:END -->
+
+<!-- PHOTON-ZONE4-CACHE-SAFE:START -->
+### Capa `PHOTON Zone-4 Cache-Safe Waves` + `Canonical Tool Prefix` + `ByteEngram Compaction` (`scripts/apex_swarm.py` + `inkling_lab/photon_context.py` + `tool_swarm.py` + `apex_server.py`)
+
+_Fecha: `2026-12-07` · Verificación: **`155/155 pytest PASS` (16 suites) + `ParityGate CI PASS`** · Cambio clave: en prompts largos (`>= 1,200` chars) `APEX_PHOTON_PERTURB_CACHE_SAFE=1` conserva `<problem>` (Zona 3) 100% byte-idéntico entre los `N` carriles paralelos y mueve el enmarcado de diversidad a Zona 4 (post-`</problem>`), combinado con temperaturas escalonadas en `tool_swarm.py`, compresión preservadora de agujas `compact_text_with_engram()` en `_compact_prior_turn()`, ordenación canónica alfabética de herramientas (Zona 2) y coalescing determinista (`temp=0.0`)._
+
+| Experimento A/B en Vivo (Backend Hosted vLLM con Prefix Caching) | Antes (`<problem>` mutado / tools desordenadas) | Después (`Zone-4 Cache-Safe` + `Canonical Zone-2` + `Dedup`) | Mejora Real Verificada |
+|---|---|---|---|
+| **Oleada Paralela `N=6` · MoE Rápido (`~10.3K` tok/carril)** | `3,174.9 ms` · Cache **`48.4%`** (`30,080/62,099`) · `$0.004607` | **`2,302.7 ms`** · Cache **`82.9%`** (`51,520/62,163`) · **`$0.001675`** | **`-27.5%` latencia · `+34.5 pp` cache · `-63.6%` coste** |
+| **Oleada Paralela `N=6` · MoE Frontera (`~10.1K` tok/carril)** | `3,883.3 ms` · Cache **`44.5%`** (`27,024/60,784`) · `$0.005961` | **`2,457.0 ms`** · Cache **`83.1%`** (`50,560/60,843`) · **`$0.003146`** | **`-36.7%` latencia · `+38.6 pp` cache · `-47.2%` coste** |
+| **Turno 2 con `10` Tools Reordenadas (Zona 2)** | Cache **`91.8%`** (`10,304/11,228`) | Cache **`99.7%`** (`11,392/11,424`) | **`+7.9 pp` cache hit (cero invalidación)** |
+| **Coalescing + TTL `30s` (`temp=0.0`, `N=4` + 5.ª llamada)** | `4` llamadas upstream simultáneas + 5.ª upstream | `1` sola llamada upstream (`667.6 ms`) + 5.ª en **`0.82 ms`** | **`-75%` llamadas/coste · `~500×` más rápida en hit TTL** |
+| **Hipótesis descartada empíricamente: `Prime-Then-Parallel`** | Oleada simultánea: `931 ms` (Fast) / `1,571 ms` (Frontier) | Esperando primer token: `2,376 ms` / `2,770 ms` (`+0 pp` cache) | **RECHAZADA** *(vLLM ya coalescea prefijos fríos en vuelo)* |
+<!-- PHOTON-ZONE4-CACHE-SAFE:END -->

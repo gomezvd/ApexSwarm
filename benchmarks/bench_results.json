@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-07T19:52:00+01:00",
+  "updated_at": "2026-12-07T21:10:00+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -7551,6 +7551,70 @@
             "e2e_speedup_x": 0.986,
             "e2e_gain_pct": -1.36,
             "needle_hits": "16/16"
+          }
+        ]
+      }
+    },
+    {
+      "id": "photon-zone4-cache-safe-waves-2026-12-07",
+      "date": "2026-12-07T21:10:00+01:00",
+      "machine": "Apple M4 Pro · 48 GB (local) + MacBook-Pro-de-Victor.local (tb)",
+      "chip": "Apple M4 Pro · 48 GB / Hosted OpenAI-Compatible vLLM Prefix-Cache Backend",
+      "apex_commit": "44b4135+",
+      "engine": "ApexSwarm Zone-4 Cache-Safe Waves + ByteEngram Compaction + Canonical Tool-Schema Prefix Bridge",
+      "pytest_verified": "155/155 PASS (16 suites) + ParityGate CI PASS",
+      "summary": "PHOTON / IPC-PHOTON Hosted Prefix-Caching & Cache-Safety Suite: Moved Table-5 prompt diversity from mutating <problem> (Zone 3 cache-buster) to Zone-4 suffix framing for long prompts (>=1200 chars), diversified remote tool-swarm lane temperatures (0.0 greedy anchor + 0.15..0.45 exploratory lanes), wired ByteEngram needle-preserving compaction into _compact_prior_turn, and verified Zone-2 alphabetical tool canonicalization + deterministic temp=0.0 inflight coalescing/TTL dedup. Live N=6 parallel-wave A/B (~10.1K-10.3K tok/lane): Fast MoE lane wall -27.5% (3174.9->2302.7 ms), prefix cache hit +34.5 pp (48.4%->82.9%), cost -63.6%; Frontier MoE lane wall -36.7% (3883.3->2457.0 ms), prefix cache hit +38.6 pp (44.5%->83.1%), cost -47.2%. Shuffled 10-tool Turn-2 canonicalization: 91.8% -> 99.7% (+7.9 pp) cached tokens. Deterministic temp=0.0 coalescing (N=4 concurrent + 5th TTL replay): -75% upstream calls, 0.82 ms TTL hit. Prime-Then-Parallel (on_first_token wait) was empirically tested and REJECTED because hosted vLLM already coalesces cold simultaneous waves (waiting degraded wall-clock by 1.8x-2.6x with 0% extra cache hit).",
+      "ab_hosted_prefix_cache": {
+        "n6_wave_fast_moe_10k": {
+          "prompt_tokens_total_before": 62099,
+          "cached_tokens_before": 30080,
+          "cache_hit_pct_before": 48.4,
+          "wall_ms_before": 3174.9,
+          "cost_usd_before": 0.004607,
+          "prompt_tokens_total_after": 62163,
+          "cached_tokens_after": 51520,
+          "cache_hit_pct_after": 82.9,
+          "wall_ms_after": 2302.7,
+          "cost_usd_after": 0.001675,
+          "wall_delta_pct": -27.5,
+          "cache_hit_delta_pp": 34.5,
+          "cost_delta_pct": -63.6
+        },
+        "n6_wave_frontier_moe_10k": {
+          "prompt_tokens_total_before": 60784,
+          "cached_tokens_before": 27024,
+          "cache_hit_pct_before": 44.5,
+          "wall_ms_before": 3883.3,
+          "cost_usd_before": 0.005961,
+          "prompt_tokens_total_after": 60843,
+          "cached_tokens_after": 50560,
+          "cache_hit_pct_after": 83.1,
+          "wall_ms_after": 2457.0,
+          "cost_usd_after": 0.003146,
+          "wall_delta_pct": -36.7,
+          "cache_hit_delta_pp": 38.6,
+          "cost_delta_pct": -47.2
+        },
+        "tool_canonicalization_10_tools_shuffled_t2": {
+          "cached_tokens_before": 10304,
+          "prompt_tokens_before": 11228,
+          "cache_hit_pct_before": 91.8,
+          "cached_tokens_after": 11392,
+          "prompt_tokens_after": 11424,
+          "cache_hit_pct_after": 99.7,
+          "cache_hit_delta_pp": 7.9
+        },
+        "deterministic_temp0_coalescing_ttl": {
+          "concurrent_n": 4,
+          "upstream_calls_made": 1,
+          "call_reduction_pct": -75.0,
+          "coalesced_wave_wall_ms": 667.6,
+          "ttl_replay_wall_ms": 0.82
+        },
+        "rejected_hypotheses": [
+          {
+            "name": "prime_then_parallel_on_first_token",
+            "reason": "Hosted vLLM already coalesces simultaneous cold waves; staggering Lane 0 -> Lanes 1..N degraded wall-clock from 931->2376 ms (Fast MoE) and 1571->2770 ms (Frontier MoE) with 0 pp extra cache hit."
           }
         ]
       }
