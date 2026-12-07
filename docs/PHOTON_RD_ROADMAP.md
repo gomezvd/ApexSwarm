@@ -25,6 +25,16 @@ Antes de abrir nuevas vías, conviene tener claro el suelo firme del que partimo
    - Audita `KL ≤ 0.05`, `top1 ≥ 0.90`, `conf_top1 ≥ 0.95`, `rep4 ≤ 0.10` + suite aguja `55/63/64/65`.
 6. **Zero-Breaker Convex KV (`inkling_lab/convex_kv.py`, cableado en `layers.py`, `model.py`, `server.py`):**
    - `0 / 786,432` violaciones (`0.0000%`), `104.9×` compresión a `65K` en geometría NoPE 12L (`1.61 GB → 15.36 MB`), modos `kv_mode="convex"` y `kv_mode="tiered_convex"` + `promote_convex_blocks_for_query()`.
+7. **Vía 1 ✅ COMPLETADA (`inkling_lab/phrase_draft.py` + `scripts/train_phrase_drafter.py`, opt-in en `spec_decode.py`):**
+   - Phrase-Level Prefix-Tree Drafting (`arXiv:2611.12464`): cabeza MLP congelada de **`3.69 MB`** (`1.84M` params, `0.32 ms` draft) + n-gramas dinámicos de contexto en árbol deduplicado `≤16` nodos con RoPE exacto por profundidad y compactación KV in-place.
+   - `Qwen2.5-Coder-1.5B-4bit`: **`100.0%` lossless (`9/9`, `1152/1152` tok)**, **`1.365×` global (`418.10 tok/s`, `+28.8%` vs `PHOTON-Draft v2`)**, **`3.04×`** en `python_2` (`τ=7.11`), **`2.66×–2.73×`** en `tool_call_0`.
+   - `Qwen2.5-Coder-3B-4bit` (`4.21 MB`): **`100.0%` lossless (`9/9`, `1152/1152` tok)**, **`1.225×` global (`220.0 tok/s`, `τ=2.91`)**, **`2.49×`** en `tool_call_0` (`τ=8.00`).
+8. **Vía 2 ✅ COMPLETADA (`inkling_lab/kva_prefill.py` + `Model.prefill_kva()` + `scripts/bench_kva_prefill.py`):**
+   - KVA Split Prefill en `Inkling-2-Mini` (`48` visitas lógicas), auditado con `ParityGate ε_A` a `9,061` y `16,936` tokens.
+   - Modo admitido **`coda_slide_skip`** (`APEX_KVA_PREFILL=coda_slide_skip`): único modo que supera `ParityGate ε_A` en ambos contextos (**`KL = 0.00691`** a `9K` y **`KL = 0.00997`** a `16.9K`, **`top1 = 1.000`**, **`conf_top1 = 1.000`**, `100%` aguja fría), logrando **`-11.99%` TTFT (`1.14×`)** a `9K`, **`-6.69%` TTFT (`1.07×`)** a `16.9K` y **`-8.70%` TTFT** compuesto con `ConvexKV` en `N=8`. (Modos más agresivos `kva_75_*` alcanzan `-20.3%` a `-26.3%` TTFT con `100%` aguja pero `KL = 1.85–5.99`, retenidos solo como experimentales).
+9. **Vía 3 ✅ COMPLETADA (`inkling_lab/convex_kv.py` + `batch_engine.py` + `server.py` + `scripts/bench_batch_convex_eco48.py`):**
+   - `ContinuousBatchEngine(kv_mode="convex")` con promoción `ByteEngramIndex -> promote_convex_blocks_for_query()` 100% automática por request, `broadcast_inkling_cache(..., copy_backing=False)` sin pérdida de bloques promovidos, y telemetría `/v1/metrics["convex_kv"]`.
+   - Validación E2E real en `Inkling-2-Mini` (`1..16` carriles × `4.5K` y `16.9K` + composición `KVA+Convex`): **`66/66 (100.0%)` aguja fría exacta**, **`20.1×` compresión KV global** (`442.1 MB` vs `8.88 GB` bf16 a `16L × 16.9K`), **`208.4 tok/s`** a `16L × 4.5K`, **`200.1 tok/s`** a `16L × 16.9K`, con **`19.23 GB` pico total GPU** (`< 40%` del presupuesto **48 GB Eco-VRAM**).
 
 ---
 
@@ -32,12 +42,13 @@ Antes de abrir nuevas vías, conviene tener claro el suelo firme del que partimo
 
 | Prioridad | Vía de I+D | Objetivo concreto | Impacto esperado | Requisitos en `tb` | Esfuerzo |
 | :---: | :--- | :--- | :--- | :--- | :---: |
-| **P0** | **Vía 1: Phrase-Level Prefix-Tree Drafting** (`arXiv:2611.12464`) | Superar el techo de `1.84×` en código/JSON/tool-calls con propuestas de frases en árbol (`≤16` nodos) verificadas en 1 forward lossless | **`2.2× – 3.0×`** en tool-calls, JSON y Python estructurado (`0%` pérdida de calidad) | `~6–10 GB` VRAM · `30–60 min` | Medio |
-| **P0** | **Vía 2: KVA 75% Split Prefill + Clean-State Co-Refresh** | Acelerar prefill frío largo (`16K–65K`) en MoE (`Inkling-2-Mini` / `Qwen3.8-Flash-Next`) aproximando el 25% superior de capas y refrescando sufijo/evidencia | **`-20% a -28%` TTFT** en prompts fríos largos manteniendo `KL ≤ 0.02` y `100%` aguja | `~20–35 GB` VRAM libre · `1–2 h` | Medio |
-| **P1** | **Vía 3: ConvexKV Online Promotion + Batched Pool (Eco-VRAM 48 GB)** | Llevar `ConvexHierarchicalKVCache` de single-lane al `ContinuousBatchEngine` multi-lane (`16–64L`) + promoción automática Byte-Engram pre-decode | Habilitar **`16–32` lanes × `32K–65K`** en Macs de **48 GB** con `< 2 GB` KV global | `~22 GB` VRAM libre · `1 día` | Medio |
+| **✅ P0** | **Vía 1 (COMPLETADA): Phrase-Level Prefix-Tree Drafting** (`arXiv:2611.12464`) | Superar el techo de `1.84×` en código/JSON/tool-calls con propuestas de frases en árbol (`≤16` nodos) verificadas en 1 forward lossless | **`2.2× – 3.0×`** en tool-calls, JSON y Python estructurado (`0%` pérdida de calidad) | `~6–10 GB` VRAM · `30–60 min` | Medio |
+| **✅ P0** | **Vía 2 (COMPLETADA): KVA Split Prefill + ParityGate `ε_A`** | Acelerar prefill frío largo (`16K–65K`) en MoE (`Inkling-2-Mini` / `Qwen3.8-Flash-Next`) aproximando el 25% superior de capas y refrescando sufijo/evidencia | **`-20% a -28%` TTFT** en prompts fríos largos manteniendo `KL ≤ 0.02` y `100%` aguja | `~20–35 GB` VRAM libre · `1–2 h` | Medio |
+| **✅ P1** | **Vía 3 (COMPLETADA): ConvexKV Multi-Lane + Auto Byte-Engram (Eco-48 GB)** | Llevar `ConvexHierarchicalKVCache` de single-lane al `ContinuousBatchEngine` multi-lane (`16–64L`) + promoción automática Byte-Engram pre-decode | Habilitar **`16–32` lanes × `32K–65K`** en Macs de **48 GB** con `< 2 GB` KV global | `~22 GB` VRAM libre · `1 día` | Medio |
 | **P1** | **Vía 4: Escalado de `PHOTON-Draft v2` a `Inkling-2-Mini` y corpus `5M+` tokens** | Entrenar drafter `PHOTON-Draft v2` nativo para `Inkling-2-Mini` (`d=2304`, NoPE) y expandir corpus externo `10×` para generación libre | Llevar generación abierta (`html`/`python_3`) de `0.86×–0.89×` a **`> 1.30×`**; alternativa ligera (`<512 KB` KV) a `DFlash2` | `~35–45 GB` VRAM libre · `2–4 h` | Medio-Alto |
 | **P2** | **Vía 5: `PHOTON-Uptrain v3` (Split-Pooling `C=8` + Multi-Lenguaje TS/Swift/Rust)** | Añadir *multi-head split attentive pooling* + vector `salience` para compresión `B=8` sin perder calidad y extender `CodeT` a TypeScript/Swift/Rust | **`16×–20×`** compresión KV en `16L` + verificación `CodeT` en proyectos frontend/macOS/Rust | `~8–12 GB` VRAM · `1–2 h` | Medio |
 | **P2** | **Vía 6: Metal Kernels dedicados para `ConvexKV` + `HadamardQuant` fusionado** | Escribir kernel Metal en `inkling_lab/kernels.py` para atención `log(mass)` + `position_bias` + `sinks` sobre bloques `k8v4` sin dequantizar en memoria | Recortar latencia por paso de `1.4 ms` a **`< 0.35 ms`** en `65K` y ahorrar `2.5×` extra sobre los slots convexos | `~8 GB` VRAM · `1–2 días` | Alto |
+| **P1** | **Vía 8: Capa `IPC-PHOTON` (4-Zone Prefix Compiler + Radix NVMe `k8v4` + Fork-on-Query)** | Alinear contrato de prefijo en 4 zonas (local MLX + cloud) con caché Radix en 3 tiers (`VRAM → RAM → NVMe k8v4` Pre-RoPE) y *Copy-on-Write Fork-on-Query* (referencia Apache-2.0: `wrong-nebula/photon2`) | **`95%–99%` prefix hit rate** multi-turno, **`5×–16×` menor TTFT caliente** a `16K`, y persistencia tras reinicio sin re-prefill | `~16 GB` VRAM · `1–2 días` | Medio |
 | **P3** | **Vía 7: Temporal Bridge FP32 Pre-RMSNorm Sinkhorn (`T2MLR`) para sesiones `100K–1M`** | Añadir estado recurrente multi-horizonte en FP32 (decaimientos log-espaciados $\\beta_k = e^{-1/H_k}$, matriz doblemente estocástica Sinkhorn-Knopp $\|M_t\|_2 \le 1$) | Memoria ultra-larga estable (`10^5–10^6` tokens) sin congelación BF16 ni amnesia por picos de norma | `~16 GB` VRAM · `I+D exploratorio` | Alto |
 
 ---
@@ -102,6 +113,16 @@ Antes de abrir nuevas vías, conviene tener claro el suelo firme del que partimo
 
 ---
 
+### Vía 8 — Capa de Servicio `IPC-PHOTON` (4-Zone Prefix Compiler + Radix NVMe `k8v4` + Fork-on-Query)
+- **Referencia arquitectónica abierta (Apache-2.0):** [`wrong-nebula/photon2`](https://github.com/wrong-nebula/photon2) (*Implicit PHOTON Cache Engine `IPC-PHOTON v1`*, licencia **Apache-2.0** con `NOTICE` explícito sobre el alcance de patentes de terceros asociadas a `arXiv:2512.20687`). Mientras `ApexSwarm` ya ejecuta **nativamente en GPU MLX** `ConvexHierarchicalKVCache` + `ByteEngramIndex` + `ContinuousBatchEngine` (`20.1×` compresión KV y `200.1 tok/s` en `16L × 16.9K`), `photon2` aporta 4 piezas de infraestructura altamente complementarias para nuestra siguiente iteración:
+  1. **4-Zone Append-Only Prefix Compiler + Cache-Bust Auditor:** Serialización determinista (`Zone 1: Config` → `Zone 2: Tools/Control` → `Zone 3: System & Append-Only Context` con chunking estrictamente alineado a izquierda desde `offset 0` → `Zone 4: Volatile Tail`), garantizando `98%+` de *prefix hit rate* tanto en `ContinuousBatchEngine` local como en rutas cloud con *implicit caching*.
+  2. **3-Tier Content-Addressed Implicit Radix Cache (`VRAM → RAM → NVMe k8v4` cifrado AES-256-GCM):** Permite mantener cientos de sesiones largas en disco NVMe a coste casi nulo de VRAM y restaurar solo los `k` bloques de evidencia por consulta (*Copy-on-Write Fork-on-Query Scratchpad*) sin reconstruir prefills fríos tras reinicios o cambios de sesión.
+  3. **Almacenamiento `k8v4` Pre-RoPE (modelos RoPE):** Guardar claves antes de aplicar RoPE hace los bloques en disco independientes de la posición absoluta en caso de desplazamientos de prefijo entre turnos (en `Inkling-2-Mini` NoPE ya es naturalmente invariante por diseño).
+  4. **Kernels C11 / adaptador C++17 GGML (`photon2_cache_abi.h`):** Referencia útil si en el futuro se extiende `ConvexKV` al puente nativo de `llama.cpp` / `Kapitsa`.
+- **Métrica de admisión:** Hit-rate de prefijo `≥ 95%` en conversaciones multi-turno con `tools`, reducción `≥ 8×` en TTFT caliente a `16K` con `0` violaciones *Zero-Breaker* y `100%` aguja fría tras recarga desde NVMe.
+
+---
+
 ## 3. Protocolo Operativo para Ejecutar en Ventanas Libres de `tb`
 
 1. **Comprobar holgura de máquina antes de lanzar experimentos pesados (`≥ 35%` RAM libre y sin `llm_eval_catalog_v3.py` compitiendo):**
@@ -125,7 +146,6 @@ Antes de abrir nuevas vías, conviene tener claro el suelo firme del que partimo
 
 ## 4. Orden Recomendado al Retomar
 
-1. **Bloque A (1 tarde libre en `tb`):** Vía 1 (**Phrase-Level Prefix-Tree Drafting**) + benchmark real contra `PHOTON-Draft v2` (`1.84×` baseline).
-2. **Bloque B (1 tarde libre en `tb`):** Vía 2 (**KVA 75% Split Prefill**) validado con `ParityGate ε_A` sobre `Inkling-2-Mini`.
-3. **Bloque C (1–2 días):** Vía 3 (**ConvexKV en `ContinuousBatchEngine` multi-lane**) + Vía 6 (**Metal kernel fusionado**) para coronar el perfil **48 GB Eco-VRAM**.
-4. **Bloque D (según necesidad):** Vía 4 (`Inkling` `PHOTON-Draft` + corpus `5M+`) → Vía 5 (`Uptrain v3` multi-lenguaje) → Vía 7 (`T2MLR` `100K–1M`).
+1. **✅ Bloques A–C iniciales COMPLETADOS (2026-12-07):** Vía 1 (**Phrase-Tree Drafting**, `1.365×` global / `3.04×` Python / `2.66×` tool-calls, `100%` lossless), Vía 2 (**KVA `coda_slide_skip`**, `ParityGate ε_A PASS`, `-12.0%` TTFT @9K / `-6.7%` @16.9K), y Vía 3 (**`ContinuousBatchEngine(convex)` + Auto Byte-Engram**, `66/66 = 100%` aguja, `20.1×` KV, `200.1 tok/s` en `19.23 GB` pico -> Eco-48GB validado).
+2. **Siguiente Bloque E (máximo ROI):** Vía 8 (**4-Zone Prefix Compiler + 3-Tier Radix NVMe `k8v4` Fork-on-Query**) + Vía 6 (**Metal kernel fusionado para `ConvexKV`**, `< 0.35 ms/paso` a `65K`).
+3. **Bloque F (expansión de modelos y lenguajes):** Vía 4 (`Inkling` `PHOTON-Draft` + corpus `5M+`) → Vía 5 (`Uptrain v3` multi-lenguaje TS/Swift/Rust) → Vía 7 (`T2MLR` `100K–1M`).

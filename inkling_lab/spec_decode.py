@@ -180,16 +180,45 @@ def generate_stream(
     eos_token_ids: set[int] | None = None,
     stats: GenStats | None = None,
     photon_drafter: Any | None = None,
+    phrase_drafter: Any | None = None,
     drafter_kind: str = "auto",
     photon_adaptive_k: bool = False,
 ) -> Iterator[int]:
     """Stream generated token IDs with optional lossless DSpark (+ Suffix) or PHOTON-Draft speculation."""
     if stats is None:
         stats = GenStats()
-    if drafter_kind not in ("auto", "dspark", "photon"):
+    if drafter_kind not in ("auto", "dspark", "photon", "phrase"):
         raise ValueError(
-            f"Unsupported drafter_kind={drafter_kind!r}; expected 'auto', 'dspark', or 'photon'"
+            f"Unsupported drafter_kind={drafter_kind!r}; expected 'auto', 'dspark', 'photon', or 'phrase'"
         )
+    if drafter_kind == "phrase" or (
+        drafter_kind == "auto" and phrase_drafter is not None and photon_drafter is None and dspark is None
+    ):
+        if phrase_drafter is None:
+            raise ValueError("drafter_kind='phrase' requires phrase_drafter to be provided")
+        from .phrase_draft import PhraseGenStats, phrase_speculative_stream
+
+        pstats = PhraseGenStats()
+        try:
+            yield from phrase_speculative_stream(
+                model,
+                phrase_drafter,
+                prompt_ids,
+                max_tokens=max_tokens,
+                eos_token_ids=eos_token_ids,
+                stats=pstats,
+            )
+        finally:
+            stats.prompt_tokens = pstats.prompt_tokens
+            stats.generated_tokens = pstats.generated_tokens
+            stats.ttft_ms = pstats.ttft_ms
+            stats.decode_sec = pstats.decode_sec
+            stats.verify_steps = pstats.verify_steps
+            stats.photon_drafts = pstats.total_tree_nodes
+            stats.photon_accepted = pstats.total_accepted_extra
+            stats.draft_ms_total = pstats.draft_ms_total
+            stats.verify_ms_total = pstats.verify_ms_total
+        return
     if drafter_kind == "photon" or (
         drafter_kind == "auto" and photon_drafter is not None and dspark is None
     ):

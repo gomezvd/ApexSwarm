@@ -190,6 +190,7 @@ class BatchRequest:
     k_schedule: tuple[int, int, int, int, int] | None = None
     moe_top_k: int | None = None
     loop_cd: Any = None
+    query_text: str | None = None
 
 
 @dataclass
@@ -283,6 +284,13 @@ class ContinuousBatchEngine:
         self.dflash2_tok_per_step_ema: float = 0.0
         self.step_ms_ema: float = 0.0
         self.total_tokens_emitted: int = 0
+        # ConvexHierarchicalKVCache + Auto Byte-Engram telemetry
+        self.convex_total_requests: int = 0
+        self.convex_total_promotions: int = 0
+        self.convex_last_promoted_blocks: list[int] = []
+        self.convex_last_global_kv_mb: float = 0.0
+        self.convex_last_compression_vs_bf16: float = 1.0
+        self.convex_last_agg_tps: float = 0.0
         self.prefix_hits: int = 0
         self.prefix_misses: int = 0
         self.prefix_tree_extensions: int = 0
@@ -625,6 +633,237 @@ class ContinuousBatchEngine:
             self._emit(req, ("done", "stop" if hit_eos else "length", stats))
         except Exception as exc:
             self._emit(req, ("err", f"{type(exc).__name__}: {exc}"))
+
+    def _run_convex_batch(self, pending: list[BatchRequest], t_batch0: float):
+        """Run 1..N concurrent requests with ConvexHierarchicalKVCache + automatic Byte-Engram promotion.
+
+        - Shared-prefix burst (N >= 2, len(LCP) >= 256): prefills shared prefix ONCE (B=1), runs
+          automatic `promote_convex_blocks_for_query()` over the union of active turn queries,
+          broadcasts the compact convex cache to B=N, prefills the short suffixes, and executes
+          true batched B=N MLX decode!
+        - Single request (N == 1) or unique-prompt fallback: prefills document body, auto-promotes
+          Byte-Engram cold blocks matching `req.query_text` (or suffix tail), prefills suffix, and
+          streams tokens cleanly.
+        """
+        import os
+        from .convex_kv import (
+            ConvexHierarchicalKVCache,
+            broadcast_inkling_cache,
+            promote_convex_blocks_for_query,
+        )
+
+        if not pending:
+            return
+        n_reqs = len(pending)
+        kva_mode = os.environ.get("APEX_KVA_PREFILL", "").strip().lower()
+        use_kva = kva_mode in ("1", "true", "coda_slide_skip")
+
+        def _extract_query(req: BatchRequest) -> str:
+            if req.query_text and req.query_text.strip():
+                return req.query_text.strip()
+            tail_ids = req.prompt_ids[-160:] if len(req.prompt_ids) > 160 else req.prompt_ids
+            return self.tok.decode(tail_ids).strip()
+
+        def _global_kv_bytes(caches: list[CacheList]) -> int:
+            tot = 0
+            for cl in caches:
+                kv = cl.caches[0]
+                if isinstance(kv, ConvexHierarchicalKVCache):
+                    tot += kv.active_nbytes
+                elif hasattr(kv, "nbytes") and not hasattr(kv, "max_size"):
+                    tot += int(kv.nbytes)
+            return tot
+
+        # Check if all N >= 2 requests share a substantial common prefix (typical ApexSwarm burst!)
+        lcp = self._longest_common_prefix([r.prompt_ids for r in pending]) if n_reqs >= 2 else []
+        use_shared_batched = (
+            n_reqs >= 2
+            and len(lcp) >= 256
+            and len({len(r.prompt_ids) for r in pending}) == 1
+        )
+        # Also support slightly varying suffix lengths when LCP >= 256 by left-stepping equal prefix + shortest suffix
+        if n_reqs >= 2 and len(lcp) >= 256 and not use_shared_batched:
+            # Group by identical prompt length so batched decode has exact aligned positions
+            by_len: dict[int, list[BatchRequest]] = {}
+            for r in pending:
+                by_len.setdefault(len(r.prompt_ids), []).append(r)
+            if len(by_len) > 1:
+                for grp in by_len.values():
+                    self._run_convex_batch(grp, t_batch0)
+                return
+            use_shared_batched = True
+
+        if not use_shared_batched and n_reqs > 1:
+            for r in pending:
+                self._run_convex_batch([r], t_batch0)
+            return
+
+        # Execute either N=1 or aligned shared-prefix B=N batch!
+        stats_list = [GenStats(prompt_tokens=len(r.prompt_ids)) for r in pending]
+        try:
+            caches_b1 = self.model.make_cache(
+                kv_mode=self.kv_mode, sliding_kv_mode=self.single_sliding_kv_mode
+            )
+            prompt_len = len(pending[0].prompt_ids)
+
+            if n_reqs == 1:
+                req0 = pending[0]
+                q_text = _extract_query(req0)
+                q_tail = min(256, max(64, prompt_len // 8)) if prompt_len > 768 else prompt_len
+                doc_end = max(0, prompt_len - q_tail)
+                if doc_end > 0:
+                    if use_kva and doc_end >= 4096:
+                        self.model.prefill_kva(
+                            req0.prompt_ids[:doc_end],
+                            caches_b1,
+                            mode="coda_slide_skip",
+                            chunk_size=512,
+                            exact_suffix=512,
+                            min_prompt=4096,
+                        )
+                    else:
+                        x_doc = mx.array([req0.prompt_ids[:doc_end]], dtype=mx.int32)
+                        for s0 in range(0, doc_end, 512):
+                            lg = self.model(x_doc[:, s0 : min(doc_end, s0 + 512)], cache=caches_b1)
+                            mx.eval(lg)
+                    promoted = promote_convex_blocks_for_query(
+                        caches_b1, req0.prompt_ids[:doc_end], self.tok, q_text, top_k=3, halo_blocks=1
+                    )
+                    if promoted:
+                        self.convex_total_promotions += 1
+                        self.convex_last_promoted_blocks = list(promoted)
+                else:
+                    promoted = []
+
+                x_suf = mx.array([req0.prompt_ids[doc_end:]], dtype=mx.int32)
+                logits = None
+                for s0 in range(0, x_suf.shape[1], 512):
+                    logits = self.model(x_suf[:, s0 : min(x_suf.shape[1], s0 + 512)], cache=caches_b1)
+                    mx.eval(logits)
+                caches_b = caches_b1
+            else:
+                # Shared-prefix B=1 prefill ONCE + auto Byte-Engram promotion ONCE + broadcast to B=N!
+                prefix_len = min(len(lcp), max(0, prompt_len - 1))
+                shared_prefix = lcp[:prefix_len]
+                if use_kva and prefix_len >= 4096:
+                    self.model.prefill_kva(
+                        shared_prefix,
+                        caches_b1,
+                        mode="coda_slide_skip",
+                        chunk_size=512,
+                        exact_suffix=512,
+                        min_prompt=4096,
+                    )
+                else:
+                    x_pre = mx.array([shared_prefix], dtype=mx.int32)
+                    for s0 in range(0, prefix_len, 512):
+                        lg = self.model(x_pre[:, s0 : min(prefix_len, s0 + 512)], cache=caches_b1)
+                        mx.eval(lg)
+
+                combined_q = " ".join(dict.fromkeys(_extract_query(r) for r in pending if _extract_query(r)))
+                promoted = promote_convex_blocks_for_query(
+                    caches_b1, shared_prefix, self.tok, combined_q, top_k=4, halo_blocks=1
+                )
+                if promoted:
+                    self.convex_total_promotions += 1
+                    self.convex_last_promoted_blocks = list(promoted)
+
+                caches_b = broadcast_inkling_cache(caches_b1, n_reqs, copy_backing=False)
+                del caches_b1
+
+                # Batched suffix prefill across all N lanes (all have identical suffix length > 0!)
+                suf_mat = [r.prompt_ids[prefix_len:] for r in pending]
+                x_suf = mx.array(suf_mat, dtype=mx.int32)
+                logits = None
+                for s0 in range(0, x_suf.shape[1], 512):
+                    logits = self.model(x_suf[:, s0 : min(x_suf.shape[1], s0 + 512)], cache=caches_b)
+                    mx.eval(logits)
+
+            # Record ConvexKV memory telemetry
+            glob_mb = _global_kv_bytes(caches_b) / 1e6
+            bf16_glob_bytes = sum(
+                int(kv._batch) * int(kv._h_kv) * int(kv.offset) * int(kv._head_dim) * 4
+                for cl in caches_b
+                if isinstance((kv := cl.caches[0]), ConvexHierarchicalKVCache) and kv._batch > 0
+            )
+            bf16_glob_mb = bf16_glob_bytes / 1e6
+            self.convex_total_requests += n_reqs
+            self.convex_last_global_kv_mb = glob_mb
+            self.convex_last_compression_vs_bf16 = bf16_glob_mb / max(glob_mb, 1e-6)
+
+            # First token emission + TTFT
+            t_first = time.perf_counter()
+            ttft_ms = (t_first - t_batch0) * 1000.0
+            active = [True] * n_reqs
+            done_reason: list[str | None] = [None] * n_reqs
+            next_ids: list[int] = [0] * n_reqs
+            for bi, req in enumerate(pending):
+                st = stats_list[bi]
+                st.ttft_ms = ttft_ms
+                tid = _sample_token(logits[bi, -1, :], req.temperature, req.top_p)
+                next_ids[bi] = tid
+                if req.cancelled.is_set():
+                    active[bi] = False
+                    done_reason[bi] = "cancelled"
+                elif tid in self.eos_ids:
+                    active[bi] = False
+                    done_reason[bi] = "stop"
+                else:
+                    st.generated_tokens = 1
+                    self.total_tokens_emitted += 1
+                    self._emit(req, ("tok", tid))
+                    if req.max_tokens <= 1:
+                        active[bi] = False
+                        done_reason[bi] = "length"
+
+            # True batched B=N decode loop until all lanes finish!
+            t_dec0 = time.perf_counter()
+            max_steps = max(r.max_tokens for r in pending) - 1
+            tot_dec_toks = 0
+            for _ in range(max_steps):
+                if not any(active):
+                    break
+                x_step = mx.array([[tid] for tid in next_ids], dtype=mx.int32)
+                t_s0 = time.perf_counter()
+                lg_step = self.model(x_step, cache=caches_b)
+                mx.eval(lg_step)
+                step_sec = time.perf_counter() - t_s0
+
+                step_emitted = 0
+                for bi, req in enumerate(pending):
+                    if not active[bi]:
+                        continue
+                    if req.cancelled.is_set():
+                        active[bi] = False
+                        done_reason[bi] = "cancelled"
+                        continue
+                    tid = _sample_token(lg_step[bi, -1, :], req.temperature, req.top_p)
+                    next_ids[bi] = tid
+                    if tid in self.eos_ids:
+                        active[bi] = False
+                        done_reason[bi] = "stop"
+                    else:
+                        stats_list[bi].generated_tokens += 1
+                        step_emitted += 1
+                        tot_dec_toks += 1
+                        self.total_tokens_emitted += 1
+                        self._emit(req, ("tok", tid))
+                        if stats_list[bi].generated_tokens >= req.max_tokens:
+                            active[bi] = False
+                            done_reason[bi] = "length"
+                if step_emitted > 0:
+                    self.record_step_telemetry(step_emitted, sum(active) or step_emitted, step_sec)
+
+            dec_sec = max(1e-6, time.perf_counter() - t_dec0)
+            self.convex_last_agg_tps = tot_dec_toks / dec_sec
+            for bi, req in enumerate(pending):
+                stats_list[bi].decode_sec = dec_sec
+                self._emit(req, ("done", done_reason[bi] or "length", stats_list[bi]))
+            del caches_b
+            mx.clear_cache()
+        except Exception as exc:
+            for req in pending:
+                self._emit(req, ("err", f"{type(exc).__name__}: {exc}"))
 
     @staticmethod
     def _longest_common_prefix(seqs: list[list[int]]) -> list[int]:
@@ -1171,11 +1410,21 @@ class ContinuousBatchEngine:
                 "prefix_hit_ratio": round(self.prefix_hits / tot_pref, 3) if tot_pref > 0 else 1.0,
                 "idle_shrink_events": self.idle_shrink_events,
             },
+            "convex_kv": {
+                "enabled": self.kv_mode in ("convex", "tiered_convex"),
+                "kv_mode": self.kv_mode,
+                "total_requests": self.convex_total_requests,
+                "total_promotions": self.convex_total_promotions,
+                "last_promoted_blocks": list(self.convex_last_promoted_blocks),
+                "last_global_kv_mb": round(self.convex_last_global_kv_mb, 2),
+                "last_compression_vs_bf16": round(self.convex_last_compression_vs_bf16, 2),
+                "last_aggregate_tps": round(self.convex_last_agg_tps, 1),
+            },
             "lanes": lane_rows,
         }
 
     def _run_loop(self):
-        self.pooled_cache = self._make_pooled_cache(self.max_lanes)
+        self.pooled_cache = [] if self.kv_mode in ("convex", "tiered_convex") else self._make_pooled_cache(self.max_lanes)
         if self.dspark is not None:
             if isinstance(self.dspark, DFlash2Drafter):
                 self.dspark_pool = BatchedDFlash2Pool(self.dspark, max_slots=self.max_lanes)
@@ -1193,6 +1442,11 @@ class ContinuousBatchEngine:
                 time.sleep(0.005)
                 pending = [r for r in self._drain_pending(first) if not r.cancelled.is_set()]
                 if not pending:
+                    continue
+
+                # ConvexHierarchicalKVCache mode -> Eco-VRAM 1..16L execution with automatic Byte-Engram block promotion!
+                if self.kv_mode in ("convex", "tiered_convex"):
+                    self._run_convex_batch(pending, t_batch0)
                     continue
 
                 # Single request alone -> full-speed DSpark / DFlash2 / PHOTON-Draft lossless speculative decoding!

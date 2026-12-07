@@ -959,7 +959,9 @@ class ConvexHierarchicalKVCache:
         self._active_cap = int(self._active_k.shape[2])
 
     def _has_backing(self, block_id: int) -> bool:
-        return self.backing_store != "none" and 0 <= block_id < len(self._backing_blocks)
+        return (block_id in self._promoted_cache) or (
+            self.backing_store != "none" and 0 <= block_id < len(self._backing_blocks)
+        )
 
     def _ingest_cold_blocks(
         self,
@@ -1474,6 +1476,81 @@ class ConvexHierarchicalKVCache:
         self._rebuild_active_arena(sink_k, sink_v, parent_k, parent_v, recent_k, recent_v)
         return sorted(removed)
 
+    def broadcast_batch(
+        self, batch_size: int, *, copy_backing: bool = True
+    ) -> "ConvexHierarchicalKVCache":
+        """Clone a B=1 cache into an independent B=`batch_size` batched cache for multi-lane decode."""
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be >= 1, got {batch_size}")
+        if self._batch not in (0, 1):
+            raise ValueError(f"broadcast_batch requires source batch in (0, 1), got {self._batch}")
+
+        def _rep(arr: mx.array | None) -> mx.array | None:
+            if arr is None:
+                return None
+            return mx.repeat(arr, batch_size, axis=0)
+
+        out = ConvexHierarchicalKVCache(
+            sink_tokens=self.sink_tokens,
+            recent_window=self.recent_window,
+            block_size=self.block_size,
+            dual_slots=self.dual_slots,
+            parent_group_size=self.parent_group_size,
+            rope_mode=self.rope_mode,
+            partition_mode=self.partition_mode,
+            backing_store=self.backing_store,
+            retain_leaf_archive=self.retain_leaf_archive,
+            kmeans_iters=self.compressor.kmeans_iters,
+        )
+        out.offset = self.offset
+        out._batch = 0 if self._batch == 0 else int(batch_size)
+        out._h_kv = self._h_kv
+        out._head_dim = self._head_dim
+        out._dtype = self._dtype
+        out._sink_len = self._sink_len
+        out._recent_len = self._recent_len
+        out._prefix_len = self._prefix_len
+        out._active_cap = self._active_cap
+        out._num_cold_blocks = self._num_cold_blocks
+        out._num_parents = self._num_parents
+        out._active_k = _rep(self._active_k)
+        out._active_v = _rep(self._active_v)
+        out._active_log_mass = _rep(self._active_log_mass)
+        out._parent_m = _rep(self._parent_m)
+        out._tail_leaf_k = _rep(self._tail_leaf_k)
+        out._tail_leaf_v = _rep(self._tail_leaf_v)
+        out._tail_leaf_m = _rep(self._tail_leaf_m)
+        out._leaf_archive = [(_rep(k), _rep(v), _rep(m)) for (k, v, m) in self._leaf_archive]
+        out._promoted_blocks = set(self._promoted_blocks)
+        out._unpacked_parents = set(self._unpacked_parents)
+        def _rep_payload_item(x: Any) -> Any:
+            if x is None:
+                return None
+            if isinstance(x, mx.array):
+                return mx.repeat(x, batch_size, axis=0)
+            return np.repeat(x, batch_size, axis=0)
+
+        # Always preserve already-promoted raw blocks so arena rebuilds never drop promoted evidence!
+        out._promoted_cache = {
+            bid: (_rep(k), _rep(v)) for bid, (k, v) in self._promoted_cache.items()
+        }
+        if copy_backing:
+            out._backing_blocks = [
+                _BackingBlock(
+                    mode=blk.mode,
+                    head_dim=blk.head_dim,
+                    dtype=blk.dtype,
+                    payload=tuple(_rep_payload_item(item) for item in blk.payload),
+                )
+                for blk in self._backing_blocks
+            ]
+        else:
+            out._backing_blocks = []
+            out.backing_store = "none"
+        if out._active_k is not None:
+            mx.eval(out._active_k, out._active_v, out._active_log_mass)
+        return out
+
     def trim(self, n: int) -> int:
         """Trim `n` most recent tokens from the cache.
 
@@ -1531,7 +1608,7 @@ class ConvexHierarchicalKVCache:
         actual_target = target
 
         if rem_tokens > 0:
-            if self._has_backing(keep_blocks):
+            if self.backing_store != "none" and 0 <= keep_blocks < len(self._backing_blocks):
                 bk, bv = self._backing_blocks[keep_blocks].unpack()
                 new_recent_k = bk[:, :, :rem_tokens, :]
                 new_recent_v = bv[:, :, :rem_tokens, :]
@@ -1724,10 +1801,75 @@ def promote_convex_blocks_for_query(
     return target_bids
 
 
+def broadcast_inkling_cache(
+    caches: Sequence[Any], batch_size: int, *, copy_backing: bool = True
+) -> list[Any]:
+    """Broadcast a B=1 Inkling `list[CacheList(kv, ArraysCache(4))]` cleanly to B=`batch_size`."""
+    from mlx_lm.models.cache import ArraysCache, CacheList, KVCache, RotatingKVCache
+    from .kv_cache import HadamardQuantKVCache, QuantRotatingKVCache
+
+    if batch_size == 1:
+        return list(caches)
+
+    def _rep(a: mx.array | None) -> mx.array | None:
+        return None if a is None else mx.repeat(a, batch_size, axis=0)
+
+    out_list: list[Any] = []
+    for cl in caches:
+        kv_src = cl.caches[0]
+        conv_src = cl.caches[1]
+
+        if isinstance(kv_src, ConvexHierarchicalKVCache):
+            kv_new: Any = kv_src.broadcast_batch(batch_size, copy_backing=copy_backing)
+        elif isinstance(kv_src, HadamardQuantKVCache):
+            kv_new = HadamardQuantKVCache(
+                kv_src.k_bits, kv_src.v_bits, rotate_k=kv_src.rotate_k, rotate_v=kv_src.rotate_v
+            )
+            kv_new.offset = kv_src.offset
+            kv_new.k_data = _rep(kv_src.k_data)
+            kv_new.k_scales = _rep(kv_src.k_scales)
+            kv_new.v_data = _rep(kv_src.v_data)
+            kv_new.v_scales = _rep(kv_src.v_scales)
+        elif isinstance(kv_src, QuantRotatingKVCache):
+            kv_new = QuantRotatingKVCache(
+                max_size=kv_src.max_size,
+                slack=kv_src.slack,
+                k_bits=kv_src.k_bits,
+                v_bits=kv_src.v_bits,
+                rotate_k=kv_src.rotate_k,
+                rotate_v=kv_src.rotate_v,
+            )
+            kv_new.offset = kv_src.offset
+            kv_new.k_data = _rep(kv_src.k_data)
+            kv_new.k_scales = _rep(kv_src.k_scales)
+            kv_new.v_data = _rep(kv_src.v_data)
+            kv_new.v_scales = _rep(kv_src.v_scales)
+        elif isinstance(kv_src, RotatingKVCache):
+            kv_new = RotatingKVCache(max_size=kv_src.max_size, keep=kv_src.keep)
+            kv_new.offset = kv_src.offset
+            kv_new._idx = kv_src._idx
+            kv_new.keys = _rep(kv_src.keys)
+            kv_new.values = _rep(kv_src.values)
+        elif isinstance(kv_src, KVCache):
+            kv_new = KVCache()
+            kv_new.offset = kv_src.offset
+            kv_new.keys = _rep(kv_src.keys)
+            kv_new.values = _rep(kv_src.values)
+        else:
+            raise TypeError(f"Unsupported cache type for broadcast_inkling_cache: {type(kv_src)}")
+
+        conv_new = ArraysCache(len(conv_src.cache))
+        for ci, arr in enumerate(conv_src.cache):
+            conv_new[ci] = _rep(arr)
+        out_list.append(CacheList(kv_new, conv_new))
+    return out_list
+
+
 __all__ = [
     "ConvexLeafCompressor",
     "ConvexHierarchicalKVCache",
     "audit_zero_breaker",
+    "broadcast_inkling_cache",
     "compact_semigroup_parents",
     "compress_convex_leaf",
     "convex_scaled_dot_product_attention",

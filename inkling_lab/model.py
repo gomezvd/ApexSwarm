@@ -382,6 +382,35 @@ class Model(nn.Module):
         mx.clear_cache()
         return kept
 
+    def prefill_kva(
+        self,
+        prompt_ids: Sequence[int],
+        caches: list[Any],
+        *,
+        mode: str = "coda_slide_skip",
+        chunk_size: int = 512,
+        exact_suffix: int = 512,
+        min_prompt: int = 4096,
+        has_images: bool = False,
+        tokenizer: Any | None = None,
+        query_text: str | None = None,
+    ):
+        """Opt-in KVA Split Prefill (`coda_slide_skip` passes ParityGate ε_A with KL < 0.01 & 100% top-1)."""
+        from .kva_prefill import prefill_inkling_kva
+
+        return prefill_inkling_kva(
+            self,
+            prompt_ids,
+            caches,
+            mode=mode,  # type: ignore[arg-type]
+            chunk_size=chunk_size,
+            exact_suffix=exact_suffix,
+            min_prompt=min_prompt,
+            has_images=has_images,
+            tokenizer=tokenizer,
+            query_text=query_text,
+        )
+
     def make_cache(
         self,
         num_passes: int | None = None,

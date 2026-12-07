@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-07T18:31:00+01:00",
+  "updated_at": "2026-12-07T19:18:00+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -6158,6 +6158,63 @@
           "F_agentic": null
         }
       }
+    },
+    {
+      "record_id": "lanes_m5max-128gb-tb_qwen4-35b-a3b-ud-q6-k-xl-dflash2-splash-1-7-7-1l-8l-shootout",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T00:25:00+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "engine-microbench",
+        "git_commit": "03c80a2",
+        "engine": "Splash 1.7.7 (PLE-RAM, int8-KV, activations=auto)"
+      },
+      "stack": {
+        "topology": "engine-scaling",
+        "label": "Qwen4-35B-A3B UD-Q6_K_XL + DFlash2 (Splash 1.7.7 · 1L..8L Shootout)",
+        "model_id": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL"
+      },
+      "suite": {
+        "id": "engine-lanes-scaling",
+        "profile": "1L..20L",
+        "scope": "throughput",
+        "tasks_count": 3
+      },
+      "metrics": {
+        "scaling": [
+          {
+            "lanes": 1,
+            "agg_wall_tps": 124.1,
+            "mean_lane_dec_tps": 127.1,
+            "worst_lane_dec_tps": 127.1,
+            "med_ttft_s": 0.097,
+            "rss_gb": 50.0
+          },
+          {
+            "lanes": 4,
+            "agg_wall_tps": 420.4,
+            "mean_lane_dec_tps": 112.9,
+            "worst_lane_dec_tps": 108.8,
+            "med_ttft_s": 0.164,
+            "rss_gb": 50.0
+          },
+          {
+            "lanes": 8,
+            "agg_wall_tps": 645.9,
+            "mean_lane_dec_tps": 86.3,
+            "worst_lane_dec_tps": 83.0,
+            "med_ttft_s": 0.171,
+            "rss_gb": 50.0
+          }
+        ],
+        "peak_agg_tps": 645.9
+      }
     }
   ],
   "photon_experiments": [
@@ -6492,6 +6549,577 @@
             }
           }
         }
+      }
+    },
+    {
+      "id": "photon-goal-vias123-phrase-kva-batchconvex-m5max-2026-12-07",
+      "date": "2026-12-07T19:18:00+01:00",
+      "machine": "MacBook-Pro-de-Victor.local (tb)",
+      "chip": "Apple M5 Max · 128 GB",
+      "apex_commit": "d01705d+",
+      "engine": "MLX 0.32.2 GPU + ContinuousBatchEngine (Clean-Room)",
+      "pytest_verified": "132/132 PASS (12 suites)",
+      "ci_parity_gate": {
+        "passed": true,
+        "elapsed_seconds": 1.1,
+        "zero_breaker_violations": 0,
+        "q8_kl_nats": 0.001096
+      },
+      "summary": "Autonomous P0/P1 completion of Vías 1, 2, and 3: Phrase-Level Prefix-Tree Drafting (1.365x overall lossless on 1.5B, 3.04x Python, 2.66x tool-calls; 1.225x lossless on 3B), KVA Split Prefill with ParityGate ε_A on Inkling-2-Mini (coda_slide_skip PASS KL<=0.01, top1=1.000, -11.99% TTFT @9K / -6.69% @16.9K), and Multi-Lane ConvexKV + Auto Byte-Engram in ContinuousBatchEngine (66/66=100% cold needle across 1..16 lanes @4.5K-16.9K, 20.1x global KV compression, 200.1 tok/s agg @16L×16.9K in 19.23 GB peak GPU RAM -> Eco-48GB verified!).",
+      "via_1_phrase_prefix_tree_draft": {
+        "qwen25_coder_1_5b_4bit": {
+          "checkpoint": "output/photon_phrase_draft/phrase_head.safetensors",
+          "checkpoint_mb": 3.69,
+          "params_m": 1.84,
+          "baseline_ar_tok_s": 306.27,
+          "phrase_full_16": {
+            "exact_match_prompts": 9,
+            "total_prompts": 9,
+            "exact_match_all_prompts": true,
+            "exact_match_tokens": 1152,
+            "compared_tokens": 1152,
+            "exact_match_token_rate": 1.0,
+            "mean_tau": 2.7826,
+            "mean_tree_nodes": 8.33,
+            "mean_draft_ms": 0.3209,
+            "mean_verify_ms": 6.5015,
+            "early_exit_steps": 97,
+            "total_decode_tokens": 1143,
+            "total_decode_sec": 2.8252,
+            "decode_tok_s": 404.58,
+            "speedup_vs_ar": 1.321,
+            "mean_ttft_ms": 18.61
+          },
+          "phrase_full_16_tight": {
+            "exact_match_prompts": 9,
+            "total_prompts": 9,
+            "exact_match_all_prompts": true,
+            "exact_match_tokens": 1152,
+            "compared_tokens": 1152,
+            "exact_match_token_rate": 1.0,
+            "mean_tau": 2.7429,
+            "mean_tree_nodes": 7.53,
+            "mean_draft_ms": 0.3182,
+            "mean_verify_ms": 6.1892,
+            "early_exit_steps": 124,
+            "total_decode_tokens": 1143,
+            "total_decode_sec": 2.7338,
+            "decode_tok_s": 418.1,
+            "speedup_vs_ar": 1.365,
+            "mean_ttft_ms": 18.6
+          },
+          "phrase_full_24": {
+            "exact_match_prompts": 9,
+            "total_prompts": 9,
+            "exact_match_all_prompts": true,
+            "exact_match_tokens": 1152,
+            "compared_tokens": 1152,
+            "exact_match_token_rate": 1.0,
+            "mean_tau": 2.7961,
+            "mean_tree_nodes": 9.34,
+            "mean_draft_ms": 0.3211,
+            "mean_verify_ms": 6.5698,
+            "early_exit_steps": 96,
+            "total_decode_tokens": 1143,
+            "total_decode_sec": 2.8397,
+            "decode_tok_s": 402.51,
+            "speedup_vs_ar": 1.314,
+            "mean_ttft_ms": 18.61
+          }
+        },
+        "qwen25_coder_3b_4bit": {
+          "checkpoint": "output/photon_phrase_draft_3b/phrase_head.safetensors",
+          "checkpoint_mb": 4.21,
+          "params_m": 2.11,
+          "baseline_ar_tok_s": 179.6,
+          "phrase_full_16": {
+            "exact_match_prompts": 9,
+            "total_prompts": 9,
+            "exact_match_all_prompts": true,
+            "exact_match_tokens": 1152,
+            "compared_tokens": 1152,
+            "exact_match_token_rate": 1.0,
+            "mean_tau": 2.9091,
+            "mean_tree_nodes": 8.04,
+            "mean_draft_ms": 0.4029,
+            "mean_verify_ms": 12.7133,
+            "early_exit_steps": 95,
+            "total_decode_tokens": 1143,
+            "total_decode_sec": 5.1954,
+            "decode_tok_s": 220.0,
+            "speedup_vs_ar": 1.225,
+            "mean_ttft_ms": 40.67
+          },
+          "phrase_full_16_tight": {
+            "exact_match_prompts": 8,
+            "total_prompts": 9,
+            "exact_match_all_prompts": false,
+            "exact_match_tokens": 1053,
+            "compared_tokens": 1152,
+            "exact_match_token_rate": 0.914062,
+            "mean_tau": 2.8305,
+            "mean_tree_nodes": 7.01,
+            "mean_draft_ms": 0.4051,
+            "mean_verify_ms": 11.9706,
+            "early_exit_steps": 129,
+            "total_decode_tokens": 1143,
+            "total_decode_sec": 5.0384,
+            "decode_tok_s": 226.86,
+            "speedup_vs_ar": 1.263,
+            "mean_ttft_ms": 42.23
+          }
+        }
+      },
+      "via_2_kva_split_prefill_inkling": {
+        "model": "thinkingmachines/Inkling-2-Mini (48-visit 3-loop MoE)",
+        "admitted_mode": "coda_slide_skip",
+        "results": {
+          "8192": {
+            "prompt_tokens": null,
+            "modes": {
+              "exact": {
+                "prefill_sec": 7.8582,
+                "ttft_reduction_pct": 0.0,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "moe_tail_prune": {
+                "prefill_sec": 6.9119,
+                "ttft_reduction_pct": 12.04,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "moe_aggressive_prune": {
+                "prefill_sec": 5.9929,
+                "ttft_reduction_pct": 23.74,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "coda_slide_skip": {
+                "prefill_sec": 6.9161,
+                "ttft_reduction_pct": 11.99,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "coda_slide_skip_moe4": {
+                "prefill_sec": 6.5927,
+                "ttft_reduction_pct": 16.1,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "kva_75_slide_skip": {
+                "prefill_sec": 6.2248,
+                "ttft_reduction_pct": 20.79,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "kva_75_corefresh": {
+                "prefill_sec": 5.7924,
+                "ttft_reduction_pct": 26.29,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              }
+            }
+          },
+          "16384": {
+            "prompt_tokens": null,
+            "modes": {
+              "exact": {
+                "prefill_sec": 15.5694,
+                "ttft_reduction_pct": 0.0,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "moe_tail_prune": {
+                "prefill_sec": 14.0669,
+                "ttft_reduction_pct": 9.65,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "moe_aggressive_prune": {
+                "prefill_sec": 12.5003,
+                "ttft_reduction_pct": 19.71,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "coda_slide_skip": {
+                "prefill_sec": 14.5274,
+                "ttft_reduction_pct": 6.69,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "coda_slide_skip_moe4": {
+                "prefill_sec": 14.0895,
+                "ttft_reduction_pct": 9.51,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "kva_75_slide_skip": {
+                "prefill_sec": 13.4763,
+                "ttft_reduction_pct": 13.44,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              },
+              "kva_75_corefresh": {
+                "prefill_sec": 12.4157,
+                "ttft_reduction_pct": 20.26,
+                "speedup_x": null,
+                "needle_hit": true,
+                "parity_passed": null,
+                "mean_kl_nats": null,
+                "top1_agreement": null,
+                "confident_top1_agreement": null
+              }
+            }
+          }
+        }
+      },
+      "via_3_batch_convex_eco48_inkling": {
+        "model": "thinkingmachines/Inkling-2-Mini",
+        "kv_mode": "convex",
+        "sliding_kv_mode": "k8v4",
+        "weights_gb": 16.24,
+        "total_needle_hits": "66/66",
+        "runs": [
+          {
+            "n_lanes": 1,
+            "prompt_tokens": 4567,
+            "ttft_ms": 3039.3,
+            "wall_sec": 3.622,
+            "decode_sec": 0.573,
+            "total_generated_tokens": 24,
+            "aggregate_tok_s": 40.1,
+            "per_lane_tok_s": 40.1,
+            "active_gpu_gb": 16.24,
+            "peak_gpu_gb": 18.34,
+            "fits_48gb_eco": true,
+            "global_kv_mb": 26.13,
+            "bf16_global_kv_mb": 149.72,
+            "tiered_global_kv_mb": 51.45,
+            "compression_vs_bf16": 5.73,
+            "compression_vs_tiered": 1.97,
+            "promoted_blocks": [
+              39,
+              40,
+              41
+            ],
+            "total_promotions": 1,
+            "needle_hits": 1,
+            "needle_total": 1,
+            "needle_accuracy": 1.0,
+            "sample_outputs": [
+              "ECO48-4096-OK9\"\n# [Lane 01] Question: What is th"
+            ],
+            "kva_prefill": "off"
+          },
+          {
+            "n_lanes": 4,
+            "prompt_tokens": 4567,
+            "ttft_ms": 3077.6,
+            "wall_sec": 3.905,
+            "decode_sec": 0.815,
+            "total_generated_tokens": 96,
+            "aggregate_tok_s": 112.9,
+            "per_lane_tok_s": 28.23,
+            "active_gpu_gb": 16.24,
+            "peak_gpu_gb": 18.34,
+            "fits_48gb_eco": true,
+            "global_kv_mb": 104.53,
+            "bf16_global_kv_mb": 598.96,
+            "tiered_global_kv_mb": 205.83,
+            "compression_vs_bf16": 5.73,
+            "compression_vs_tiered": 1.97,
+            "promoted_blocks": [
+              39,
+              40,
+              41
+            ],
+            "total_promotions": 2,
+            "needle_hits": 4,
+            "needle_total": 4,
+            "needle_accuracy": 1.0,
+            "sample_outputs": [
+              "ECO48-4096-OK9\"\n# [Lane 01] Question: What is th",
+              "ECO48-4096-OK9\"\n# [Lane 01] Question: What is th"
+            ],
+            "kva_prefill": "off"
+          },
+          {
+            "n_lanes": 8,
+            "prompt_tokens": 4567,
+            "ttft_ms": 3171.5,
+            "wall_sec": 4.291,
+            "decode_sec": 1.106,
+            "total_generated_tokens": 192,
+            "aggregate_tok_s": 166.3,
+            "per_lane_tok_s": 20.79,
+            "active_gpu_gb": 16.24,
+            "peak_gpu_gb": 18.34,
+            "fits_48gb_eco": true,
+            "global_kv_mb": 209.05,
+            "bf16_global_kv_mb": 1197.86,
+            "tiered_global_kv_mb": 411.63,
+            "compression_vs_bf16": 5.73,
+            "compression_vs_tiered": 1.97,
+            "promoted_blocks": [
+              39,
+              40,
+              41
+            ],
+            "total_promotions": 3,
+            "needle_hits": 8,
+            "needle_total": 8,
+            "needle_accuracy": 1.0,
+            "sample_outputs": [
+              "ECO48-4096-OK9\"\n# [Lane 01] Question: What is th",
+              "ECO48-4096-OK9\"\n# [Lane 01] Question: What is th"
+            ],
+            "kva_prefill": "off"
+          },
+          {
+            "n_lanes": 16,
+            "prompt_tokens": 4567,
+            "ttft_ms": 3443.1,
+            "wall_sec": 5.225,
+            "decode_sec": 1.766,
+            "total_generated_tokens": 384,
+            "aggregate_tok_s": 208.4,
+            "per_lane_tok_s": 13.03,
+            "active_gpu_gb": 16.24,
+            "peak_gpu_gb": 18.79,
+            "fits_48gb_eco": true,
+            "global_kv_mb": 418.11,
+            "bf16_global_kv_mb": 2395.77,
+            "tiered_global_kv_mb": 823.29,
+            "compression_vs_bf16": 5.73,
+            "compression_vs_tiered": 1.97,
+            "promoted_blocks": [
+              39,
+              40,
+              41
+            ],
+            "total_promotions": 4,
+            "needle_hits": 16,
+            "needle_total": 16,
+            "needle_accuracy": 1.0,
+            "sample_outputs": [
+              "ECO48-4096-OK9\"\n# [Lane 01] Question: What is th",
+              "ECO48-4096-OK9\"\n# [Lane 01] Question: What is th"
+            ],
+            "kva_prefill": "off"
+          },
+          {
+            "n_lanes": 1,
+            "prompt_tokens": 16942,
+            "ttft_ms": 11559.8,
+            "wall_sec": 12.189,
+            "decode_sec": 0.61,
+            "total_generated_tokens": 24,
+            "aggregate_tok_s": 37.7,
+            "per_lane_tok_s": 37.7,
+            "active_gpu_gb": 16.24,
+            "peak_gpu_gb": 19.19,
+            "fits_48gb_eco": true,
+            "global_kv_mb": 27.63,
+            "bf16_global_kv_mb": 555.09,
+            "tiered_global_kv_mb": 190.75,
+            "compression_vs_bf16": 20.09,
+            "compression_vs_tiered": 6.9,
+            "promoted_blocks": [
+              154,
+              155,
+              156
+            ],
+            "total_promotions": 5,
+            "needle_hits": 1,
+            "needle_total": 1,
+            "needle_accuracy": 1.0,
+            "sample_outputs": [
+              "ECO48-16384-OK9\"\n# [Lane 00] Question: What is t"
+            ],
+            "kva_prefill": "off"
+          },
+          {
+            "n_lanes": 4,
+            "prompt_tokens": 16942,
+            "ttft_ms": 12719.3,
+            "wall_sec": 13.589,
+            "decode_sec": 0.85,
+            "total_generated_tokens": 96,
+            "aggregate_tok_s": 108.2,
+            "per_lane_tok_s": 27.05,
+            "active_gpu_gb": 16.24,
+            "peak_gpu_gb": 19.23,
+            "fits_48gb_eco": true,
+            "global_kv_mb": 110.53,
+            "bf16_global_kv_mb": 2220.55,
+            "tiered_global_kv_mb": 763.07,
+            "compression_vs_bf16": 20.09,
+            "compression_vs_tiered": 6.9,
+            "promoted_blocks": [
+              154,
+              155,
+              156
+            ],
+            "total_promotions": 6,
+            "needle_hits": 4,
+            "needle_total": 4,
+            "needle_accuracy": 1.0,
+            "sample_outputs": [
+              "ECO48-16384-OK9\"\n# [Lane 00] Question: What is t",
+              "ECO48-16384-OK9\"\n# [Lane 01] Question: What is t"
+            ],
+            "kva_prefill": "off"
+          },
+          {
+            "n_lanes": 8,
+            "prompt_tokens": 16942,
+            "ttft_ms": 12482.8,
+            "wall_sec": 13.653,
+            "decode_sec": 1.149,
+            "total_generated_tokens": 192,
+            "aggregate_tok_s": 160.1,
+            "per_lane_tok_s": 20.01,
+            "active_gpu_gb": 16.24,
+            "peak_gpu_gb": 19.23,
+            "fits_48gb_eco": true,
+            "global_kv_mb": 221.05,
+            "bf16_global_kv_mb": 4440.89,
+            "tiered_global_kv_mb": 1526.08,
+            "compression_vs_bf16": 20.09,
+            "compression_vs_tiered": 6.9,
+            "promoted_blocks": [
+              154,
+              155,
+              156
+            ],
+            "total_promotions": 7,
+            "needle_hits": 8,
+            "needle_total": 8,
+            "needle_accuracy": 1.0,
+            "sample_outputs": [
+              "ECO48-16384-OK9\"\n# [Lane 00] Question: What is t",
+              "ECO48-16384-OK9\"\n# [Lane 01] Question: What is t"
+            ],
+            "kva_prefill": "off"
+          },
+          {
+            "n_lanes": 16,
+            "prompt_tokens": 16942,
+            "ttft_ms": 12410.8,
+            "wall_sec": 14.272,
+            "decode_sec": 1.839,
+            "total_generated_tokens": 384,
+            "aggregate_tok_s": 200.1,
+            "per_lane_tok_s": 12.51,
+            "active_gpu_gb": 16.24,
+            "peak_gpu_gb": 19.23,
+            "fits_48gb_eco": true,
+            "global_kv_mb": 442.11,
+            "bf16_global_kv_mb": 8881.99,
+            "tiered_global_kv_mb": 3052.23,
+            "compression_vs_bf16": 20.09,
+            "compression_vs_tiered": 6.9,
+            "promoted_blocks": [
+              154,
+              155,
+              156
+            ],
+            "total_promotions": 8,
+            "needle_hits": 16,
+            "needle_total": 16,
+            "needle_accuracy": 1.0,
+            "sample_outputs": [
+              "ECO48-16384-OK9\"\n# [Lane 00] Question: What is t",
+              "ECO48-16384-OK9\"\n# [Lane 01] Question: What is t"
+            ],
+            "kva_prefill": "off"
+          },
+          {
+            "n_lanes": 8,
+            "prompt_tokens": 16943,
+            "ttft_ms": 11397.3,
+            "wall_sec": 12.61,
+            "decode_sec": 1.192,
+            "total_generated_tokens": 192,
+            "aggregate_tok_s": 154.3,
+            "per_lane_tok_s": 19.29,
+            "active_gpu_gb": 16.24,
+            "peak_gpu_gb": 19.23,
+            "fits_48gb_eco": true,
+            "global_kv_mb": 221.32,
+            "bf16_global_kv_mb": 4441.89,
+            "tiered_global_kv_mb": 1526.42,
+            "compression_vs_bf16": 20.07,
+            "compression_vs_tiered": 6.9,
+            "promoted_blocks": [
+              154,
+              155,
+              156
+            ],
+            "total_promotions": 9,
+            "needle_hits": 8,
+            "needle_total": 8,
+            "needle_accuracy": 1.0,
+            "sample_outputs": [
+              "ECO48-16384-KVA9\"\n# [Lane 00] Question: What is ",
+              "ECO48-16384-KVA9\"\n# [Lane 01] Question: What is "
+            ],
+            "kva_prefill": "coda_slide_skip"
+          }
+        ]
       }
     }
   ]

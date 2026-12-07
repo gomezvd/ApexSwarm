@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **110** · Última actualización: `2026-12-07T18:31:00+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **111** · Última actualización: `2026-12-07T19:18:00+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -402,6 +402,14 @@ _Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) �
 | 1L | **84.9** | 84.9 | 84.9 | 0.23s | 19.13 GB |
 | 4L | **94.2** | 23.6 | 23.6 | 0.91s | 19.19 GB |
 
+**Qwen4-35B-A3B UD-Q6_K_XL + DFlash2 (Splash 1.7.7 · 1L..8L Shootout)** — _Apple M5 Max · 128 GB · Fecha: `2026-12-07` · Motor: `Splash 1.7.7 (PLE-RAM, int8-KV, activations=auto)`_
+
+| Carriles (`L`) | Wall tok/s Agregado | Decode tok/s Medio/Carril | Peor Carril tok/s | TTFT Mediana (s) | RSS VRAM (GB) |
+|---:|---:|---:|---:|---:|---:|
+| 1L | **124.1** | 127.1 | 127.1 | 0.10s | 50.00 GB |
+| 4L | **420.4** | 112.9 | 108.8 | 0.16s | 50.00 GB |
+| 8L | **645.9** | 86.3 | 83.0 | 0.17s | 50.00 GB |
+
 ### J. A/B Anti-Contaminación: Parches Quirúrgicos & Auditoría Long-Context (`24K–79.5K tok`, 11 Tareas · `21 pts`)
 
 | # | Fecha | Máquina / RAM | Versión | Configuración | Score Total | Tareas PASS | Pilar F (`T1–T4`, 14) | Parches Held-Out (`P1–P3`, 3) | Long-Ctx (`LC1–LC4 24K–79.5K`, 4) | Tiempo |
@@ -425,3 +433,49 @@ _Fecha: `2026-12-07` · Commit base: `f3f2193` · Verificación cruzada: **`70/7
 | **3. `PHOTON-Draft v2` Lossless** | 🟢 **Fast-Path Opt-In** (`adaptive_k=True`) | `inkling_lab/photon_draft.py` + `spec_decode.py` · `W=64` ring buffer (**`192 KB` O(1) KV**), `1.13 ms` draft | 9 prompts *held-out* (`1152/1152` tok, `T=0`, vs `Qwen2.5-Coder-1.5B` `306 tok/s` AR) + bonus `3B` | **`100%` lossless** · Global: `0.801×` (v1) → **`1.060×` (`324.2 tok/s`)** · `python_1`: **`1.17×` (`358.5 tok/s`)** · Tool-call JSON: **`1.84×` (`561.8 tok/s`, `tau=3.43`)** · `3B`: `1.013×–1.148×` |
 | **4. `PHOTON-Uptrain v2` 16-Lane** | 🟢 **Admitido Aux `CodeT`/`DiffProbe`** (`T>=512`, `N=8..16`) | `experimental/photon_uptrain/` · Split-Backbone `B=4` (`C=[4]`, `W=160`, `uptrain_adapters.safetensors` `143 MB`) | 10 funciones inéditas × 16 carriles (`160` lanes, `30` mutantes) + `N=16 @ T=2048` vs Vanilla `0.5B` | **Mutant-kill: `0%` (v1) → `70.0%` (`21/30`, `10/10` fns) vs Vanilla `63.3%` (`19/30`, `+6.7 pp`!)** · Raw AST **`74.4%` vs `62.5%`** · Sandbox pass **`41.9%`** · @`N=16,T=2048`: **`9.54×` menos KV (`43.5 vs 415 MB`)**, **`9.94×` TPM**, **`7.47×` menos RAM (`1.56 vs 11.63 GB`)** |
 <!-- PHOTON-4TRACKS:END -->
+
+<!-- PHOTON-VIAS123:START -->
+## PHOTON × ApexSwarm — Vías P0/P1 Completadas (1: Phrase-Tree · 2: KVA Split Prefill · 3: ConvexKV Multi-Lane Eco-48GB)
+
+_Fecha: `2026-12-07` · Máquina: `Apple M5 Max · 128 GB (tb)` · Motor: `MLX 0.32.2 GPU` · Verificación: **`132/132 pytest PASS`** + **CI ParityGate `ε_A` PASS (`1.1s`, `0/36,864` Zero-Breaker)** · Fuentes JSON: `output/photon_{phrase_draft,phrase_draft_3b,kva_prefill}/bench_results.json`, `output/photon_convex_kv/batch_eco48_bench.json`_
+
+### Vía 1 — Phrase-Level Prefix-Tree Drafting (`arXiv:2611.12464`, `inkling_lab/phrase_draft.py`)
+
+| Modelo Target (4-bit MLX) | Modo | Checkpoint | Exact Match (`9` prompts) | `decode tok/s` | Speedup vs AR | `τ` medio | Draft ms | Picos por prompt |
+|---|---|---:|:---:|---:|---:|---:|---:|---|
+| **`Qwen2.5-Coder-1.5B-4bit`** | Baseline AR | — | — | `306.27` | `1.000×` | `1.00` | — | — |
+| **`Qwen2.5-Coder-1.5B-4bit`** | `PHOTON-Draft v2 adaptive_k` | `~180 MB` | `9/9 (100%)` | `324.20` | `1.060×` | `1.73` | `1.13 ms` | `tool_call = 1.84×` |
+| **`Qwen2.5-Coder-1.5B-4bit`** | **`phrase_full_16`** | **`3.69 MB` (`1.84M`)** | **`9/9 (100%, 1152/1152)`** | **`404.58`** | **`1.321×`** | **`2.78`** | **`0.32 ms`** | `python_2 = 3.04×`, `tool_call_0 = 2.66×` |
+| **`Qwen2.5-Coder-1.5B-4bit`** | **`phrase_full_16_tight`** | **`3.69 MB` (`1.84M`)** | **`9/9 (100%, 1152/1152)`** | **`418.10`** | **`1.365×` (`+28.8%` vs v2!)** | **`2.74`** | **`0.32 ms`** | `python_2 = 3.04× (τ=7.11)`, `tool_call_0 = 2.66×`, `python_0 = 1.84×` |
+| **`Qwen2.5-Coder-3B-4bit`** | Baseline AR | — | — | `179.60` | `1.000×` | `1.00` | — | — |
+| **`Qwen2.5-Coder-3B-4bit`** | **`phrase_full_16`** | **`4.21 MB` (`2.11M`)** | **`9/9 (100%, 1152/1152)`** | **`220.00`** | **`1.225×`** | **`2.91`** | **`0.40 ms`** | `tool_call_0 = 2.49× (τ=8.00)`, `tool_call_1 = 2.19×`, `python_2 = 2.06×` |
+
+### Vía 2 — KVA Split Prefill en `Inkling-2-Mini` (`48` visitas lógicas, `inkling_lab/kva_prefill.py`, auditado con `ParityGate ε_A`)
+
+| Contexto (`T`) | Modo | Prefill TTFT | Reducción TTFT | Speedup | Aguja Fría | `KL` (nats) | `top1` / `conf_top1` | `ParityGate ε_A` | Admisión |
+|---:|---|---:|---:|---:|:---:|---:|:---:|:---:|:---:|
+| **`9,061` tok** | `exact` | `7.858s` | `0.00%` | `1.00×` | ✅ | `0.00000` | `1.000 / 1.000` | ✅ PASS | Baseline |
+| **`9,061` tok** | **`coda_slide_skip`** | **`6.916s`** | **`-11.99%`** | **`1.14×`** | **✅** | **`0.00691`** | **`1.000 / 1.000`** | **✅ PASS** | **🟢 Opt-In (`APEX_KVA_PREFILL=coda_slide_skip`)** |
+| **`9,061` tok** | `kva_75_slide_skip` | `6.225s` | `-20.79%` | `1.26×` | ✅ | `1.85045` | `0.750 / 0.846` | ❌ FAIL | Solo experimental |
+| **`9,061` tok** | `kva_75_corefresh` | `5.792s` | `-26.29%` | `1.36×` | ✅ | `1.86355` | `0.750 / 0.846` | ❌ FAIL | Solo experimental |
+| **`16,936` tok** | `exact` | `15.569s` | `0.00%` | `1.00×` | ✅ | `0.00000` | `1.000 / 1.000` | ✅ PASS | Baseline |
+| **`16,936` tok** | **`coda_slide_skip`** | **`14.527s`** | **`-6.69%`** | **`1.07×`** | **✅** | **`0.00997`** | **`1.000 / 1.000`** | **✅ PASS** | **🟢 Opt-In (`APEX_KVA_PREFILL=coda_slide_skip`)** |
+| **`16,936` tok** | `kva_75_slide_skip` | `13.476s` | `-13.44%` | `1.16×` | ✅ | `5.99144` | `0.625 / 0.833` | ❌ FAIL | Solo experimental |
+| **`16,936` tok** | `kva_75_corefresh` | `12.416s` | `-20.26%` | `1.25×` | ✅ | `4.49532` | `0.625 / 0.833` | ❌ FAIL | Solo experimental |
+
+### Vía 3 — `ContinuousBatchEngine(kv_mode="convex")` + Auto Byte-Engram Multi-Lane en `Inkling-2-Mini` (`Perfil 48 GB Eco-VRAM`)
+
+_Pesos `Inkling-2-Mini`: **`16.24 GB`** · Promoción `ByteEngramIndex -> promote_convex_blocks_for_query()` 100% automática por request · Total aguja fría: **`66/66 (100.0%)`**._
+
+| Contexto (`T`) | Carriles (`N`) | Modo | TTFT | Decode Agregado | Por Carril | KV Global (`ConvexKV`) | Compresión vs `bf16` / `tiered` | Pico GPU RAM | Eco-48GB? | Bloques Auto-Promovidos | Aguja Fría |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|:---:|---|:---:|
+| **`4,567` tok** | `1` | `convex` | `3,039 ms` | **`40.1 tok/s`** | `40.10` | `26.1 MB` | `5.7×` / `2.0×` | `18.34 GB` | ✅ | `[39, 40, 41]` | **`1/1 (100%)`** |
+| **`4,567` tok** | `4` | `convex` | `3,078 ms` | **`112.9 tok/s`** | `28.23` | `104.5 MB` | `5.7×` / `2.0×` | `18.34 GB` | ✅ | `[39, 40, 41]` | **`4/4 (100%)`** |
+| **`4,567` tok** | `8` | `convex` | `3,172 ms` | **`166.3 tok/s`** | `20.79` | `209.1 MB` | `5.7×` / `2.0×` | `18.34 GB` | ✅ | `[39, 40, 41]` | **`8/8 (100%)`** |
+| **`4,567` tok** | **`16`** | `convex` | `3,443 ms` | **`208.4 tok/s`** | `13.03` | `418.1 MB` | `5.7×` / `2.0×` | **`18.79 GB`** | **✅** | `[39, 40, 41]` | **`16/16 (100%)`** |
+| **`16,942` tok** | `1` | `convex` | `11,560 ms` | **`37.7 tok/s`** | `37.70` | `27.6 MB` | **`20.1×`** / **`6.9×`** | `19.19 GB` | ✅ | `[154, 155, 156]` | **`1/1 (100%)`** |
+| **`16,942` tok** | `4` | `convex` | `12,719 ms` | **`108.2 tok/s`** | `27.05` | `110.5 MB` | **`20.1×`** / **`6.9×`** | `19.23 GB` | ✅ | `[154, 155, 156]` | **`4/4 (100%)`** |
+| **`16,942` tok** | `8` | `convex` | `12,483 ms` | **`160.1 tok/s`** | `20.01` | `221.1 MB` | **`20.1×`** / **`6.9×`** | `19.23 GB` | ✅ | `[154, 155, 156]` | **`8/8 (100%)`** |
+| **`16,942` tok** | **`16`** | **`convex`** | `12,411 ms` | **`200.1 tok/s`** | `12.51` | **`442.1 MB`** *(vs `8.88 GB` bf16)* | **`20.1×`** / **`6.9×`** | **`19.23 GB`** | **✅** | `[154, 155, 156]` | **`16/16 (100%)`** |
+| **`16,943` tok** | **`8`** | **`KVA + convex`** (`coda_slide_skip`) | **`11,397 ms` (`-8.7%`)** | **`154.3 tok/s`** | `19.29` | `221.3 MB` | **`20.1×`** / **`6.9×`** | **`19.23 GB`** | **✅** | `[154, 155, 156]` | **`8/8 (100%)`** |
+<!-- PHOTON-VIAS123:END -->

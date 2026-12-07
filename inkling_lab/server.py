@@ -324,9 +324,16 @@ def create_app(engine: InklingEngine) -> FastAPI:
         prompt_ids = engine.encode_chat(messages, reasoning_effort=reasoning_effort, tools=tools)
         loop = asyncio.get_running_loop()
         out_q: asyncio.Queue = asyncio.Queue()
+        _q_text = ""
+        for _m in reversed(messages):
+            if str(_m.get("role") or "").lower() == "user":
+                _c = _m.get("content")
+                _q_text = _c if isinstance(_c, str) else str(_c or "")
+                break
         breq = BatchRequest(
             req_id=req_id,
             prompt_ids=prompt_ids,
+            query_text=_q_text[-1024:] if _q_text else None,
             max_tokens=max_tokens,
             temperature=temperature,
             top_p=top_p,
