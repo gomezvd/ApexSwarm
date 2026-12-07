@@ -1444,6 +1444,23 @@ class ConvexHierarchicalKVCache:
         self._rebuild_active_arena(sink_k, sink_v, parent_k, parent_v, recent_k, recent_v)
         return sorted(newly_promoted)
 
+    def inject_promoted_raw_blocks(
+        self, raw_blocks: dict[int, tuple[mx.array, mx.array]]
+    ) -> list[int]:
+        """Inject externally restored Tier-2 (e.g., NVMe k8v4) raw blocks and promote them into Tier-0."""
+        valid_ids: list[int] = []
+        for raw_id, (k_raw, v_raw) in raw_blocks.items():
+            b_id = int(raw_id)
+            if 0 <= b_id < self._num_cold_blocks:
+                self._promoted_cache[b_id] = (
+                    k_raw.astype(self._dtype),
+                    v_raw.astype(self._dtype),
+                )
+                valid_ids.append(b_id)
+        if not valid_ids:
+            return []
+        return self.promote_blocks(valid_ids)
+
     def demote_blocks(self, block_ids: Iterable[int] | None = None) -> list[int]:
         """Demote promoted cold blocks back to the compressed hierarchy (re-activating parents if empty)."""
         if not self._promoted_blocks:
@@ -1488,7 +1505,7 @@ class ConvexHierarchicalKVCache:
         def _rep(arr: mx.array | None) -> mx.array | None:
             if arr is None:
                 return None
-            return mx.repeat(arr, batch_size, axis=0)
+            return mx.array(arr) if batch_size == 1 else mx.repeat(arr, batch_size, axis=0)
 
         out = ConvexHierarchicalKVCache(
             sink_tokens=self.sink_tokens,
@@ -1802,17 +1819,23 @@ def promote_convex_blocks_for_query(
 
 
 def broadcast_inkling_cache(
-    caches: Sequence[Any], batch_size: int, *, copy_backing: bool = True
+    caches: Sequence[Any],
+    batch_size: int,
+    *,
+    copy_backing: bool = True,
+    always_clone: bool = False,
 ) -> list[Any]:
-    """Broadcast a B=1 Inkling `list[CacheList(kv, ArraysCache(4))]` cleanly to B=`batch_size`."""
+    """Broadcast/clone a B=1 Inkling `list[CacheList(kv, ArraysCache(4))]` cleanly to B=`batch_size`."""
     from mlx_lm.models.cache import ArraysCache, CacheList, KVCache, RotatingKVCache
     from .kv_cache import HadamardQuantKVCache, QuantRotatingKVCache
 
-    if batch_size == 1:
+    if batch_size == 1 and not always_clone:
         return list(caches)
 
     def _rep(a: mx.array | None) -> mx.array | None:
-        return None if a is None else mx.repeat(a, batch_size, axis=0)
+        if a is None:
+            return None
+        return mx.array(a) if batch_size == 1 else mx.repeat(a, batch_size, axis=0)
 
     out_list: list[Any] = []
     for cl in caches:

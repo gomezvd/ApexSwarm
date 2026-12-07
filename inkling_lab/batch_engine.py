@@ -240,6 +240,9 @@ class ContinuousBatchEngine:
         use_suffix: bool = False,
         photon_drafter: Any | None = None,
         photon_adaptive_k: bool = False,
+        ipc_nvme_dir: str | None = None,
+        ipc_encryption_key: bytes | str | None = None,
+        ipc_model_sig: str = "inkling-2-mini",
     ):
         self.model = model
         self.tok = tok
@@ -291,6 +294,19 @@ class ContinuousBatchEngine:
         self.convex_last_global_kv_mb: float = 0.0
         self.convex_last_compression_vs_bf16: float = 1.0
         self.convex_last_agg_tps: float = 0.0
+        # Vía 8: 3-Tier Content-Addressed IPC-PHOTON Radix Cache (VRAM Tier-0 + NVMe k8v4 + Fork-on-Query)
+        self.ipc_radix: Any | None = None
+        if self.kv_mode in ("convex", "tiered_convex") and self.enable_prefix_cache:
+            import os as _os
+            from .ipc_photon import IPCPhotonRadixCache
+
+            _nvme = ipc_nvme_dir if ipc_nvme_dir is not None else (_os.environ.get("APEX_IPC_PHOTON_DIR", "").strip() or None)
+            self.ipc_radix = IPCPhotonRadixCache(
+                nvme_dir=_nvme,
+                max_ram_entries=self.max_prefix_entries,
+                encryption_key=ipc_encryption_key,
+                model_sig=ipc_model_sig,
+            )
         self.prefix_hits: int = 0
         self.prefix_misses: int = 0
         self.prefix_tree_extensions: int = 0
@@ -698,23 +714,107 @@ class ContinuousBatchEngine:
                 self._run_convex_batch([r], t_batch0)
             return
 
-        # Execute either N=1 or aligned shared-prefix B=N batch!
+        # Execute either N=1 or aligned shared-prefix B=N batch (with IPC-PHOTON 3-Tier Fork-on-Query)!
+        from .ipc_photon import snap_left_aligned_prefix_len
+
         stats_list = [GenStats(prompt_tokens=len(r.prompt_ids)) for r in pending]
         try:
-            caches_b1 = self.model.make_cache(
-                kv_mode=self.kv_mode, sliding_kv_mode=self.single_sliding_kv_mode
-            )
             prompt_len = len(pending[0].prompt_ids)
+            combined_q = " ".join(dict.fromkeys(_extract_query(r) for r in pending if _extract_query(r)))
 
-            if n_reqs == 1:
-                req0 = pending[0]
-                q_text = _extract_query(req0)
-                q_tail = min(256, max(64, prompt_len // 8)) if prompt_len > 768 else prompt_len
-                doc_end = max(0, prompt_len - q_tail)
-                if doc_end > 0:
-                    if use_kva and doc_end >= 4096:
+            # --- FAST PATH: IPC-PHOTON Tier-0 RAM or Tier-2 NVMe Restart Hit -> Copy-on-Write Fork-on-Query! ---
+            hit_entry = None
+            matched_len = 0
+            if self.ipc_radix is not None and prompt_len > 256:
+                cand_entry, cand_len, _hit_kind = self.ipc_radix.lookup_longest_prefix(
+                    pending[0].prompt_ids, tokenizer=self.tok, min_match_tokens=256
+                )
+                if cand_entry is not None and cand_len < prompt_len:
+                    if n_reqs == 1 or cand_len <= len(lcp):
+                        hit_entry = cand_entry
+                        matched_len = cand_len
+
+            if hit_entry is not None:
+                self.prefix_hits += 1
+                self.prefix_delta_tokens_saved += matched_len * n_reqs
+                caches_b, promoted, _fork_info = self.ipc_radix.fork_for_query(
+                    hit_entry,
+                    combined_q,
+                    batch_size=n_reqs,
+                    top_k=4 if n_reqs > 1 else 3,
+                    halo_blocks=1,
+                )
+                if promoted:
+                    self.convex_total_promotions += 1
+                    self.convex_last_promoted_blocks = list(promoted)
+
+                suf_mat = [r.prompt_ids[matched_len:] for r in pending]
+                x_suf = mx.array(suf_mat, dtype=mx.int32)
+                logits = None
+                for s0 in range(0, x_suf.shape[1], 512):
+                    logits = self.model(x_suf[:, s0 : min(x_suf.shape[1], s0 + 512)], cache=caches_b)
+                    mx.eval(logits)
+            else:
+                if self.ipc_radix is not None and prompt_len > 256:
+                    self.prefix_misses += 1
+                caches_b1 = self.model.make_cache(
+                    kv_mode=self.kv_mode, sliding_kv_mode=self.single_sliding_kv_mode
+                )
+
+                if n_reqs == 1:
+                    req0 = pending[0]
+                    q_text = _extract_query(req0)
+                    if self.ipc_radix is not None and prompt_len > 768:
+                        trail_w = min(256, max(96, prompt_len // 32))
+                        doc_end = snap_left_aligned_prefix_len(
+                            prompt_len, block_size=32, trailing_window=trail_w, min_cache_tokens=256
+                        )
+                    else:
+                        q_tail = min(256, max(64, prompt_len // 8)) if prompt_len > 768 else prompt_len
+                        doc_end = max(0, prompt_len - q_tail)
+
+                    if doc_end > 0:
+                        if use_kva and doc_end >= 4096:
+                            self.model.prefill_kva(
+                                req0.prompt_ids[:doc_end],
+                                caches_b1,
+                                mode="coda_slide_skip",
+                                chunk_size=512,
+                                exact_suffix=512,
+                                min_prompt=4096,
+                            )
+                        else:
+                            x_doc = mx.array([req0.prompt_ids[:doc_end]], dtype=mx.int32)
+                            for s0 in range(0, doc_end, 512):
+                                lg = self.model(x_doc[:, s0 : min(doc_end, s0 + 512)], cache=caches_b1)
+                                mx.eval(lg)
+                        # Commit CLEAN UNPROMOTED Tier-0 + NVMe k8v4 BEFORE per-query promotion!
+                        if self.ipc_radix is not None and doc_end >= 256:
+                            self.ipc_radix.commit_prefix(
+                                req0.prompt_ids[:doc_end], caches_b1, tokenizer=self.tok
+                            )
+                        promoted = promote_convex_blocks_for_query(
+                            caches_b1, req0.prompt_ids[:doc_end], self.tok, q_text, top_k=3, halo_blocks=1
+                        )
+                        if promoted:
+                            self.convex_total_promotions += 1
+                            self.convex_last_promoted_blocks = list(promoted)
+                    else:
+                        promoted = []
+
+                    x_suf = mx.array([req0.prompt_ids[doc_end:]], dtype=mx.int32)
+                    logits = None
+                    for s0 in range(0, x_suf.shape[1], 512):
+                        logits = self.model(x_suf[:, s0 : min(x_suf.shape[1], s0 + 512)], cache=caches_b1)
+                        mx.eval(logits)
+                    caches_b = caches_b1
+                else:
+                    # Shared-prefix B=1 prefill ONCE + commit clean Tier-0/NVMe + promote + broadcast to B=N!
+                    prefix_len = min(len(lcp), max(0, prompt_len - 1))
+                    shared_prefix = lcp[:prefix_len]
+                    if use_kva and prefix_len >= 4096:
                         self.model.prefill_kva(
-                            req0.prompt_ids[:doc_end],
+                            shared_prefix,
                             caches_b1,
                             mode="coda_slide_skip",
                             chunk_size=512,
@@ -722,62 +822,31 @@ class ContinuousBatchEngine:
                             min_prompt=4096,
                         )
                     else:
-                        x_doc = mx.array([req0.prompt_ids[:doc_end]], dtype=mx.int32)
-                        for s0 in range(0, doc_end, 512):
-                            lg = self.model(x_doc[:, s0 : min(doc_end, s0 + 512)], cache=caches_b1)
+                        x_pre = mx.array([shared_prefix], dtype=mx.int32)
+                        for s0 in range(0, prefix_len, 512):
+                            lg = self.model(x_pre[:, s0 : min(prefix_len, s0 + 512)], cache=caches_b1)
                             mx.eval(lg)
+
+                    if self.ipc_radix is not None and prefix_len >= 256:
+                        self.ipc_radix.commit_prefix(shared_prefix, caches_b1, tokenizer=self.tok)
+
                     promoted = promote_convex_blocks_for_query(
-                        caches_b1, req0.prompt_ids[:doc_end], self.tok, q_text, top_k=3, halo_blocks=1
+                        caches_b1, shared_prefix, self.tok, combined_q, top_k=4, halo_blocks=1
                     )
                     if promoted:
                         self.convex_total_promotions += 1
                         self.convex_last_promoted_blocks = list(promoted)
-                else:
-                    promoted = []
 
-                x_suf = mx.array([req0.prompt_ids[doc_end:]], dtype=mx.int32)
-                logits = None
-                for s0 in range(0, x_suf.shape[1], 512):
-                    logits = self.model(x_suf[:, s0 : min(x_suf.shape[1], s0 + 512)], cache=caches_b1)
-                    mx.eval(logits)
-                caches_b = caches_b1
-            else:
-                # Shared-prefix B=1 prefill ONCE + auto Byte-Engram promotion ONCE + broadcast to B=N!
-                prefix_len = min(len(lcp), max(0, prompt_len - 1))
-                shared_prefix = lcp[:prefix_len]
-                if use_kva and prefix_len >= 4096:
-                    self.model.prefill_kva(
-                        shared_prefix,
-                        caches_b1,
-                        mode="coda_slide_skip",
-                        chunk_size=512,
-                        exact_suffix=512,
-                        min_prompt=4096,
-                    )
-                else:
-                    x_pre = mx.array([shared_prefix], dtype=mx.int32)
-                    for s0 in range(0, prefix_len, 512):
-                        lg = self.model(x_pre[:, s0 : min(prefix_len, s0 + 512)], cache=caches_b1)
-                        mx.eval(lg)
+                    caches_b = broadcast_inkling_cache(caches_b1, n_reqs, copy_backing=False)
+                    del caches_b1
 
-                combined_q = " ".join(dict.fromkeys(_extract_query(r) for r in pending if _extract_query(r)))
-                promoted = promote_convex_blocks_for_query(
-                    caches_b1, shared_prefix, self.tok, combined_q, top_k=4, halo_blocks=1
-                )
-                if promoted:
-                    self.convex_total_promotions += 1
-                    self.convex_last_promoted_blocks = list(promoted)
-
-                caches_b = broadcast_inkling_cache(caches_b1, n_reqs, copy_backing=False)
-                del caches_b1
-
-                # Batched suffix prefill across all N lanes (all have identical suffix length > 0!)
-                suf_mat = [r.prompt_ids[prefix_len:] for r in pending]
-                x_suf = mx.array(suf_mat, dtype=mx.int32)
-                logits = None
-                for s0 in range(0, x_suf.shape[1], 512):
-                    logits = self.model(x_suf[:, s0 : min(x_suf.shape[1], s0 + 512)], cache=caches_b)
-                    mx.eval(logits)
+                    # Batched suffix prefill across all N lanes (all have identical suffix length > 0!)
+                    suf_mat = [r.prompt_ids[prefix_len:] for r in pending]
+                    x_suf = mx.array(suf_mat, dtype=mx.int32)
+                    logits = None
+                    for s0 in range(0, x_suf.shape[1], 512):
+                        logits = self.model(x_suf[:, s0 : min(x_suf.shape[1], s0 + 512)], cache=caches_b)
+                        mx.eval(logits)
 
             # Record ConvexKV memory telemetry
             glob_mb = _global_kv_bytes(caches_b) / 1e6
@@ -1420,6 +1489,11 @@ class ContinuousBatchEngine:
                 "last_compression_vs_bf16": round(self.convex_last_compression_vs_bf16, 2),
                 "last_aggregate_tps": round(self.convex_last_agg_tps, 1),
             },
+            "ipc_photon": (
+                self.ipc_radix.stats()
+                if self.ipc_radix is not None
+                else {"enabled": False}
+            ),
             "lanes": lane_rows,
         }
 

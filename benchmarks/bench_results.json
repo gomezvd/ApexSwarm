@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-07T19:18:00+01:00",
+  "updated_at": "2026-12-07T19:40:00+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -6215,6 +6215,113 @@
         ],
         "peak_agg_tps": 645.9
       }
+    },
+    {
+      "record_id": "v3_m5max-128gb-tb_full_subset-3p_qwen4-35b-a3b-ud-q4-k-xl-dflash2-direct-splash-1-7-7",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T19:27:21",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "baseline-solo",
+        "git_commit": "n/a (solo)",
+        "engine": "Splash 1.7.7"
+      },
+      "stack": {
+        "topology": "solo",
+        "label": "Qwen4-35B-A3B UD-Q4_K_XL DFlash2 Direct (Splash 1.7.7)",
+        "model_id": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL"
+      },
+      "suite": {
+        "id": "v3.1-extreme",
+        "profile": "full",
+        "scope": "subset-3p",
+        "tasks_count": 4,
+        "thinking_mode": "off"
+      },
+      "metrics": {
+        "score": 44.4,
+        "max_score": 100.0,
+        "earned_pts": 8.0,
+        "raw_max_pts": 18.0,
+        "tier": "C-Tier (Básico)",
+        "speed_tier": "⚡ Ultrafast (300+)",
+        "decode_tok_s": 305.89,
+        "wall_tok_s": 300.37,
+        "ttft_ms": 95.3,
+        "wall_sec": 38.37,
+        "efficiency_index": 39.44,
+        "pillars": {
+          "A_logic": null,
+          "B_algo": 0.0,
+          "C_debug": 100.0,
+          "D_swe": 37.5,
+          "E_math": null,
+          "F_agentic": null
+        }
+      }
+    },
+    {
+      "record_id": "lanes_m5max-128gb-tb_qwen4-35b-a3b-ud-q4-k-xl-dflash2-splash-1-7-7-1l-8l-shootout",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T00:25:00+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "engine-microbench",
+        "git_commit": "03c80a2",
+        "engine": "Splash 1.7.7 (PLE-RAM, int8-KV, activations=auto)"
+      },
+      "stack": {
+        "topology": "engine-scaling",
+        "label": "Qwen4-35B-A3B UD-Q4_K_XL + DFlash2 (Splash 1.7.7 · 1L..8L Shootout)",
+        "model_id": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL"
+      },
+      "suite": {
+        "id": "engine-lanes-scaling",
+        "profile": "1L..20L",
+        "scope": "throughput",
+        "tasks_count": 3
+      },
+      "metrics": {
+        "scaling": [
+          {
+            "lanes": 1,
+            "agg_wall_tps": 293.4,
+            "mean_lane_dec_tps": 299.7,
+            "worst_lane_dec_tps": 299.7,
+            "med_ttft_s": 0.032,
+            "rss_gb": 36.0
+          },
+          {
+            "lanes": 4,
+            "agg_wall_tps": 647.6,
+            "mean_lane_dec_tps": 173.8,
+            "worst_lane_dec_tps": 168.1,
+            "med_ttft_s": 0.116,
+            "rss_gb": 36.0
+          },
+          {
+            "lanes": 8,
+            "agg_wall_tps": 902.4,
+            "mean_lane_dec_tps": 122.1,
+            "worst_lane_dec_tps": 116.4,
+            "med_ttft_s": 0.141,
+            "rss_gb": 36.0
+          }
+        ],
+        "peak_agg_tps": 902.4
+      }
     }
   ],
   "photon_experiments": [
@@ -7118,6 +7225,192 @@
               "ECO48-16384-KVA9\"\n# [Lane 01] Question: What is "
             ],
             "kva_prefill": "coda_slide_skip"
+          }
+        ]
+      }
+    },
+    {
+      "id": "photon-via8-ipc-photon-16k-m5max-2026-12-07",
+      "date": "2026-12-07T19:40:00+01:00",
+      "machine": "MacBook-Pro-de-Victor.local (tb)",
+      "chip": "Apple M5 Max · 128 GB",
+      "apex_commit": "277d427+",
+      "engine": "MLX 0.32.2 GPU + ContinuousBatchEngine + IPCPhotonRadixCache (Clean-Room)",
+      "pytest_verified": "135/135 PASS (13 suites)",
+      "summary": "Vía 8 (IPC-PHOTON): 4-Zone Append-Only Prefix Compiler + Cache-Bust Auditor + 3-Tier Content-Addressed Implicit Radix Cache (VRAM Tier-0 + NVMe k8v4 per-block spill) + Copy-on-Write Fork-on-Query on real Inkling-2-Mini (17,028 tokens, 3 independent cold needles at 20%/50%/78% depth). Warm Tier-0 TTFT: 550.2 ms (42.23x vs Turn-1 cold+spill, ~20.7x vs raw 11.4s cold prefill), Full Cold Restart from NVMe TTFT: 575.2 ms (40.40x vs Turn-1, ~19.8x vs raw cold prefill), 1.30 MB / 4.6 ms per-block NVMe restore, 98.47% prefix skipped, 21.05x global KV compression, 19/19 (100%) exact cold needle recall, 17.40-21.63 GB peak GPU RAM (Eco-48GB verified!).",
+      "via_8_ipc_photon_16k": {
+        "benchmark": "via8_ipc_photon_16k_cold_warm_restart",
+        "model": "thinkingmachines/Inkling-2-Mini",
+        "weights_gb": 16.24,
+        "doc_tokens": 16992,
+        "nvme_store_mb": 347.73,
+        "four_zone_cache_bust_audit": {
+          "cache_healthy": true,
+          "busted_zone": "none",
+          "common_prefix_chars": 246,
+          "prev_static_chars": 228,
+          "prefix_hit_ratio": 1.0,
+          "first_diff_char": 246,
+          "warnings": []
+        },
+        "total_needle_hits": "19/19",
+        "runs": [
+          {
+            "label": "turn1_cold_n1_alpha",
+            "n_lanes": 1,
+            "prompt_tokens": 17028,
+            "ttft_ms": 23237.1,
+            "wall_sec": 24.572,
+            "aggregate_tok_s": 17.4,
+            "global_kv_mb": 26.5,
+            "compression_vs_bf16": 21.05,
+            "peak_gpu_gb": 19.22,
+            "fits_48gb_eco": true,
+            "promoted_blocks": [
+              102,
+              103,
+              104
+            ],
+            "needle_hits": 1,
+            "needle_total": 1,
+            "needle_accuracy": 1.0,
+            "ipc_tier0_hits": 0,
+            "ipc_nvme_hits": 0,
+            "ipc_tokens_skipped": 0,
+            "ipc_fork_ms": 0.0,
+            "ipc_nvme_restore_ms": 0.0,
+            "ipc_nvme_mb_read": 0.0,
+            "ipc_nvme_mb_written": 347.702,
+            "sample_outputs": [
+              "IPC-ALPHA-20PCT-K7\"\n# [Lane 00] Question: What i"
+            ],
+            "speedup_vs_cold": 1.0
+          },
+          {
+            "label": "turn2_warm_tier0_n1_beta",
+            "n_lanes": 1,
+            "prompt_tokens": 17028,
+            "ttft_ms": 550.2,
+            "wall_sec": 1.706,
+            "aggregate_tok_s": 20.2,
+            "global_kv_mb": 26.5,
+            "compression_vs_bf16": 21.05,
+            "peak_gpu_gb": 17.48,
+            "fits_48gb_eco": true,
+            "promoted_blocks": [
+              261,
+              262,
+              263
+            ],
+            "needle_hits": 1,
+            "needle_total": 1,
+            "needle_accuracy": 1.0,
+            "ipc_tier0_hits": 1,
+            "ipc_nvme_hits": 0,
+            "ipc_tokens_skipped": 16768,
+            "ipc_fork_ms": 10.86,
+            "ipc_nvme_restore_ms": 4.6,
+            "ipc_nvme_mb_read": 1.301,
+            "ipc_nvme_mb_written": 347.702,
+            "sample_outputs": [
+              "IPC-BETA-50PCT-M9\"\n# [Lane 00] Question: What is"
+            ],
+            "speedup_vs_cold": 42.23
+          },
+          {
+            "label": "turn3_warm_tier0_n8_gamma",
+            "n_lanes": 8,
+            "prompt_tokens": 17028,
+            "ttft_ms": 2717.1,
+            "wall_sec": 5.389,
+            "aggregate_tok_s": 69.5,
+            "global_kv_mb": 212.02,
+            "compression_vs_bf16": 21.05,
+            "peak_gpu_gb": 21.63,
+            "fits_48gb_eco": true,
+            "promoted_blocks": [
+              410,
+              411,
+              412
+            ],
+            "needle_hits": 8,
+            "needle_total": 8,
+            "needle_accuracy": 1.0,
+            "ipc_tier0_hits": 2,
+            "ipc_nvme_hits": 0,
+            "ipc_tokens_skipped": 33536,
+            "ipc_fork_ms": 69.82,
+            "ipc_nvme_restore_ms": 4.12,
+            "ipc_nvme_mb_read": 2.603,
+            "ipc_nvme_mb_written": 347.702,
+            "sample_outputs": [
+              "IPC-GAMMA-78PCT-Q4\"\n# [Lane 00] Question: What i",
+              "IPC-GAMMA-78PCT-Q4\"\n# [Lane 02] Question: What i"
+            ],
+            "speedup_vs_cold": 8.55
+          },
+          {
+            "label": "turn4_restart_nvme_n1_alpha",
+            "n_lanes": 1,
+            "prompt_tokens": 17028,
+            "ttft_ms": 575.2,
+            "wall_sec": 1.669,
+            "aggregate_tok_s": 21.2,
+            "global_kv_mb": 26.5,
+            "compression_vs_bf16": 21.05,
+            "peak_gpu_gb": 17.4,
+            "fits_48gb_eco": true,
+            "promoted_blocks": [
+              102,
+              103,
+              104
+            ],
+            "needle_hits": 1,
+            "needle_total": 1,
+            "needle_accuracy": 1.0,
+            "ipc_tier0_hits": 0,
+            "ipc_nvme_hits": 1,
+            "ipc_tokens_skipped": 16768,
+            "ipc_fork_ms": 9.8,
+            "ipc_nvme_restore_ms": 3.98,
+            "ipc_nvme_mb_read": 129.498,
+            "ipc_nvme_mb_written": 0.0,
+            "sample_outputs": [
+              "IPC-ALPHA-20PCT-K7\"\n# [Lane 00] Question: What i"
+            ],
+            "speedup_vs_cold": 40.4
+          },
+          {
+            "label": "turn5_postrestart_n8_beta",
+            "n_lanes": 8,
+            "prompt_tokens": 17028,
+            "ttft_ms": 2465.0,
+            "wall_sec": 5.072,
+            "aggregate_tok_s": 71.0,
+            "global_kv_mb": 212.02,
+            "compression_vs_bf16": 21.05,
+            "peak_gpu_gb": 21.62,
+            "fits_48gb_eco": true,
+            "promoted_blocks": [
+              261,
+              262,
+              263
+            ],
+            "needle_hits": 8,
+            "needle_total": 8,
+            "needle_accuracy": 1.0,
+            "ipc_tier0_hits": 1,
+            "ipc_nvme_hits": 1,
+            "ipc_tokens_skipped": 33536,
+            "ipc_fork_ms": 23.73,
+            "ipc_nvme_restore_ms": 4.09,
+            "ipc_nvme_mb_read": 130.799,
+            "ipc_nvme_mb_written": 0.0,
+            "sample_outputs": [
+              "IPC-BETA-50PCT-M9\"\n# [Lane 00] Question: What is",
+              "IPC-BETA-50PCT-M9\"\n# [Lane 01] Question: What is"
+            ],
+            "speedup_vs_cold": 9.43
           }
         ]
       }
