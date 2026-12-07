@@ -30,6 +30,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 import hashlib
 import os
+from pathlib import Path
 import re
 import time
 from typing import Any
@@ -37,7 +38,7 @@ from typing import Any
 import aiohttp
 
 VALID_POLICIES = ("conservative", "balanced", "aggressive")
-VALID_MODES = ("auto", "openai_1tok", "semif", "decisions")
+VALID_MODES = ("auto", "openai_1tok", "semif", "decisions", "photon")
 
 # Calibrated SemIf softmax thresholds on Qwen3.5-4B-4bit / 8bit (E[diff] in [1.0, 4.0])
 POLICY_THRESHOLDS: dict[str, tuple[float, float, float]] = {
@@ -142,7 +143,7 @@ JEV_ROUTER_QUESTIONS: list[dict[str, Any]] = [
 
 @dataclass(frozen=True)
 class JevRouteResult:
-    route: str  # "fast_direct" | "hybrid_cascade" | "strong_direct"
+    route: str  # "fast_direct" | "hybrid_cascade" | "strong_direct" | "specialist_rescue"
     e_diff: float
     p_verifiable: float
     latency_ms: float
@@ -150,6 +151,9 @@ class JevRouteResult:
     mode: str = "openai_1tok"
     cached: bool = False
     probs: dict[str, dict[str, float]] = field(default_factory=dict)
+    intent: str | None = None
+    death_spiral_prob: float = 0.0
+    compressed_units: int = 0
 
 
 def _extract_text(content: Any) -> str:
@@ -223,9 +227,58 @@ def decide_jev_route(
     *,
     policy: str = "balanced",
     prompt_chars: int | None = None,
+    jev_mode: str | None = None,
 ) -> tuple[str, float, float]:
-    """Compute (route_mode, e_diff, p_verifiable) from SemIf softmax probability maps."""
+    """Compute (route_mode, e_diff, p_verifiable) from SemIf or PHOTON-JEV probability maps."""
     pol = policy if policy in POLICY_THRESHOLDS else "balanced"
+
+    # PHOTON-JEV hierarchical encoder probability map path
+    is_photon = (jev_mode == "photon") or (
+        "complexity" not in probs and ("photon_route" in probs or "route" in probs)
+    )
+    if is_photon:
+        r_map = probs.get("photon_route") or probs.get("route") or {}
+        p_fast = float(r_map.get("fast_direct", 0.0))
+        p_hyb = float(r_map.get("hybrid_cascade", 0.0))
+        p_strong = float(r_map.get("strong_direct", 0.0))
+        p_rescue = float(r_map.get("specialist_rescue", 0.0))
+        r_sum = p_fast + p_hyb + p_strong + p_rescue
+        if r_sum <= 1e-6:
+            return "strong_direct", 4.0, 0.0
+        p_fast /= r_sum
+        p_hyb /= r_sum
+        p_strong /= r_sum
+        p_rescue /= r_sum
+
+        i_map = probs.get("intent") or {}
+        s_map = probs.get("death_spiral") or {}
+        p_spiral = float(s_map.get("prob", 0.0))
+        base_spiral_thr = float(s_map.get("threshold", 0.5))
+
+        e_diff = 1.0 * p_fast + 2.3 * p_hyb + 3.5 * p_strong + 4.0 * p_rescue
+        p_verif = min(
+            1.0,
+            max(0.0, p_hyb + 0.45 * float(i_map.get("code_hard", 0.0)) + 0.20 * p_rescue),
+        )
+
+        if pol == "conservative":
+            fast_min = 0.65
+            spiral_thr = max(0.35, base_spiral_thr - 0.10)
+        elif pol == "aggressive":
+            fast_min = 0.38
+            spiral_thr = min(0.80, base_spiral_thr + 0.10)
+        else:
+            fast_min = 0.48
+            spiral_thr = base_spiral_thr
+
+        if p_spiral >= spiral_thr or (p_rescue >= max(p_fast, p_hyb, p_strong) and p_rescue >= 0.45):
+            return "specialist_rescue", round(e_diff, 3), round(p_verif, 3)
+        if p_fast >= fast_min and p_fast >= max(p_hyb, p_strong):
+            return "fast_direct", round(e_diff, 3), round(p_verif, 3)
+        if p_hyb >= p_strong and p_hyb >= 0.35:
+            return "hybrid_cascade", round(e_diff, 3), round(p_verif, 3)
+        return "strong_direct", round(e_diff, 3), round(p_verif, 3)
+
     t_fast, t_strong, verif_min = POLICY_THRESHOLDS[pol]
 
     # Tiny helper boost: allow <=260-char simple helpers (like chunk_list at E[diff]=2.00) into fast_direct
@@ -286,11 +339,24 @@ def should_skip_jev(body: dict[str, Any], heuristic_decision: Any) -> bool:
         "image_gen_turn",
     ):
         return True
-    if reason.startswith(("clean_tool_continuation:", "tool_error_recovery:", "death_spiral:", "death_spiral_rescue:")):
+    if reason.startswith(("clean_tool_continuation:", "bugfix_read_continuation:", "tool_error_recovery:", "death_spiral:", "death_spiral_rescue:")):
         return True
     p_kind = str(getattr(heuristic_decision, "problem_kind", "") or "")
-    if not (body.get("tools") or []) and p_kind in ("web_app", "svg", "research", "image_gen"):
+    _tools_jev = body.get("tools") or []
+    if not _tools_jev and p_kind in ("web_app", "svg", "research", "image_gen", "patch"):
         return True
+    if not _tools_jev:
+        _last_user_len = 0
+        for _m in reversed(body.get("messages") or []):
+            if isinstance(_m, dict) and _m.get("role") == "user":
+                _mc = _m.get("content")
+                if isinstance(_mc, str):
+                    _last_user_len = len(_mc)
+                elif isinstance(_mc, list):
+                    _last_user_len = sum(len(str(x.get("text") or "")) for x in _mc if isinstance(x, dict))
+                break
+        if _last_user_len >= 12000:
+            return True
     effort = str(body.get("reasoning_effort") or "").strip().lower()
     if effort in ("none", "off", "minimal", "high", "xhigh", "max"):
         return True
@@ -320,12 +386,23 @@ def apply_jev_override(
     tag = f"jev:{jev_res.route}(d={jev_res.e_diff:.2f},v={jev_res.p_verifiable:.2f})"
 
     if jev_res.route == "fast_direct":
-        if not tools and p_kind in ("web_app", "svg", "research", "image_gen"):
-            lanes_pick = min(default_deep_lanes, 6 if p_kind == "svg" else 8)
+        _last_user_len_ovr = 0
+        if not tools:
+            for _m in reversed(body.get("messages") or []):
+                if isinstance(_m, dict) and _m.get("role") == "user":
+                    _mc = _m.get("content")
+                    if isinstance(_mc, str):
+                        _last_user_len_ovr = len(_mc)
+                    elif isinstance(_mc, list):
+                        _last_user_len_ovr = sum(len(str(x.get("text") or "")) for x in _mc if isinstance(x, dict))
+                    break
+        if not tools and (p_kind in ("web_app", "svg", "research", "image_gen", "patch") or _last_user_len_ovr >= 12000):
+            lanes_pick = min(default_deep_lanes, 6 if p_kind == "svg" else 8) if p_kind in ("web_app", "svg", "research") else default_deep_lanes
+            preserve_tag = p_kind if p_kind in ("web_app", "svg", "research", "image_gen", "patch") else "longctx"
             return route_decision_cls(
                 tier="apex_deep",
                 lanes=lanes_pick,
-                reason=f"{tag}:preserved_{p_kind}",
+                reason=f"{tag}:preserved_{preserve_tag}",
                 problem_kind=p_kind,
                 route_mode="strong_direct",
                 use_fast_wave1a=False,
@@ -363,6 +440,27 @@ def apply_jev_override(
             use_fast_wave1a=allow_fast_w1a,
         )
 
+    if jev_res.route == "specialist_rescue":
+        rescue_tag = f"{tag}:spiral={jev_res.death_spiral_prob:.2f}" if jev_res.death_spiral_prob > 0.0 else tag
+        if tools:
+            lanes_pick = max(3, min(default_tool_lanes, 6))
+            return route_decision_cls(
+                tier="tool_swarm",
+                lanes=lanes_pick,
+                reason=rescue_tag,
+                problem_kind=p_kind,
+                route_mode="specialist_rescue",
+                use_fast_wave1a=False,
+            )
+        return route_decision_cls(
+            tier="apex_deep",
+            lanes=default_deep_lanes,
+            reason=rescue_tag,
+            problem_kind=p_kind,
+            route_mode="specialist_rescue",
+            use_fast_wave1a=False,
+        )
+
     # strong_direct: skip fast backend completely and go straight to strong brain at full depth!
     if tools:
         return route_decision_cls(
@@ -388,6 +486,20 @@ def apply_jev_override(
     )
 
 
+def _discover_default_photon_dir() -> str | None:
+    """Locate bundled or locally trained PHOTON-JEV checkpoint directory if present."""
+    repo_root = Path(__file__).resolve().parent.parent
+    candidates = [
+        repo_root / "assets" / "photon_jev",
+        repo_root / "output" / "photon_jev",
+        repo_root.parent / "assets" / "photon_jev",
+    ]
+    for cand in candidates:
+        if (cand / "config.json").is_file() and (cand / "model.safetensors").is_file():
+            return str(cand)
+    return None
+
+
 class JevRouterClient:
     """Fail-open async System-1 Jev router supporting both unified OpenAI 1-token and SemIf `/score_shared`."""
 
@@ -401,20 +513,40 @@ class JevRouterClient:
         timeout_s: float | None = None,
         cooldown_s: float = 15.0,
         cache_size: int = 256,
+        photon_dir: str | os.PathLike[str] | None = None,
     ) -> None:
         ep = endpoint.rstrip("/") if endpoint else None
-        self.endpoint = ep if (ep and ep.lower() not in ("off", "none", "disabled")) else None
+        is_photon_sentinel = bool(ep and ep.lower() == "photon")
+        self.endpoint = (
+            ep
+            if (ep and ep.lower() not in ("off", "none", "disabled", "photon"))
+            else None
+        )
         self.model = model or "qwen35-4b"
+        env_photon_dir = os.environ.get("APEX_PHOTON_JEV_DIR", "").strip() or None
         raw_mode = (mode or "auto").strip().lower()
         if raw_mode not in VALID_MODES:
             raw_mode = "auto"
         if raw_mode == "auto":
-            if self.endpoint and (self.endpoint.endswith("/score_shared") or ":8099" in self.endpoint):
+            if is_photon_sentinel or (photon_dir is not None) or (not self.endpoint and env_photon_dir):
+                self.mode = "photon"
+            elif self.endpoint and (self.endpoint.endswith("/score_shared") or ":8099" in self.endpoint):
                 self.mode = "semif"
             else:
                 self.mode = "openai_1tok"
         else:
             self.mode = raw_mode
+        if photon_dir is not None:
+            self.photon_dir = os.fspath(photon_dir)
+        elif self.mode == "photon":
+            if "APEX_PHOTON_JEV_DIR" in os.environ:
+                self.photon_dir = env_photon_dir
+            else:
+                self.photon_dir = _discover_default_photon_dir()
+        else:
+            self.photon_dir = None
+        self._photon_classifier: Any | None = None
+        self._photon_load_failed: bool = False
         pol = (policy or "balanced").strip().lower()
         self.policy = pol if pol in VALID_POLICIES else "balanced"
         env_to = os.environ.get("APEX_JEV_TIMEOUT_S", "").strip()
@@ -424,8 +556,37 @@ class JevRouterClient:
         self._cache: OrderedDict[str, JevRouteResult] = OrderedDict()
         self._down_until: float = 0.0
 
+    def _photon_dir_ready(self) -> bool:
+        if self._photon_classifier is not None:
+            return True
+        if self._photon_load_failed or not self.photon_dir:
+            return False
+        return (
+            os.path.isfile(os.path.join(self.photon_dir, "config.json"))
+            and os.path.isfile(os.path.join(self.photon_dir, "model.safetensors"))
+        )
+
+    def _ensure_photon_classifier(self) -> Any | None:
+        if self._photon_classifier is not None:
+            return self._photon_classifier
+        if self._photon_load_failed or not self.photon_dir:
+            return None
+        if not self._photon_dir_ready():
+            self._photon_load_failed = True
+            return None
+        try:
+            from inkling_lab.photon_jev import PhotonJevClassifier
+
+            self._photon_classifier = PhotonJevClassifier.load(self.photon_dir)
+            return self._photon_classifier
+        except Exception:
+            self._photon_load_failed = True
+            return None
+
     @property
     def enabled(self) -> bool:
+        if self.mode == "photon" and self._photon_dir_ready():
+            return True
         return bool(self.endpoint)
 
     def _cache_key(self, state: str) -> str:
@@ -594,12 +755,87 @@ class JevRouterClient:
             probs=probs,
         )
 
+    def _classify_photon(
+        self,
+        body: dict[str, Any],
+        prompt_chars: int,
+    ) -> JevRouteResult | None:
+        clf = self._ensure_photon_classifier()
+        if clf is None:
+            return None
+        try:
+            out = clf.classify_messages(body.get("messages") or [], body)
+        except Exception:
+            return None
+        probs: dict[str, dict[str, float]] = {
+            "photon_route": dict(out.get("route_probs") or {}),
+            "intent": dict(out.get("intent_probs") or {}),
+            "death_spiral": {
+                "prob": float(out.get("death_spiral_prob", 0.0)),
+                "threshold": float(getattr(clf.config, "death_spiral_threshold", 0.5)),
+            },
+        }
+        route, e_diff, p_verif = decide_jev_route(
+            probs,
+            policy=self.policy,
+            prompt_chars=prompt_chars,
+            jev_mode="photon",
+        )
+        return JevRouteResult(
+            route=route,
+            e_diff=e_diff,
+            p_verifiable=p_verif,
+            latency_ms=float(out.get("latency_ms", 0.0)),
+            policy=self.policy,
+            mode="photon",
+            probs=probs,
+            intent=str(out.get("intent") or "general"),
+            death_spiral_prob=float(out.get("death_spiral_prob", 0.0)),
+            compressed_units=int(out.get("compressed_units", 0)),
+        )
+
     async def classify(
         self,
         body: dict[str, Any],
-        session: aiohttp.ClientSession,
+        session: aiohttp.ClientSession | None = None,
     ) -> JevRouteResult | None:
-        if not self.endpoint:
+        last_user = ""
+        for m in reversed(body.get("messages") or []):
+            if m.get("role") == "user":
+                last_user = _extract_text(m.get("content")).strip()
+                break
+        prompt_chars = len(last_user)
+
+        if self.mode == "photon":
+            if self._ensure_photon_classifier() is not None:
+                from inkling_lab.photon_jev import format_messages_for_photon
+
+                full_state = format_messages_for_photon(body.get("messages") or [], body)
+                ck = self._cache_key(full_state)
+                cached = self._cache_get(ck)
+                if cached is not None:
+                    return JevRouteResult(
+                        route=cached.route,
+                        e_diff=cached.e_diff,
+                        p_verifiable=cached.p_verifiable,
+                        latency_ms=0.0,
+                        policy=cached.policy,
+                        mode=cached.mode,
+                        cached=True,
+                        probs=cached.probs,
+                        intent=cached.intent,
+                        death_spiral_prob=cached.death_spiral_prob,
+                        compressed_units=cached.compressed_units,
+                    )
+                res = self._classify_photon(body, prompt_chars)
+                if res is not None:
+                    self._cache_put(ck, res)
+                    return res
+            # Clean fallback to openai_1tok if configured, else fail-open to heuristics
+            if not self.endpoint or session is None:
+                return None
+
+        if not self.endpoint or session is None:
             return None
         now = time.monotonic()
         if now < self._down_until:
@@ -618,14 +854,10 @@ class JevRouterClient:
                 mode=cached.mode,
                 cached=True,
                 probs=cached.probs,
+                intent=cached.intent,
+                death_spiral_prob=cached.death_spiral_prob,
+                compressed_units=cached.compressed_units,
             )
-
-        last_user = ""
-        for m in reversed(body.get("messages") or []):
-            if m.get("role") == "user":
-                last_user = _extract_text(m.get("content")).strip()
-                break
-        prompt_chars = len(last_user)
 
         if self.mode == "semif":
             res = await self._classify_semif(state, session, prompt_chars)
@@ -642,8 +874,28 @@ class JevRouterClient:
         body: dict[str, Any],
         session: aiohttp.ClientSession | None = None,
     ) -> str | None:
-        """1-token semantic intent classification via local JEV (digits 1-5) so every phrasing routes accurately."""
-        if not self.enabled or not self.endpoint or self.mode not in ("openai_1tok", "decisions"):
+        """Semantic intent classification via local PHOTON-JEV or 1-token JEV (digits 1-5)."""
+        if self.mode == "photon":
+            clf = self._ensure_photon_classifier()
+            if clf is not None:
+                msgs = body.get("messages") or []
+                if not msgs:
+                    return None
+                try:
+                    out = clf.classify_messages(msgs, body)
+                    intent = str(out.get("intent") or "general")
+                    ip = out.get("intent_probs") or {}
+                    conf = float(ip.get(intent, 0.0))
+                    # Only promote into heavy specialized pipelines on high-confidence match;
+                    # return None otherwise so routing.py heuristics (incl. image_gen/web_app) stay intact.
+                    if intent in ("web_app", "svg", "research") and conf < 0.80:
+                        return "general"
+                    return intent
+                except Exception:
+                    return None
+            if not self.endpoint:
+                return None
+        if not self.enabled or not self.endpoint or self.mode not in ("openai_1tok", "decisions", "photon"):
             return None
         if time.monotonic() < self._down_until:
             return None

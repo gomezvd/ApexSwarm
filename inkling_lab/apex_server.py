@@ -55,7 +55,17 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 import apex_sandbox  # noqa: E402
-import apex_swarm  # noqa: E402
+import apex_swarm
+
+try:
+    import apex_patch_swarm
+except Exception:
+    apex_patch_swarm = None
+
+try:
+    import apex_longctx_swarm
+except Exception:
+    apex_longctx_swarm = None  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
 from inkling_lab import jev_router, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
@@ -220,7 +230,7 @@ class ApexSwarmProxy:
                 mode=self.jev_mode,
                 policy=self.jev_policy,
             )
-            if self.jev_router_url
+            if (self.jev_router_url or self.jev_mode == "photon")
             else None
         )
         self.eco_mode = bool(eco_mode)
@@ -817,7 +827,10 @@ class ApexSwarmProxy:
                 p["messages"] = clean_msgs
         _max_ctx = self.effective_context_length(use_fast=use_fast)
         if _max_ctx > 0 and isinstance(p.get("messages"), list):
+            _orig_msgs_prep = list(p["messages"])
             p, _ctx_meta = tool_opt.fit_request_to_context(p, max_context=_max_ctx, min_completion=1024, safety_margin=512)
+            if apex_longctx_swarm is not None and apex_longctx_swarm.is_longctx_swarm_enabled():
+                p["messages"] = apex_longctx_swarm.guard_messages_no_lossy_active_compaction(_orig_msgs_prep, p["messages"])
         return p
 
     async def _backend_accent_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -883,7 +896,23 @@ class ApexSwarmProxy:
         p.setdefault("top_k", 20)
         _max_ctx = int(os.environ.get("APEX_SPECIALIST_MAX_CONTEXT", os.environ.get("APEX_MAX_CONTEXT", "24576")) or 24576)
         if _max_ctx > 0 and isinstance(p.get("messages"), list):
+            _orig_spec_msgs = list(p["messages"])
             p, _ = tool_opt.fit_request_to_context(p, max_context=_max_ctx, min_completion=1024, safety_margin=512)
+            if apex_longctx_swarm is not None and apex_longctx_swarm.is_longctx_swarm_enabled():
+                p["messages"] = apex_longctx_swarm.guard_messages_no_lossy_active_compaction(_orig_spec_msgs, p["messages"])
+                if apex_longctx_swarm.estimate_prompt_tokens(p["messages"]) + 1536 > _max_ctx:
+                    for _mi in range(len(p["messages"]) - 1, -1, -1):
+                        if isinstance(p["messages"][_mi], dict) and p["messages"][_mi].get("role") == "user":
+                            _u_raw = _text_of(p["messages"][_mi].get("content"))
+                            if len(_u_raw) > 6000:
+                                _sl = apex_longctx_swarm.slice_for_context_window(
+                                    _u_raw, _max_ctx, min_completion=1536, safety_margin=512
+                                )
+                                if _sl.sliced_prompt:
+                                    _mc = dict(p["messages"][_mi])
+                                    _mc["content"] = _replace_text_preserving_images(_mc.get("content"), _sl.sliced_prompt)
+                                    p["messages"][_mi] = _mc
+                            break
         async def _do_specialist_post() -> dict[str, Any]:
             for attempt in range(3):
                 try:
@@ -1159,11 +1188,22 @@ class ApexSwarmProxy:
 
         contract = "\n".join(p for p in sys_parts if p.strip())
         if not contract:
+            _patch_default = "Return exact SEARCH/REPLACE blocks using <<<<<<< SEARCH, =======, and >>>>>>> REPLACE."
+            if (
+                decision.problem_kind == "patch"
+                and apex_patch_swarm is not None
+                and os.environ.get("APEX_PATCH_SWARM", "1").strip().lower() not in ("0", "false", "no")
+            ):
+                try:
+                    if apex_patch_swarm.detect_patch_request(current_request, "").output_format == "unified_diff":
+                        _patch_default = "Return ONLY a valid standard unified diff (--- a/<file>, +++ b/<file>, @@ ... @@)."
+                except Exception:
+                    pass
             contract = {
                 "python": "Return only self-contained Python 3 code using the standard library.",
                 "js": "Return only self-contained JavaScript for Node.js.",
                 "json": "Return only a valid JSON object matching the request.",
-                "patch": "Return exact SEARCH/REPLACE blocks using <<<<<<< SEARCH, =======, and >>>>>>> REPLACE.",
+                "patch": _patch_default,
             }.get(decision.problem_kind, "Provide a thorough, verified, exact engineering answer.")
 
         if prior_parts:
@@ -1238,6 +1278,84 @@ class ApexSwarmProxy:
             )
 
         if decision.problem_kind == "general":
+            if (
+                apex_longctx_swarm is not None
+                and apex_longctx_swarm.is_longctx_swarm_enabled()
+                and not _messages_have_images(messages)
+            ):
+                _lc_gen_prof = apex_longctx_swarm.detect_long_context_audit(prompt, contract=contract)
+                if _lc_gen_prof.is_structured_audit:
+                    agg_usage_lc = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+                    _p_ctx_lc = self.effective_context_length(use_fast=False) or 65536
+                    _s_ctx_lc = int(os.environ.get("APEX_SPECIALIST_MAX_CONTEXT", os.environ.get("APEX_MAX_CONTEXT", "24576")) or 24576)
+
+                    async def _gen_prim_fn(p_txt: str, lane_idx: int, angle: str, min_effort: str) -> str:
+                        res_p = await self._backend_chat(
+                            {
+                                "model": self.backend_model,
+                                "messages": [
+                                    {"role": "system", "content": contract},
+                                    {"role": "user", "content": f"{p_txt}\n\n[Internal analysis angle: {angle}]"},
+                                ],
+                                "max_tokens": min(max(int(body.get("max_tokens") or 0), 4096), 8192),
+                                "temperature": 0.25 if lane_idx == 0 else 0.45,
+                                "reasoning_effort": min_effort if min_effort in ("low", "medium", "high") else "medium",
+                            },
+                            use_fast=False,
+                        )
+                        _add_swarm_usage(agg_usage_lc, res_p.get("usage") or {})
+                        ch0 = (res_p.get("choices") or [{}])[0]
+                        return ((ch0.get("message") or {}).get("content") or "").strip()
+
+                    async def _gen_spec_fn(sliced_p: str, angle: str) -> str:
+                        res_s = await self._backend_specialist_chat(
+                            {
+                                "model": self.specialist_backend_model,
+                                "messages": [
+                                    {"role": "system", "content": contract},
+                                    {"role": "user", "content": f"{sliced_p}\n\n[Independent cross-family audit angle: {angle}]"},
+                                ],
+                                "max_tokens": 4096,
+                                "temperature": 0.2,
+                                "reasoning_effort": "medium",
+                                "thinking_token_budget": 1024,
+                            }
+                        )
+                        _add_swarm_usage(agg_usage_lc, res_s.get("usage") or {})
+                        ch0 = (res_s.get("choices") or [{}])[0]
+                        return ((ch0.get("message") or {}).get("content") or "").strip()
+
+                    async def _gen_synth_fn(sys_p: str, usr_p: str) -> str:
+                        res_sy = await self._backend_chat(
+                            {
+                                "model": self.backend_model,
+                                "messages": [
+                                    {"role": "system", "content": sys_p},
+                                    {"role": "user", "content": usr_p},
+                                ],
+                                "max_tokens": 4096,
+                                "temperature": 0.2,
+                                "reasoning_effort": "medium",
+                            },
+                            use_fast=False,
+                        )
+                        _add_swarm_usage(agg_usage_lc, res_sy.get("usage") or {})
+                        ch0 = (res_sy.get("choices") or [{}])[0]
+                        return ((ch0.get("message") or {}).get("content") or "").strip()
+
+                    lc_res = await apex_longctx_swarm.run_long_context_audit_swarm(
+                        prompt,
+                        contract=contract,
+                        primary_fn=_gen_prim_fn,
+                        specialist_fn=_gen_spec_fn if (self.specialist_backend_url and self.specialist_backend_model) else None,
+                        synth_fn=_gen_synth_fn,
+                        primary_max_context=_p_ctx_lc,
+                        specialist_max_context=_s_ctx_lc,
+                        requested_lanes=min(int(cprof["general_lanes"]), 4),
+                        sandbox_executor=apex_sandbox.execute,
+                        on_progress=on_progress,
+                    )
+                    return {"role": "assistant", "content": lc_res.final_answer}, "stop", agg_usage_lc
             # Generic Deep Reasoning / Math / Knowledge / Design:
             # 2-Stage Adaptive Cascade:
             #   Stage A (balanced/eco): 2 fast orthogonal lanes -> instant consensus Fast-Hit if both agree!
@@ -1637,21 +1755,45 @@ class ApexSwarmProxy:
                 {
                     "model": self.backend_model,
                     "messages": [
-                        {
-                            "role": "system",
-                            "content": "Synthesize the single highest-quality, verified final answer from the candidate solutions "
-                            "and any verified Python sandbox executions. Complete every requested item, including exact "
-                            "counts, numbering, and any required final line. Check arithmetic, algebra, edge cases, "
-                            "and whether any Python script accurately models the problem statement; prefer verified exact computation "
-                            "over unverified hand arithmetic when the script faithfully encodes the problem. Strictly preserve any exact "
-                            "output format requested by the user (e.g., exact option letter, \\boxed{...}, JSON, or code).",
-                        },
-                        {
-                            "role": "user",
-                            "content": f"Original request:\n{prompt[:16000]}\n\n"
-                            + "\n\n".join(f"--- Candidate {i+1} ---\n{c[:20000]}" for i, (c, _) in enumerate(cands[: max(k_lanes, 4)]))
-                            + py_block,
-                        },
+                        *(
+                            [
+                                {"role": "system", "content": _lc_sb_bundle.system},
+                                {"role": "user", "content": _lc_sb_bundle.user + py_block},
+                            ]
+                            if (
+                                (_lc_sb_bundle := (
+                                    apex_longctx_swarm.build_evidence_grounded_synthesis_prompt(
+                                        prompt,
+                                        [c for c, _ in cands[: max(k_lanes, 4)]],
+                                        max_chars=48000,
+                                    )
+                                    if (
+                                        len(prompt) > 16000
+                                        and apex_longctx_swarm is not None
+                                        and apex_longctx_swarm.is_longctx_swarm_enabled()
+                                    )
+                                    else None
+                                ))
+                                is not None
+                            )
+                            else [
+                                {
+                                    "role": "system",
+                                    "content": "Synthesize the single highest-quality, verified final answer from the candidate solutions "
+                                    "and any verified Python sandbox executions. Complete every requested item, including exact "
+                                    "counts, numbering, and any required final line. Check arithmetic, algebra, edge cases, "
+                                    "and whether any Python script accurately models the problem statement; prefer verified exact computation "
+                                    "over unverified hand arithmetic when the script faithfully encodes the problem. Strictly preserve any exact "
+                                    "output format requested by the user (e.g., exact option letter, \\boxed{...}, JSON, or code).",
+                                },
+                                {
+                                    "role": "user",
+                                    "content": f"Original request:\n{prompt[:16000]}\n\n"
+                                    + "\n\n".join(f"--- Candidate {i+1} ---\n{c[:20000]}" for i, (c, _) in enumerate(cands[: max(k_lanes, 4)]))
+                                    + py_block,
+                                },
+                            ]
+                        ),
                     ],
                     "max_tokens": stage_b_max,
                     "temperature": 0.25,
@@ -1843,6 +1985,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 "url": proxy.jev_router_url,
                 "mode": proxy.jev_router.mode if proxy.jev_router else None,
                 "policy": proxy.jev_policy,
+                "photon_dir": getattr(proxy.jev_router, "photon_dir", None) if proxy.jev_router else None,
             },
         }
 
@@ -2084,6 +2227,243 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    # ------------------------------------------------------------------
+    # Multi-Agent Swarm Board & Coordination Hub (/v1/swarm/*)
+    # ------------------------------------------------------------------
+    from inkling_lab import swarm_board as _swarm_board
+
+    @app.get("/v1/swarm")
+    async def swarm_list():
+        mgr = _swarm_board.get_swarm_manager()
+        return JSONResponse({"ok": True, "swarms": mgr.list_swarms()})
+
+    @app.post("/v1/swarm")
+    async def swarm_create(request: Request):
+        body = await request.json()
+        goal = str(body.get("goal") or "").strip()
+        if not goal:
+            return JSONResponse({"ok": False, "error": "goal is required"}, status_code=400)
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            swarm = await asyncio.to_thread(
+                mgr.create_swarm,
+                goal=goal,
+                title=str(body.get("title") or ""),
+                workspace_path=str(body.get("workspace_path") or ""),
+                backend=str(body.get("backend") or "omp"),
+                coordinator_model=str(body.get("coordinator_model") or "apex-swarm-max"),
+                default_worker_model=str(body.get("default_worker_model") or "apex-swarm-auto"),
+                max_workers=int(body.get("max_workers") or 6),
+            )
+            return JSONResponse({"ok": True, "swarm": swarm})
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.get("/v1/swarm/{swarm_id}")
+    async def swarm_get(swarm_id: str):
+        mgr = _swarm_board.get_swarm_manager()
+        s = mgr.get_swarm(swarm_id)
+        if not s:
+            return JSONResponse({"ok": False, "error": "swarm not found"}, status_code=404)
+        return JSONResponse(s)
+
+    @app.get("/v1/swarm/{swarm_id}/compacted-context")
+    async def swarm_get_compacted_context(
+        swarm_id: str,
+        max_local_posts: int = 6,
+        meta_chunk_size: int = 4,
+        query: str | None = None,
+        query_evidence_chars: int = 3600,
+    ):
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            ctx = mgr.get_compacted_board_context(
+                swarm_id,
+                max_local_posts=max_local_posts,
+                meta_chunk_size=meta_chunk_size,
+                query=query,
+                query_evidence_chars=query_evidence_chars,
+            )
+            return JSONResponse(ctx)
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+    @app.patch("/v1/swarm/{swarm_id}/overview")
+    async def swarm_patch_overview(swarm_id: str, request: Request):
+        body = await request.json()
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            res = mgr.update_overview(swarm_id, title=body.get("title"), goal=body.get("goal"))
+            return JSONResponse({"ok": True, **res})
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+    @app.post("/v1/swarm/{swarm_id}/groups")
+    async def swarm_upsert_group(swarm_id: str, request: Request):
+        body = await request.json()
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            grp = mgr.upsert_group(
+                swarm_id,
+                group_id=str(body.get("group_id") or ""),
+                title=str(body.get("title") or ""),
+                status=str(body.get("status") or "in_progress"),
+                owner=str(body.get("owner") or ""),
+                progress=body.get("progress"),
+                summary=str(body.get("summary") or ""),
+            )
+            return JSONResponse({"ok": True, "group": grp})
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+    @app.post("/v1/swarm/{swarm_id}/members")
+    async def swarm_add_members(swarm_id: str, request: Request):
+        body = await request.json()
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            created = await asyncio.to_thread(
+                mgr.add_workers,
+                swarm_id,
+                name=str(body.get("name") or ""),
+                role=str(body.get("role") or "Worker"),
+                brief=str(body.get("brief") or ""),
+                added_by=str(body.get("added_by") or "coordinator"),
+                model=str(body.get("model") or ""),
+                workspace_mode=str(body.get("workspace_mode") or "inherit"),
+                n=int(body.get("n") or 1),
+                tasks=body.get("tasks") if isinstance(body.get("tasks"), list) else None,
+            )
+            return JSONResponse({"ok": True, "members": created})
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.patch("/v1/swarm/{swarm_id}/members/{name}")
+    async def swarm_patch_member(swarm_id: str, name: str, request: Request):
+        body = await request.json()
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            m = mgr.update_member_state(
+                swarm_id,
+                name,
+                state=body.get("state"),
+                active_tool=body.get("active_tool"),
+                tokens=body.get("tokens"),
+                wall_sec=body.get("wall_sec"),
+            )
+            return JSONResponse({"ok": True, "member": m})
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+    @app.post("/v1/swarm/{swarm_id}/members/{name}/merge")
+    async def swarm_merge_member(swarm_id: str, name: str):
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            res = await asyncio.to_thread(mgr.merge_worker_worktree, swarm_id, name)
+            return JSONResponse(res, status_code=200 if res.get("ok") else 409)
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+    @app.post("/v1/swarm/{swarm_id}/members/{name}/model")
+    async def swarm_switch_model(swarm_id: str, name: str, request: Request):
+        body = await request.json()
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            m = mgr.switch_member_model(swarm_id, name, str(body.get("model") or ""), str(body.get("reason") or ""))
+            return JSONResponse({"ok": True, "member": m})
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.post("/v1/swarm/{swarm_id}/members/{name}/kill")
+    async def swarm_kill_member(swarm_id: str, name: str, request: Request):
+        body = {}
+        try:
+            body = await request.json()
+        except Exception:
+            pass
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            m = await asyncio.to_thread(mgr.kill_worker, swarm_id, name, caller=str(body.get("caller") or "coordinator"))
+            return JSONResponse({"ok": True, "member": m})
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.post("/v1/swarm/{swarm_id}/posts")
+    async def swarm_create_post(swarm_id: str, request: Request):
+        body = await request.json()
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            post = mgr.add_post(
+                swarm_id,
+                author=str(body.get("author") or "user"),
+                content=str(body.get("content") or ""),
+                to=str(body.get("to") or ""),
+                kind=str(body.get("kind") or "message"),
+            )
+            return JSONResponse({"ok": True, "post": post})
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+    @app.post("/v1/swarm/{swarm_id}/snapshots")
+    async def swarm_create_snapshot(swarm_id: str, request: Request):
+        body = await request.json()
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            snap = await asyncio.to_thread(
+                mgr.add_snapshot,
+                swarm_id,
+                caption=str(body.get("caption") or ""),
+                author=str(body.get("author") or "system"),
+                image_path=str(body.get("image_path") or ""),
+            )
+            return JSONResponse({"ok": True, "snapshot": snap})
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+    @app.post("/v1/swarm/{swarm_id}/stop")
+    async def swarm_stop(swarm_id: str, request: Request):
+        body = {}
+        try:
+            body = await request.json()
+        except Exception:
+            pass
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            s = mgr.stop_swarm(swarm_id, status=str(body.get("status") or "stopped"))
+            return JSONResponse({"ok": True, "swarm": s})
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+    @app.get("/v1/swarm/{swarm_id}/events")
+    async def swarm_events(swarm_id: str, request: Request):
+        mgr = _swarm_board.get_swarm_manager()
+        s = mgr.get_swarm(swarm_id)
+        if not s:
+            return JSONResponse({"ok": False, "error": "swarm not found"}, status_code=404)
+        q = mgr.subscribe(swarm_id)
+
+        async def _gen():
+            try:
+                yield f"data: {json.dumps({'type': 'snapshot', 'swarm_id': swarm_id, 'payload': s}, ensure_ascii=False)}\n\n"
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        ev = await asyncio.wait_for(q.get(), timeout=15.0)
+                        yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+            finally:
+                mgr.unsubscribe(swarm_id, q)
+
+        return StreamingResponse(_gen(), media_type="text/event-stream")
+
+
     @app.get("/v1/models")
     async def list_models():
         # Exact IALocal metadata contract consumed by `ialocal_client_metadata.py`, OpenCode 2, Pi, and omp!
@@ -2214,7 +2594,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             if jev_intent in ("image_gen", "web_app", "svg", "research"):
                 lanes_i = 1 if jev_intent == "image_gen" else min(proxy.default_deep_lanes, 6 if jev_intent == "svg" else 8)
                 pre_decision = RouteDecision("apex_deep", lanes_i, f"jev_intent:{jev_intent}", jev_intent)
-            elif jev_intent == "general" and pre_decision.problem_kind in ("image_gen", "web_app", "svg", "research"):
+            elif jev_intent == "general" and proxy.jev_router.mode != "photon" and pre_decision.problem_kind in ("image_gen", "web_app", "svg", "research"):
                 pre_decision = RouteDecision(pre_decision.tier, pre_decision.lanes, "jev_intent:general", "general")
 
         if (
@@ -2387,7 +2767,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 _ch0 = (out.get("choices") or [{}])[0]
                 _msg0 = _ch0.get("message") or {}
                 _tcs0 = _msg0.get("tool_calls") or []
-                _ok0, _errs0, _ = validate_tool_calls(_tcs0, _tools_list)
+                _ok0, _errs0, _ = validate_tool_calls(_tcs0, _tools_list, messages=body.get("messages"))
                 if not _ok0:
                     proxy.stats.invalid_tool_calls_rejected += 1
                     _retry_lanes = max(2, min(4, proxy.default_tool_lanes))

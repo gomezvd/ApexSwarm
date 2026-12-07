@@ -119,6 +119,9 @@ class InklingEngine:
         use_dspark: bool = True,
         drafter_kind: str = "dspark",
         dflash2_dir: str | None = None,
+        photon_draft_dir: str | None = None,
+        photon_adaptive_k: bool = False,
+        photon_fuse_bits: int = 4,
         enable_prefix_cache: bool = True,
         k_schedule: tuple[int, int, int, int, int] | None = None,
         bank_extrap_alpha: float = 0.0,
@@ -154,11 +157,29 @@ class InklingEngine:
         if eff_adapter:
             apply_expert_adapter(self.model, eff_adapter, verbose=True)
         self.dspark: DSparkDrafter | DFlash2Drafter | None = None
+        self.photon_drafter: Any | None = None
+        self.photon_adaptive_k = bool(
+            photon_adaptive_k
+            or os.environ.get("APEX_PHOTON_ADAPTIVE_K", "").strip().lower() in ("1", "true", "yes", "on")
+        )
+        self.drafter_kind = drafter_kind if (use_dspark and drafter_kind != "none") else "none"
         if use_dspark and drafter_kind != "none":
-            if drafter_kind == "dflash2" or (drafter_kind == "auto" and find_local_dflash2_dir() is not None):
+            if drafter_kind == "photon":
+                from .photon_draft import load_photon_drafter
+
+                target_h = getattr(getattr(self.model.args, "text", self.model.args), "hidden_size", None)
+                self.photon_drafter = load_photon_drafter(
+                    photon_draft_dir,
+                    fuse_bits=photon_fuse_bits,
+                    target_hidden_size=target_h,
+                    verbose=True,
+                )
+            elif drafter_kind == "dflash2" or (drafter_kind == "auto" and find_local_dflash2_dir() is not None):
                 self.dspark = load_dflash2(self.model, dflash2_dir, verbose=True)
+                self.drafter_kind = "dflash2"
             else:
                 self.dspark = load_dspark(self.model, model_dir, verbose=True)
+                self.drafter_kind = "dspark"
         self.batcher = ContinuousBatchEngine(
             self.model,
             self.tok,
@@ -171,6 +192,8 @@ class InklingEngine:
             enable_prefix_cache=enable_prefix_cache,
             soft_boundary_grace=soft_boundary_grace,
             use_suffix=use_suffix,
+            photon_drafter=self.photon_drafter,
+            photon_adaptive_k=self.photon_adaptive_k,
         )
         # Hardware-aware Metal buffer cache cap: 1 GiB on <= 48 GB Macs prevents DFlash2 wired-RAM swap cliffs (4.33x long-ctx fix).
         _total_mem = int(mx.device_info().get("memory_size", 64 * 1024**3)) if mx.metal.is_available() else (64 * 1024**3)
@@ -181,7 +204,9 @@ class InklingEngine:
         print(
             f"[inkling_lab.server] Ready | model={model_name} | max_lanes={max_lanes} "
             f"| kv={kv_mode} sliding_kv={sliding_kv_mode} | prefix_cache={enable_prefix_cache} "
-            f"| dspark={'ON' if self.dspark else 'OFF'} | active_mem={self.active_gb:.2f} GB",
+            f"| drafter={self.drafter_kind}"
+            f"{'(adaptive_k)' if (self.photon_drafter is not None and self.photon_adaptive_k) else ''}"
+            f" | active_mem={self.active_gb:.2f} GB",
             flush=True,
         )
 
@@ -213,6 +238,8 @@ def create_app(engine: InklingEngine) -> FastAPI:
             "kv_mode": engine.kv_mode,
             "sliding_kv_mode": engine.sliding_kv_mode,
             "prefix_cached_tokens": engine.batcher.active_prefix.length if engine.batcher.active_prefix else 0,
+            "drafter": engine.drafter_kind,
+            "photon_adaptive_k": bool(engine.photon_adaptive_k and engine.photon_drafter is not None),
             "pool_kv_gb": round(engine.batcher.pool_memory_gb, 2),
             "active_memory_gb": round(mx.get_active_memory() / 1e9, 2),
         }
@@ -265,9 +292,13 @@ def create_app(engine: InklingEngine) -> FastAPI:
         if think_budget is None:
             think_budget = body.get("reasoning_budget_tokens")
         think_budget = int(think_budget) if think_budget is not None else None
-        # Prevent hidden <|content_thinking|> token burn when reasoning_effort="none"
+        # Prevent hidden <|content_thinking|> token burn when reasoning_effort="none",
+        # and auto-reserve >=25% of max_tokens for visible <|content_text|> when omitted.
         if think_budget is None and isinstance(reasoning_effort, str) and reasoning_effort.strip().lower() == "none":
             think_budget = 0
+        elif think_budget is None and max_tokens >= 256:
+            ans_reserve = max(2048, int(max_tokens * 0.35)) if max_tokens >= 3072 else (max_tokens // 3)
+            think_budget = max(128, max_tokens - ans_reserve)
         raw_ks = body.get("k_schedule")
         req_k_schedule = None
         if isinstance(raw_ks, str) and raw_ks.strip():
@@ -531,11 +562,14 @@ def main():
     p.add_argument("--model-dir", default=str(DEFAULT_MODEL_DIR))
     p.add_argument("--model-name", default="inkling-2-mini-lab")
     p.add_argument("--max-lanes", type=int, default=64, help="Max concurrent parallel lanes (e.g. 20 or 64)")
-    p.add_argument("--kv-mode", default="tiered", choices=["bf16", "q8", "k8v4", "tiered", "k4v4"])
+    p.add_argument("--kv-mode", default="tiered", choices=["bf16", "q8", "k8v4", "tiered", "k4v4", "convex", "tiered_convex"])
     p.add_argument("--sliding-kv-mode", default="k8v4", choices=["bf16", "k8v4", "k4v4"])
     p.add_argument("--no-dspark", action="store_true")
-    p.add_argument("--drafter", default="auto", choices=["auto", "dflash2", "dspark", "none"])
+    p.add_argument("--drafter", default="auto", choices=["auto", "dflash2", "dspark", "photon", "none"])
     p.add_argument("--dflash2-dir", default=None, help="Optional path to incoai/Inkling-2-Mini-DFlash2 snapshot")
+    p.add_argument("--photon-draft-dir", default=None, help="Optional path to PHOTON-Draft v2 checkpoint dir")
+    p.add_argument("--photon-adaptive-k", action="store_true", help="Enable confidence-gated adaptive_k (K in {0,2,4,8}) for PHOTON-Draft v2")
+    p.add_argument("--photon-fuse-bits", type=int, default=4, choices=[0, 4, 8], help="Deploy-time projection fusion quantization bits for PHOTON-Draft v2")
     p.add_argument("--no-prefix-cache", action="store_true")
     p.add_argument("--k-schedule", default=None, help="e.g. 8,6,8,10,8")
     p.add_argument("--bank-extrap", type=float, default=0.0)
@@ -556,6 +590,9 @@ def main():
         use_dspark=not args.no_dspark,
         drafter_kind="none" if args.no_dspark else args.drafter,
         dflash2_dir=args.dflash2_dir,
+        photon_draft_dir=args.photon_draft_dir,
+        photon_adaptive_k=args.photon_adaptive_k,
+        photon_fuse_bits=args.photon_fuse_bits,
         enable_prefix_cache=not args.no_prefix_cache,
         k_schedule=_parse_k_schedule(args.k_schedule),
         bank_extrap_alpha=args.bank_extrap,

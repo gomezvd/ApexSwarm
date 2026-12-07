@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import threading
 import time
 
 import aiohttp
@@ -24,6 +25,170 @@ import apex_sandbox
 import apex_utils
 import apex_v4_arena
 import apex_verify_guards
+
+try:
+    import apex_patch_swarm
+except Exception:
+    apex_patch_swarm = None
+
+try:
+    import apex_longctx_swarm
+except Exception:
+    apex_longctx_swarm = None
+
+_REPO_ROOT_DIR = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT_DIR not in sys.path:
+    sys.path.insert(0, _REPO_ROOT_DIR)
+try:
+    from inkling_lab.photon_context import (
+        build_perturbed_variants as _photon_build_perturbed_variants,
+        build_perturbed_variants_with_meta as _photon_build_perturbed_variants_with_meta,
+    )
+except Exception:
+    _photon_build_perturbed_variants = None
+    _photon_build_perturbed_variants_with_meta = None
+
+_PHOTON_CODET_POOL_LOCK = threading.Lock()
+_PHOTON_CODET_POOL_CACHE: dict[str, object] = {}
+
+
+def _resolve_photon_codet_dir(explicit: str | None = None) -> Path | None:
+    cands: list[Path] = []
+    if explicit:
+        cands.append(Path(explicit).expanduser())
+    env_dir = os.environ.get("APEX_PHOTON_CODET_DIR", "").strip()
+    if env_dir:
+        cands.append(Path(env_dir).expanduser())
+    root = Path(_REPO_ROOT_DIR)
+    cands.extend([
+        root / "output" / "photon_uptrain",
+        root / "assets" / "photon_uptrain",
+    ])
+    for cand in cands:
+        if (cand / "uptrain_adapters.safetensors").is_file() and (cand / "config.json").is_file():
+            return cand.resolve()
+    return None
+
+
+def _get_photon_codet_pool(explicit_dir: str | None = None):
+    ckpt_dir = _resolve_photon_codet_dir(explicit_dir)
+    if ckpt_dir is None:
+        return None
+    key = str(ckpt_dir)
+    with _PHOTON_CODET_POOL_LOCK:
+        cached = _PHOTON_CODET_POOL_CACHE.get(key)
+        if cached is not None:
+            return cached
+        from experimental.photon_uptrain.codet_pool import PhotonCodeTPool
+        from experimental.photon_uptrain.model import PHOTONUptrainLM
+
+        model, tokenizer = PHOTONUptrainLM.from_checkpoint(ckpt_dir)
+        pool = PhotonCodeTPool(model, tokenizer)
+        _PHOTON_CODET_POOL_CACHE[key] = pool
+        return pool
+
+
+def _extract_primary_python_func(code_src: str) -> str | None:
+    try:
+        tree = ast.parse(code_src)
+    except SyntaxError:
+        return None
+    public_defs = [
+        node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_")
+    ]
+    if public_defs:
+        return public_defs[0]
+    any_defs = [
+        node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    return any_defs[0] if any_defs else None
+
+
+_MINI_PYTEST_SHIM = (
+    "class _ApexMiniPytest:\n"
+    "    class _Raises:\n"
+    "        def __init__(self, exc): self.exc = exc\n"
+    "        def __enter__(self): return self\n"
+    "        def __exit__(self, et, ev, tb):\n"
+    "            if et is None: raise AssertionError(f'Expected {self.exc}')\n"
+    "            return issubclass(et, self.exc)\n"
+    "    @classmethod\n"
+    "    def raises(cls, exc): return cls._Raises(exc)\n"
+    "pytest = _ApexMiniPytest()\n"
+)
+
+
+def _normalize_photon_codet_suite(snippet: str) -> str:
+    """Convert `def test_*():` suites from PhotonCodeTPool into directly executable top-level suites for apex_sandbox."""
+    text = (snippet or "").strip()
+    if not text:
+        return ""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return ""
+
+    # Strip `import pytest` since apex_sandbox runs without pytest; attach lightweight shim if needed.
+    lines = text.splitlines()
+    needs_pytest_shim = "pytest.raises" in text
+    cleaned_lines = [ln for ln in lines if ln.strip() not in ("import pytest", "from pytest import raises")]
+    text = "\n".join(cleaned_lines).strip()
+    if not text:
+        return ""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return ""
+
+    top_asserts = any(isinstance(n, ast.Assert) for n in tree.body)
+    zero_arg_tests = [
+        n
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef)
+        and n.name.startswith("test")
+        and not n.args.args
+        and not n.args.posonlyargs
+        and not n.args.kwonlyargs
+    ]
+
+    out = text
+    if zero_arg_tests and not top_asserts:
+        # Check whether the test functions are already called at module level
+        called_names = {
+            n.value.func.id
+            for n in tree.body
+            if isinstance(n, ast.Expr)
+            and isinstance(n.value, ast.Call)
+            and isinstance(n.value.func, ast.Name)
+        }
+        uncalled = [fn for fn in zero_arg_tests if fn.name not in called_names]
+        if (
+            len(tree.body) == 1
+            and len(zero_arg_tests) == 1
+            and not any(isinstance(sub, (ast.Return, ast.Global, ast.Nonlocal)) for sub in ast.walk(zero_arg_tests[0]))
+        ):
+            # Unnest single `def test_*():` body so split_python_test_suite() can split atomic asserts!
+            import textwrap
+
+            fn_node = zero_arg_tests[0]
+            body_lines = text.splitlines()[fn_node.lineno:]
+            unnested = textwrap.dedent("\n".join(body_lines)).strip()
+            if unnested:
+                try:
+                    ast.parse(unnested)
+                    out = unnested
+                except SyntaxError:
+                    out = text + "\n" + fn_node.name + "()"
+        elif uncalled:
+            out = text + "\n" + "\n".join(f"{fn.name}()" for fn in uncalled)
+
+    if needs_pytest_shim and "pytest.raises" in out:
+        out = _MINI_PYTEST_SHIM + out
+    return out.strip()
 
 
 def _env_flag(name: str, default: bool = True) -> bool:
@@ -227,6 +392,15 @@ class Swarm:
         self.v4v_guard_enabled = _env_flag("APEX_V4V_GUARD", True)
         self.logprobs_conf_enabled = _env_flag("APEX_LOGPROBS_CONF", True)
         self.ast_hygiene_enabled = _env_flag("APEX_AST_HYGIENE", True)
+        self.photon_perturb_mode = os.environ.get("APEX_PHOTON_PERTURB", "auto").strip().lower()
+        self._photon_variants_cache: dict[tuple[int, str], list] = {}
+        self.photon_codet_mode = os.environ.get("APEX_PHOTON_CODET", "0").strip().lower()
+        self.photon_codet_enabled = self.photon_codet_mode in ("1", "true", "yes", "on", "auto_long")
+        self.photon_codet_dir = os.environ.get("APEX_PHOTON_CODET_DIR", "").strip() or None
+        self.photon_codet_lanes = max(1, min(16, int(os.environ.get("APEX_PHOTON_CODET_LANES", "16") or 16)))
+        self.photon_codet_max_tokens = max(16, min(256, int(os.environ.get("APEX_PHOTON_CODET_MAX_TOKENS", "48") or 48)))
+        self.photon_codet_temperature = float(os.environ.get("APEX_PHOTON_CODET_TEMPERATURE", "0.45") or 0.45)
+        self.photon_codet_max_suites = max(1, min(16, int(os.environ.get("APEX_PHOTON_CODET_MAX_SUITES", "6") or 6)))
         self._caps_cache: dict[tuple[str, str], dict] = _CAPS_CACHE
         self._warmed_prefixes: set[tuple[str, str, int]] = set()
         self._loop_guard_rejected: set[str] = _LOOP_GUARD_REJECTED
@@ -236,6 +410,166 @@ class Swarm:
         self.matrix = []
         self.blackboards = []
         self.node = resolve_node_bin()
+
+    def _ask_accepts_prompt_override(self) -> bool:
+        fn = getattr(self.ask, "__func__", self.ask)
+        if fn is Swarm.ask:
+            return True
+        try:
+            import inspect
+            sig = inspect.signature(self.ask)
+            return "prompt_override" in sig.parameters or any(
+                param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values()
+            )
+        except Exception:
+            return False
+
+    def _photon_variant_prompt(self, lane_idx: int, total_lanes: int) -> str | None:
+        """Return a PHOTON Table-5 perturbed prompt for lane >= 1 when APEX_PHOTON_PERTURB is enabled."""
+        mode = self.photon_perturb_mode
+        if not mode or mode in ("0", "false", "no", "off"):
+            return None
+        if not self._ask_accepts_prompt_override():
+            return None
+        if lane_idx <= 0 or _photon_build_perturbed_variants_with_meta is None:
+            return None
+        if len(self.p.prompt) >= 40000:
+            return None
+        n_eff = max(2, int(total_lanes))
+        if mode == "auto":
+            if n_eff < 4:
+                return None
+            strat = "mixed"
+        elif mode in ("1", "true", "yes", "on", "mixed"):
+            strat = "mixed"
+        elif mode in ("span_insert", "token_insert", "paraphrase", "framing"):
+            strat = mode
+        else:
+            return None
+        need = max(n_eff, lane_idx + 1)
+        key = (need, strat)
+        variants = self._photon_variants_cache.get(key)
+        if variants is None:
+            variants = _photon_build_perturbed_variants_with_meta(
+                self.p.prompt,
+                n=need,
+                strategy=strat,
+                seed=42,
+            )
+            self._photon_variants_cache[key] = variants
+        if lane_idx < len(variants):
+            v = variants[lane_idx]
+            self.trace.append(
+                dict(
+                    stage="photon_perturb",
+                    lane=lane_idx,
+                    strategy=v.strategy,
+                    protected_ok=v.protected_spans_preserved,
+                )
+            )
+            return v.prompt
+        return None
+
+    async def _maybe_photon_codet_suites(
+        self,
+        candidates: list[str],
+        existing_suites: list[str] | None = None,
+    ) -> list[str]:
+        """Synthesize cross-family Python CodeT suites via PHOTON-Uptrain v2 (N=8..16 lanes) when APEX_PHOTON_CODET=1."""
+        if not self.photon_codet_enabled or not candidates:
+            return []
+        if self.photon_codet_mode == "auto_long":
+            approx_chars = len(getattr(self.p, "prompt", "") or "") + len(candidates[0])
+            if self.lanes < 8 or approx_chars < 1800:
+                return []
+
+        func_name: str | None = None
+        ref_idx = 0
+        for i, cand in enumerate(candidates):
+            fn = _extract_primary_python_func(cand)
+            if fn:
+                func_name = fn
+                ref_idx = i
+                break
+        if not func_name:
+            self.trace.append(dict(stage="photon_codet_skip", reason="no_top_level_function"))
+            return []
+
+        ref_code = candidates[ref_idx]
+        alt_cands = [c for j, c in enumerate(candidates) if j != ref_idx and c != ref_code][:4]
+
+        try:
+            pool = await asyncio.to_thread(_get_photon_codet_pool, self.photon_codet_dir)
+            if pool is None:
+                self.trace.append(dict(stage="photon_codet_skip", reason="checkpoint_not_found"))
+                return []
+
+            from experimental.photon_uptrain.codet_pool import CodeTTask
+
+            task = CodeTTask(
+                name=f"swarm_{func_name}",
+                func_name=func_name,
+                reference_code=ref_code,
+                buggy_variants=alt_cands,
+            )
+            n_lanes = self.photon_codet_lanes
+            await self._progress(
+                f"[ApexSwarm · PHOTON-CodeT] Sweeping {n_lanes}L RecGen B=4 suites for `{func_name}`...\n"
+            )
+            report = await asyncio.to_thread(
+                pool.generate_and_verify,
+                task,
+                n_lanes=n_lanes,
+                max_new_tokens=self.photon_codet_max_tokens,
+                temperature=self.photon_codet_temperature,
+            )
+        except Exception as exc:
+            self.trace.append(dict(stage="photon_codet_error", error=f"{type(exc).__name__}: {exc}"[:200]))
+            return []
+
+        existing_norm = {s.strip() for s in (existing_suites or []) if s and s.strip()}
+        ranked = sorted(
+            (
+                r
+                for r in report.candidates
+                if r.ast_valid and r.has_assertion and (r.extracted_code or "").strip()
+            ),
+            key=lambda r: (
+                int(getattr(r, "killed_mutants", 0) or 0) > 0,
+                int(getattr(r, "killed_mutants", 0) or 0),
+                bool(r.sandbox_passed),
+                len(getattr(r, "unique_assertions", []) or []),
+            ),
+            reverse=True,
+        )
+        added: list[str] = []
+        seen_local: set[str] = set()
+        for cand_res in ranked:
+            snippet = _normalize_photon_codet_suite(cand_res.extracted_code)
+            if not snippet or snippet in existing_norm or snippet in seen_local:
+                continue
+            seen_local.add(snippet)
+            added.append(snippet)
+            if len(added) >= self.photon_codet_max_suites:
+                break
+
+        rstats = getattr(report, "recgen_stats", {}) or {}
+        self.trace.append(
+            dict(
+                stage="photon_codet",
+                func_name=func_name,
+                n_lanes=int(getattr(report, "n_lanes", n_lanes)),
+                ast_valid=int(getattr(report, "ast_valid_count", 0)),
+                sandbox_passed=int(getattr(report, "passing_count", 0)),
+                mutants_killed=int(getattr(report, "mutants_killed", 0)),
+                mutants_total=int(getattr(report, "mutants_total", len(alt_cands))),
+                added_suites=len(added),
+                kv_cache_active_mb=rstats.get("kv_cache_active_mb"),
+                agg_tok_per_sec=rstats.get("agg_tok_per_sec"),
+                wall_seconds=rstats.get("wall_seconds"),
+            )
+        )
+        return added
 
     def _specialist_effort(self, aggressive: bool = False) -> str:
         sm = str(self.specialist_model or "").lower()
@@ -430,12 +764,15 @@ class Swarm:
         use_accent: bool = False,
         model_override: str | None = None,
         extra_req: dict | None = None,
+        prompt_override: str | None = None,
+        system_override: str | None = None,
     ):
         start = time.monotonic()
+        effective_prompt = prompt_override if prompt_override is not None else self.p.prompt
         if direct:
             messages = [
-                dict(role="system", content=self.p.contract),
-                dict(role="user", content=self.p.prompt),
+                dict(role="system", content=system_override if system_override is not None else self.p.contract),
+                dict(role="user", content=effective_prompt),
             ]
         else:
             # Keep a single constant system prompt + <problem> prefix so every wave shares ONE Zero-Copy Prefix KV!
@@ -445,7 +782,7 @@ class Swarm:
                 dict(
                     role="user",
                     content="<problem>\n"
-                    + self.p.prompt
+                    + effective_prompt
                     + "\n</problem>\n\nRole:\n"
                     + role_spec
                     + "\n\nAssignment:\n"
@@ -582,8 +919,53 @@ class Swarm:
         if srv_ctx <= 0 and caps.get("context_length", 0) > 0:
             srv_ctx = int(caps["context_length"])
         if srv_ctx > 0:
-            est_prompt_chars = sum(len(str(m.get("content") or "")) for m in messages)
-            est_prompt_toks = max(256, est_prompt_chars // 3 + 256)
+            if apex_longctx_swarm is not None and apex_longctx_swarm.is_longctx_swarm_enabled():
+                est_prompt_toks = max(256, apex_longctx_swarm.estimate_prompt_tokens(messages) + 128)
+                if est_prompt_toks + 1536 > srv_ctx and len(effective_prompt) > 6000:
+                    try:
+                        _sl_res = apex_longctx_swarm.slice_for_context_window(
+                            effective_prompt,
+                            srv_ctx,
+                            min_completion=1536,
+                            safety_margin=512,
+                        )
+                        if _sl_res.sliced_prompt and len(_sl_res.sliced_prompt) < len(effective_prompt):
+                            effective_prompt = _sl_res.sliced_prompt
+                            if direct:
+                                messages = [
+                                    dict(role="system", content=system_override if system_override is not None else self.p.contract),
+                                    dict(role="user", content=effective_prompt),
+                                ]
+                            else:
+                                role_spec = STAGE_ROLES.get(stage, self.p.contract)
+                                messages = [
+                                    dict(role="system", content=SHARED_SYSTEM),
+                                    dict(
+                                        role="user",
+                                        content="<problem>\n"
+                                        + effective_prompt
+                                        + "\n</problem>\n\nRole:\n"
+                                        + role_spec
+                                        + "\n\nAssignment:\n"
+                                        + operation,
+                                    ),
+                                ]
+                            est_prompt_toks = max(256, apex_longctx_swarm.estimate_prompt_tokens(messages) + 128)
+                            self.trace.append(
+                                dict(
+                                    stage="longctx_window_slice",
+                                    routed_specialist=routed_specialist,
+                                    srv_ctx=srv_ctx,
+                                    orig_chars=_sl_res.original_chars,
+                                    sliced_chars=_sl_res.sliced_chars,
+                                    est_toks=est_prompt_toks,
+                                )
+                            )
+                    except Exception:
+                        pass
+            else:
+                est_prompt_chars = sum(len(str(m.get("content") or "")) for m in messages)
+                est_prompt_toks = max(256, est_prompt_chars // 3 + 256)
             eff_max_tok = max(256, min(eff_max_tok, srv_ctx - est_prompt_toks))
         _stage_a_eff_env = os.environ.get("APEX_FAST_STAGE_A_EFFORT", "").strip().lower()
         if stage == "fast_solver" and _stage_a_eff_env in ("none", "low", "medium") and "muse" not in tm_low:
@@ -1126,6 +1508,8 @@ class Swarm:
                 stage_name = "program" if tool else "direct_candidate"
             op_prefix = (blackboard + "\n\n") if blackboard else ""
             t0_ask = len(self.trace)
+            _p_override = self._photon_variant_prompt(i, self.lanes)
+            _p_kw = {"prompt_override": _p_override} if _p_override is not None else {}
             answer = await self.ask(
                 stage_name,
                 op_prefix
@@ -1136,6 +1520,7 @@ class Swarm:
                 + ANGLES[(i // len(plans) + i) % len(ANGLES)],
                 3072 if tool else 2304,
                 budget,
+                **_p_kw,
             )
             if tool:
                 t_exec_before = len(self.trace)
@@ -1808,6 +2193,9 @@ class Swarm:
         def _make_solver_coro(idx: int, bud: int, fast: bool, blackboard: str = "", effort_override: str | None = None):
             op_prefix = (blackboard + "\n\n") if blackboard else ""
             kw = {"effort": effort_override} if effort_override is not None else {}
+            _p_override = self._photon_variant_prompt(idx, self.lanes)
+            if _p_override is not None:
+                kw["prompt_override"] = _p_override
             return self.ask(
                 "fast_solver" if fast else "solver",
                 op_prefix
@@ -2990,6 +3378,17 @@ class Swarm:
         if not candidates:
             raise RuntimeError("All solver responses were empty")
 
+        if self.photon_codet_enabled and not js:
+            photon_suites = await self._maybe_photon_codet_suites(candidates, suites)
+            if photon_suites:
+                merged_suites = list(suites)
+                for p_suite in photon_suites:
+                    for part in split_python_test_suite(p_suite):
+                        if part and part not in merged_suites:
+                            suite_family.setdefault(part, "photon_uptrain")
+                            merged_suites.append(part)
+                suites = list(dict.fromkeys(s for s in merged_suites if s))[:20]
+
         valid_flags = await asyncio.gather(*(suite_is_valid(s) for s in suites))
         useful = [s for s, keep in zip(suites, valid_flags) if keep]
 
@@ -3612,6 +4011,8 @@ class Swarm:
         return fuzz_pick if fuzz_pick is not None else candidates[best]
 
     async def patch(self, plans):
+        if _env_flag("APEX_PATCH_SWARM", True) and apex_patch_swarm is not None:
+            return await apex_patch_swarm.run_surgical_patch_swarm(self, plans)
         base_code, base_kind = extract_embedded_source(self.p.prompt)
         if not base_code and self.frontier_salvage:
             unfenced_py = _extract_unfenced_embedded_python(self.p.prompt)
@@ -3767,7 +4168,112 @@ class Swarm:
             return await self.tournament(top_fallback)
         return await self.tournament(raw_patches[:4])
 
+    async def _run_longctx_structured(self, profile):
+        prim_caps = await self._probe_caps(self.endpoint, self.model)
+        prim_ctx = int(os.environ.get("APEX_MAX_CONTEXT") or "0") or int(prim_caps.get("context_length") or 65536)
+        spec_ctx = int(os.environ.get("APEX_SPECIALIST_MAX_CONTEXT") or "0")
+        has_spec = bool(self.specialist_endpoint and self.specialist_model)
+        if has_spec and spec_ctx <= 0:
+            spec_caps = await self._probe_caps(self.specialist_endpoint, self.specialist_model)
+            spec_ctx = int(spec_caps.get("context_length") or 24576)
+        if spec_ctx <= 0:
+            spec_ctx = 24576
+
+        async def _primary_fn(p_txt: str, lane_idx: int, angle: str, min_effort: str) -> str:
+            op = (
+                f"Analysis angle: {angle}\n"
+                "Audit every relevant module, config, and boundary rule verbatim before answering. "
+                "Verify every arithmetic step carefully. Output ONLY the final valid JSON object."
+            )
+            eff_use = min_effort if min_effort in ("low", "medium", "high", "xhigh") else "medium"
+            return await self.ask(
+                "direct_candidate",
+                op,
+                6144,
+                1024,
+                effort=eff_use,
+                prompt_override=p_txt,
+            )
+
+        async def _specialist_fn(sliced_p: str, angle: str) -> str:
+            op = (
+                f"Analysis angle: {angle}\n"
+                "Independently verify every file name, symbol, red herring, boundary condition, and arithmetic step "
+                "against the verbatim source slice above. Output ONLY the final valid JSON object."
+            )
+            spec_eff = "medium" if "qwen" in str(self.specialist_model or "").lower() else self._specialist_effort(aggressive=True)
+            return await self.ask(
+                "solver",
+                op,
+                4096,
+                1024,
+                effort=spec_eff,
+                use_specialist=True,
+                prompt_override=sliced_p,
+            )
+
+        async def _synth_fn(sys_p: str, usr_p: str) -> str:
+            # Direct call: usr_p already carries the verbatim multi-hop slice + programmatic audit diagnostics!
+            return await self.ask(
+                "longctx_synth",
+                "",
+                4096,
+                768,
+                direct=True,
+                effort="medium",
+                prompt_override=usr_p,
+                system_override=sys_p,
+            )
+
+        async def _warm_fn() -> bool:
+            await self.warm_prefix()
+            return True
+
+        res = await apex_longctx_swarm.run_long_context_audit_swarm(
+            self.p.prompt,
+            contract=self.p.contract,
+            primary_fn=_primary_fn,
+            specialist_fn=_specialist_fn if has_spec else None,
+            synth_fn=_synth_fn,
+            warm_prefix_fn=_warm_fn,
+            primary_max_context=prim_ctx,
+            specialist_max_context=spec_ctx,
+            requested_lanes=min(self.lanes, 4),
+            sandbox_executor=apex_sandbox.execute,
+            on_progress=self._progress,
+        )
+        if isinstance(res.trace, list):
+            for tr in res.trace:
+                if isinstance(tr, dict):
+                    self.trace.append(tr)
+        self.trace.append(
+            dict(
+                stage="longctx_audit_swarm",
+                est_tokens=profile.est_tokens,
+                segments=profile.segment_count,
+                used_synthesis=res.used_synthesis,
+                monotonic_fallback=res.monotonic_fallback,
+                finish="stop",
+            )
+        )
+        final_txt = (res.final_answer or "").strip()
+        parsed = extract_json_object(final_txt)
+        if isinstance(parsed, dict):
+            return json.dumps(parsed, sort_keys=True, ensure_ascii=False)
+        return final_txt
+
     async def draft(self):
+        if (
+            self.p.kind == "json"
+            and apex_longctx_swarm is not None
+            and apex_longctx_swarm.is_longctx_swarm_enabled()
+        ):
+            _lc_prof = apex_longctx_swarm.detect_long_context_audit(self.p.prompt, contract=self.p.contract)
+            if _lc_prof.is_structured_audit:
+                await self._progress(
+                    f"[ApexSwarm · LongCtx Audit] Detected ~{_lc_prof.est_tokens:,} tok ({_lc_prof.segment_count} segments); running KV-safe evidence-grounded audit swarm...\n"
+                )
+                return await self._run_longctx_structured(_lc_prof)
         await self._progress(f"[ApexSwarm · Wave 1] Generating orthogonal plans ({self.lanes} lanes, kind={self.p.kind})...\n")
         plans = await self.plans()
         if self.p.kind == "json":

@@ -13,7 +13,14 @@ set -euo pipefail
 
 RUNTIME_ROOT="${0:A:h:h}"
 DATA_DIR="${APEX_DATA_DIR:-$HOME/Library/Application Support/ApexSwarm}"
-ENGINE="${APEX_ENGINE:-splash}"
+if [[ -n "${APEX_ENGINE:-}" ]]; then
+  ENGINE="$APEX_ENGINE"
+elif [[ -d "$HOME/next-lm_v1.0/output/mtplx/models/Qwen3.8-27B-Q4G64-NextLM" ]] \
+  || ls -d "$HOME/.cache/huggingface/hub/models--mlx-community--Qwen3.8-27B-4bit/snapshots/"* >/dev/null 2>&1; then
+  ENGINE="v52"
+else
+  ENGINE="splash"
+fi
 PROXY_PORT="${APEX_PROXY_PORT:-18940}"
 
 # Record only services launched by this script. A reused healthy service is
@@ -472,12 +479,27 @@ if [[ "$ENGINE" == "mlx" ]]; then
     print -r -- "[stack] Backend inkling_lab.server (MLX 0.32.5) already healthy on :$BACKEND_PORT"
   else
     prepare_port "$BACKEND_PORT"
-    print -r -- "[stack] Starting inkling_lab.server ($BACKEND_PY) on :$BACKEND_PORT..."
+    MLX_DRAFTER="${APEX_DRAFTER:-dflash2}"
+    MLX_DRAFTER_ARGS=(--drafter "$MLX_DRAFTER")
+    PHOTON_ADAPTIVE_K="${APEX_PHOTON_ADAPTIVE_K:-}"
+    if [[ -z "$PHOTON_ADAPTIVE_K" && "$MLX_DRAFTER" == "photon" ]]; then
+      PHOTON_ADAPTIVE_K="1"
+    fi
+    if [[ "$PHOTON_ADAPTIVE_K" == "1" || "$PHOTON_ADAPTIVE_K" == "true" ]]; then
+      MLX_DRAFTER_ARGS+=(--photon-adaptive-k)
+    fi
+    if [[ -n "${APEX_PHOTON_DRAFT_DIR:-}" ]]; then
+      MLX_DRAFTER_ARGS+=(--photon-draft-dir "$APEX_PHOTON_DRAFT_DIR")
+    fi
+    if [[ -n "${APEX_PHOTON_FUSE_BITS:-}" ]]; then
+      MLX_DRAFTER_ARGS+=(--photon-fuse-bits "$APEX_PHOTON_FUSE_BITS")
+    fi
+    print -r -- "[stack] Starting inkling_lab.server ($BACKEND_PY · drafter=$MLX_DRAFTER · photon_adaptive_k=${PHOTON_ADAPTIVE_K:-0}) on :$BACKEND_PORT..."
     nohup "$BACKEND_PY" -u -m inkling_lab.server \
       --host 127.0.0.1 --port "$BACKEND_PORT" \
       --model-name "$BACKEND_MODEL" \
-      --drafter "${APEX_DRAFTER:-dflash2}" \
-      --max-lanes 64 --kv-mode tiered --sliding-kv-mode k8v4 \
+      "${MLX_DRAFTER_ARGS[@]}" \
+      --max-lanes 64 --kv-mode "${APEX_KV_MODE:-tiered}" --sliding-kv-mode "${APEX_SLIDING_KV_MODE:-k8v4}" \
       < /dev/null > "$LOG_DIR/backend-server.log" 2>&1 &
     record_worker "$BACKEND_PORT" "$!"
     for _ in {1..45}; do
@@ -1040,9 +1062,13 @@ fi
 JEV_ROUTER_ARGS=()
 if [[ -n "${APEX_JEV_ROUTER_URL:-}" ]]; then
   JEV_ROUTER_ARGS+=(--jev-router-url "$APEX_JEV_ROUTER_URL")
-elif [[ "$ENGINE" == "hybrid" || "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" ]]; then
-  # Unified single-process Jev System-1 router: reuses the fast Kapitsa backend (0 extra RAM, ~61 ms p50!)
-  JEV_ROUTER_ARGS+=(--jev-router-url self --jev-mode openai_1tok)
+elif [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" || "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "v52" ]]; then
+  # Prefer local MLX PHOTON-JEV (<2 ms, 9 MB, death-spiral detector) when trained checkpoint is present; fallback to self openai_1tok
+  if [[ -z "${APEX_JEV_MODE:-}" ]] && ([[ -f "$RUNTIME_ROOT/assets/photon_jev/model.safetensors" ]] || [[ -f "$RUNTIME_ROOT/output/photon_jev/model.safetensors" ]]); then
+    JEV_ROUTER_ARGS+=(--jev-router-url self --jev-mode photon)
+  else
+    JEV_ROUTER_ARGS+=(--jev-router-url self --jev-mode openai_1tok)
+  fi
 fi
 [[ -n "${APEX_JEV_POLICY:-}" ]] && JEV_ROUTER_ARGS+=(--jev-policy "$APEX_JEV_POLICY")
 [[ -n "${APEX_JEV_MODE:-}" ]] && JEV_ROUTER_ARGS+=(--jev-mode "$APEX_JEV_MODE")
@@ -1081,3 +1107,9 @@ fi
 print -r -- ""
 print -r -- "ApexSwarm Stack READY -> http://127.0.0.1:$PROXY_PORT/v1 (engine=$ENGINE, backend=:$BACKEND_PORT)"
 print -r -- "  Models:   apex-swarm-auto | apex-swarm-max | apex-swarm-fast"
+if [[ "${APEX_PHOTON_CODET:-0}" == "1" || "${APEX_PHOTON_CODET:-0}" == "true" || "${APEX_PHOTON_CODET:-0}" == "auto_long" ]]; then
+  print -r -- "  PHOTON-CodeT: ON (mode=${APEX_PHOTON_CODET}, lanes=${APEX_PHOTON_CODET_LANES:-16})"
+fi
+if [[ "${APEX_DRAFTER:-dflash2}" == "photon" || "${APEX_PHOTON_ADAPTIVE_K:-0}" == "1" ]]; then
+  print -r -- "  PHOTON-Draft: drafter=${APEX_DRAFTER:-dflash2}, adaptive_k=${APEX_PHOTON_ADAPTIVE_K:-1}, fuse_bits=${APEX_PHOTON_FUSE_BITS:-4}"
+fi

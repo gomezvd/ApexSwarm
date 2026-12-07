@@ -61,6 +61,8 @@ class GenStats:
     dspark_accepted: int = 0
     suffix_drafts: int = 0
     suffix_accepted: int = 0
+    photon_drafts: int = 0
+    photon_accepted: int = 0
     draft_ms_total: float = 0.0
     verify_ms_total: float = 0.0
     budget_cut: bool = False
@@ -177,12 +179,37 @@ def generate_stream(
     soft_boundary_grace: int = 48,
     eos_token_ids: set[int] | None = None,
     stats: GenStats | None = None,
+    photon_drafter: Any | None = None,
+    drafter_kind: str = "auto",
+    photon_adaptive_k: bool = False,
 ) -> Iterator[int]:
-    """Stream generated token IDs with optional lossless DSpark (+ Suffix) speculation."""
-    if eos_token_ids is None:
-        eos_token_ids = {model.args.eos_token_id, TOK_END_SAMPLING}
+    """Stream generated token IDs with optional lossless DSpark (+ Suffix) or PHOTON-Draft speculation."""
     if stats is None:
         stats = GenStats()
+    if drafter_kind not in ("auto", "dspark", "photon"):
+        raise ValueError(
+            f"Unsupported drafter_kind={drafter_kind!r}; expected 'auto', 'dspark', or 'photon'"
+        )
+    if drafter_kind == "photon" or (
+        drafter_kind == "auto" and photon_drafter is not None and dspark is None
+    ):
+        if photon_drafter is None:
+            raise ValueError("drafter_kind='photon' requires photon_drafter to be provided")
+        yield from generate_stream_photon(
+            model,
+            prompt_ids,
+            photon_drafter,
+            max_tokens=max_tokens,
+            block_size=max_draft,
+            adaptive_k=photon_adaptive_k,
+            temperature=temperature,
+            top_p=top_p,
+            eos_token_ids=eos_token_ids,
+            stats=stats,
+        )
+        return
+    if eos_token_ids is None:
+        eos_token_ids = {model.args.eos_token_id, TOK_END_SAMPLING}
     stats.prompt_tokens = len(prompt_ids)
 
     use_spec = dspark is not None or (use_suffix and temperature <= 0.0)
@@ -487,3 +514,54 @@ def generate_stream(
             anchor = emitted[-1]
     finally:
         stats.decode_sec = time.perf_counter() - t_dec0
+
+
+def generate_stream_photon(
+    model: Any,
+    prompt_ids: list[int],
+    photon_drafter: Any,
+    *,
+    max_tokens: int = 256,
+    block_size: int | None = None,
+    adaptive_k: bool = False,
+    temperature: float = 0.0,
+    top_p: float | None = None,
+    eos_token_ids: set[int] | None = None,
+    use_compile: bool = True,
+    stats: GenStats | None = None,
+) -> Iterator[int]:
+    """Opt-in PHOTON-Draft (`D = G o U`) lossless streaming speculative decoder."""
+    from .photon_draft import PhotonGenStats, photon_speculative_stream
+
+    if stats is None:
+        stats = GenStats()
+    if eos_token_ids is None:
+        model_args = getattr(model, "args", None)
+        eos_id = getattr(model_args, "eos_token_id", None)
+        eos_token_ids = {int(eos_id)} if isinstance(eos_id, int) else set()
+
+    pstats = PhotonGenStats()
+    try:
+        yield from photon_speculative_stream(
+            model,
+            photon_drafter,
+            prompt_ids,
+            max_tokens=max_tokens,
+            block_size=block_size,
+            adaptive_k=adaptive_k,
+            temperature=temperature,
+            top_p=top_p,
+            eos_token_ids=eos_token_ids,
+            use_compile=use_compile,
+            stats=pstats,
+        )
+    finally:
+        stats.prompt_tokens = pstats.prompt_tokens
+        stats.generated_tokens = pstats.generated_tokens
+        stats.ttft_ms = pstats.ttft_ms
+        stats.decode_sec = pstats.decode_sec
+        stats.verify_steps = pstats.verify_steps
+        stats.photon_drafts = pstats.total_drafted
+        stats.photon_accepted = pstats.total_accepted
+        stats.draft_ms_total = pstats.draft_ms_total
+        stats.verify_ms_total = pstats.verify_ms_total

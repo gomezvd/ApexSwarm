@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-07T13:55:34+01:00",
+  "updated_at": "2026-12-07T18:31:00+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -5466,6 +5466,698 @@
           }
         }
       }
+    },
+    {
+      "record_id": "lcpatch_m5max-128gb-tb_arm-a-solo-inkling",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T16:29:08",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "baseline-solo",
+        "git_commit": "1ac1320",
+        "engine": "Splash 1.7.3"
+      },
+      "stack": {
+        "topology": "solo",
+        "label": "Solo Inkling-2-Mini NVFP4 (Splash 1.7.3, 65K ctx)",
+        "model_id": "thinkingmachines/Inkling-2-Mini"
+      },
+      "suite": {
+        "id": "longctx-patch-ab-v1",
+        "profile": "pillar_f+heldout+ultra72k",
+        "scope": "11-tasks-21pts",
+        "tasks_count": 11,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 90.48,
+        "max_score": 100.0,
+        "earned_pts": 19.0,
+        "raw_max_pts": 21.0,
+        "passed": 9,
+        "total": 11,
+        "wall_sec": 343.48,
+        "pillar_f_pts": 14.0,
+        "pillar_f_max": 14.0,
+        "patch_pts": 2.0,
+        "patch_max": 3.0,
+        "longctx_pts": 3.0,
+        "longctx_max": 4.0,
+        "subtasks": {
+          "T1_mvcc_tx_5bugs_surgical": {
+            "status": "PASS",
+            "pts": 4.0,
+            "max": 4.0,
+            "sec": 20.399,
+            "detail": "applied=6 | 4/4 passed"
+          },
+          "T2_multi_fx_hold_audit": {
+            "status": "PASS",
+            "pts": 3.0,
+            "max": 3.0,
+            "sec": 27.532,
+            "detail": "multi-fx audit score=1.00 (strict_no_fence=True)"
+          },
+          "T3_12task_3lock_dag_opt": {
+            "status": "PASS",
+            "pts": 3.0,
+            "max": 3.0,
+            "sec": 33.809,
+            "detail": "Valid 12-task 3-lock+cooldown schedule achieving optimal makespan=19"
+          },
+          "T4_28k_dualbug_5hop": {
+            "status": "PASS",
+            "pts": 4.0,
+            "max": 4.0,
+            "sec": 25.986,
+            "detail": "6/6 dual-bug ~28K needle facts exact (fee=12000, pen=0, net=7988000)"
+          },
+          "P1_lease_fencing_4bugs_sr": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 8.915,
+            "detail": "5/5 passed"
+          },
+          "P2_multifile_rate_quota_sr": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 40.444,
+            "detail": "5/5 passed"
+          },
+          "P3_unified_diff_cron_matcher": {
+            "status": "FAIL",
+            "pts": 0.0,
+            "max": 1.0,
+            "sec": 87.375,
+            "detail": "No unified diff hunks applied (No unified diff hunks (@@ ... @@) found)"
+          },
+          "LC1_24k_cloud_egress_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 32.013,
+            "detail": "6/6 cloud-egress 24K facts exact (rate=6480, egress=129600, credit=32400, final=97200)"
+          },
+          "LC2_30k_supply_chain_bom_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 39.944,
+            "detail": "6/6 supply-chain 30K facts exact (origin=VN, bom=73000, tariff=3540, landed=76540)"
+          },
+          "LC3_36k_incident_config_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 27.059,
+            "detail": "7/7 incident-36K facts exact (corr=req-9f41c8, backoff=550, deadline=230)"
+          },
+          "LC4_72k_megarepo_overflow_audit": {
+            "status": "ERROR",
+            "pts": 0.0,
+            "max": 1.0,
+            "sec": 0.0,
+            "detail": "HTTP 400: {\"error\":{\"message\":\"prompt exceeds the context window\",\"type\":\"invalid_request_error\",\"code\":\"context_length_"
+          }
+        }
+      }
+    },
+    {
+      "record_id": "lcpatch_m5max-128gb-tb_arm-b-solo-qwen27b",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T16:29:08",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "baseline-solo",
+        "git_commit": "1ac1320",
+        "engine": "Splash 1.7.7 ANE"
+      },
+      "stack": {
+        "topology": "solo",
+        "label": "Solo Qwen3.8-27B ANE (Splash 1.7.7, 49K ctx)",
+        "model_id": "mlx-community/Qwen3.8-27B-4bit"
+      },
+      "suite": {
+        "id": "longctx-patch-ab-v1",
+        "profile": "pillar_f+heldout+ultra72k",
+        "scope": "11-tasks-21pts",
+        "tasks_count": 11,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 61.9,
+        "max_score": 100.0,
+        "earned_pts": 13.0,
+        "raw_max_pts": 21.0,
+        "passed": 6,
+        "total": 11,
+        "wall_sec": 758.86,
+        "pillar_f_pts": 10.0,
+        "pillar_f_max": 14.0,
+        "patch_pts": 0.0,
+        "patch_max": 3.0,
+        "longctx_pts": 3.0,
+        "longctx_max": 4.0,
+        "subtasks": {
+          "T1_mvcc_tx_5bugs_surgical": {
+            "status": "FAIL",
+            "pts": 0.0,
+            "max": 4.0,
+            "sec": 75.739,
+            "detail": "0 SEARCH/REPLACE blocks matched (failed=1)"
+          },
+          "T2_multi_fx_hold_audit": {
+            "status": "PASS",
+            "pts": 3.0,
+            "max": 3.0,
+            "sec": 21.793,
+            "detail": "multi-fx audit score=1.00 (strict_no_fence=True)"
+          },
+          "T3_12task_3lock_dag_opt": {
+            "status": "PASS",
+            "pts": 3.0,
+            "max": 3.0,
+            "sec": 46.673,
+            "detail": "Valid 12-task 3-lock+cooldown schedule achieving optimal makespan=19"
+          },
+          "T4_28k_dualbug_5hop": {
+            "status": "PASS",
+            "pts": 4.0,
+            "max": 4.0,
+            "sec": 41.689,
+            "detail": "6/6 dual-bug ~28K needle facts exact (fee=12000, pen=0, net=7988000)"
+          },
+          "P1_lease_fencing_4bugs_sr": {
+            "status": "FAIL",
+            "pts": 0.0,
+            "max": 1.0,
+            "sec": 138.619,
+            "detail": "No SEARCH/REPLACE blocks applied (failed=0)"
+          },
+          "P2_multifile_rate_quota_sr": {
+            "status": "FAIL",
+            "pts": 0.0,
+            "max": 1.0,
+            "sec": 145.837,
+            "detail": "No SEARCH/REPLACE blocks applied (No SEARCH/REPLACE blocks found)"
+          },
+          "P3_unified_diff_cron_matcher": {
+            "status": "FAIL",
+            "pts": 0.0,
+            "max": 1.0,
+            "sec": 132.12,
+            "detail": "No unified diff hunks applied (No unified diff hunks (@@ ... @@) found)"
+          },
+          "LC1_24k_cloud_egress_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 41.748,
+            "detail": "6/6 cloud-egress 24K facts exact (rate=6480, egress=129600, credit=32400, final=97200)"
+          },
+          "LC2_30k_supply_chain_bom_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 56.385,
+            "detail": "6/6 supply-chain 30K facts exact (origin=VN, bom=73000, tariff=3540, landed=76540)"
+          },
+          "LC3_36k_incident_config_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 58.254,
+            "detail": "7/7 incident-36K facts exact (corr=req-9f41c8, backoff=550, deadline=230)"
+          },
+          "LC4_72k_megarepo_overflow_audit": {
+            "status": "ERROR",
+            "pts": 0.0,
+            "max": 1.0,
+            "sec": 0.0,
+            "detail": "HTTP 400: {\"error\":{\"message\":\"prompt exceeds the context window: 79494 tokens > 49151 maximum input tokens\",\"type\":\"inv"
+          }
+        }
+      }
+    },
+    {
+      "record_id": "lcpatch_m5max-128gb-tb_arm-c-before",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T16:29:08",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v5.3.2",
+        "git_commit": "1ac1320",
+        "engine": "Dual-Splash 1.7.3 + 1.7.7 ANE"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.3.2 Before (PatchSwarm=0, LongCtxSwarm=0)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "longctx-patch-ab-v1",
+        "profile": "pillar_f+heldout+ultra72k",
+        "scope": "11-tasks-21pts",
+        "tasks_count": 11,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 90.48,
+        "max_score": 100.0,
+        "earned_pts": 19.0,
+        "raw_max_pts": 21.0,
+        "passed": 9,
+        "total": 11,
+        "wall_sec": 1640.58,
+        "pillar_f_pts": 14.0,
+        "pillar_f_max": 14.0,
+        "patch_pts": 2.0,
+        "patch_max": 3.0,
+        "longctx_pts": 3.0,
+        "longctx_max": 4.0,
+        "subtasks": {
+          "T1_mvcc_tx_5bugs_surgical": {
+            "status": "PASS",
+            "pts": 4.0,
+            "max": 4.0,
+            "sec": 107.133,
+            "detail": "applied=6 | 4/4 passed"
+          },
+          "T2_multi_fx_hold_audit": {
+            "status": "PASS",
+            "pts": 3.0,
+            "max": 3.0,
+            "sec": 52.528,
+            "detail": "multi-fx audit score=1.00 (strict_no_fence=True)"
+          },
+          "T3_12task_3lock_dag_opt": {
+            "status": "PASS",
+            "pts": 3.0,
+            "max": 3.0,
+            "sec": 425.97,
+            "detail": "Valid 12-task 3-lock+cooldown schedule achieving optimal makespan=19"
+          },
+          "T4_28k_dualbug_5hop": {
+            "status": "PASS",
+            "pts": 4.0,
+            "max": 4.0,
+            "sec": 22.723,
+            "detail": "6/6 dual-bug ~28K needle facts exact (fee=12000, pen=0, net=7988000)"
+          },
+          "P1_lease_fencing_4bugs_sr": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 67.369,
+            "detail": "5/5 passed"
+          },
+          "P2_multifile_rate_quota_sr": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 161.167,
+            "detail": "5/5 passed"
+          },
+          "P3_unified_diff_cron_matcher": {
+            "status": "FAIL",
+            "pts": 0.0,
+            "max": 1.0,
+            "sec": 717.571,
+            "detail": "No unified diff hunks applied (No unified diff hunks (@@ ... @@) found)"
+          },
+          "LC1_24k_cloud_egress_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 26.103,
+            "detail": "6/6 cloud-egress 24K facts exact (rate=6480, egress=129600, credit=32400, final=97200)"
+          },
+          "LC2_30k_supply_chain_bom_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 38.064,
+            "detail": "6/6 supply-chain 30K facts exact (origin=VN, bom=73000, tariff=3540, landed=76540)"
+          },
+          "LC3_36k_incident_config_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 21.758,
+            "detail": "7/7 incident-36K facts exact (corr=req-9f41c8, backoff=550, deadline=230)"
+          },
+          "LC4_72k_megarepo_overflow_audit": {
+            "status": "FAIL",
+            "pts": 0.0,
+            "max": 1.0,
+            "sec": 0.192,
+            "detail": "0/7 megarepo-72K facts exact (regime=elevated, hc=1050, collat=4833000, im=5520000, shortfall=687000)"
+          }
+        }
+      }
+    },
+    {
+      "record_id": "lcpatch_m5max-128gb-tb_arm-d-after",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T16:29:08",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v5.3.3",
+        "git_commit": "1ac1320",
+        "engine": "Dual-Splash 1.7.3 + 1.7.7 ANE"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.3.3 After (PatchSwarm=1, LongCtxSwarm=1)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "longctx-patch-ab-v1",
+        "profile": "pillar_f+heldout+ultra72k",
+        "scope": "11-tasks-21pts",
+        "tasks_count": 11,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 100.0,
+        "max_score": 100.0,
+        "earned_pts": 21.0,
+        "raw_max_pts": 21.0,
+        "passed": 11,
+        "total": 11,
+        "wall_sec": 1616.73,
+        "pillar_f_pts": 14.0,
+        "pillar_f_max": 14.0,
+        "patch_pts": 3.0,
+        "patch_max": 3.0,
+        "longctx_pts": 4.0,
+        "longctx_max": 4.0,
+        "subtasks": {
+          "T1_mvcc_tx_5bugs_surgical": {
+            "status": "PASS",
+            "pts": 4.0,
+            "max": 4.0,
+            "sec": 162.72,
+            "detail": "applied=7 | 4/4 passed"
+          },
+          "T2_multi_fx_hold_audit": {
+            "status": "PASS",
+            "pts": 3.0,
+            "max": 3.0,
+            "sec": 51.3,
+            "detail": "multi-fx audit score=1.00 (strict_no_fence=True)"
+          },
+          "T3_12task_3lock_dag_opt": {
+            "status": "PASS",
+            "pts": 3.0,
+            "max": 3.0,
+            "sec": 393.04,
+            "detail": "Valid 12-task 3-lock+cooldown schedule achieving optimal makespan=19"
+          },
+          "T4_28k_dualbug_5hop": {
+            "status": "PASS",
+            "pts": 4.0,
+            "max": 4.0,
+            "sec": 37.87,
+            "detail": "6/6 dual-bug ~28K needle facts exact (fee=12000, pen=0, net=7988000)"
+          },
+          "P1_lease_fencing_4bugs_sr": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 218.69,
+            "detail": "5/5 passed"
+          },
+          "P2_multifile_rate_quota_sr": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 190.68,
+            "detail": "5/5 passed"
+          },
+          "P3_unified_diff_cron_matcher": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 267.2,
+            "detail": "5/5 passed"
+          },
+          "LC1_24k_cloud_egress_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 44.85,
+            "detail": "6/6 cloud-egress 24K facts exact (rate=6480, egress=129600, credit=32400, final="
+          },
+          "LC2_30k_supply_chain_bom_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 103.16,
+            "detail": "6/6 supply-chain 30K facts exact (origin=VN, bom=73000, tariff=3540, landed=7654"
+          },
+          "LC3_36k_incident_config_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 114.643,
+            "detail": "7/7 incident-36K facts exact (corr=req-9f41c8, backoff=550, deadline=230)"
+          },
+          "LC4_72k_megarepo_overflow_audit": {
+            "status": "PASS",
+            "pts": 1.0,
+            "max": 1.0,
+            "sec": 32.579,
+            "detail": "7/7 megarepo-72K facts exact (regime=elevated, hc=1050, collat=4833000, im=5520000, shortfall=687000)"
+          }
+        }
+      }
+    },
+    {
+      "record_id": "v3_m5max-128gb-tb_full_subset-3p_qwen4-35b-a3b-ud-q6-k-xl-dflash2-direct-splash-1-7-7",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T17:55:05",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "baseline-solo",
+        "git_commit": "n/a (solo)",
+        "engine": "Splash 1.7.7"
+      },
+      "stack": {
+        "topology": "solo",
+        "label": "Qwen4-35B-A3B UD-Q6_K_XL DFlash2 Direct (Splash 1.7.7)",
+        "model_id": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL"
+      },
+      "suite": {
+        "id": "v3.1-extreme",
+        "profile": "full",
+        "scope": "subset-3p",
+        "tasks_count": 4,
+        "thinking_mode": "off"
+      },
+      "metrics": {
+        "score": 62.2,
+        "max_score": 100.0,
+        "earned_pts": 11.2,
+        "raw_max_pts": 18.0,
+        "tier": "B-Tier (Sólido)",
+        "speed_tier": "⚡ Ultrafast (300+)",
+        "decode_tok_s": 320.56,
+        "wall_tok_s": 311.0,
+        "ttft_ms": 106.2,
+        "wall_sec": 30.15,
+        "efficiency_index": 55.7,
+        "pillars": {
+          "A_logic": null,
+          "B_algo": 0.0,
+          "C_debug": 100.0,
+          "D_swe": 77.5,
+          "E_math": null,
+          "F_agentic": null
+        }
+      }
+    },
+    {
+      "record_id": "v3_m5max-128gb-tb_full_subset-3p_qwen4-35b-a3b-ud-q6-k-xl-looped-t3-direct-splash-1-7-7",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T18:03:50",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "baseline-solo",
+        "git_commit": "n/a (solo)",
+        "engine": "Splash 1.7.7"
+      },
+      "stack": {
+        "topology": "solo",
+        "label": "Qwen4-35B-A3B UD-Q6_K_XL Looped-T3 Direct (Splash 1.7.7)",
+        "model_id": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL"
+      },
+      "suite": {
+        "id": "v3.1-extreme",
+        "profile": "full",
+        "scope": "subset-3p",
+        "tasks_count": 4,
+        "thinking_mode": "off"
+      },
+      "metrics": {
+        "score": 54.4,
+        "max_score": 100.0,
+        "earned_pts": 9.8,
+        "raw_max_pts": 18.0,
+        "tier": "C-Tier (Básico)",
+        "speed_tier": "🚀 Turbo (150-299)",
+        "decode_tok_s": 152.97,
+        "wall_tok_s": 157.56,
+        "ttft_ms": 196.9,
+        "wall_sec": 65.57,
+        "efficiency_index": 42.5,
+        "pillars": {
+          "A_logic": null,
+          "B_algo": 0.0,
+          "C_debug": 100.0,
+          "D_swe": 60.0,
+          "E_math": null,
+          "F_agentic": null
+        }
+      }
+    },
+    {
+      "record_id": "v3_m5max-128gb-tb_full_subset-3p_qwen4-35b-a3b-ud-q6-k-xl-dflash2-effortlow-splash-1-7-7",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T18:02:33",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "baseline-solo",
+        "git_commit": "n/a (solo)",
+        "engine": "Splash 1.7.7"
+      },
+      "stack": {
+        "topology": "solo",
+        "label": "Qwen4-35B-A3B UD-Q6_K_XL DFlash2 EffortLow (Splash 1.7.7)",
+        "model_id": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL"
+      },
+      "suite": {
+        "id": "v3.1-extreme",
+        "profile": "full",
+        "scope": "subset-3p",
+        "tasks_count": 4,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 27.8,
+        "max_score": 100.0,
+        "earned_pts": 5.0,
+        "raw_max_pts": 18.0,
+        "tier": "D-Tier (Limitado)",
+        "speed_tier": "🚀 Turbo (150-299)",
+        "decode_tok_s": 208.69,
+        "wall_tok_s": 219.91,
+        "ttft_ms": 109.8,
+        "wall_sec": 94.84,
+        "efficiency_index": 23.05,
+        "pillars": {
+          "A_logic": null,
+          "B_algo": 0.0,
+          "C_debug": 100.0,
+          "D_swe": 0.0,
+          "E_math": null,
+          "F_agentic": null
+        }
+      }
+    },
+    {
+      "record_id": "v3_m5max-128gb-tb_full_subset-3p_qwen4-35b-a3b-ud-q6-k-xl-looped-t3-effortlow-splash-1-7-7",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T18:08:47",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "baseline-solo",
+        "git_commit": "n/a (solo)",
+        "engine": "Splash 1.7.7"
+      },
+      "stack": {
+        "topology": "solo",
+        "label": "Qwen4-35B-A3B UD-Q6_K_XL Looped-T3 EffortLow (Splash 1.7.7)",
+        "model_id": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL"
+      },
+      "suite": {
+        "id": "v3.1-extreme",
+        "profile": "full",
+        "scope": "subset-3p",
+        "tasks_count": 4,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 33.3,
+        "max_score": 100.0,
+        "earned_pts": 6.0,
+        "raw_max_pts": 18.0,
+        "tier": "D-Tier (Limitado)",
+        "speed_tier": "🟢 Rápido (70-149)",
+        "decode_tok_s": 96.65,
+        "wall_tok_s": 84.08,
+        "ttft_ms": 259.7,
+        "wall_sec": 297.06,
+        "efficiency_index": 23.66,
+        "pillars": {
+          "A_logic": null,
+          "B_algo": 0.0,
+          "C_debug": 100.0,
+          "D_swe": 12.5,
+          "E_math": null,
+          "F_agentic": null
+        }
+      }
     }
   ],
   "photon_experiments": [
@@ -5652,6 +6344,153 @@
           "codet_mutant_kill_rate_photon": "21/30 (70.0%, 10/10 fns)",
           "codet_mutant_kill_rate_vanilla": "19/30 (63.3%, 9/10 fns)",
           "source_json": "output/photon_uptrain/bench_results.json"
+        }
+      }
+    },
+    {
+      "id": "photon-cleanroom-engram-parity-convexkv-m5max-2026-12-07",
+      "date": "2026-12-07T18:06:00+01:00",
+      "machine": "MacBook-Pro-de-Victor.local (tb)",
+      "chip": "Apple M5 Max · 128 GB",
+      "apex_commit": "1ac1320",
+      "engine": "MLX 0.32.2 GPU + Pure Python Clean-Room",
+      "summary": "Clean-room PHOTON upgrades: Byte-Engram (F_{2^61-1}) + 2-Hop Proximity + KKT Water-Filling + Boundary Snapping (Track A), Logit Parity Gate ε_A + Chunk-Boundary Needle Suite (Track B), and Zero-Breaker Hierarchical Convex KV Cache with Semigroup Compaction & Selective Leaf Unpack (Track C).",
+      "tracks": {
+        "track_a_byte_engram_context": {
+          "repo_chars": 289278,
+          "plain_recgen_recall": "1/8 (12.5%)",
+          "engram_recgen_recall": "7/8 (87.5%)",
+          "mean_latency_ms": 97.26,
+          "chunk_boundary_needle_12cases": "12/12 (100.0%)"
+        },
+        "track_b_parity_gate_eps_a": {
+          "model": "mlx-community/Qwen2.5-Coder-1.5B-Instruct-4bit",
+          "fp16_pass": true,
+          "q8_g64": {
+            "passed": true,
+            "mean_kl_nats": 0.003974,
+            "top1": 0.9922,
+            "conf_top1": 1.0,
+            "compression_x": 1.88,
+            "needle_11": "11/11 (100%)"
+          },
+          "q4_g32": {
+            "passed": false,
+            "mean_kl_nats": 3.703306,
+            "top1": 0.2656,
+            "rep4": 0.7586,
+            "needle_11": "0/11 (0%)"
+          },
+          "q4_g64": {
+            "passed": false,
+            "mean_kl_nats": 10.538979,
+            "top1": 0.0078,
+            "rep4": 0.8966,
+            "needle_11": "0/11 (0%)"
+          },
+          "rotating_64": {
+            "short_logit_pass": true,
+            "needle_11": "6/11 (54.55%)"
+          }
+        },
+        "track_c_zero_breaker_convex_kv": {
+          "zero_breaker_total_checks": 786432,
+          "zero_breaker_violations": 0,
+          "zero_breaker_max_excess": 0.0,
+          "inkling_12l_65536_bf16_mb": 1610.6,
+          "inkling_12l_65536_k8v4_mb": 654.3,
+          "inkling_12l_65536_convex_g16_mb": 15.36,
+          "inkling_12l_65536_convex_g16_ratio_x": 104.9,
+          "inkling_12l_16lanes_8192_bf16_mb": 3221.2,
+          "inkling_12l_16lanes_8192_convex_g16_mb": 156.27,
+          "llm_3003tok_cold_needle_hit": false,
+          "llm_3003tok_engram_unpack_needle_hit": true,
+          "llm_3003tok_engram_unpack_compression_x": 5.73,
+          "llm_3003tok_kl_cold_vs_unpack": [
+            11.0703,
+            1.3193
+          ]
+        }
+      },
+      "ci_gate_seconds": 1.4,
+      "ci_gate_passed": true,
+      "inkling_2_mini_e2e_validation": {
+        "model_active_gb": 16.24,
+        "results": {
+          "4096": {
+            "actual_tokens": 4568,
+            "bf16_global_12l_mb": 112.26,
+            "tiered_ref": {
+              "text": "HLS-4096-ZBK\"\n# CRITICAL DEPLOY",
+              "needle_hit": true,
+              "global_kv_mb": 51.905,
+              "total_kv_mb": 121.127,
+              "compression_vs_bf16": 2.16,
+              "prefill_sec": 3.452,
+              "decode_tok_s": 22.91
+            },
+            "tiered_convex": {
+              "needle_hit": false,
+              "global_kv_mb": 41.376,
+              "compression_vs_bf16": 2.71,
+              "compression_vs_tiered": 1.25,
+              "decode_tok_s": 37.39
+            },
+            "convex_cold": {
+              "needle_hit": false,
+              "global_kv_mb": 21.41,
+              "compression_vs_bf16": 5.24,
+              "compression_vs_tiered": 2.42,
+              "decode_tok_s": 43.08
+            },
+            "convex_engram_unpack": {
+              "needle_hit": true,
+              "global_kv_mb": 25.439,
+              "compression_vs_bf16": 4.41,
+              "compression_vs_tiered": 2.04,
+              "decode_tok_s": 42.89,
+              "mean_kl_nats": 3.5837,
+              "top1_agreement": 0.75,
+              "confident_top1_agreement": 0.7857
+            }
+          },
+          "16384": {
+            "actual_tokens": 17168,
+            "bf16_global_12l_mb": 421.92,
+            "tiered_ref": {
+              "text": "HLS-16384-ZBK\"\n# Verified: True\n",
+              "needle_hit": true,
+              "global_kv_mb": 196.084,
+              "total_kv_mb": 265.306,
+              "compression_vs_bf16": 2.15,
+              "prefill_sec": 12.595,
+              "decode_tok_s": 20.75
+            },
+            "tiered_convex": {
+              "needle_hit": false,
+              "global_kv_mb": 127.436,
+              "compression_vs_bf16": 3.31,
+              "compression_vs_tiered": 1.54,
+              "decode_tok_s": 29.99
+            },
+            "convex_cold": {
+              "needle_hit": false,
+              "global_kv_mb": 23.136,
+              "compression_vs_bf16": 18.24,
+              "compression_vs_tiered": 8.48,
+              "decode_tok_s": 41.6
+            },
+            "convex_engram_unpack": {
+              "needle_hit": true,
+              "global_kv_mb": 27.165,
+              "compression_vs_bf16": 15.53,
+              "compression_vs_tiered": 7.22,
+              "decode_tok_s": 42.05,
+              "mean_kl_nats": 1.0946,
+              "top1_agreement": 0.8125,
+              "confident_top1_agreement": 0.9167
+            }
+          }
         }
       }
     }

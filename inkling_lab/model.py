@@ -11,7 +11,12 @@ from mlx_lm.models.cache import ArraysCache, CacheList, KVCache, RotatingKVCache
 
 from .config import ModelArgs, TextArgs
 from .loopcd import LoopCDConfig, compute_loopcd_logits
-from .kv_cache import HadamardQuantKVCache, QuantRotatingKVCache, SinkWindowQuantKVCache
+from .kv_cache import (
+    ConvexHierarchicalKVCache,
+    HadamardQuantKVCache,
+    QuantRotatingKVCache,
+    SinkWindowQuantKVCache,
+)
 from .layers import (
     BlockAttentionResidual,
     DecoderLayer,
@@ -432,6 +437,28 @@ class Model(nn.Module):
                     in_early_pass = core.start <= v_idx < core.start + (n_passes - 1) * core_len
                     if in_early_pass:
                         kv = SinkWindowQuantKVCache(window=early_pass_window, sink_keep=64, k_bits=4, v_bits=4, rotate_k=True, rotate_v=True)
+                    else:
+                        kv = HadamardQuantKVCache(8, 4, rotate_k=False, rotate_v=True)
+                elif kv_mode == "convex":
+                    kv = ConvexHierarchicalKVCache(
+                        sink_tokens=64,
+                        recent_window=512,
+                        block_size=32,
+                        parent_group_size=16,
+                        rope_mode="nope",
+                        backing_store="k8v4",
+                    )
+                elif kv_mode == "tiered_convex":
+                    in_early_pass = core.start <= v_idx < core.start + (n_passes - 1) * core_len
+                    if in_early_pass:
+                        kv = ConvexHierarchicalKVCache(
+                            sink_tokens=64,
+                            recent_window=512,
+                            block_size=32,
+                            parent_group_size=16,
+                            rope_mode="nope",
+                            backing_store="k8v4",
+                        )
                     else:
                         kv = HadamardQuantKVCache(8, 4, rotate_k=False, rotate_v=True)
                 else:

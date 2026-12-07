@@ -875,3 +875,42 @@ class PooledQuantKVCache:
         if self.pk_data is not self._dummy_pk:
             tot += self.pk_data.nbytes + self.pk_scales.nbytes + self.pv_data.nbytes + self.pv_scales.nbytes
         return tot
+
+
+from .convex_kv import (
+    ConvexHierarchicalKVCache,
+    ConvexLeafCompressor,
+    audit_zero_breaker,
+    compact_semigroup_parents,
+    compress_convex_leaf,
+    convex_scaled_dot_product_attention,
+    semigroup_merge,
+    use_convex_sdpa,
+)
+
+
+def make_kv_cache(kv_mode: str = "k8v4", **kwargs):
+    """Factory for opt-in Inkling / MLX KV cache modes, including `kv_mode="convex"`."""
+    mode = kv_mode.lower()
+    if mode == "convex":
+        return ConvexHierarchicalKVCache(**kwargs)
+    if mode == "convex_nope":
+        kwargs.setdefault("rope_mode", "nope")
+        return ConvexHierarchicalKVCache(**kwargs)
+    if mode == "convex_rope":
+        kwargs.setdefault("rope_mode", "post_rope")
+        return ConvexHierarchicalKVCache(**kwargs)
+    if mode == "k8v4":
+        return HadamardQuantKVCache(8, 4, rotate_k=False, rotate_v=True)
+    if mode == "q8":
+        return HadamardQuantKVCache(8, 8, rotate_k=False, rotate_v=False)
+    if mode == "k4v4":
+        return HadamardQuantKVCache(4, 4, rotate_k=True, rotate_v=True)
+    if mode == "sink_window":
+        return SinkWindowQuantKVCache(**kwargs)
+    if mode == "rotating_k8v4":
+        return QuantRotatingKVCache(k_bits=8, v_bits=4, rotate_k=False, rotate_v=True, **kwargs)
+    if mode in ("bf16", "fp16"):
+        from mlx_lm.models.cache import KVCache
+        return KVCache()
+    raise ValueError(f"Unknown kv_mode: {kv_mode!r}")

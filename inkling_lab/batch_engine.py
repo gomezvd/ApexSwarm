@@ -237,10 +237,14 @@ class ContinuousBatchEngine:
         max_prefix_bytes: int = 2 * 1024**3,
         soft_boundary_grace: int = 0,
         use_suffix: bool = False,
+        photon_drafter: Any | None = None,
+        photon_adaptive_k: bool = False,
     ):
         self.model = model
         self.tok = tok
         self.dspark = dspark
+        self.photon_drafter = photon_drafter
+        self.photon_adaptive_k = bool(photon_adaptive_k)
         self.max_lanes = max_lanes
         self.kv_mode = kv_mode
         self.sliding_kv_mode = sliding_kv_mode if sliding_kv_mode != "bf16" else "k8v4"
@@ -595,9 +599,12 @@ class ContinuousBatchEngine:
                 kv_mode=self.kv_mode,
                 sliding_kv_mode=self.single_sliding_kv_mode,
                 dspark=self.dspark,
+                photon_drafter=self.photon_drafter,
+                drafter_kind="photon" if self.photon_drafter is not None else "auto",
+                photon_adaptive_k=self.photon_adaptive_k,
                 use_suffix=self.use_suffix,
                 adaptive_draft=True,
-                max_draft=7,
+                max_draft=8 if self.photon_drafter is not None else 7,
                 bank_extrap_alpha=self.bank_extrap_alpha,
                 k_schedule=req.k_schedule if req.k_schedule is not None else self.k_schedule,
                 moe_top_k=req.moe_top_k,
@@ -1188,8 +1195,8 @@ class ContinuousBatchEngine:
                 if not pending:
                     continue
 
-                # Single request alone -> full-speed DSpark lossless speculative decoding!
-                if len(pending) == 1 and self.dspark is not None:
+                # Single request alone -> full-speed DSpark / DFlash2 / PHOTON-Draft lossless speculative decoding!
+                if len(pending) == 1 and (self.dspark is not None or self.photon_drafter is not None):
                     self._run_single_dspark(pending[0])
                     continue
 

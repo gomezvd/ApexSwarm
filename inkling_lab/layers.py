@@ -26,6 +26,7 @@ from .kernels import (
     relative_decode_attention,
 )
 from .kv_cache import (
+    ConvexHierarchicalKVCache,
     HadamardQuantKVCache,
     PooledQuantKVCache,
     QuantRotatingKVCache,
@@ -293,6 +294,7 @@ def _attention_reference(
     window: int,
     query_positions: mx.array,
     key_positions: mx.array,
+    log_mass: mx.array | None = None,
 ) -> mx.array:
     B, Hq, L, D = query.shape
     Hkv, S = key.shape[1], key.shape[2]
@@ -310,6 +312,9 @@ def _attention_reference(
     )
     bias = mx.where(distance < R, bias.astype(mx.float32), 0.0)
     attention_mask = mx.where(visible, bias, -mx.inf).reshape(B, Hkv, -1, L, S)
+    if log_mass is not None:
+        lm = log_mass.astype(mx.float32)[:, :, None, None, :]
+        attention_mask = mx.where(mx.isfinite(attention_mask) & mx.isfinite(lm), attention_mask + lm, -mx.inf)
 
     query = query.astype(mx.float32).reshape(B, Hkv, -1, L, D)
     key = key.astype(mx.float32)[:, :, None]
@@ -478,6 +483,10 @@ class Attention(nn.Module):
                 attn_output = self._attention(
                     query_states, k_full, v_full, position_bias, sinks, cache
                 )
+        elif isinstance(cache, ConvexHierarchicalKVCache):
+            attn_output = self._attend_convex(
+                query_states, key_states, value_states, position_bias, sinks, cache
+            )
         elif isinstance(cache, (HadamardQuantKVCache, SinkWindowQuantKVCache)):
             cache.update(key_states, value_states)
             if L <= 16 and _use_kernels() and query_states.dtype == mx.bfloat16:
@@ -498,6 +507,62 @@ class Attention(nn.Module):
 
         attn_output = _gate_and_cast(attn_output.reshape(B, L, -1), gate)
         return self.o_proj(attn_output)
+
+    def _attend_convex(
+        self,
+        query: mx.array,
+        key: mx.array,
+        value: mx.array,
+        position_bias: mx.array,
+        sinks: mx.array,
+        cache: ConvexHierarchicalKVCache,
+    ) -> mx.array:
+        B, _, L, _ = query.shape
+        prev_off = int(cache.offset)
+        if L <= cache.recent_window:
+            cache.update(key, value)
+            k_a, v_a, lm_a = cache.fetch_with_log_mass()
+            pos_a = cache.slot_positions()
+            q_pos = _positions(cache.offset - L, L)
+            return _attention_reference(
+                query,
+                k_a,
+                v_a,
+                position_bias,
+                sinks,
+                scale=self.scaling,
+                window=self.sliding_window,
+                query_positions=q_pos,
+                key_positions=pos_a,
+                log_mass=lm_a,
+            )
+        if prev_off > 0:
+            k_prev, v_prev, lm_prev = cache.fetch_with_log_mass()
+            pos_prev = cache.slot_positions()
+            k_cat = mx.concatenate([k_prev, key], axis=2)
+            v_cat = mx.concatenate([v_prev, value], axis=2)
+            lm_cat = mx.concatenate(
+                [lm_prev, mx.zeros((B, key.shape[1], L), dtype=mx.float32)], axis=2
+            )
+            pos_cat = mx.concatenate([pos_prev, _positions(prev_off, L)], axis=0)
+        else:
+            k_cat, v_cat = key, value
+            lm_cat = mx.zeros((B, key.shape[1], L), dtype=mx.float32)
+            pos_cat = _positions(0, L)
+        out = _attention_reference(
+            query,
+            k_cat,
+            v_cat,
+            position_bias,
+            sinks,
+            scale=self.scaling,
+            window=self.sliding_window,
+            query_positions=_positions(prev_off, L),
+            key_positions=pos_cat,
+            log_mass=lm_cat,
+        )
+        cache.update(key, value)
+        return out
 
     def _attention(self, query, key, value, position_bias, sinks, cache) -> mx.array:
         B, _, L, _ = query.shape
@@ -803,6 +868,10 @@ class FullAttention(Attention):
             if isinstance(kv_cache, PooledQuantKVCache):
                 attn_output = kv_cache.update_and_attend_batched(
                     q_out, k_out, v_out, position_bias, sinks, scale=self.scaling
+                )
+            elif isinstance(kv_cache, ConvexHierarchicalKVCache):
+                attn_output = self._attend_convex(
+                    q_out, k_out, v_out, position_bias, sinks, kv_cache
                 )
             elif isinstance(kv_cache, (HadamardQuantKVCache, SinkWindowQuantKVCache)):
                 kv_cache.update(k_out, v_out)
