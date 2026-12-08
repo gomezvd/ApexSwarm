@@ -226,8 +226,8 @@ find_exl3_model_dir() {
       return 0
     fi
   done
-  local hf_snap
-  hf_snap="$(ls -d "$HOME"/.cache/huggingface/hub/models--grant-ai--Inkling-2-Mini-EXL3/snapshots/* 2>/dev/null | tail -n 1 || true)"
+  local -a hf_snaps=("$HOME"/.cache/huggingface/hub/models--grant-ai--Inkling-2-Mini-EXL3/snapshots/*(N))
+  local hf_snap="${hf_snaps[-1]:-}"
   if [[ -n "$hf_snap" && -f "$hf_snap/config.json" && -f "$hf_snap/exl3-layer-00.safetensors" ]]; then
     print -r -- "$hf_snap"
     return 0
@@ -296,8 +296,8 @@ find_qwen27_dir() {
       return 0
     fi
   done
-  local hf_snap
-  hf_snap="$(ls -d "$HOME"/.cache/huggingface/hub/models--mlx-community--Qwen3.8-27B-4bit/snapshots/* 2>/dev/null | tail -n 1 || true)"
+  local -a hf_snaps=("$HOME"/.cache/huggingface/hub/models--mlx-community--Qwen3.8-27B-4bit/snapshots/*(N))
+  local hf_snap="${hf_snaps[-1]:-}"
   if [[ -n "$hf_snap" && -f "$hf_snap/config.json" ]]; then
     print -r -- "$hf_snap"
     return 0
@@ -317,13 +317,14 @@ find_model_dir() {
       "$HOME/next-lm_v1.0/models/Inkling-2-Mini"
     )
     for d in "${cands[@]}"; do
-      if [[ -f "$d/config.json" ]] && (ls "$d"/*.safetensors >/dev/null 2>&1); then
+      local -a sf_files=("$d"/*.safetensors(N))
+      if [[ -f "$d/config.json" ]] && (( ${#sf_files[@]} > 0 )); then
         print -r -- "$d"
         return 0
       fi
     done
-    local hf_snap
-    hf_snap="$(ls -d "$HOME"/.cache/huggingface/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/* 2>/dev/null | tail -n 1 || true)"
+    local -a hf_snaps=("$HOME"/.cache/huggingface/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/*(N))
+    local hf_snap="${hf_snaps[-1]:-}"
     if [[ -n "$hf_snap" && -f "$hf_snap/config.json" ]]; then
       print -r -- "$hf_snap"
       return 0
@@ -360,8 +361,8 @@ find_draft_dir() {
       return 0
     fi
   done
-  local hf_snap
-  hf_snap="$(ls -d "$HOME"/.cache/huggingface/hub/models--incoai--Inkling-2-Mini-DFlash2/snapshots/* 2>/dev/null | tail -n 1 || true)"
+  local -a hf_snaps=("$HOME"/.cache/huggingface/hub/models--incoai--Inkling-2-Mini-DFlash2/snapshots/*(N))
+  local hf_snap="${hf_snaps[-1]:-}"
   if [[ -n "$hf_snap" && -f "$hf_snap/model.safetensors" ]]; then
     print -r -- "$hf_snap"
     return 0
@@ -501,7 +502,8 @@ if is_exl3_profile; then
     emit_progress 35 "Creando entorno Python ligero del proxy ApexSwarm..."
     "$BASE_PY" -m venv --system-site-packages "$DATA_DIR/venv"
     emit_progress 38 "Instalando fastapi, uvicorn, aiohttp y huggingface_hub..."
-    "$DATA_DIR/venv/bin/pip" install --quiet --disable-pip-version-check --upgrade fastapi uvicorn aiohttp huggingface_hub
+    "$DATA_DIR/venv/bin/pip" install --quiet --disable-pip-version-check --upgrade fastapi uvicorn aiohttp huggingface_hub safetensors tokenizers truststore
+    "$DATA_DIR/venv/bin/pip" install --quiet --disable-pip-version-check --upgrade mlx || true
     PROXY_PY="$DATA_DIR/venv/bin/python"
     DL_PY="$PROXY_PY"
   else
@@ -587,7 +589,8 @@ if [[ -z "$PROXY_PY" ]]; then
   emit_progress 22 "Creando entorno Python del proxy ApexSwarm..."
   "$SPLASH_PY" -m venv --system-site-packages "$DATA_DIR/venv"
   emit_progress 26 "Instalando dependencias ligeras del proxy (fastapi, uvicorn, aiohttp)..."
-  "$DATA_DIR/venv/bin/pip" install --quiet --disable-pip-version-check --upgrade fastapi uvicorn aiohttp
+  "$DATA_DIR/venv/bin/pip" install --quiet --disable-pip-version-check --upgrade fastapi uvicorn aiohttp safetensors tokenizers truststore
+  "$DATA_DIR/venv/bin/pip" install --quiet --disable-pip-version-check --upgrade mlx || true
   PROXY_PY="$DATA_DIR/venv/bin/python"
 else
   emit_progress 32 "Entorno Python del proxy ya disponible."
