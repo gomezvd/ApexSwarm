@@ -774,38 +774,17 @@ final class StackController: ObservableObject {
         pendingImages.remove(at: index)
     }
 
-    func visualReviewActiveArtifact() {
-        guard let artifact = activeArtifact, artifact.isWebPreviewable,
-              !isGenerating, !isCapturingSnapshot else { return }
-        guard let capture = captureWebSnapshot else {
-            showToast("Abre la Vista Previa para capturar la pantalla")
-            return
-        }
-        let revision = previewRevision
-        isCapturingSnapshot = true
-        capture { [weak self] dataURL in
-            Task { @MainActor in
-                guard let self, self.previewRevision == revision else { return }
-                self.isCapturingSnapshot = false
-                guard !self.isGenerating else { return }
-                guard let img = dataURL else {
-                    self.showToast("No se pudo capturar la vista previa")
-                    return
-                }
-                let errSummary: String
-                let errs = self.consoleEntries.filter { $0.level == "error" }
-                if !errs.isEmpty {
-                    errSummary = "\nErrores de consola detectados:\n" + errs.suffix(4).map { "- \($0.message)" }.joined(separator: "\n")
-                } else {
-                    errSummary = ""
-                }
-                self.sendPrompt(
-                    "Inspecciona visualmente esta captura real de la vista previa actual del artefacto HTML5/CSS3/JS. Detecta cualquier problema visual, de contraste, solapamiento, recorte, lienzo vacío, HUD poco legible o fallo de diseño, y devuelve el archivo HTML5 completo ya corregido y mejorado visualmente.\(errSummary)",
-                    extraImages: [img],
-                    forceAttachArtifact: true
-                )
-            }
-        }
+    var isPiBinaryInstalled: Bool {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        let candidates = [
+            "\(home)/.local/pi_runtime/bin/pi",
+            "\(home)/lmig-pi/bin/pi",
+            "\(home)/.local/bin/pi",
+            "/opt/homebrew/bin/pi",
+            "/usr/local/bin/pi",
+        ]
+        return candidates.contains { fm.isExecutableFile(atPath: $0) }
     }
 
     // MARK: - Chat Streaming + Auto Artifact Extraction
@@ -941,7 +920,7 @@ final class StackController: ObservableObject {
                 sessionId: sessionId,
                 msgId: msgId,
                 mode: mode,
-                activeArtifact: activeArtifact,
+                activeArtifact: activeArt,
                 isResearchRequest: isResearchRequest
             )
             return

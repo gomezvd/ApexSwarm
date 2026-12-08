@@ -135,6 +135,14 @@ struct SwarmSessionModel: Identifiable, Codable, Equatable {
         members.filter { $0.memberState == .waiting }.count
     }
 
+    var activeWorkerCount: Int {
+        members.filter { $0.name != "coordinator" && $0.memberState != .killed && $0.memberState != .done }.count
+    }
+
+    var freeWorkerSlots: Int {
+        max(0, max_workers - activeWorkerCount)
+    }
+
     var totalTokens: Int {
         members.reduce(0) { $0 + $1.tokens }
     }

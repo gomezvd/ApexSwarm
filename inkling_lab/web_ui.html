@@ -547,13 +547,7 @@
         <span class="metric-chip">Lanes <strong id="topLanes">0/8</strong></span>
         <span class="metric-chip">VRAM <strong id="topMem">0.0 GB</strong></span>
         <div class="spacer"></div>
-        <select class="sel" id="modeSel" title="Modo de enrutado ApexSwarm">
-          <option value="apex-swarm-auto">Auto (Adaptativo)</option>
-          <option value="apex-swarm-max">Máxima Calidad</option>
-          <option value="apex-swarm-fast">Rápido (1 carril)</option>
-        </select>
         <button class="btn sm" id="researchBtn" title="Activar pipeline de Investigación Profunda">Investigación</button>
-        <button class="btn sm" id="swarmQuickBtn" title="Lanzar Swarm multi-agente">Swarm</button>
         <button class="btn sm active-toggle" id="toggleArtBtn" title="Mostrar u ocultar Vista Previa">Vista Previa</button>
       </div>
 
@@ -588,17 +582,17 @@
             <div class="slash-popup hidden" id="slashPopup"></div>
             <div class="img-bar hidden" id="imgPreviewBar"></div>
             <div class="composer-bar">
-              <div class="depth-pills" id="computeDepthPills" role="group" aria-label="Profundidad de cómputo">
-                <button type="button" class="depth-pill" data-depth="fast">Rápido &lt;30s</button>
-                <button type="button" class="depth-pill active" data-depth="balanced">Pro</button>
-                <button type="button" class="depth-pill" data-depth="ultra">Ultra</button>
+              <div class="depth-pills" id="computeDepthPills" role="group" aria-label="Modo y profundidad de cómputo">
+                <button type="button" class="depth-pill" data-depth="fast" data-model="apex-swarm-fast">Rápido</button>
+                <button type="button" class="depth-pill active" data-depth="balanced" data-model="apex-swarm-auto">Equilibrado</button>
+                <button type="button" class="depth-pill" data-depth="pro" data-model="apex-swarm-auto">Pro</button>
+                <button type="button" class="depth-pill" data-depth="ultra" data-model="apex-swarm-max">Ultra</button>
               </div>
               <label class="chk-label" title="Envía el código HTML/SVG activo al servidor para iterar quirúrgicamente">
                 <input type="checkbox" id="iterateArtifactChk" />
                 <span>Iterar sobre artefacto actual</span>
               </label>
               <div class="spacer"></div>
-              <span class="pill soft" id="composerHarnessBadge">API Directo</span>
               <input class="inp" id="workspaceInput" type="text" placeholder="Workspace (opcional)" style="width:175px;font-size:11px;padding:3px 8px;font-family:var(--mono);" />
             </div>
             <div class="composer-row">
@@ -625,9 +619,7 @@
             </div>
             <span class="metric-chip" id="artFpsBadge" title="FPS en vivo del iframe">— FPS</span>
             <button class="btn xs" id="artReloadBtn" title="Recargar vista previa">↻</button>
-            <button class="btn xs" id="artAuditBtn" title="Capturar PNG y auditar con /v1/apex/visual_audit">✓ Auditar</button>
-            <button class="btn xs primary" id="artReviewBtn" title="Agente de Revisión SSE (9 tools) en /v1/apex/review_session">✦ Review Agent</button>
-            <button class="btn xs" id="artHarnessBtn" title="Pulir o reparar artefacto mediante Studio Harness">⚡ Pulir / Reparar</button>
+            <button class="btn xs primary" id="artHarnessBtn" title="Review Agent SSE (9 tools) + Studio Harness">⚡ Pulir / Reparar</button>
             <button class="btn xs" id="artOpenBtn" title="Abrir en pestaña del navegador">↗ Abrir</button>
             <button class="btn xs" id="artCopyBtn" title="Copiar código HTML/SVG">Copiar</button>
             <button class="btn xs" id="artDlBtn" title="Guardar archivo HTML">Guardar</button>
@@ -1005,7 +997,7 @@
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <span class="pill"><span class="dot" id="settingsOnlineDot"></span><span id="settingsOnlineText">Comprobando motor…</span></span>
             <div class="spacer"></div>
-            <button class="btn primary" id="stackStartBtn">Iniciar</button>
+            <button class="btn primary" id="stackStartBtn" style="display:none;">Iniciar</button>
             <button class="btn" id="stackRestartBtn">Reiniciar</button>
             <button class="btn danger" id="stackStopBtn">Detener</button>
           </div>
@@ -1045,14 +1037,6 @@
 
           <div class="setting-row">
             <div>
-              <div class="setting-title">Auto-revisión visual tras entrega (Auto-Visual-QA)</div>
-              <div class="setting-desc">Audita visualmente cada juego o app HTML5 al entregarlo y sugiere o aplica reparación.</div>
-            </div>
-            <label class="switch"><input type="checkbox" id="cfgVisualQaChk" /><span class="slider"></span></label>
-          </div>
-
-          <div class="setting-row">
-            <div>
               <div class="setting-title">Capacidad máxima en modo profundo (Deep Lanes)</div>
               <div class="setting-desc">Número de carriles paralelos para síntesis profunda Tier 2.</div>
             </div>
@@ -1074,9 +1058,7 @@
             </div>
           </div>
 
-          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
-            <button class="btn primary" id="saveConfigBtn">Guardar ajustes</button>
-          </div>
+
         </div>
 
         <div class="card">
@@ -2039,7 +2021,7 @@
     if (cmd === '/fast') {
       state.computeDepth = 'fast';
       syncDepthPills();
-      if ($('modeSel')) $('modeSel').value = 'apex-swarm-fast';
+      state.selectedModel = 'apex-swarm-fast';
       savePrefs();
       if (inp) { inp.value = ''; inp.focus(); }
       showToast('Modo cambiado a Rápido (<30s · 1 carril)');
@@ -2085,7 +2067,7 @@
     if (lower === '/fast' || lower.startsWith('/fast ')) {
       state.computeDepth = 'fast';
       syncDepthPills();
-      if ($('modeSel')) $('modeSel').value = 'apex-swarm-fast';
+      state.selectedModel = 'apex-swarm-fast';
       savePrefs();
       promptText = raw.slice(5).trim();
       if (!promptText && !state.pendingImages.length) {
@@ -2130,7 +2112,7 @@
         return { role: m.role, content: m.content || '' };
       });
 
-      const modeVal = ($('modeSel') && $('modeSel').value) || 'apex-swarm-auto';
+      const modeVal = state.selectedModel || (state.computeDepth === 'fast' ? 'apex-swarm-fast' : (state.computeDepth === 'ultra' ? 'apex-swarm-max' : 'apex-swarm-auto'));
       const depthMap = { fast: 'low', balanced: 'medium', ultra: 'high' };
       const computeMap = { fast: 'fast', balanced: 'pro', ultra: 'ultra' };
       const payload = {
@@ -2942,7 +2924,7 @@ function stripDataUrlPrefix(dataUrl) {
         workspace_path: ($('nsWorkspace') && $('nsWorkspace').value || '').trim(),
         backend: ($('nsBackend') && $('nsBackend').value) || state.swarm.backend || 'omp',
         max_workers: Math.max(2, Math.min(10, parseInt(($('nsMaxWorkers') && $('nsMaxWorkers').value) || '6', 10) || 6)),
-        coordinator_model: ($('nsCoordModel') && $('nsCoordModel').value) || 'apex-swarm-max',
+        coordinator_model: ($('nsCoordModel') && $('nsCoordModel').value) || 'apex-swarm-auto',
         default_worker_model: ($('nsWorkerModel') && $('nsWorkerModel').value) || 'apex-swarm-auto',
       };
       const r = await fetch('/v1/swarm', {
@@ -3361,6 +3343,9 @@ function stripDataUrlPrefix(dataUrl) {
     if ($('topStatus')) $('topStatus').textContent = statusText;
     if ($('telStatus')) $('telStatus').textContent = statusText;
     if ($('settingsOnlineText')) $('settingsOnlineText').textContent = ok ? `${(snap.backend_engine || 'auto').toUpperCase()} activo (:18940)` : 'Motor detenido o desconectado';
+    if ($('stackStartBtn')) $('stackStartBtn').style.display = ok ? 'none' : '';
+    if ($('stackRestartBtn')) $('stackRestartBtn').style.display = ok ? '' : 'none';
+    if ($('stackStopBtn')) $('stackStopBtn').style.display = ok ? '' : 'none';
     if ($('railStartBtn')) $('railStartBtn').style.display = ok ? 'none' : '';
     if ($('railEngine')) $('railEngine').textContent = (snap.backend_engine || 'auto').toUpperCase();
 
@@ -3832,8 +3817,7 @@ print(resp.choices[0].message.content)`;
     document.querySelectorAll('#computeDepthPills .depth-pill').forEach((b) => {
       b.addEventListener('click', () => {
         state.computeDepth = b.dataset.depth;
-        if (state.computeDepth === 'fast' && $('modeSel')) $('modeSel').value = 'apex-swarm-fast';
-        else if (state.computeDepth !== 'fast' && $('modeSel') && $('modeSel').value === 'apex-swarm-fast') $('modeSel').value = 'apex-swarm-auto';
+        state.selectedModel = b.dataset.model || (state.computeDepth === 'fast' ? 'apex-swarm-fast' : (state.computeDepth === 'ultra' ? 'apex-swarm-max' : 'apex-swarm-auto'));
         syncDepthPills();
         savePrefs();
       });

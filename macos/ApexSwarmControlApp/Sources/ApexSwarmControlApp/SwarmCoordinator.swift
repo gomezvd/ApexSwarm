@@ -22,6 +22,11 @@ final class SwarmCoordinator: ObservableObject {
     private var pendingInbox: [String: [String]] = [:]
     private var startedMembers: Set<String> = []
     private var sseTask: Task<Void, Never>? = nil
+    private var watchdogTask: Task<Void, Never>? = nil
+    private var idleSinceBySwarm: [String: Date] = [:]
+    private var monitorNudgesBySwarm: [String: Int] = [:]
+    private var truncationRetries: [String: Int] = [:]
+    private var completedSwarms: Set<String> = []
     private var workspaceWatcher: WorkspaceFileWatcher? = nil
 
     private var proxyBaseURL: String {
@@ -85,6 +90,13 @@ final class SwarmCoordinator: ObservableObject {
                 }
                 self.attachWorkspaceWatcher(for: s)
                 self.connectEventStream(swarmId: s.id)
+                if s.status == "running" {
+                    self.reconcileUnstartedMembers(for: s)
+                    self.startSwarmWatchdog(swarmId: s.id)
+                } else {
+                    self.watchdogTask?.cancel()
+                    self.watchdogTask = nil
+                }
             }
         } catch {
             self.lastError = "No se pudo cargar el swarm: \(error.localizedDescription)"
@@ -111,7 +123,7 @@ final class SwarmCoordinator: ObservableObject {
             let body: [String: Any] = [
                 "goal": goal,
                 "backend": backendTag,
-                "coordinator_model": "apex-swarm-max",
+                "coordinator_model": "apex-swarm-auto",
                 "default_worker_model": "apex-swarm-auto",
                 "max_workers": self.maxWorkersSetting,
             ]
@@ -134,6 +146,7 @@ final class SwarmCoordinator: ObservableObject {
                 self.activePreviewArtifact = nil
                 self.attachWorkspaceWatcher(for: swarm)
                 self.connectEventStream(swarmId: swarm.id)
+                self.startSwarmWatchdog(swarmId: swarm.id)
                 self.refreshSwarmList()
 
                 if let coord = swarm.members.first(where: { $0.name == "coordinator" }) {
@@ -193,6 +206,9 @@ final class SwarmCoordinator: ObservableObject {
         case "snapshot":
             if let snap = try? dec.decode(SwarmSessionModel.self, from: payloadData) {
                 self.activeSwarm = snap
+                if snap.status == "running" {
+                    self.reconcileUnstartedMembers(for: snap)
+                }
             }
 
         case "overview_updated":
@@ -288,6 +304,9 @@ final class SwarmCoordinator: ObservableObject {
                 if !s.posts.contains(where: { $0.id == post.id }) {
                     s.posts.append(post)
                 }
+                if post.author == "coordinator" && post.content.contains("[SWARM_COMPLETE]") {
+                    self.completedSwarms.insert(swarmId)
+                }
                 self.activeSwarm = s
                 if s.status == "running" {
                     self.routeBoardMentions(swarm: s, post: post)
@@ -308,6 +327,8 @@ final class SwarmCoordinator: ObservableObject {
                var s = self.activeSwarm, s.id == swarmId {
                 s.status = (dict["status"] as? String) ?? "stopped"
                 self.activeSwarm = s
+                self.watchdogTask?.cancel()
+                self.watchdogTask = nil
                 self.terminateAllProcesses(for: swarmId)
                 self.refreshSwarmList()
             }
@@ -317,7 +338,114 @@ final class SwarmCoordinator: ObservableObject {
         }
     }
 
-    // MARK: - Mention Routing & Process Execution
+    // MARK: - Reconciliation, Watchdog & Mention Routing
+
+    private func reconcileUnstartedMembers(for swarm: SwarmSessionModel) {
+        guard swarm.status == "running" else { return }
+        for m in swarm.members {
+            let key = "\(swarm.id):\(m.name)"
+            if m.memberState == .killed {
+                if memberTasks[key] != nil || sessions[key] != nil {
+                    terminateMemberProcess(swarmId: swarm.id, memberName: m.name)
+                }
+                continue
+            }
+            if m.name == "coordinator" || m.memberState == .done { continue }
+            if !startedMembers.contains(key) {
+                startMemberTurn(
+                    swarm: swarm,
+                    member: m,
+                    turnPrompt: buildWorkerInitialPrompt(swarm: swarm, member: m)
+                )
+            }
+        }
+    }
+
+    private func startSwarmWatchdog(swarmId: String) {
+        watchdogTask?.cancel()
+        watchdogTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard !Task.isCancelled, let self else { break }
+                guard let current = self.activeSwarm, current.id == swarmId, current.status == "running" else {
+                    break
+                }
+                // 1. Poll authoritative state so no worker added via swarm_add / helper / Web UI is ever missed on SSE hiccups
+                if let url = URL(string: "\(self.proxyBaseURL)/v1/swarm/\(swarmId)"),
+                   let (data, _) = try? await URLSession.shared.data(from: url),
+                   let latest = try? JSONDecoder().decode(SwarmSessionModel.self, from: data) {
+                    if self.activeSwarm?.id == swarmId {
+                        self.activeSwarm = latest
+                    }
+                    if latest.status != "running" {
+                        break
+                    }
+                    if latest.posts.contains(where: { $0.author == "coordinator" && $0.content.contains("[SWARM_COMPLETE]") }) {
+                        self.completedSwarms.insert(swarmId)
+                    }
+                    self.reconcileUnstartedMembers(for: latest)
+
+                    // 2. Anti-stall & dynamic parallelism monitor nudge when all agents are idle with pending work
+                    let prefix = "\(swarmId):"
+                    let anyBusy = self.memberTasks.keys.contains(where: { $0.hasPrefix(prefix) })
+                        || self.pendingInbox.contains(where: { $0.key.hasPrefix(prefix) && !$0.value.isEmpty })
+                    if anyBusy || self.completedSwarms.contains(swarmId) {
+                        self.idleSinceBySwarm[swarmId] = nil
+                        continue
+                    }
+
+                    let now = Date()
+                    if self.idleSinceBySwarm[swarmId] == nil {
+                        self.idleSinceBySwarm[swarmId] = now
+                        continue
+                    }
+                    guard let idleStart = self.idleSinceBySwarm[swarmId],
+                          now.timeIntervalSince(idleStart) >= 10.0 else {
+                        continue
+                    }
+
+                    let liveNames = Set(latest.members.filter { $0.memberState != .killed }.map { $0.name })
+                    let unfinishedGroups = latest.groups.filter { $0.status != "verified" && $0.status != "done" }
+                    let unspawnedOwners = unfinishedGroups.compactMap { g -> String? in
+                        let owner = g.owner.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        guard !owner.isEmpty, owner != "coordinator", !liveNames.contains(owner) else { return nil }
+                        return "\(g.id)→@\(owner)"
+                    }
+                    let coordOwnedPending = unfinishedGroups.filter { $0.owner == "coordinator" }.map { $0.id }
+                    let unmerged = latest.members.filter {
+                        $0.workspace_mode == "share" && !$0.merged && $0.memberState != .killed
+                    }.map { $0.name }
+                    let noWorkersYet = !latest.members.contains(where: { $0.name != "coordinator" })
+                    let nudges = self.monitorNudgesBySwarm[swarmId] ?? 0
+
+                    if (!unspawnedOwners.isEmpty || !unmerged.isEmpty || !unfinishedGroups.isEmpty || noWorkersYet),
+                       nudges < 6,
+                       let coord = latest.members.first(where: { $0.name == "coordinator" }) {
+                        self.monitorNudgesBySwarm[swarmId] = nudges + 1
+                        self.idleSinceBySwarm[swarmId] = nil
+                        var lines: [String] = [
+                            "[Monitor del Swarm] Todos los agentes están en reposo con trabajo pendiente.",
+                            "- Capacidad paralela: \(latest.activeWorkerCount)/\(latest.max_workers) workers activos (\(latest.freeWorkerSlots) slots libres).",
+                        ]
+                        if !unspawnedOwners.isEmpty {
+                            lines.append("- Grupos con owner SIN agente lanzado (debes abrirlos con `swarm_add`): \(unspawnedOwners.joined(separator: ", ")).")
+                        }
+                        if !coordOwnedPending.isEmpty && latest.freeWorkerSlots > 0 {
+                            lines.append("- Grupos pendientes asignados a coordinator habiendo slots libres: \(coordOwnedPending.joined(separator: ", ")). Delega su implementación abriendo workers en paralelo con `swarm_add`.")
+                        }
+                        if !unmerged.isEmpty {
+                            lines.append("- Worktrees pendientes de integrar (`swarm_merge_worker`): \(unmerged.joined(separator: ", ")).")
+                        }
+                        if !unfinishedGroups.isEmpty {
+                            lines.append("- Grupos aún no verificados: \(unfinishedGroups.map { "\($0.id)[\($0.status)]" }.joined(separator: ", ")).")
+                        }
+                        lines.append("Actúa ahora: (1) integra worktrees listos con `swarm_merge_worker` y libera slots con `swarm_kill`; (2) abre inmediatamente con `swarm_add` los workers paralelos que falten para los grupos pendientes (archivos disjuntos en `workspace: share`) y termina tu turno al despacharlos; (3) si todo está integrado y verificado, marca los grupos en `verified` y publica el resumen final con `[SWARM_COMPLETE]`.")
+                        self.startMemberTurn(swarm: latest, member: coord, turnPrompt: lines.joined(separator: "\n"))
+                    }
+                }
+            }
+        }
+    }
 
     private func routeBoardMentions(swarm: SwarmSessionModel, post: SwarmBoardPost) {
         guard !post.mentions.isEmpty else { return }
@@ -329,8 +457,30 @@ final class SwarmCoordinator: ObservableObject {
                 $0.name != post.author && $0.memberState != .killed && post.mentions.contains($0.name)
             }
         }
-        let msgForAgent = "[Tablón · de @\(post.author)]:\n\(post.content)\n\nResponde o actúa según tu rol y publica tu actualización en el tablón usando `swarm_post`."
+        let isOpenCode = (swarm.backend == "opencode")
+        let postRule = isOpenCode
+            ? "publica tu actualización con `tools.apexswarm_swarm.swarm_post(...)`"
+            : "publica tu actualización con `mcp__apexswarm_swarm_swarm_post --to <destino_sin_arroba> --message \"...\"` (NUNCA empieces `--to` ni `--message` con `@`)"
+        let unfinished = swarm.groups.filter { $0.status != "verified" && $0.status != "done" }
+        let unmerged = swarm.members.filter { $0.workspace_mode == "share" && !$0.merged && $0.memberState != .killed }.map { $0.name }
+
         for target in targets {
+            var msgForAgent = "[Tablón · de @\(post.author)]:\n\(post.content)\n\nResponde o actúa según tu rol y \(postRule)."
+            if target.name == "coordinator" {
+                var hints: [String] = [
+                    "Estado paralelo actual: \(swarm.activeWorkerCount)/\(swarm.max_workers) workers activos (\(swarm.freeWorkerSlots) slots libres)."
+                ]
+                if !unmerged.isEmpty {
+                    hints.append("Worktrees sin integrar: \(unmerged.joined(separator: ", ")).")
+                }
+                if !unfinished.isEmpty {
+                    hints.append("Grupos pendientes: \(unfinished.map { "\($0.id)[\($0.status) · @\($0.owner)]" }.joined(separator: ", ")).")
+                    if swarm.freeWorkerSlots > 0 {
+                        hints.append("PARALELISMO DINÁMICO: si este reporte desbloquea módulos o fases siguientes, NO los programes solo — integra lo necesario, abre inmediatamente la siguiente ola de workers en paralelo con `swarm_add` (`workspace: share` sobre archivos disjuntos) y TERMINA tu turno para que corran en paralelo.")
+                    }
+                }
+                msgForAgent += "\n\n[Contexto del Coordinador]\n" + hints.joined(separator: "\n")
+            }
             let key = "\(swarm.id):\(target.name)"
             if memberTasks[key] != nil {
                 pendingInbox[key, default: []].append(msgForAgent)
@@ -348,6 +498,7 @@ final class SwarmCoordinator: ObservableObject {
         let task = Task { [weak self] in
             guard let self else { return }
             let t0 = Date()
+            let postsBeforeTurn = self.activeSwarm?.posts.count ?? 0
             self.appendLog(member: member.name, kind: .system, title: "Turno iniciado (\(member.model) · \(backendKind.shortBadge))", body: String(turnPrompt.prefix(280)))
             await self.patchMemberRemote(swarmId: swarm.id, name: member.name, state: "working", activeTool: "Iniciando…", tokens: nil, wallSec: nil)
 
@@ -355,6 +506,7 @@ final class SwarmCoordinator: ObservableObject {
                 private let lock = NSLock()
                 private var text: String = ""
                 private var tokens: Int
+                private var stopReason: String = "end_turn"
                 init(initialTokens: Int) { self.tokens = initialTokens }
                 func appendText(_ delta: String) {
                     lock.lock(); defer { lock.unlock() }
@@ -364,9 +516,13 @@ final class SwarmCoordinator: ObservableObject {
                     lock.lock(); defer { lock.unlock() }
                     tokens = max(tokens, value)
                 }
-                func snapshot() -> (text: String, tokens: Int) {
+                func recordStopReason(_ reason: String) {
                     lock.lock(); defer { lock.unlock() }
-                    return (text, tokens)
+                    stopReason = reason
+                }
+                func snapshot() -> (text: String, tokens: Int, stopReason: String) {
+                    lock.lock(); defer { lock.unlock() }
+                    return (text, tokens, stopReason)
                 }
             }
             let accumulator = TurnAccumulator(initialTokens: member.tokens)
@@ -399,7 +555,8 @@ final class SwarmCoordinator: ObservableObject {
                         maxOutputTokens: 32768,
                         extraMCPServers: extraMCP,
                         sessionTag: "swarm_\(swarm.id)_\(member.name)",
-                        writeAgentsMD: (member.name == "coordinator" || member.workspace_mode == "share")
+                        writeAgentsMD: (member.name == "coordinator"),
+                        workspaceMode: (member.name == "coordinator") ? .swarmCoordinator : .swarmWorker
                     )
                     let created = ACPHarnessSession(configuration: cfg)
                     self.sessions[key] = created
@@ -415,7 +572,8 @@ final class SwarmCoordinator: ObservableObject {
                         accumulator.appendText(d)
                     case .usage(let used, _):
                         accumulator.recordTokens(used)
-                    case .completed(_, let tot, _, _, _):
+                    case .completed(let stopR, let tot, _, _, _):
+                        accumulator.recordStopReason(stopR)
                         if let tot { accumulator.recordTokens(tot) }
                     default:
                         break
@@ -455,6 +613,7 @@ final class SwarmCoordinator: ObservableObject {
             let snap = accumulator.snapshot()
             let finalText = snap.text
             let finalTokens = snap.tokens
+            let stopReason = snap.stopReason.lowercased()
             let elapsed = member.wall_sec + Date().timeIntervalSince(t0)
             self.memberTasks[key] = nil
 
@@ -464,16 +623,38 @@ final class SwarmCoordinator: ObservableObject {
                 await self.patchMemberRemote(swarmId: swarm.id, name: member.name, state: nextState, activeTool: "", tokens: finalTokens, wallSec: elapsed)
                 self.workspaceWatcher?.scanNow()
 
-                // Auto-post concise fallback summary if worker replied text but forgot to call swarm_post
                 let trimmedFinal = finalText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !hadError && !trimmedFinal.isEmpty && member.name != "coordinator" {
-                    let recentMine = (self.activeSwarm?.posts.suffix(6) ?? []).contains(where: { $0.author == member.name })
-                    if !recentMine {
+                let newPosts = (self.activeSwarm?.posts.dropFirst(postsBeforeTurn) ?? [])
+                let postedThisTurn = newPosts.contains(where: { $0.author == member.name })
+                let hitRawDSMLOrLength = finalText.contains("<｜DSML｜") || stopReason == "length" || stopReason == "max_tokens"
+
+                // Auto-recover workers whose write tool call truncated mid-DSML / hit max_tokens instead of posting broken XML
+                if !hadError && member.name != "coordinator" && !postedThisTurn && hitRawDSMLOrLength {
+                    let retries = self.truncationRetries[key] ?? 0
+                    if retries < 2,
+                       let latestSwarm = self.activeSwarm, latestSwarm.status == "running",
+                       let latestMember = latestSwarm.members.first(where: { $0.name == member.name }),
+                       latestMember.memberState != .killed {
+                        self.truncationRetries[key] = retries + 1
+                        self.appendLog(member: member.name, kind: .system, title: "Auto-recuperación de truncamiento (\(retries + 1)/2)", body: "El turno se truncó en salida larga; reintentando escritura modular en partes.")
+                        let retryPrompt = "[Sistema · Recuperación automática] Tu respuesta anterior alcanzó el límite de tokens de salida y se truncó en medio de un tool call (`<｜DSML｜>` / `length`). NO intentes emitir un archivo gigante de una sola vez: escribe cada archivo de forma concisa o en 2–3 bloques con `write` + `bash` (`cat >>`), verifica sintaxis (`node --check` / `python3 -m py_compile`) y publica tu reporte en el tablón con `swarm_post` al terminar."
+                        self.startMemberTurn(swarm: latestSwarm, member: latestMember, turnPrompt: retryPrompt)
+                        return
+                    }
+                } else if !hadError && postedThisTurn {
+                    self.truncationRetries[key] = 0
+                }
+
+                // Auto-post concise fallback summary if worker replied text but forgot to call swarm_post during THIS turn
+                if !hadError && !trimmedFinal.isEmpty && member.name != "coordinator" && !postedThisTurn {
+                    let cleanFallback = trimmedFinal.components(separatedBy: "<｜DSML｜").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? trimmedFinal
+                    if !cleanFallback.isEmpty {
+                        let parentTarget = member.added_by.isEmpty ? "coordinator" : member.added_by
                         await self.postBoardRemote(
                             swarmId: swarm.id,
                             author: member.name,
-                            content: "@coordinator \(String(trimmedFinal.prefix(900)))",
-                            to: "coordinator"
+                            content: "@\(parentTarget) \(String(cleanFallback.prefix(900)))",
+                            to: parentTarget
                         )
                     }
                 }
@@ -496,32 +677,38 @@ final class SwarmCoordinator: ObservableObject {
     private func buildCoordinatorInitialPrompt(swarm: SwarmSessionModel) -> String {
         let isOpenCode = (swarm.backend == "opencode")
         let toolHint = isOpenCode
-            ? "Invoca las herramientas MCP con tu herramienta `execute` usando `tools.apexswarm_swarm.swarm_title(...)`, `tools.apexswarm_swarm.swarm_update_group(...)`, `tools.apexswarm_swarm.swarm_add(...)`, `tools.apexswarm_swarm.swarm_post(...)`, `tools.apexswarm_swarm.swarm_merge_worker(...)`, `tools.apexswarm_swarm.swarm_kill(...)`, `tools.apexswarm_swarm.swarm_snapshot(...)`, y `tools.apexswarm.apex_visual_audit(...)`."
-            : "En OMP v19.4, las herramientas MCP del Swarm se invocan como comandos CLI en `bash` (p. ej. `mcp__apexswarm_swarm_swarm_title --title ... --goal ...`, `mcp__apexswarm_swarm_swarm_update_group --group-id ... --title ... --status ... --owner ...`, `mcp__apexswarm_swarm_swarm_add --name ... --role ... --workspace share --brief ...`, `mcp__apexswarm_swarm_swarm_post --to ... --message ...`, `mcp__apexswarm_swarm_swarm_status`, `mcp__apexswarm_swarm_swarm_merge_worker --name ...`, `mcp__apexswarm_swarm_swarm_model --name ... --model ...`, `mcp__apexswarm_swarm_swarm_kill --name ...`, `mcp__apexswarm_swarm_swarm_snapshot --caption ... --path ...`) y de Studio (`mcp__apexswarm_apex_synthesize_artifact`, `mcp__apexswarm_apex_visual_audit`, `mcp__apexswarm_apex_verify_code`, `mcp__apexswarm_apex_generate_image`; añade `--help` si necesitas ver flags)."
+            ? "Invoca las herramientas MCP con tu herramienta `execute` usando `tools.apexswarm_swarm.swarm_title(...)`, `tools.apexswarm_swarm.swarm_update_group(...)`, `tools.apexswarm_swarm.swarm_add(...)`, `tools.apexswarm_swarm.swarm_post(...)`, `tools.apexswarm_swarm.swarm_status(...)`, `tools.apexswarm_swarm.swarm_merge_worker(...)`, `tools.apexswarm_swarm.swarm_kill(...)`, `tools.apexswarm_swarm.swarm_snapshot(...)`, y `tools.apexswarm.apex_visual_audit(...)`."
+            : "En OMP v19.4, las herramientas MCP del Swarm se invocan como comandos CLI en `bash` (`mcp__apexswarm_swarm_swarm_title --title ... --goal ...`, `mcp__apexswarm_swarm_swarm_update_group --group-id ... --title ... --status ... --owner ...`, `mcp__apexswarm_swarm_swarm_add --name ... --role ... --workspace share --brief-file .swarm_briefs/<w>.md`, `mcp__apexswarm_swarm_swarm_post --to <nombre_sin_arroba> --message \"...\"`, `mcp__apexswarm_swarm_swarm_status`, `mcp__apexswarm_swarm_swarm_merge_worker --name ...`, `mcp__apexswarm_swarm_swarm_model --name ... --model ...`, `mcp__apexswarm_swarm_swarm_kill --name ...`, `mcp__apexswarm_swarm_swarm_snapshot --caption ... --path ...`) y de Studio (`mcp__apexswarm_apex_visual_audit`, `mcp__apexswarm_apex_verify_code`, `mcp__apexswarm_apex_generate_image`). **REGLA OMP CLI:** NUNCA empieces los argumentos `--to` o `--message` con `@` (OMP trata `@...` como lectura de archivo y falla con ENOENT); pasa nombres limpios (`--to builder-1 --message \"Avanza con...\"`) o `--message-file`."
 
         return """
         Eres el **COORDINADOR** de un Swarm multi-agente en `ApexSwarm` (estilo Antigravity).
-        Tu workspace principal es: `\(swarm.workspace_path)` (límite máximo de workers paralelos: \(swarm.max_workers)).
+        Tu workspace principal es: `\(swarm.workspace_path)` (capacidad paralela: hasta **\(swarm.max_workers) workers simultáneos**).
         \(toolHint)
 
         ## Objetivo del Usuario
         \(swarm.goal)
 
-        ## Protocolo de Coordinación Obligatorio
-        1. **Inicia el Overview ahora:** llama a `swarm_title` con un título claro y crea 2–4 grupos de trabajo con `swarm_update_group` (`status: "in_progress"` o `"pending"`).
-        2. **Despliega un equipo paralelo con `swarm_add`:** divide el trabajo en responsabilidades limpias y sin solapamiento (`workspace: "share"` para autores en worktrees git aislados, `workspace: "inherit"` para verificadores). Si el `brief` contiene código o backticks, escríbelo primero en `.swarm_briefs/<worker>.md` con `write` y pásalo con `--brief-file .swarm_briefs/<worker>.md` para evitar corrupción de comillas/backticks del shell.
-        3. **TERMINA TU TURNO INMEDIATAMENTE al despachar los workers:** **PROHIBIDO** usar `sleep`, `wait` o hacer polling de `swarm_status`/worktrees dentro de tu turno. El tablón reactivo te despertará automáticamente en cuanto cada worker reporte `@coordinator`.
-        4. **Integra y verifica:** cuando un worker con `workspace: "share"` reporte que terminó, intégralo con `swarm_merge_worker(name)`, manda al `verifier` (o usa `apex_visual_audit` / `apex_verify_code`) a validar la ejecución real sin errores, actualiza los grupos a `verified`/`done`, registra hitos con `swarm_snapshot`, termina los workers ociosos con `swarm_kill` y publica un resumen claro final en el tablón con `swarm_post`.
+        ## Protocolo Obligatorio de Orquestación y Paralelismo Dinámico
+        1. **Eres ORQUESTADOR, NO programador solitario:** tu misión es descomponer el problema, definir contratos de archivos disjuntos, abrir workers en paralelo con `swarm_add`, fusionar worktrees y coordinar QA. **PROHIBIDO** codificar tú solo módulos grandes o colapsar una app compleja en una única llamada monolítica a `apex_synthesize_artifact` cuando haya slots paralelos libres.
+        2. **Inicia el Overview y recuerda que `swarm_update_group` NO abre agentes:** llama a `swarm_title` y crea 2–5 grupos con `swarm_update_group` asignando cada grupo a un worker real (NO dejes los grupos de implementación en `owner: coordinator`). Cada worker debe lanzarse explícitamente con `swarm_add`.
+        3. **Paralelismo Multi-Ola Dinámico (EXPRIME LOS \(swarm.max_workers) SLOTS):**
+           - **Ola 1:** lanza de inmediato los workers iniciales en paralelo (p. ej. si el objetivo pide análisis previo + arquitectura, lanza `researcher` y/o `architect`, o directamente varios builders en paralelo si los módulos ya son claros).
+           - **Ola 2, 3… (apertura dinámica):** en cuanto termine una fase (p. ej. `@researcher` entrega su análisis) O en cuanto descubras subtareas/módulos independientes que puedan correr a la vez, **ABRE inmediatamente una nueva ola de workers en paralelo con `swarm_add`** (2–\(swarm.max_workers) workers simultáneos con `--workspace share` sobre archivos disjuntos). Al fusionar un worker terminado, libéralo con `swarm_kill` para reutilizar su slot.
+           - **Cómo paralelizar apps HTML5 / Web grandes (p. ej. CRMs, dashboards, juegos):** NUNCA hagas que un único agente escriba un archivo monolítico de 100 KB. Divide la app en módulos disjuntos con un contrato compartido (`.swarm_briefs/CONTRACT.md`): p. ej. `ui-shell` (`index.html`, `styles.css`, `src/store.js`), `mod-core` (`src/mod-core.js`), `mod-domain` (`src/mod-domain.js`), `mod-analytics` (`src/mod-analytics.js`), y luego un `verifier` (`workspace: inherit`) que ejecute pruebas y `apex_visual_audit`.
+           - **Modelos recomendados (CRÍTICO para velocidad y paralelismo):** usa **`--model apex-swarm-auto`** (por defecto) para los workers de código/UI/análisis y **`--model apex-swarm-fast`** para exploraciones rápidas. **NO pongas múltiples workers paralelos en `apex-swarm-max`** (cada tool call en `max` abre 6 carriles internos + juez SPCT y satura la concurrencia).
+           - **Despacho rápido en lote:** no gastes turnos en `--help`; escribe `.swarm_briefs/CONTRACT.md` y los briefs en paralelo (o en 1–2 turnos) y lanza todos los `swarm_update_group` + `swarm_add` de la ola en el mismo turno usando `--brief-file .swarm_briefs/<worker>.md`.
+        4. **TERMINA TU TURNO INMEDIATAMENTE al despachar cada ola de workers:** **PROHIBIDO** usar `sleep`, `wait`, hacer polling de `swarm_status`/worktrees o ponerte a programar el trabajo que delegaste. El tablón reactivo te despertará automáticamente en cuanto cada worker reporte.
+        5. **Integra, verifica y cierra:** al despertar tras reportes, integra cada worktree con `swarm_merge_worker(name)`, libera workers terminados con `swarm_kill`, abre la siguiente ola de workers si quedan grupos pendientes, lanza `verifier` (o `apex_visual_audit` / `apex_verify_code`) sobre la integración real, marca todos los grupos en `verified`, registra hitos con `swarm_snapshot` y publica el resumen final en el tablón incluyendo `[SWARM_COMPLETE]`.
         """
     }
 
     private func buildWorkerInitialPrompt(swarm: SwarmSessionModel, member: SwarmMember) -> String {
         let isOpenCode = (swarm.backend == "opencode")
         let toolHint = isOpenCode
-            ? "Usa `execute` con `tools.apexswarm_swarm.swarm_post(...)`, `tools.apexswarm_swarm.swarm_update_group(...)`, `tools.apexswarm.apex_synthesize_artifact(...)`, `tools.apexswarm.apex_visual_audit(...)`, `tools.apexswarm.apex_verify_code(...)`."
-            : "En OMP v19.4, las herramientas MCP se invocan como comandos CLI directos en `bash` (`mcp__apexswarm_swarm_swarm_post --to ... --message ...`, `mcp__apexswarm_swarm_swarm_update_group`, `mcp__apexswarm_swarm_swarm_status`, `mcp__apexswarm_swarm_swarm_snapshot`, `mcp__apexswarm_apex_synthesize_artifact`, `mcp__apexswarm_apex_visual_audit`, `mcp__apexswarm_apex_verify_code`)."
+            ? "Usa `execute` con `tools.apexswarm_swarm.swarm_post(...)`, `tools.apexswarm_swarm.swarm_add(...)`, `tools.apexswarm_swarm.swarm_merge_worker(...)`, `tools.apexswarm_swarm.swarm_kill(...)`, `tools.apexswarm_swarm.swarm_update_group(...)`, `tools.apexswarm_swarm.swarm_status(...)`, `tools.apexswarm.apex_visual_audit(...)`, `tools.apexswarm.apex_verify_code(...)`."
+            : "En OMP v19.4, las herramientas MCP se invocan como comandos CLI directos en `bash`: `mcp__apexswarm_swarm_swarm_post --to \(member.added_by) --message \"...\"` (NUNCA empieces `--to` ni `--message` con `@`, porque OMP interpreta `@...` como fichero), `mcp__apexswarm_swarm_swarm_add`, `mcp__apexswarm_swarm_swarm_merge_worker`, `mcp__apexswarm_swarm_swarm_kill`, `mcp__apexswarm_swarm_swarm_update_group`, `mcp__apexswarm_swarm_swarm_status`, `mcp__apexswarm_swarm_swarm_snapshot`, `mcp__apexswarm_apex_visual_audit`, `mcp__apexswarm_apex_verify_code`."
         let wsNote = member.workspace_mode == "share"
-            ? "Trabajas en un **git worktree aislado** (`\(member.workspace_path)`, rama `\(member.branch)`). Edita y verifica tus archivos ahí; el coordinador integrará tu rama al workspace principal cuando reportes."
+            ? "Trabajas en un **git worktree aislado** (`\(member.workspace_path)`, rama `\(member.branch)`). Edita y verifica SOLO los archivos de tu propiedad ahí; el coordinador integrará tu rama al workspace principal cuando reportes."
             : "Trabajas directamente sobre el workspace compartido (`\(member.workspace_path)`). Respeta estrictamente la propiedad de archivos de tu brief."
 
         return """
@@ -533,10 +720,11 @@ final class SwarmCoordinator: ObservableObject {
         \(member.brief)
 
         ## Reglas del Worker
-        - **NO hagas polling** de `swarm_status` ni esperes a otros worktrees: empieza a escribir TUS archivos inmediatamente usando el contrato de tu brief.
-        - Ejecuta trabajo real, completo y verificado (archivos reales en tu workspace, nunca placeholders).
+        - **Empieza a construir en el Turno 1 (cero exploración innecesaria):** NO leas briefs de otros workers, NO inspecciones `.swarm_worktrees/` ni hagas polling de `swarm_status` (solo consulta `swarm_status` si quieres verificar `free_worker_slots` para abrir sub-agentes). Lee `.swarm_briefs/CONTRACT.md` si existe y escribe TUS archivos asignados inmediatamente.
+        - **Paralelismo dinámico (sub-agentes/helpers):** si tu asignación se puede descomponer en subtareas grandes e independientes y hay slots libres (`free_worker_slots > 0` en `swarm_status`), puedes abrir helpers paralelos con `swarm_add` (`--workspace share` sobre archivos disjuntos o `--workspace inherit` para análisis/QA), terminar tu turno para recibir sus reportes, e integrarlos con `swarm_merge_worker` + `swarm_kill`.
+        - Ejecuta trabajo real, completo, modular y verificado (archivos reales en tu workspace, nunca placeholders). Escribe **UN archivo por llamada `write`** (nunca intentes emitir varios archivos grandes en una misma respuesta para evitar truncamiento de tokens). NO llames a `apex_synthesize_artifact` salvo que tu brief lo pida explícitamente.
         - Si construyes o modificas `index.html`/apps/juegos, valida con `apex_visual_audit` (`apply_fix: true`) hasta obtener 0 errores.
-        - Al completar tu parte (o si encuentras un bloqueo), publica un reporte conciso en el Tablón llamando a `swarm_post(to: "\(member.added_by)", message: "@\(member.added_by) ...")` indicando archivos creados/modificados y resultado de tus verificaciones. Luego termina tu turno inmediatamente.
+        - Al completar tu parte (o si encuentras un bloqueo), publica un reporte conciso en el Tablón llamando a `swarm_post` con `to: "\(member.added_by)"` y `message: "Completado: ..."` (SIN `@` al inicio de `--to` ni de `--message` en OMP CLI; el servidor añade `@\(member.added_by)` automáticamente) indicando archivos creados/modificados y resultado de tus verificaciones. Luego termina tu turno inmediatamente.
         """
     }
 
@@ -548,6 +736,41 @@ final class SwarmCoordinator: ObservableObject {
         guard !trimmed.isEmpty else { return }
         Task {
             await self.postBoardRemote(swarmId: sid, author: "user", content: trimmed, to: target)
+        }
+    }
+
+    func addWorkerManual(name: String, role: String, model: String, workspaceMode: String, brief: String) {
+        guard let sid = activeSwarm?.id else { return }
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanRole = role.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBrief = brief.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty, !cleanBrief.isEmpty else { return }
+        lastError = nil
+        Task {
+            guard let url = URL(string: "\(self.proxyBaseURL)/v1/swarm/\(sid)/members") else { return }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "name": cleanName,
+                "role": cleanRole.isEmpty ? "Worker" : cleanRole,
+                "model": model,
+                "workspace_mode": workspaceMode,
+                "brief": cleanBrief,
+                "added_by": "coordinator",
+                "n": 1,
+            ])
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
+                    let body = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+                    self.lastError = "Error abriendo agente @\(cleanName): \(body)"
+                } else {
+                    await self.selectSwarm(id: sid)
+                }
+            } catch {
+                self.lastError = "Error abriendo agente @\(cleanName): \(error.localizedDescription)"
+            }
         }
     }
 
@@ -633,6 +856,8 @@ final class SwarmCoordinator: ObservableObject {
 
     func stopActiveSwarm() {
         guard let sid = activeSwarm?.id else { return }
+        watchdogTask?.cancel()
+        watchdogTask = nil
         terminateAllProcesses(for: sid)
         Task {
             guard let url = URL(string: "\(self.proxyBaseURL)/v1/swarm/\(sid)/stop") else { return }
@@ -655,6 +880,8 @@ final class SwarmCoordinator: ObservableObject {
     func stopAllSwarms() async {
         sseTask?.cancel()
         sseTask = nil
+        watchdogTask?.cancel()
+        watchdogTask = nil
         workspaceWatcher?.stop()
         workspaceWatcher = nil
         for (_, t) in memberTasks { t.cancel() }

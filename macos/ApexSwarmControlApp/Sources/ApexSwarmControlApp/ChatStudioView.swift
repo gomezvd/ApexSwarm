@@ -74,14 +74,6 @@ struct ChatStudioView: View {
 
             Spacer()
 
-            Picker("", selection: $controller.selectedMode) {
-                ForEach(ApexModelMode.allCases) { m in
-                    Text(m.title).tag(m)
-                }
-            }
-            .pickerStyle(.menu)
-            .frame(width: 152)
-
             Button(action: { controller.researchModeEnabled.toggle() }) {
                 HStack(spacing: 5) {
                     Image(systemName: controller.researchModeEnabled ? "magnifyingglass.circle.fill" : "magnifyingglass.circle")
@@ -92,27 +84,6 @@ struct ChatStudioView: View {
             .buttonStyle(.bordered)
             .tint(controller.researchModeEnabled ? ApexTheme.accent : ApexTheme.textSecondary)
             .help("Activar pipeline de Investigación Profunda (descomposición en ejes, análisis paralelo Zero-Copy KV y síntesis verificada sin URLs inventadas)")
-
-            Button(action: {
-                controller.swarmModeEnabled.toggle()
-                if controller.swarmModeEnabled {
-                    controller.researchModeEnabled = false
-                    if !draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("/swarm") {
-                        draftPrompt = "/swarm " + draftPrompt
-                    }
-                } else if draftPrompt.lowercased().hasPrefix("/swarm ") {
-                    draftPrompt = String(draftPrompt.dropFirst(7))
-                }
-            }) {
-                HStack(spacing: 5) {
-                    Image(systemName: controller.swarmModeEnabled ? "person.3.sequence.fill" : "person.3.sequence")
-                    Text("Swarm")
-                }
-                .font(.system(size: 11.5, weight: .semibold))
-            }
-            .buttonStyle(.bordered)
-            .tint(controller.swarmModeEnabled ? ApexTheme.ok : ApexTheme.textSecondary)
-            .help("Lanzar un Swarm multi-agente en paralelo (/swarm) con interfaz estilo Antigravity y workers OMP v19.4")
 
             Button(action: { controller.showStudioPane.toggle() }) {
                 HStack(spacing: 5) {
@@ -414,94 +385,60 @@ struct ChatStudioView: View {
     private var composerBar: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                Menu {
-                    ForEach(HarnessBackendKind.allCases) { h in
-                        Button(action: { controller.selectedHarnessBackend = h }) {
-                            HStack {
-                                Text(h.title)
-                                if controller.selectedHarnessBackend == h {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
+                HStack(spacing: 2) {
+                    let isFast = controller.selectedMode == .fast
+                    Button(action: {
+                        controller.selectedMode = .fast
+                    }) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("Rápido")
+                                .font(.system(size: 10.5, weight: isFast ? .bold : .medium))
                         }
+                        .foregroundColor(isFast ? .white : ApexTheme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(isFast ? ApexTheme.ok : Color.clear))
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(controller.effectiveHarnessBackend == .directApex ? ApexTheme.warn : ApexTheme.ok)
-                            .frame(width: 6.5, height: 6.5)
-                        Text("Harness: \(controller.effectiveHarnessBackend.title)")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(ApexTheme.textPrimary)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(ApexTheme.textMuted)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule()
-                            .fill(ApexTheme.accentSoft)
-                            .overlay(Capsule().stroke(ApexTheme.accentBorder, lineWidth: 1))
-                    )
-                }
-                .menuStyle(.borderlessButton)
-                .disabled(controller.isGenerating)
-                .help("Cambiar el harness integrado (OpenCode v2, OMP v19.4 o Directo SSE)")
+                    .buttonStyle(.plain)
+                    .disabled(controller.isGenerating)
+                    .help("Respuesta directa ultrarrápida en 1 carril (apex-swarm-fast)")
 
-                if controller.selectedMode != .fast {
-                    HStack(spacing: 2) {
-                        ForEach(ApexComputeDepth.allCases) { depth in
-                            let isSelected = controller.selectedComputeDepth == depth
-                            Button(action: { controller.selectedComputeDepth = depth }) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: depth.iconName)
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                    Text(depth.title)
-                                        .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
-                                }
-                                .foregroundColor(isSelected ? .white : ApexTheme.textSecondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
-                                .background(
-                                    Capsule()
-                                        .fill(isSelected ? (depth == .ultra ? ApexTheme.warn : ApexTheme.accent) : Color.clear)
-                                )
+                    ForEach(ApexComputeDepth.allCases) { depth in
+                        let isSelected = controller.selectedMode != .fast && controller.selectedComputeDepth == depth
+                        let labelTitle: String = (depth == .balanced) ? "Equilibrado" : depth.title
+                        Button(action: {
+                            controller.selectedMode = (depth == .ultra) ? .max : .auto
+                            controller.selectedComputeDepth = depth
+                        }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: depth.iconName)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(labelTitle)
+                                    .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
                             }
-                            .buttonStyle(.plain)
-                            .disabled(controller.isGenerating)
-                            .help(depth.helpText)
+                            .foregroundColor(isSelected ? .white : ApexTheme.textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule()
+                                    .fill(isSelected ? (depth == .ultra ? ApexTheme.warn : ApexTheme.accent) : Color.clear)
+                            )
                         }
+                        .buttonStyle(.plain)
+                        .disabled(controller.isGenerating)
+                        .help(depth.helpText)
                     }
-                    .padding(2)
-                    .background(
-                        Capsule()
-                            .fill(ApexTheme.surface2)
-                            .overlay(Capsule().stroke(ApexTheme.hairline, lineWidth: 1))
-                    )
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(2)
                 }
-
-                if controller.effectiveHarnessBackend != .directApex {
-                    HStack(spacing: 4) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 9.5))
-                            .foregroundColor(controller.isApexMCPServerPresent ? ApexTheme.ok : ApexTheme.warn)
-                        Text(controller.isApexMCPServerPresent ? "MCP" : "Sin MCP")
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundColor(ApexTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        Capsule()
-                            .fill(ApexTheme.surface2)
-                            .overlay(Capsule().stroke(ApexTheme.hairline, lineWidth: 1))
-                    )
-                    .help("MCP activo: Web · QA · Sandbox · Imágenes")
-                }
+                .padding(2)
+                .background(
+                    Capsule()
+                        .fill(ApexTheme.surface2)
+                        .overlay(Capsule().stroke(ApexTheme.hairline, lineWidth: 1))
+                )
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(2)
 
                 Spacer()
 

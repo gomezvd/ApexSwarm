@@ -23,6 +23,12 @@ struct SwarmStudioView: View {
     @State private var showPreviewPane: Bool = true
     @State private var hasAppliedInitialWidthLayout: Bool = false
     @State private var showNewSwarmSheet: Bool = false
+    @State private var showAddWorkerSheet: Bool = false
+    @State private var addWorkerName: String = ""
+    @State private var addWorkerRole: String = ""
+    @State private var addWorkerModel: String = "apex-swarm-auto"
+    @State private var addWorkerWorkspace: String = "share"
+    @State private var addWorkerBrief: String = ""
     @State private var newGoalDraft: String = ""
     @State private var modalGoalDraft: String = ""
     @State private var boardInput: String = ""
@@ -77,6 +83,9 @@ struct SwarmStudioView: View {
         .background(ApexTheme.surface0)
         .sheet(isPresented: $showNewSwarmSheet) {
             newSwarmModal
+        }
+        .sheet(isPresented: $showAddWorkerSheet) {
+            addWorkerModal
         }
         .sheet(item: $zoomedSnapshot) { snap in
             snapshotModal(snap)
@@ -224,17 +233,34 @@ struct SwarmStudioView: View {
 
     private func rosterSidebar(_ active: SwarmSessionModel) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("ROSTER DE AGENTES")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundColor(ApexTheme.textMuted)
                 Spacer()
-                Text("\(active.members.count)")
-                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                Text("\(active.activeWorkerCount)/\(active.max_workers)")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundColor(ApexTheme.accentBright)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
                     .background(Capsule().fill(ApexTheme.accentSoft))
+                    .help("Workers paralelos activos sobre el máximo configurado (\(active.freeWorkerSlots) slots libres)")
+                if active.status == "running" && active.freeWorkerSlots > 0 {
+                    Button(action: {
+                        addWorkerName = ""
+                        addWorkerRole = ""
+                        addWorkerModel = active.default_worker_model
+                        addWorkerWorkspace = "share"
+                        addWorkerBrief = ""
+                        showAddWorkerSheet = true
+                    }) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundColor(ApexTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Abrir un nuevo agente paralelo en este Swarm")
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -467,7 +493,7 @@ struct SwarmStudioView: View {
                             .fixedSize(horizontal: false, vertical: true)
 
                         HStack(spacing: 16) {
-                            metricPill(label: "Agentes", value: "\(active.members.count)")
+                            metricPill(label: "Workers", value: "\(active.activeWorkerCount)/\(active.max_workers)")
                             metricPill(label: "Trabajando", value: "\(active.workingCount)")
                             metricPill(label: "Grupos", value: "\(active.groups.filter { $0.status == "done" || $0.status == "verified" }.count)/\(active.groups.count)")
                             metricPill(label: "Mensajes Tablón", value: "\(active.posts.count)")
@@ -543,14 +569,6 @@ struct SwarmStudioView: View {
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(ApexTheme.textMuted)
                         Spacer()
-                        if swarm.activePreviewArtifact != nil {
-                            Button(action: captureLivePreviewSnapshot) {
-                                Label("Capturar vista actual", systemImage: "camera")
-                                    .font(.system(size: 11, weight: .semibold))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                        }
                     }
 
                     if active.timeline.isEmpty {
@@ -1045,6 +1063,73 @@ struct SwarmStudioView: View {
         }
         .padding(20)
         .frame(width: 520)
+        .background(ApexTheme.surface1)
+    }
+
+    private var addWorkerModal: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Abrir Agente Paralelo")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundColor(ApexTheme.textPrimary)
+            Text("Lanza un nuevo worker paralelo en el Swarm activo (con git worktree aislado si eliges `share`).")
+                .font(.system(size: 12))
+                .foregroundColor(ApexTheme.textSecondary)
+
+            HStack(spacing: 10) {
+                TextField("Nombre (ej. mod-kyc)", text: $addWorkerName)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Rol (ej. Módulo KYC/AML)", text: $addWorkerRole)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            HStack(spacing: 12) {
+                Picker("Modelo", selection: $addWorkerModel) {
+                    Text("apex-swarm-auto").tag("apex-swarm-auto")
+                    Text("apex-swarm-max").tag("apex-swarm-max")
+                    Text("apex-swarm-fast").tag("apex-swarm-fast")
+                }
+                .pickerStyle(.menu)
+
+                Picker("Workspace", selection: $addWorkerWorkspace) {
+                    Text("Worktree aislado (share)").tag("share")
+                    Text("Compartido (inherit)").tag("inherit")
+                }
+                .pickerStyle(.menu)
+            }
+
+            Text("Asignación (brief):")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(ApexTheme.textSecondary)
+            TextEditor(text: $addWorkerBrief)
+                .font(.system(size: 12.5))
+                .frame(height: 110)
+                .padding(6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(ApexTheme.surface2))
+
+            HStack {
+                Spacer()
+                Button("Cancelar") { showAddWorkerSheet = false }
+                    .buttonStyle(.bordered)
+                Button("Abrir Agente") {
+                    swarm.addWorkerManual(
+                        name: addWorkerName,
+                        role: addWorkerRole,
+                        model: addWorkerModel,
+                        workspaceMode: addWorkerWorkspace,
+                        brief: addWorkerBrief
+                    )
+                    showAddWorkerSheet = false
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ApexTheme.accent)
+                .disabled(
+                    addWorkerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || addWorkerBrief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+            }
+        }
+        .padding(20)
+        .frame(width: 500)
         .background(ApexTheme.surface1)
     }
 

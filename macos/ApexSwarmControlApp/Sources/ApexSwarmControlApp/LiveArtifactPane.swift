@@ -394,7 +394,6 @@ struct ApexWebView: NSViewRepresentable {
 struct LiveArtifactPane: View {
     @ObservedObject var controller: StackController
     var interactionBus: BlandibluInteractionBus = BlandibluInteractionBus()
-    @AppStorage("apex_studio_auto_fix") private var autoFixHarnessEnabled: Bool = true
     @State private var showCode: Bool = false
     @State private var showConsole: Bool = false
     @State private var viewportMode: String = "desktop"
@@ -561,10 +560,6 @@ struct LiveArtifactPane: View {
                 .fixedSize()
 
                 Menu {
-                    if art.isWebPreviewable {
-                        Button("Revisión visual (Visión)") { controller.visualReviewActiveArtifact() }
-                        Divider()
-                    }
                     Button("Guardar archivo") { controller.saveActiveArtifactToWorkspace() }
                     Button("Abrir en Navegador") { controller.openActiveArtifactInBrowser() }
                     Button("Copiar Código") {
@@ -727,12 +722,12 @@ struct LiveArtifactPane: View {
     private func harnessActionsTrailing(_ art: ArtifactVersion) -> some View {
         let errCount = runtimeErrors.count
         return HStack(spacing: 8) {
-            Toggle("Auto-Fix", isOn: $autoFixHarnessEnabled)
+            Toggle("Auto-Fix", isOn: $controller.autoVisualQAEnabled)
                 .toggleStyle(.checkbox)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(ApexTheme.textSecondary)
                 .fixedSize()
-                .help("Si v1 reporta errores JS, repara automáticamente y promueve a v2")
+                .help("Audita visualmente tras entrega y repara automáticamente errores JS de v1")
 
             Button(action: {
                 let targetMode = runtimeErrors.isEmpty ? "polish" : "auto_fix"
@@ -879,8 +874,7 @@ struct LiveArtifactPane: View {
     /// or `auto_verify` when Auto-Visual-QA is enabled and 0 JS errors occurred).
     private func scheduleAutoFixCheckIfInitialV1(_ art: ArtifactVersion, sessionId: UUID) {
         autoFixWatchTask?.cancel()
-        let autoEnabled = autoFixHarnessEnabled || controller.autoVisualQAEnabled
-        guard autoEnabled,
+        guard controller.autoVisualQAEnabled,
               art.isWebPreviewable,
               art.version == 1 || art.harnessAction == nil,
               !autoFixedArtifactIds.contains(art.id) else { return }
@@ -891,19 +885,11 @@ struct LiveArtifactPane: View {
             guard !Task.isCancelled else { return }
             guard controller.currentSessionId == sessionId,
                   controller.activeArtifact?.id == targetId,
+                  controller.autoVisualQAEnabled,
                   !isRunningHarness,
                   !controller.isGenerating,
                   !autoFixedArtifactIds.contains(targetId) else { return }
-            let hasErrors = !runtimeErrors.isEmpty
-            let targetMode: String
-            if hasErrors {
-                guard autoFixHarnessEnabled else { return }
-                targetMode = "auto_fix"
-            } else if controller.autoVisualQAEnabled {
-                targetMode = "auto_verify"
-            } else {
-                return
-            }
+            let targetMode = runtimeErrors.isEmpty ? "auto_verify" : "auto_fix"
             autoFixedArtifactIds.insert(targetId)
             startHarnessStep(for: art, mode: targetMode, isAuto: true)
         }

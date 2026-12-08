@@ -48,12 +48,9 @@ struct HarnessesView: View {
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundColor(ApexTheme.textPrimary)
                             Spacer()
-                            Picker("Motor activo:", selection: $controller.selectedHarnessBackend) {
-                                ForEach(HarnessBackendKind.allCases) { h in
-                                    Text(h.title).tag(h)
-                                }
-                            }
-                            .frame(width: 260)
+                            Text("Activo: \(controller.effectiveHarnessBackend.shortBadge)")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundColor(ApexTheme.accentBright)
                         }
                         Text(controller.effectiveHarnessBackend.descriptionText)
                             .font(.system(size: 11.5))
@@ -72,25 +69,27 @@ struct HarnessesView: View {
                                 dotColor: controller.isApexMCPServerPresent ? ApexTheme.ok : ApexTheme.warn
                             )
                             Spacer()
-                            Button("Abrir Workspace Vivo") {
-                                controller.openActiveSessionWorkspaceInFinder()
-                            }
-                            .buttonStyle(.bordered)
                         }
                     }
                 }
 
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                let harnessCols = Array(
+                    repeating: GridItem(.flexible()),
+                    count: controller.isPiBinaryInstalled ? 3 : 2
+                )
+                LazyVGrid(columns: harnessCols, spacing: 12) {
                     harnessCard(
                         name: "OpenCode 2",
                         desc: "Asistente de ingeniería en terminal con verificación automática de sintaxis y herramientas.",
                         script: "launch_opencode_apexswarm.sh"
                     )
-                    harnessCard(
-                        name: "Pi Coding Agent",
-                        desc: "Agente de desarrollo con streaming continuo y selección automática de profundidad.",
-                        script: "launch_pi_apexswarm.sh"
-                    )
+                    if controller.isPiBinaryInstalled {
+                        harnessCard(
+                            name: "Pi Coding Agent",
+                            desc: "Agente de desarrollo con streaming continuo y selección automática de profundidad.",
+                            script: "launch_pi_apexswarm.sh"
+                        )
+                    }
                     harnessCard(
                         name: "Oh My Pi (OMP v19.4)",
                         desc: "Entorno multi-agente conectado directamente a ApexSwarm en local.",
@@ -172,17 +171,20 @@ struct SettingsView: View {
                             dotColor: controller.isOnline ? ApexTheme.ok : ApexTheme.err
                         )
                         Spacer()
-                        Button("Iniciar") { controller.startStack() }
-                            .buttonStyle(.borderedProminent)
-                            .tint(ApexTheme.accent)
-                            .disabled(controller.stackBusy)
-                        Button("Reiniciar") { controller.restartStack() }
-                            .buttonStyle(.bordered)
-                            .disabled(controller.stackBusy)
-                        Button("Detener") { controller.stopStack() }
-                            .buttonStyle(.bordered)
-                            .tint(ApexTheme.err)
-                            .disabled(controller.stackBusy)
+                        if !controller.isOnline {
+                            Button("Iniciar") { controller.startStack() }
+                                .buttonStyle(.borderedProminent)
+                                .tint(ApexTheme.accent)
+                                .disabled(controller.stackBusy)
+                        } else {
+                            Button("Reiniciar") { controller.restartStack() }
+                                .buttonStyle(.bordered)
+                                .disabled(controller.stackBusy)
+                            Button("Detener") { controller.stopStack() }
+                                .buttonStyle(.bordered)
+                                .tint(ApexTheme.err)
+                                .disabled(controller.stackBusy)
+                        }
                     }
                 }
 
@@ -263,21 +265,6 @@ struct SettingsView: View {
                             }
                             Spacer()
                             Toggle("", isOn: $controller.ecoModeEnabled)
-                                .toggleStyle(.switch)
-                                .labelsHidden()
-                        }
-
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Auto-revisión visual tras entrega (Splash Visión)")
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundColor(ApexTheme.textPrimary)
-                                Text("Captura automáticamente cada juego o app HTML5 al entregarlo, audita visualmente y repara si detecta fallos o errores JS.")
-                                    .font(.system(size: 11))
-                                    .foregroundColor(ApexTheme.textMuted)
-                            }
-                            Spacer()
-                            Toggle("", isOn: $controller.autoVisualQAEnabled)
                                 .toggleStyle(.switch)
                                 .labelsHidden()
                         }
