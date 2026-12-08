@@ -1,0 +1,781 @@
+{
+  "m1a_qwen38_27b": {
+    "tf1310_p1": {
+      "label": "tf1310_p1",
+      "load_s": 5.72,
+      "rss_gb": 16.107,
+      "footprint_gb": 28.0,
+      "solo_short": {
+        "ptok": 48,
+        "ctok": 384,
+        "ttft_ms": 102.3,
+        "wall_s": 1.721,
+        "e2e_tps": 223.19,
+        "decode_tps": 237.3
+      },
+      "solo_long": {
+        "ptok": 7211,
+        "ctok": 256,
+        "ttft_ms": 8869.9,
+        "wall_s": 10.239,
+        "e2e_tps": 25.0,
+        "decode_tps": 186.95
+      },
+      "conc_2l": {
+        "wall_s": 21.513,
+        "agg_tps": 23.8,
+        "ttft_a_ms": 8647.2,
+        "ttft_b_ms": 19948.9,
+        "ctok_sum": 512
+      },
+      "eval_S1_S3_B2_tail": "=== IALocal Logic & Code Eval Catalog (v3.1-extreme) ===\nModelo: rd_m1a_tf1310_p1 | ID: qwen38-27b-bench | Motor: tensorfold | Endpoint: http://127.0.0.1:19962/v1/chat/completions\nPerfil: full (3 tareas) | Thinking: off\n------------------------------------------------------------------------------\n[01/03] B2_sliding_window_limiter      (debug  ) ... PASS  5.0/ 5.0 |  266.5 tok/s |  4.00s | 4/4 passed\n[02/03] S1_mini_sql_having             (swe    ) ... PART  3.0/ 4.0 |  176.1 tok/s | 23.00s | 3/4 passed | and_or_like: AssertionError: \n[03/03] S3_three_way_merge             (swe    ) ... PART  2.4/ 4.0 |  109.3 tok/s | 18.11s | 3/5 passed | disjoint_clean: AssertionError: ; insert_delete_disjo\n------------------------------------------------------------------------------\nRESULTADO FINAL (v3.1-extreme): rd_m1a_tf1310_p1\n  Inteligencia : 80.0 / 100  (A-Tier (Avanzado))\n  Velocidad    : 176.1 tok/s decode mediana | 118.6 tok/s wall | TTFT 556 ms  (\ud83d\ude80 Turbo (150-299))\n  Tiempo total : 45.2 s (6211 tokens generados)\n  Cat\u00e1logo     : A-Tier \u00b7 \ud83d\ude80 Turbo (150-299) | Eficiencia=64.2\n  Reportes     : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/runs/20261208-203542_v3.1-extreme_rd_m1a_tf1310_p1/report.md\n  Leaderboard  : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/leaderboard.md  (/Users/gomezvd/output/llm_eval_catalog_v3_extreme/catalog.json)\n",
+      "log_highlights": [
+        "info: qwen27: lone loop=serial width=16; lane window=16, lane copies=off",
+        "info: Qwen3.8-27B: 1 stream of 16384 tokens, DFlash2 drafts for the only stream",
+        "[tensorfold] serving qwen38-27b-bench at http://127.0.0.1:19962/v1 (sampling: temperature 1.0, top_k 20, top_p 0.95; drafts: DFlash2 (/Users/gomezvd/.cache/huggingface/hub/models--z-lab--Qwen3.8-27B-DFlash2/snapshots/50307d4c4cde6860d4eee73e2547cd786fe8e8a4), draft KV 42270720 bytes, bf16, per stream; context: 16384; loaded in 5.4s)",
+        "[tensorfold] request limits: images none, videos none; context 16384 tokens; reply at most 16383 tokens (8192 without max_tokens); tools accepted, tool_choice \"required\" too",
+        "[tensorfold] done chatcmpl-9b64aaba9aebb722653f626189484e9c prompt=15 cached=0 thinking=False effort=none tokens=3 sha=ac29b1b45856 finish=stop rounds=2 accepted=1/30 ttft=0.080 decode=0.080 elapsed=0.160 queued=0.000 tok/s=25.1 cache=too_short at=0 lost=0",
+        "[tensorfold] done chatcmpl-81c99d782872291eb069d67e6d3bfab4 prompt=48 cached=0 thinking=False effort=none tokens=384 sha=194afd0bcf61 finish=length rounds=43 accepted=341/645 ttft=0.102 decode=1.618 elapsed=1.720 queued=0.000 tok/s=236.7 cache=too_short at=3 lost=3",
+        "[tensorfold] done chatcmpl-ceadcf417057c80265e8bbc04fab7055 prompt=7211 cached=0 thinking=False effort=none tokens=256 sha=d068d20294aa finish=length rounds=32 accepted=224/480 ttft=8.869 decode=1.369 elapsed=10.239 queued=0.000 tok/s=186.2 cache=cold at=3 lost=3",
+        "[tensorfold] done chatcmpl-fa3a8cb587cac0b1b647dc5316452d0e prompt=7221 cached=3 thinking=False effort=none tokens=256 sha=0a98b67c1c31 finish=length rounds=38 accepted=218/556 ttft=8.647 decode=1.636 elapsed=10.283 queued=0.000 tok/s=155.8 cache=prompt_changed at=7202 lost=7199",
+        "[tensorfold] done chatcmpl-fd5c5a6bf2fd428c8a0c144f360fcf6f prompt=7221 cached=3 thinking=False effort=none tokens=256 sha=255ca4531503 finish=length rounds=36 accepted=220/540 ttft=19.948 decode=1.563 elapsed=21.511 queued=10.281 tok/s=163.2 cache=prompt_changed at=7204 lost=7201",
+        "[tensorfold] done chatcmpl-ba70de750d13598689a5cc2d409e9530 prompt=335 cached=0 thinking=False effort=none tokens=306 sha=36e3f1e11111 finish=stop rounds=29 accepted=277/435 ttft=2.847 decode=1.148 elapsed=3.995 queued=2.380 tok/s=265.6 seed=781803963901936629 cache=too_short at=1 lost=1",
+        "[tensorfold] done chatcmpl-3102e2625ba2804f804b526d37a2e651 prompt=237 cached=0 thinking=False effort=none tokens=3987 sha=82651db37e33 finish=stop rounds=477 accepted=3510/7155 ttft=0.358 decode=22.638 elapsed=22.997 queued=0.023 tok/s=176.1 seed=7194504139895235450 cache=prompt_changed at=46 lost=46",
+        "[tensorfold] done chatcmpl-a26b7e1134b1db3172a8318a635fbbae prompt=218 cached=0 thinking=False effort=none tokens=1918 sha=6d5d9db55317 finish=stop rounds=316 accepted=1603/4740 ttft=0.556 decode=17.551 elapsed=18.107 queued=0.042 tok/s=109.2 seed=863153496170093352 cache=prompt_changed at=48 lost=48"
+      ],
+      "metrics": [
+        "tensorfold:generation_tokens_running 256",
+        "tensorfold:prompt_tokens_total 21716",
+        "tensorfold:prompt_tokens_cached_total 6",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"none\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"cold\"} 3",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"too_short\"} 3",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"bypass\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"prompt_changed\"} 14400",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"reply_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"image_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"frame_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"rows_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"ends_inside\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"off_grid\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"between_marks\"} 0"
+      ]
+    },
+    "tf1400_p1": {
+      "label": "tf1400_p1",
+      "load_s": 21.23,
+      "rss_gb": 16.108,
+      "footprint_gb": 28.0,
+      "solo_short": {
+        "ptok": 48,
+        "ctok": 384,
+        "ttft_ms": 474.8,
+        "wall_s": 2.977,
+        "e2e_tps": 128.97,
+        "decode_tps": 153.44
+      },
+      "solo_long": {
+        "ptok": 7211,
+        "ctok": 256,
+        "ttft_ms": 15301.1,
+        "wall_s": 17.168,
+        "e2e_tps": 14.91,
+        "decode_tps": 137.1
+      },
+      "conc_2l": {
+        "wall_s": 33.914,
+        "agg_tps": 15.1,
+        "ttft_a_ms": 14877.6,
+        "ttft_b_ms": 31800.3,
+        "ctok_sum": 512
+      },
+      "eval_S1_S3_B2_tail": "=== IALocal Logic & Code Eval Catalog (v3.1-extreme) ===\nModelo: rd_m1a_tf1400_p1 | ID: qwen38-27b-bench | Motor: tensorfold | Endpoint: http://127.0.0.1:19962/v1/chat/completions\nPerfil: full (3 tareas) | Thinking: off\n------------------------------------------------------------------------------\n[01/03] B2_sliding_window_limiter      (debug  ) ... PASS  5.0/ 5.0 |  189.5 tok/s |  6.58s | 4/4 passed\n[02/03] S1_mini_sql_having             (swe    ) ... FAIL  0.0/ 4.0 |  129.1 tok/s | 32.41s | Python SyntaxError: expected an indented block after 'else' statem\n[03/03] S3_three_way_merge             (swe    ) ... PART  2.4/ 4.0 |   94.3 tok/s | 31.34s | 3/5 passed | identical_no_conflict: AssertionError: ; same_spot_co\n------------------------------------------------------------------------------\nRESULTADO FINAL (v3.1-extreme): rd_m1a_tf1400_p1\n  Inteligencia : 56.9 / 100  (C-Tier (B\u00e1sico))\n  Velocidad    : 129.1 tok/s decode mediana | 88.5 tok/s wall | TTFT 679 ms  (\ud83d\udfe2 R\u00e1pido (70-149))\n  Tiempo total : 70.4 s (7300 tokens generados)\n  Cat\u00e1logo     : C-Tier \u00b7 \ud83d\udfe2 R\u00e1pido (70-149) | Eficiencia=43.0\n  Reportes     : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/runs/20261208-203809_v3.1-extreme_rd_m1a_tf1400_p1/report.md\n  Leaderboard  : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/leaderboard.md  (/Users/gomezvd/output/llm_eval_catalog_v3_extreme/catalog.json)\n",
+      "log_highlights": [
+        "info: qwen27: lone loop=serial width=16; lane window=16, lane copies=off",
+        "info: Qwen3.8-27B: 1 stream of 16384 tokens, DFlash2 drafts for the only stream",
+        "[tensorfold] serving qwen38-27b-bench at http://127.0.0.1:19962/v1 (sampling: temperature 1.0, top_k 20, top_p 0.95; drafts: DFlash2 (/Users/gomezvd/.cache/huggingface/hub/models--z-lab--Qwen3.8-27B-DFlash2/snapshots/50307d4c4cde6860d4eee73e2547cd786fe8e8a4), draft KV 42270720 bytes, bf16, per stream; context: 16384; loaded in 21.2s)",
+        "[tensorfold] request limits: images none, videos none; context 16384 tokens; reply at most 16383 tokens (8192 without max_tokens); tools accepted, tool_choice \"required\" too",
+        "[tensorfold] done chatcmpl-3d472c04c92084a9411af62f06a9c98f prompt=15 cached=0 thinking=False effort=none tokens=3 sha=ac29b1b45856 finish=stop rounds=2 accepted=1/30 ttft=0.098 decode=0.221 elapsed=0.319 queued=0.000 tok/s=9.1 cache=too_short at=0 lost=0",
+        "[tensorfold] done chatcmpl-3e32d1937d89436bdaa5f02186041fef prompt=48 cached=0 thinking=False effort=none tokens=384 sha=194afd0bcf61 finish=length rounds=43 accepted=341/645 ttft=0.474 decode=2.503 elapsed=2.977 queued=0.000 tok/s=153.0 cache=too_short at=3 lost=3",
+        "[tensorfold] done chatcmpl-2022aa9982defe9b7c2bf5bee4a345d1 prompt=7211 cached=0 thinking=False effort=none tokens=256 sha=d068d20294aa finish=length rounds=32 accepted=224/480 ttft=15.301 decode=1.867 elapsed=17.168 queued=0.000 tok/s=136.6 cache=cold at=3 lost=3",
+        "[tensorfold] done chatcmpl-987b24d89e9abc4794d9d336616b5779 prompt=7221 cached=3 thinking=False effort=none tokens=256 sha=0a98b67c1c31 finish=length rounds=39 accepted=217/419 ttft=14.877 decode=2.306 elapsed=17.183 queued=0.000 tok/s=110.6 cache=prompt_changed at=7202 lost=7199",
+        "[tensorfold] done chatcmpl-401a5c48b5ca5b2a98855e5a99612f10 prompt=7221 cached=3 thinking=False effort=none tokens=256 sha=255ca4531503 finish=length rounds=36 accepted=220/540 ttft=31.800 decode=2.113 elapsed=33.913 queued=17.181 tok/s=120.7 cache=prompt_changed at=7204 lost=7201",
+        "[tensorfold] done chatcmpl-78837aac698942371031ef8388b96550 prompt=335 cached=0 thinking=False effort=none tokens=307 sha=05269bcd05f4 finish=stop rounds=32 accepted=275/381 ttft=4.957 decode=1.620 elapsed=6.578 queued=4.237 tok/s=188.9 seed=157065811462978001 cache=too_short at=1 lost=1",
+        "[tensorfold] done chatcmpl-b817350a2a1581fe61bb578be524f08c prompt=237 cached=0 thinking=False effort=none tokens=4096 sha=bbbcac0b1a84 finish=length rounds=509 accepted=3587/6018 ttft=0.679 decode=31.725 elapsed=32.404 queued=0.037 tok/s=129.1 seed=2659882799359672591 cache=prompt_changed at=46 lost=46",
+        "[tensorfold] done chatcmpl-8b5f8454166cf319d7d11fcff205c367 prompt=218 cached=0 thinking=False effort=none tokens=2897 sha=6217a33db7ac finish=stop rounds=507 accepted=2391/5853 ttft=0.606 decode=30.729 elapsed=31.334 queued=0.015 tok/s=94.2 seed=8368722551816059000 cache=prompt_changed at=48 lost=48"
+      ],
+      "metrics": [
+        "tensorfold:generation_tokens_running 256",
+        "tensorfold:prompt_tokens_total 21716",
+        "tensorfold:prompt_tokens_cached_total 6",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"none\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"cold\"} 3",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"too_short\"} 3",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"bypass\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"prompt_changed\"} 14400",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"reply_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"image_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"frame_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"rows_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"ends_inside\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"off_grid\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"between_marks\"} 0"
+      ]
+    },
+    "tf1400_p2": {
+      "label": "tf1400_p2",
+      "load_s": 95.87,
+      "rss_gb": 16.355,
+      "footprint_gb": 29.0,
+      "solo_short": {
+        "ptok": 48,
+        "ctok": 384,
+        "ttft_ms": 125.0,
+        "wall_s": 2.244,
+        "e2e_tps": 171.14,
+        "decode_tps": 181.24
+      },
+      "solo_long": {
+        "ptok": 7211,
+        "ctok": 256,
+        "ttft_ms": 13906.9,
+        "wall_s": 15.686,
+        "e2e_tps": 16.32,
+        "decode_tps": 143.91
+      },
+      "conc_2l": {
+        "wall_s": 34.756,
+        "agg_tps": 14.73,
+        "ttft_a_ms": 32289.9,
+        "ttft_b_ms": 14660.4,
+        "ctok_sum": 512
+      },
+      "eval_S1_S3_B2_tail": "=== IALocal Logic & Code Eval Catalog (v3.1-extreme) ===\nModelo: rd_m1a_tf1400_p2 | ID: qwen38-27b-bench | Motor: tensorfold | Endpoint: http://127.0.0.1:19962/v1/chat/completions\nPerfil: full (3 tareas) | Thinking: off\n------------------------------------------------------------------------------\n[01/03] B2_sliding_window_limiter      (debug  ) ... PASS  5.0/ 5.0 |  163.0 tok/s |  2.81s | 4/4 passed\n[02/03] S1_mini_sql_having             (swe    ) ... PART  2.0/ 4.0 |  129.7 tok/s | 29.80s | 2/4 passed | group_avg_having: AssertionError: ; having_sum: Asser\n[03/03] S3_three_way_merge             (swe    ) ... PART  2.4/ 4.0 |  106.9 tok/s | 38.56s | 3/5 passed | disjoint_clean: AssertionError: ; insert_delete_disjo\n------------------------------------------------------------------------------\nRESULTADO FINAL (v3.1-extreme): rd_m1a_tf1400_p2\n  Inteligencia : 72.3 / 100  (B-Tier (S\u00f3lido))\n  Velocidad    : 129.7 tok/s decode mediana | 114.2 tok/s wall | TTFT 640 ms  (\ud83d\udfe2 R\u00e1pido (70-149))\n  Tiempo total : 71.2 s (8153 tokens generados)\n  Cat\u00e1logo     : B-Tier \u00b7 \ud83d\udfe2 R\u00e1pido (70-149) | Eficiencia=54.6\n  Reportes     : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/runs/20261208-204149_v3.1-extreme_rd_m1a_tf1400_p2/report.md\n  Leaderboard  : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/leaderboard.md  (/Users/gomezvd/output/llm_eval_catalog_v3_extreme/catalog.json)\n",
+      "log_highlights": [
+        "info: qwen27: lone loop=serial width=16; lane window=16, lane copies=off",
+        "info: Qwen3.8-27B: 2 streams of 16384 tokens, DFlash2 drafts for both streams",
+        "[tensorfold] serving qwen38-27b-bench at http://127.0.0.1:19962/v1 (sampling: temperature 1.0, top_k 20, top_p 0.95; drafts: DFlash2 (/Users/gomezvd/.cache/huggingface/hub/models--z-lab--Qwen3.8-27B-DFlash2/snapshots/50307d4c4cde6860d4eee73e2547cd786fe8e8a4) + copies, draft KV 42270720 bytes, bf16, per stream; context: 16384; loaded in 95.6s)",
+        "[tensorfold] request limits: images none, videos none; context 16384 tokens; reply at most 16383 tokens (8192 without max_tokens); tools accepted, tool_choice \"required\" too",
+        "[tensorfold] done chatcmpl-78a8f356f33df7a52c29c4fb51b5ae60 prompt=15 cached=0 thinking=False effort=none tokens=3 sha=ac29b1b45856 finish=stop rounds=2 accepted=1/30 ttft=0.083 decode=0.084 elapsed=0.167 queued=0.000 tok/s=23.8 cache=too_short at=0 lost=0",
+        "[tensorfold] done chatcmpl-1f8784df227e63f6bd153d6e8d0979f3 prompt=48 cached=0 thinking=False effort=none tokens=384 sha=194afd0bcf61 finish=length rounds=43 accepted=341/645 ttft=0.125 decode=2.119 elapsed=2.243 queued=0.000 tok/s=180.8 cache=too_short at=3 lost=3",
+        "[tensorfold] done chatcmpl-b9706331a2eae2df3f4a1123d4f1aba5 prompt=7211 cached=0 thinking=False effort=none tokens=256 sha=d068d20294aa finish=length rounds=32 accepted=224/480 ttft=13.906 decode=1.779 elapsed=15.685 queued=0.000 tok/s=143.3 cache=cold at=3 lost=3",
+        "[tensorfold] done chatcmpl-4448f8dddde77ea86211c033e2e47b29 prompt=7221 cached=3 thinking=False effort=none tokens=256 sha=255ca4531503 finish=length rounds=39 accepted=216/381 ttft=14.660 decode=11.844 elapsed=26.504 queued=0.000 tok/s=21.5 cache=prompt_changed at=7202 lost=7199",
+        "[tensorfold] done chatcmpl-d8c6247383a4f925f445a308f9a50bfa prompt=7221 cached=3 thinking=False effort=none tokens=256 sha=0a98b67c1c31 finish=length rounds=40 accepted=216/415 ttft=32.289 decode=2.466 elapsed=34.755 queued=14.658 tok/s=103.4 cache=prompt_changed at=7204 lost=7201",
+        "[tensorfold] done chatcmpl-8f264b51a013d6a851d52c25346a365c prompt=335 cached=0 thinking=False effort=none tokens=310 sha=6da422b6802b finish=stop rounds=33 accepted=277/396 ttft=0.910 decode=1.902 elapsed=2.812 queued=0.000 tok/s=162.5 seed=841353792644728005 cache=too_short at=1 lost=1",
+        "[tensorfold] done chatcmpl-246424461c72a46651899562ef2e5067 prompt=237 cached=0 thinking=False effort=none tokens=3782 sha=aa3fd3ff236e finish=stop rounds=478 accepted=3304/5636 ttft=0.640 decode=29.156 elapsed=29.796 queued=0.000 tok/s=129.7 seed=2873238791593202061 cache=prompt_changed at=46 lost=46",
+        "[tensorfold] done chatcmpl-ba1057ec6993c3baef6aa705ab3301de prompt=218 cached=0 thinking=False effort=none tokens=4061 sha=3dcf58e6009c finish=stop rounds=629 accepted=3432/7312 ttft=0.579 decode=37.984 elapsed=38.564 queued=0.000 tok/s=106.9 seed=3081766834073649822 cache=prompt_changed at=48 lost=48"
+      ],
+      "metrics": [
+        "tensorfold:generation_tokens_running 0",
+        "tensorfold:prompt_tokens_total 21716",
+        "tensorfold:prompt_tokens_cached_total 6",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"none\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"cold\"} 3",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"too_short\"} 3",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"bypass\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"prompt_changed\"} 14400",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"reply_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"image_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"frame_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"rows_changed\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"ends_inside\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"off_grid\"} 0",
+        "tensorfold:prompt_cache_lost_tokens_total{reason=\"between_marks\"} 0"
+      ]
+    }
+  },
+  "m1a_parity": {
+    "p1_short_exact": true,
+    "p1_long_exact": true,
+    "p2_short_exact": true
+  },
+  "m1b_inkling_exl3": {
+    "tf1310_exl3_p8": {
+      "label": "tf1310_exl3_p8",
+      "load_s": 17.98,
+      "rss_gb": 17.586,
+      "solo_short": {
+        "ptok": 37,
+        "ctok": 320,
+        "ttft_ms": 143.7,
+        "wall_s": 3.155,
+        "e2e_tps": 101.42,
+        "decode_tps": 106.26
+      },
+      "burst_4l": {
+        "wall_s": 8.695,
+        "agg_tps": 117.77,
+        "ttft_max_ms": 3869.1,
+        "ctok_sum": 1024
+      },
+      "burst_8l": {
+        "wall_s": 9.525,
+        "agg_tps": 215.01,
+        "ttft_max_ms": 1978.8,
+        "ctok_sum": 2048
+      },
+      "eval_S1_S3_B2_tail": "=== IALocal Logic & Code Eval Catalog (v3.1-extreme) ===\nModelo: rd_m1b_tf1310_exl3_p8 | ID: inkling-exl3-bench | Motor: tensorfold | Endpoint: http://127.0.0.1:19963/v1/chat/completions\nPerfil: full (3 tareas) | Thinking: off\n------------------------------------------------------------------------------\n[01/03] B2_sliding_window_limiter      (debug  ) ... FAIL  0.0/ 5.0 |   80.4 tok/s | 51.29s | Empty content (exhausted max_tokens=4096 in thinking) | Empty code\n[02/03] S1_mini_sql_having             (swe    ) ... FAIL  0.0/ 4.0 |   70.1 tok/s | 58.85s | Empty content (exhausted max_tokens=4096 in thinking) | Empty code\n[03/03] S3_three_way_merge             (swe    ) ... FAIL  0.0/ 4.0 |   61.0 tok/s | 67.62s | Empty content (exhausted max_tokens=4096 in thinking) | Empty code\n------------------------------------------------------------------------------\nRESULTADO FINAL (v3.1-extreme): rd_m1b_tf1310_exl3_p8\n  Inteligencia : 0.0 / 100  (D-Tier (Limitado))\n  Velocidad    : 70.1 tok/s decode mediana | 70.0 tok/s wall | TTFT 412 ms  (\ud83d\udfe2 R\u00e1pido (70-149))\n  Tiempo total : 177.8 s (12288 tokens generados)\n  Cat\u00e1logo     : D-Tier \u00b7 \ud83d\udfe2 R\u00e1pido (70-149) | Eficiencia=0.0\n  Reportes     : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/runs/20261208-204609_v3.1-extreme_rd_m1b_tf1310_exl3_p8/report.md\n  Leaderboard  : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/leaderboard.md  (/Users/gomezvd/output/llm_eval_catalog_v3_extreme/catalog.json)\n",
+      "startup_head": [
+        "info: inkling2_loop: Metal device Apple M5 Max (gen=17, tensorUnits=true)",
+        "info: inkling2_loop: fast profile active (tensor_units=true, prompt_rows=4096, sliding_ring=5120)",
+        "info: exl3 rotate hoist: 0 of 24 layers share their gate and up input scales",
+        "info: exl3 units: codebook 1 computed in registers",
+        "info: exl3 units: O(1) simd_match 4KB-TG group+compact enabled (rows<=64, 0-ULP)",
+        "info: exl3 units: 32-TG parallel group + natural-order compact enabled",
+        "info: exl3 units: prefill W6 trellis-prefetched 8KB-TG 0-ULP NAX kernel compiled over 256 rows",
+        "info: exl3 units: 2D-tiled M=128 (N=64 gate/up, N=32 down) 8-SG 8KB-TG sorted-IO exact 8-slice NAX prefill + vec4 FP32 epilogues compiled over 256 rows",
+        "info: exl3 units: hybrid SLC 8x8 hot-expert M=64 NAX + overlapped cold M=128 EXL3 prefill compiled over 1024 rows",
+        "info: exl3 units: per-halves compiled kernels for 2 expert formats in 2527 ms; 0 of 72 launches mix formats and keep the general kernels",
+        "info: inkling2: prompt attention uses zero-TG-memory 64-pair M5 tensor-unit kernels",
+        "info: inkling2: global prompt attention uses sub-chunk tensor-unit kernel at >=4096 keys",
+        "info: inkling2: GQA3 V2 decode attention enabled (R=2 6-lane-SFU, 1-lane merge, bfloat4 rel_tab, rows<=64)",
+        "info: inkling2: GQA3 V2 direct + R=2 tree V2 attention enabled (0B-TG direct1/tree_v2, rows<=64)",
+        "info: inkling2: exact 0-TG GQA 3:1 decode KV reuse and multi-stream batched attention enabled",
+        "info: inkling2: M5+ NAX 4-SG 13KB-TG cooperative matmul2d prompt attention enabled (0-ULP)",
+        "info: inkling2: high-grid decode loop controllers enabled (rows<=64)",
+        "info: inkling2: decode W10 tree post-conv enabled (32-thr high-grid post_conv)",
+        "info: inkling2_loop: prefill loop W7 enabled (8x16 zeta + 32x32 blend + 8-entry messages)",
+        "info: inkling2_loop: --drafter-bits 4 is not wired for DFlash2 on Metal; loading bf16"
+      ],
+      "done_lines": [
+        "[tensorfold] done chatcmpl-c4f3b110498cae8b36687bd99a1eb0fd prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=735099d4a888 finish=length rounds=84 accepted=171/275 ttft=0.233 decode=8.980 elapsed=9.213 queued=0.000 tok/s=28.4 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-41bc35e574449d37479d5cd02e8e9775 prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=82cd5512cc86 finish=length rounds=84 accepted=171/277 ttft=1.649 decode=7.563 elapsed=9.212 queued=1.415 tok/s=33.7 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-e019117a10763a6934b8300cd545b17a prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=4b31bd340c7a finish=length rounds=85 accepted=170/271 ttft=0.706 decode=8.574 elapsed=9.279 queued=0.466 tok/s=29.7 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-147c1121fca741f3f62c2264907182ea prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=499dd058a04f finish=length rounds=86 accepted=169/292 ttft=0.944 decode=8.402 elapsed=9.346 queued=0.705 tok/s=30.3 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-a6739fbb66b4d5b551d87b3d764249fd prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=efd560816d44 finish=length rounds=89 accepted=166/267 ttft=1.416 decode=8.079 elapsed=9.495 queued=1.180 tok/s=31.6 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-99f3029a65b962b382bd358e2d5097e1 prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=303703479d97 finish=length rounds=89 accepted=166/257 ttft=1.883 decode=7.612 elapsed=9.495 queued=1.649 tok/s=33.5 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-04eb5b80a5cde72b619d134931955a39 prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=1603e7571f0c finish=length rounds=90 accepted=165/275 ttft=0.467 decode=9.057 elapsed=9.524 queued=0.233 tok/s=28.2 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-44893e33f5ef9f46fb5af56127902a78 prompt=386 cached=0 thinking=False effort=none tokens=4096 sha=ec4d58045106 finish=length rounds=1106 accepted=2989/8133 ttft=0.313 decode=50.975 elapsed=51.289 queued=0.000 tok/s=80.3 cache=cold at=2 lost=2",
+        "[tensorfold] done chatcmpl-31bf849b0608b3b2fcd1bacd1d298383 prompt=277 cached=0 thinking=False effort=none tokens=4096 sha=758e449a1e9b finish=length rounds=1102 accepted=2994/8067 ttft=0.363 decode=58.488 elapsed=58.851 queued=0.000 tok/s=70.0 cache=cold at=2 lost=2",
+        "[tensorfold] done chatcmpl-d0a85dc2ae1dceb8b906d8a225e5f085 prompt=265 cached=0 thinking=False effort=none tokens=4096 sha=a68dc17a072f finish=length rounds=1225 accepted=2870/8752 ttft=0.389 decode=67.231 elapsed=67.620 queued=0.000 tok/s=60.9 cache=cold at=2 lost=2"
+      ]
+    },
+    "tf1400_exl3_p8": {
+      "label": "tf1400_exl3_p8",
+      "load_s": 11.83,
+      "rss_gb": 17.588,
+      "solo_short": {
+        "ptok": 37,
+        "ctok": 320,
+        "ttft_ms": 130.5,
+        "wall_s": 3.598,
+        "e2e_tps": 88.95,
+        "decode_tps": 92.29
+      },
+      "burst_4l": {
+        "wall_s": 12.152,
+        "agg_tps": 84.27,
+        "ttft_max_ms": 5280.6,
+        "ctok_sum": 1024
+      },
+      "burst_8l": {
+        "wall_s": 13.45,
+        "agg_tps": 152.26,
+        "ttft_max_ms": 2740.1,
+        "ctok_sum": 2048
+      },
+      "eval_S1_S3_B2_tail": "=== IALocal Logic & Code Eval Catalog (v3.1-extreme) ===\nModelo: rd_m1b_tf1400_exl3_p8 | ID: inkling-exl3-bench | Motor: tensorfold | Endpoint: http://127.0.0.1:19963/v1/chat/completions\nPerfil: full (3 tareas) | Thinking: off\n------------------------------------------------------------------------------\n[01/03] B2_sliding_window_limiter      (debug  ) ... FAIL  0.0/ 5.0 |   63.8 tok/s | 64.72s | Empty content (exhausted max_tokens=4096 in thinking) | Empty code\n[02/03] S1_mini_sql_having             (swe    ) ... FAIL  0.0/ 4.0 |   63.5 tok/s | 64.94s | Empty content (exhausted max_tokens=4096 in thinking) | Empty code\n[03/03] S3_three_way_merge             (swe    ) ... FAIL  0.0/ 4.0 |   59.1 tok/s | 69.82s | Empty content (exhausted max_tokens=4096 in thinking) | Empty code\n------------------------------------------------------------------------------\nRESULTADO FINAL (v3.1-extreme): rd_m1b_tf1400_exl3_p8\n  Inteligencia : 0.0 / 100  (D-Tier (Limitado))\n  Velocidad    : 63.5 tok/s decode mediana | 61.7 tok/s wall | TTFT 480 ms  (\ud83d\udfe1 Medio (30-69))\n  Tiempo total : 199.5 s (12288 tokens generados)\n  Cat\u00e1logo     : D-Tier \u00b7 \ud83d\udfe1 Medio (30-69) | Eficiencia=0.0\n  Reportes     : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/runs/20261208-205010_v3.1-extreme_rd_m1b_tf1400_exl3_p8/report.md\n  Leaderboard  : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/leaderboard.md  (/Users/gomezvd/output/llm_eval_catalog_v3_extreme/catalog.json)\n",
+      "startup_head": [
+        "info: inkling2_loop: Metal device Apple M5 Max (gen=17, tensorUnits=true)",
+        "info: inkling2_loop: fast profile active (tensor_units=true, prompt_rows=4096, sliding_ring=5120)",
+        "info: exl3 rotate hoist: 0 of 24 layers share their gate and up input scales",
+        "info: exl3 units: codebook 1 computed in registers",
+        "info: exl3 units: O(1) simd_match 4KB-TG group+compact enabled (rows<=64, 0-ULP)",
+        "info: exl3 units: 32-TG parallel group + natural-order compact enabled",
+        "info: exl3 units: prefill W6 trellis-prefetched 8KB-TG 0-ULP NAX kernel compiled over 256 rows",
+        "info: exl3 units: 2D-tiled M=128 (N=64 gate/up, N=32 down) 8-SG 8KB-TG sorted-IO exact 8-slice NAX prefill + vec4 FP32 epilogues compiled over 256 rows",
+        "info: exl3 units: hybrid SLC 8x8 hot-expert M=64 NAX + overlapped cold M=128 EXL3 prefill compiled over 1024 rows",
+        "info: exl3 units: per-halves compiled kernels for 2 expert formats in 1744 ms; 0 of 72 launches mix formats and keep the general kernels",
+        "info: inkling2: prompt attention uses zero-TG-memory 64-pair M5 tensor-unit kernels",
+        "info: inkling2: global prompt attention uses sub-chunk tensor-unit kernel at >=4096 keys",
+        "info: inkling2: GQA3 V2 decode attention enabled (R=2 6-lane-SFU, 1-lane merge, bfloat4 rel_tab, rows<=64)",
+        "info: inkling2: GQA3 V2 direct + R=2 tree V2 attention enabled (0B-TG direct1/tree_v2, rows<=64)",
+        "info: inkling2: exact 0-TG GQA 3:1 decode KV reuse and multi-stream batched attention enabled",
+        "info: inkling2: M5+ NAX 4-SG 13KB-TG cooperative matmul2d prompt attention enabled (0-ULP)",
+        "info: inkling2: high-grid decode loop controllers enabled (rows<=64)",
+        "info: inkling2: decode W10 tree post-conv enabled (32-thr high-grid post_conv)",
+        "info: inkling2_loop: prefill loop W7 enabled (8x16 zeta + 32x32 blend + 8-entry messages)",
+        "info: inkling2_loop: --drafter-bits 4 is not wired for DFlash2 on Metal; loading bf16"
+      ],
+      "done_lines": [
+        "[tensorfold] done chatcmpl-1d2459b59dd36211420519f9437ac52c prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=735099d4a888 finish=length rounds=84 accepted=171/271 ttft=1.968 decode=11.057 elapsed=13.025 queued=1.645 tok/s=23.1 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-4c5bf56f399bf050eba5d3f377cba961 prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=82cd5512cc86 finish=length rounds=84 accepted=171/276 ttft=2.611 decode=10.414 elapsed=13.025 queued=2.290 tok/s=24.5 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-af33b9e6fae7104d11071c0927d4d2ea prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=4b31bd340c7a finish=length rounds=85 accepted=170/275 ttft=0.336 decode=12.780 elapsed=13.116 queued=0.000 tok/s=20.0 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-d8c0a0a52500291617713c5e3366ff07 prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=499dd058a04f finish=length rounds=86 accepted=169/292 ttft=0.661 decode=12.549 elapsed=13.210 queued=0.335 tok/s=20.3 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-8a7ebc413960aeaa7b4c735fba1a3bee prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=efd560816d44 finish=length rounds=89 accepted=166/267 ttft=0.990 decode=12.425 elapsed=13.415 queued=0.661 tok/s=20.5 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-7754ff15a97244796362d11f19a1ce0f prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=303703479d97 finish=length rounds=89 accepted=166/258 ttft=1.645 decode=11.770 elapsed=13.415 queued=1.319 tok/s=21.7 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-e8c33798dd92cf01a1b3d7151dab9b50 prompt=4248 cached=4096 thinking=False effort=none tokens=256 sha=1603e7571f0c finish=length rounds=90 accepted=165/275 ttft=1.319 decode=12.130 elapsed=13.449 queued=0.990 tok/s=21.0 cache=prompt_changed at=4240 lost=144",
+        "[tensorfold] done chatcmpl-7df3c477d36a4680792b9248ed3c6bbb prompt=386 cached=0 thinking=False effort=none tokens=4096 sha=ec4d58045106 finish=length rounds=1106 accepted=2989/8133 ttft=0.431 decode=64.292 elapsed=64.724 queued=0.000 tok/s=63.7 cache=cold at=2 lost=2",
+        "[tensorfold] done chatcmpl-783ff4c568f85c269c9637c1035674fe prompt=277 cached=0 thinking=False effort=none tokens=4096 sha=758e449a1e9b finish=length rounds=1102 accepted=2993/8066 ttft=0.426 decode=64.515 elapsed=64.941 queued=0.000 tok/s=63.5 cache=cold at=2 lost=2",
+        "[tensorfold] done chatcmpl-b4a93319a04254a5ae6a323612892737 prompt=265 cached=0 thinking=False effort=none tokens=4096 sha=a68dc17a072f finish=length rounds=1225 accepted=2870/8752 ttft=0.411 decode=69.408 elapsed=69.819 queued=0.000 tok/s=59.0 cache=cold at=2 lost=2"
+      ]
+    }
+  },
+  "m1b_parity": {
+    "exl3_short_exact": true
+  },
+  "m2a_splash_inkling_concurrent": {
+    "splash173_inkling": {
+      "label": "splash173_inkling",
+      "load_s": 5.24,
+      "rss_gb": 3.426,
+      "solo": {
+        "status": 200,
+        "ptok": 32,
+        "ctok": 320,
+        "ttft_ms": 81.8,
+        "wall_s": 1.563,
+        "decode_tps": 216.07,
+        "has_content": true,
+        "has_reasoning": true,
+        "full_hash": 3375971158762690019
+      },
+      "concurrent_16_summary": {
+        "ok": 16,
+        "http_503": 0,
+        "other_err": 0,
+        "rounds": [
+          {
+            "round": 1,
+            "wall_s": 4.505,
+            "ok": 8,
+            "http_503": 0,
+            "agg_tps": 340.92,
+            "ttft_max_ms": 1743.6,
+            "errors": []
+          },
+          {
+            "round": 2,
+            "wall_s": 3.073,
+            "ok": 8,
+            "http_503": 0,
+            "agg_tps": 499.83,
+            "ttft_max_ms": 244.7,
+            "errors": []
+          }
+        ]
+      },
+      "log_tail": [
+        "[transformers] You are using a model of type `inkling2_loop` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating."
+      ]
+    },
+    "splash178_inkling_strict": {
+      "label": "splash178_inkling_strict",
+      "load_s": 8.23,
+      "rss_gb": 3.335,
+      "solo": {
+        "status": 200,
+        "ptok": 32,
+        "ctok": 320,
+        "ttft_ms": 79.1,
+        "wall_s": 1.752,
+        "decode_tps": 191.3,
+        "has_content": true,
+        "has_reasoning": true,
+        "full_hash": 3172682100319349849
+      },
+      "concurrent_16_summary": {
+        "ok": 16,
+        "http_503": 0,
+        "other_err": 0,
+        "rounds": [
+          {
+            "round": 1,
+            "wall_s": 3.65,
+            "ok": 8,
+            "http_503": 0,
+            "agg_tps": 420.86,
+            "ttft_max_ms": 1700.1,
+            "errors": []
+          },
+          {
+            "round": 2,
+            "wall_s": 2.388,
+            "ok": 8,
+            "http_503": 0,
+            "agg_tps": 643.23,
+            "ttft_max_ms": 254.0,
+            "errors": []
+          }
+        ]
+      },
+      "log_tail": [
+        "[transformers] You are using a model of type `inkling2_loop` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.",
+        "20:51:56 Stopping \u00b7 running requests get up to 5 s to finish; a second stop signal ends them now"
+      ]
+    }
+  },
+  "m2b_qwen4_dflash2_ab": {
+    "radixark": {
+      "load_s": 5.24,
+      "contexts": {
+        "4K": {
+          "ptok": 4101,
+          "ctok": 384,
+          "ttft_ms": 760.0,
+          "wall_s": 2.296,
+          "decode_tps": 250.07,
+          "e2e_tps": 167.28
+        },
+        "16K": {
+          "ptok": 16178,
+          "ctok": 384,
+          "ttft_ms": 3120.2,
+          "wall_s": 4.592,
+          "decode_tps": 260.98,
+          "e2e_tps": 83.63
+        },
+        "24K": {
+          "ptok": 24255,
+          "ctok": 384,
+          "ttft_ms": 2705.3,
+          "wall_s": 4.255,
+          "decode_tps": 247.85,
+          "e2e_tps": 90.26
+        },
+        "40K": {
+          "ptok": 39927,
+          "ctok": 261,
+          "ttft_ms": 4487.0,
+          "wall_s": 5.565,
+          "decode_tps": 242.16,
+          "e2e_tps": 46.9
+        }
+      },
+      "rss_gb": 12.323
+    },
+    "incoai": {
+      "load_s": 8.22,
+      "contexts": {
+        "4K": {
+          "ptok": 4100,
+          "ctok": 384,
+          "ttft_ms": 853.4,
+          "wall_s": 2.456,
+          "decode_tps": 239.56,
+          "e2e_tps": 156.33
+        },
+        "16K": {
+          "ptok": 16177,
+          "ctok": 384,
+          "ttft_ms": 3807.2,
+          "wall_s": 5.454,
+          "decode_tps": 233.21,
+          "e2e_tps": 70.41
+        },
+        "24K": {
+          "ptok": 24254,
+          "ctok": 384,
+          "ttft_ms": 3051.8,
+          "wall_s": 4.708,
+          "decode_tps": 231.82,
+          "e2e_tps": 81.56
+        },
+        "40K": {
+          "ptok": 39926,
+          "ctok": 335,
+          "ttft_ms": 5110.1,
+          "wall_s": 6.445,
+          "decode_tps": 250.94,
+          "e2e_tps": 51.98
+        }
+      },
+      "rss_gb": 12.262
+    },
+    "deltas": {
+      "4K": {
+        "ptok": 4101,
+        "radix_tps": 250.07,
+        "incoai_tps": 239.56,
+        "delta_pct": -4.2,
+        "exact_match": false
+      },
+      "16K": {
+        "ptok": 16178,
+        "radix_tps": 260.98,
+        "incoai_tps": 233.21,
+        "delta_pct": -10.64,
+        "exact_match": false
+      },
+      "24K": {
+        "ptok": 24255,
+        "radix_tps": 247.85,
+        "incoai_tps": 231.82,
+        "delta_pct": -6.47,
+        "exact_match": false
+      },
+      "40K": {
+        "ptok": 39927,
+        "radix_tps": 242.16,
+        "incoai_tps": 250.94,
+        "delta_pct": 3.63,
+        "exact_match": false
+      }
+    }
+  },
+  "m2c_statetier_ab": {
+    "bf16_eval_tail": "=== IALocal Logic & Code Eval Catalog (v3.1-extreme) ===\nModelo: rd_m2c_qwen4_bf16 | ID: unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL | Motor: generic | Endpoint: http://127.0.0.1:19970/v1/chat/completions\nPerfil: full (5 tareas) | Thinking: auto\n------------------------------------------------------------------------------\n[01/05] L1_5x5_skyscraper_latin        (logic  ) ... FAIL  0.0/ 4.0 |  221.5 tok/s | 55.57s | Empty content (exhausted max_tokens=12288 in thinking) | No valid \n[02/05] A3_functional_lang_closures    (algo   ) ... FAIL  0.0/ 5.0 |  178.0 tok/s | 34.66s | Empty content (exhausted max_tokens=6144 in thinking) | Empty code\n[03/05] A4_lazy_segtree_walk           (algo   ) ... FAIL  0.0/ 5.0 |  304.5 tok/s |  7.59s | Runtime failure: 0fbc1j2y90ybfcr80000gn/T/tmpucsd7og2.py\", line 20\n[04/05] S1_mini_sql_having             (swe    ) ... PASS  4.0/ 4.0 |  258.4 tok/s | 20.24s | 4/4 passed\n[05/05] S2_semver_or_prerelease        (swe    ) ... FAIL  0.0/ 4.0 |  245.3 tok/s |  9.87s | 0/4 passed | prerelease_order: AssertionError: ; or_union: SemVerE\n------------------------------------------------------------------------------\nRESULTADO FINAL (v3.1-extreme): rd_m2c_qwen4_bf16\n  Inteligencia : 18.2 / 100  (D-Tier (Limitado))\n  Velocidad    : 245.3 tok/s decode mediana | 239.3 tok/s wall | TTFT 157 ms  (\ud83d\ude80 Turbo (150-299))\n  Tiempo total : 128.0 s (28291 tokens generados)\n  Cat\u00e1logo     : D-Tier \u00b7 \ud83d\ude80 Turbo (150-299) | Eficiencia=15.5\n  Reportes     : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/runs/20261208-210129_v3.1-extreme_rd_m2c_qwen4_bf16/report.md\n  Leaderboard  : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/leaderboard.md  (/Users/gomezvd/output/llm_eval_catalog_v3_extreme/catalog.json)\n",
+    "bf16_rss_gb": 12.262,
+    "bf16_4k_tps": 239.56,
+    "bf16_16k_tps": 233.21,
+    "fp32_int8_eval_tail": "=== IALocal Logic & Code Eval Catalog (v3.1-extreme) ===\nModelo: rd_m2c_qwen4_statetier_fp32_int8 | ID: unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL | Motor: generic | Endpoint: http://127.0.0.1:19970/v1/chat/completions\nPerfil: full (5 tareas) | Thinking: auto\n------------------------------------------------------------------------------\n[01/05] L1_5x5_skyscraper_latin        (logic  ) ... FAIL  0.0/ 4.0 |  217.5 tok/s | 56.62s | Empty content (exhausted max_tokens=12288 in thinking) | No valid \n[02/05] A3_functional_lang_closures    (algo   ) ... FAIL  0.0/ 5.0 |  206.8 tok/s | 29.86s | Empty content (exhausted max_tokens=6144 in thinking) | Empty code\n[03/05] A4_lazy_segtree_walk           (algo   ) ... FAIL  0.0/ 5.0 |  295.3 tok/s |  9.14s | 0/4 passed | lazy_tag_order_zero: AttributeError: 'RangeArray' obj\n[04/05] S1_mini_sql_having             (swe    ) ... PASS  4.0/ 4.0 |  270.6 tok/s | 20.60s | 4/4 passed\n[05/05] S2_semver_or_prerelease        (swe    ) ... PASS  4.0/ 4.0 |  244.4 tok/s | 11.12s | 4/4 passed\n------------------------------------------------------------------------------\nRESULTADO FINAL (v3.1-extreme): rd_m2c_qwen4_statetier_fp32_int8\n  Inteligencia : 36.4 / 100  (D-Tier (Limitado))\n  Velocidad    : 244.4 tok/s decode mediana | 245.0 tok/s wall | TTFT 148 ms  (\ud83d\ude80 Turbo (150-299))\n  Tiempo total : 127.4 s (29325 tokens generados)\n  Cat\u00e1logo     : D-Tier \u00b7 \ud83d\ude80 Turbo (150-299) | Eficiencia=31.1\n  Reportes     : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/runs/20261208-210356_v3.1-extreme_rd_m2c_qwen4_statetier_fp32_int8/report.md\n  Leaderboard  : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/leaderboard.md  (/Users/gomezvd/output/llm_eval_catalog_v3_extreme/catalog.json)\n",
+    "fp32_int8_rss_gb": 12.317,
+    "fp32_int8_4k_tps": 227.49,
+    "fp32_int8_16k_tps": 212.37
+  },
+  "m3_multilingual_lora": {
+    "splash_178_lora_support": false,
+    "tensorfold_140_lora_support": false,
+    "reason": "Neither Splash 1.7.8 (only --loop-adapter for loop_adapter_mlx.json) nor TensorFold 1.4.0 supports GGUF --lora adapters; LPFchan v3.2 requires llama.cpp or PEFT.",
+    "qwen4_es_baseline_leakage": {
+      "prompts_tested": 10,
+      "prompts_with_cjk_leak": 0,
+      "total_cjk_chars": 0,
+      "details": [
+        {
+          "idx": 0,
+          "ctok": 256,
+          "cjk_chars": 0,
+          "samples": "",
+          "tps": 188.76
+        },
+        {
+          "idx": 1,
+          "ctok": 256,
+          "cjk_chars": 0,
+          "samples": "",
+          "tps": 158.95
+        },
+        {
+          "idx": 2,
+          "ctok": 256,
+          "cjk_chars": 0,
+          "samples": "",
+          "tps": 164.85
+        },
+        {
+          "idx": 3,
+          "ctok": 256,
+          "cjk_chars": 0,
+          "samples": "",
+          "tps": 183.72
+        },
+        {
+          "idx": 4,
+          "ctok": 256,
+          "cjk_chars": 0,
+          "samples": "",
+          "tps": 163.55
+        },
+        {
+          "idx": 5,
+          "ctok": 256,
+          "cjk_chars": 0,
+          "samples": "",
+          "tps": 159.43
+        },
+        {
+          "idx": 6,
+          "ctok": 256,
+          "cjk_chars": 0,
+          "samples": "",
+          "tps": 195.27
+        },
+        {
+          "idx": 7,
+          "ctok": 256,
+          "cjk_chars": 0,
+          "samples": "",
+          "tps": 166.0
+        },
+        {
+          "idx": 8,
+          "ctok": 256,
+          "cjk_chars": 0,
+          "samples": "",
+          "tps": 150.88
+        },
+        {
+          "idx": 9,
+          "ctok": 256,
+          "cjk_chars": 0,
+          "samples": "",
+          "tps": 170.92
+        }
+      ]
+    }
+  },
+  "m2b_qwen4_dflash2_clean_ab": {
+    "radixark_load_s": 5.23,
+    "incoai_load_s": 5.22,
+    "radixark": {
+      "4K": {
+        "ptok": 4101,
+        "ctok": 363,
+        "ttft_ms": 1043.1,
+        "wall_s": 2.717,
+        "decode_tps": 216.87
+      },
+      "16K": {
+        "ptok": 16178,
+        "ctok": 269,
+        "ttft_ms": 4421.4,
+        "wall_s": 5.535,
+        "decode_tps": 241.49
+      },
+      "24K": {
+        "ptok": 24255,
+        "ctok": 354,
+        "ttft_ms": 3139.1,
+        "wall_s": 4.534,
+        "decode_tps": 253.69
+      },
+      "40K": {
+        "ptok": 39927,
+        "ctok": 363,
+        "ttft_ms": 4390.9,
+        "wall_s": 5.772,
+        "decode_tps": 262.86
+      }
+    },
+    "incoai": {
+      "4K": {
+        "ptok": 4101,
+        "ctok": 384,
+        "ttft_ms": 755.8,
+        "wall_s": 2.339,
+        "decode_tps": 242.48
+      },
+      "16K": {
+        "ptok": 16178,
+        "ctok": 384,
+        "ttft_ms": 3265.0,
+        "wall_s": 4.645,
+        "decode_tps": 278.3
+      },
+      "24K": {
+        "ptok": 24255,
+        "ctok": 357,
+        "ttft_ms": 2646.7,
+        "wall_s": 4.102,
+        "decode_tps": 245.37
+      },
+      "40K": {
+        "ptok": 39927,
+        "ctok": 384,
+        "ttft_ms": 4786.6,
+        "wall_s": 6.479,
+        "decode_tps": 226.86
+      }
+    },
+    "deltas": {
+      "4K": {
+        "ptok_rad": 4101,
+        "ptok_inc": 4101,
+        "radix_tps": 216.87,
+        "incoai_tps": 242.48,
+        "delta_pct": 11.81,
+        "exact_match": false
+      },
+      "16K": {
+        "ptok_rad": 16178,
+        "ptok_inc": 16178,
+        "radix_tps": 241.49,
+        "incoai_tps": 278.3,
+        "delta_pct": 15.24,
+        "exact_match": false
+      },
+      "24K": {
+        "ptok_rad": 24255,
+        "ptok_inc": 24255,
+        "radix_tps": 253.69,
+        "incoai_tps": 245.37,
+        "delta_pct": -3.28,
+        "exact_match": false
+      },
+      "40K": {
+        "ptok_rad": 39927,
+        "ptok_inc": 39927,
+        "radix_tps": 262.86,
+        "incoai_tps": 226.86,
+        "delta_pct": -13.7,
+        "exact_match": false
+      }
+    }
+  },
+  "m4a_gsqrco_iq3xxs": {
+    "status": "ok",
+    "load_s": 22.12,
+    "rss_gb": 12.971,
+    "footprint_gb": 28.354,
+    "4K": {
+      "ptok": 3710,
+      "ctok": 365,
+      "ttft_ms": 696.0,
+      "wall_s": 2.088,
+      "decode_tps": 262.24
+    },
+    "16K": {
+      "ptok": 14653,
+      "ctok": 271,
+      "ttft_ms": 3075.1,
+      "wall_s": 4.119,
+      "decode_tps": 259.61
+    },
+    "eval_S1_S3_B2_off": "=== IALocal Logic & Code Eval Catalog (v3.1-extreme) ===\nModelo: rd_m4a_iq3xxs_s1s3b2_off | ID: ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:IQ3_XXS | Motor: generic | Endpoint: http://127.0.0.1:19970/v1/chat/completions\nPerfil: full (3 tareas) | Thinking: off\n------------------------------------------------------------------------------\n[01/03] B2_sliding_window_limiter      (debug  ) ... PASS  5.0/ 5.0 |  395.8 tok/s |  0.85s | 4/4 passed\n[02/03] S1_mini_sql_having             (swe    ) ... FAIL  0.0/ 4.0 |  340.1 tok/s | 10.74s | 0/4 passed | select_where_order_limit: AssertionError: ; and_or_li\n[03/03] S3_three_way_merge             (swe    ) ... FAIL  0.0/ 4.0 |  337.0 tok/s |  6.90s | Timeout (>8.0s) \u2014 likely suboptimal complexity or infinite loop\n------------------------------------------------------------------------------\nRESULTADO FINAL (v3.1-extreme): rd_m4a_iq3xxs_s1s3b2_off\n  Inteligencia : 38.5 / 100  (D-Tier (Limitado))\n  Velocidad    : 340.1 tok/s decode mediana | 339.1 tok/s wall | TTFT 78 ms  (\u26a1 Ultrafast (300+))\n  Tiempo total : 26.6 s (6221 tokens generados)\n  Cat\u00e1logo     : D-Tier \u00b7 \u26a1 Ultrafast (300+) | Eficiencia=34.8\n  Reportes     : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/runs/20261208-210947_v3.1-extreme_rd_m4a_iq3xxs_s1s3b2_off/report.md\n  Leaderboard  : /Users/gomezvd/output/llm_eval_catalog_v3_extreme/leaderboard.md  (/Users/gomezvd/output/llm_eval_catalog_v3_extreme/catalog.json)\n"
+  },
+  "m4b_mlx_vlm_084_isolated_venv": {
+    "mlx_version": "0.32.5",
+    "mlx_vlm_version": "0.8.4",
+    "transformers_pulled": "5.27.0",
+    "modules_verified": [
+      "mlx_vlm.models.qwen4_moe",
+      "mlx_vlm.models.minicpm5_moe",
+      "mlx_vlm.models.qwen3_5"
+    ],
+    "test_omlx_mlx_vlm_patch_compat": "1 passed in 0.02s",
+    "prod_venv_untouched": true,
+    "caveat": "Upgrading mlx-vlm 0.6.12 -> 0.8.4 bumps transformers 5.15.0 -> 5.27.0; Qwen3_5Attention/GatedDeltaNet in upstream 0.8.4 do not carry target_verify (legacy oMLX patches stay skipped safely)."
+  },
+  "meta": {
+    "date": "2026-12-08",
+    "generated_at_utc": "2026-12-08T20:10:28.575963+00:00",
+    "machine": "Apple M5 Max \u00b7 128 GB (tb)",
+    "track": "M (scout-models)",
+    "prod_servers_untouched": true,
+    "stray_199xx_processes": 0
+  },
+  "summary_verdicts": {
+    "M1_tensorfold_1_4_0": {
+      "verdict": "DESCARTADA",
+      "reason": "100% bit-exact greedy parity vs 1.3.10, but severe Metal M5 speed regression across both Qwen3.8-27B Q4/G64 (-35.3% solo short 237.3->153.4 tok/s, +72.5% 7.2K TTFT 8.87->15.30s, --parallel 2 degrades 2L wall 21.5->34.8s & 95.9s load) and Inkling-2-Mini EXL3-4.5bpw (-13.1% solo, -28.4% 4L, -29.2% 8L 215.0->152.3 agg tok/s). runtime/tensorfold-1.4.0 removed; keep 1.3.10."
+    },
+    "M2a_splash_1_7_8": {
+      "verdict": "CONSOLIDADA",
+      "artifact": "/Users/gomezvd/next-lm_v1.0/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26/engine/splash",
+      "reason": "16/16 concurrent Inkling-2-Mini shared-prefix requests OK (0 HTTP 503), +23.5% cold 8L agg tok/s (340.9->420.9) and +28.7% warm 8L agg tok/s (499.8->643.2) vs Splash 1.7.3, with --strict-thinking active and lower RSS (3.34 vs 3.43 GB)."
+    },
+    "M2b_incoai_qwen4_dflash2": {
+      "verdict": "DESCARTADA",
+      "reason": "Clean --reasoning-effort=none A/B on Splash 1.7.8 vs RadixArk/Qwen4-35B-A3B-Dflash2 shows gains at 4K (+11.8%, 242.5 vs 216.9) and 16K (+15.2%, 278.3 vs 241.5) but regresses at 24K (-3.3%, 245.4 vs 253.7) and 40K (-13.7%, 226.9 vs 262.9); across 2 full runs mean delta is -1.4% (243.6 vs 247.0 tok/s), failing >= +5% long-context gate. Keep RadixArk default."
+    },
+    "M2c_statetier_fp32_int8": {
+      "verdict": "CONSOLIDADA",
+      "flags": "--state-format=fp32 --cached-states=int8",
+      "reason": "On Qwen4-35B-A3B (Splash 1.7.8) over failing task subset [L1,A3,A4,S1,S2], doubles score from 18.2 -> 36.4/100 (+1 full task PASS: S2_semver_or_prerelease 0/4 -> 4/4) at near-zero decode cost (244.4 vs 245.3 tok/s median, -0.37%; faster wall 127.4s vs 128.0s)."
+    },
+    "M3_lpfchan_multilingual_lora_v3_2": {
+      "verdict": "DESCARTADA",
+      "reason": "Neither Splash 1.7.8 (only --loop-adapter) nor TensorFold supports GGUF --lora without breaking DFlash2; moreover baseline Qwen4-35B-A3B on 10 technical Spanish prompts exhibited 0/10 CJK/Hanzi leaks (total_cjk=0)."
+    },
+    "M4a_ista_daslab_gsq_rco_iq3_xxs": {
+      "verdict": "CONSOLIDADA (Eco-48GB / Fast-Lane)",
+      "hf_repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:IQ3_XXS",
+      "reason": "Preserves and exceeds DFlash2 speed on Splash 1.7.8 (340.1 tok/s median, 395.8 tok/s peak on B2, +5.4% to +8.1% faster than UD-Q4_K_XL; 4K 262.2 vs 242.5 tok/s; TTFT 78 vs 89 ms), matches UD-Q4_K_XL 38.5/100 on S1/S3/B2 (B2 PASS 4/4 in 0.85s), while slashing GPU weights by -10.7 GB (14.03 vs 24.72 GB, -43.2%; total RSS 12.97 GB, phys_footprint 28.35 GB with full PLE in RAM)."
+    },
+    "M4b_mlx_0_32_5_and_mlx_vlm_0_8_4": {
+      "verdict": "CONSOLIDADA (verificado en venv aislado; upgrade diferido con nota transformers)",
+      "reason": "mlx 0.32.5 + mlx-vlm 0.8.4 pass tests/test_omlx_mlx_vlm_patch_compat.py (1 passed in 0.02s) and expose qwen4_moe/minicpm5_moe/qwen3_5 cleanly. Caveat: mlx-vlm 0.8.4 upgrades transformers 5.15.0 -> 5.27.0, so prod .venv was left untouched; safe to upgrade .venv once PHOTON/transformers 5.27 smoke is scheduled."
+    }
+  }
+}

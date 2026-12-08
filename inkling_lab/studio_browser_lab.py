@@ -77,6 +77,62 @@ def get_local_three_js_bytes() -> bytes | None:
     return _CACHED_THREE_BYTES
 
 
+_THREE_R187_DIR_CANDIDATES: tuple[Path, ...] = (
+    Path(__file__).resolve().parents[1] / "assets" / "webgl" / "three-r187",
+    Path(__file__).resolve().parents[2] / "assets" / "webgl" / "three-r187",
+    Path.home() / "Documents" / "next-lm_v1.0" / "ApexSwarm" / "assets" / "webgl" / "three-r187",
+    Path.home() / "next-lm_v1.0" / "ApexSwarm" / "assets" / "webgl" / "three-r187",
+)
+_CACHED_THREE_R187_ASSETS: dict[str, bytes] = {}
+_THREE_R187_DIR_RESOLVED: Path | None = None
+_THREE_R187_PROBED = False
+
+
+def get_local_three_r187_asset(url: str) -> bytes | None:
+    """Resolve local Three.js r187 ESM/WebGPU assets offline (parallel to r160 classic bundle)."""
+    global _THREE_R187_DIR_RESOLVED, _THREE_R187_PROBED
+    if not _THREE_R187_PROBED:
+        _THREE_R187_PROBED = True
+        for cand in _THREE_R187_DIR_CANDIDATES:
+            if (cand / "three.module.min.js").is_file():
+                _THREE_R187_DIR_RESOLVED = cand
+                break
+    if _THREE_R187_DIR_RESOLVED is None:
+        return None
+    try:
+        path_l = (urllib.parse.urlsplit(url or "").path or "").lower()
+    except Exception:
+        path_l = (url or "").split("?", 1)[0].lower()
+    if "three" not in path_l and "/addons/" not in path_l and "/jsm/" not in path_l:
+        return None
+    # Only intercept explicit r187 / WebGPU / TSL requests so legacy r160 CDN URLs remain unaffected
+    is_r187_req = ("0.187" in path_l) or ("three-r187" in path_l) or ("three.webgpu" in path_l) or ("three.tsl" in path_l) or ("three.core" in path_l)
+    if not is_r187_req:
+        return None
+    fname = path_l.rsplit("/", 1)[-1]
+    rel_map = {
+        "three.module.min.js": "three.module.min.js",
+        "three.module.js": "three.module.min.js",
+        "three.core.min.js": "three.core.min.js",
+        "three.core.js": "three.core.min.js",
+        "three.webgpu.min.js": "three.webgpu.min.js",
+        "three.webgpu.js": "three.webgpu.min.js",
+        "three.tsl.min.js": "three.tsl.min.js",
+        "three.tsl.js": "three.tsl.min.js",
+        "orbitcontrols.js": "addons/controls/OrbitControls.js",
+        "roomenvironment.js": "addons/environments/RoomEnvironment.js",
+    }
+    rel = rel_map.get(fname)
+    if not rel:
+        return None
+    if rel not in _CACHED_THREE_R187_ASSETS:
+        fp = _THREE_R187_DIR_RESOLVED / rel
+        if not fp.is_file():
+            return None
+        _CACHED_THREE_R187_ASSETS[rel] = fp.read_bytes()
+    return _CACHED_THREE_R187_ASSETS[rel]
+
+
 def _is_classic_three_url(url: str) -> bool:
     try:
         path_l = (urllib.parse.urlsplit(url or "").path or "").lower()
@@ -457,6 +513,228 @@ _LAYOUT_AUDIT_JS = """
 """
 
 
+_UI_SMELL_AUDIT_JS = """
+() => {
+  const t0 = performance.now();
+  const smells = [];
+  const byCategory = {};
+  const addSmell = (category, selector, sample, fix_hint) => {
+    byCategory[category] = (byCategory[category] || 0) + 1;
+    if (smells.length < 24) {
+      smells.push({
+        category,
+        severity: 'P3_POLISH',
+        selector: String(selector || '').slice(0, 100),
+        sample: String(sample || '').replace(/\\s+/g, ' ').trim().slice(0, 120),
+        fix_hint,
+      });
+    }
+  };
+  const cssPath = (el) => {
+    if (!el || !el.tagName) return '';
+    const tag = el.tagName.toLowerCase();
+    if (el.id) return tag + '#' + el.id;
+    const cls = typeof el.className === 'string'
+      ? el.className.trim().split(/\\s+/).filter(Boolean).slice(0, 2).join('.')
+      : '';
+    return cls ? (tag + '.' + cls) : tag;
+  };
+  const isVisible = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  };
+  const inCodeLike = (el) => !!el.closest('pre, code, kbd, samp, svg, canvas, script, style, table');
+
+  const all = Array.from(document.querySelectorAll('body *')).slice(0, 1200);
+
+  // 1. Monospace tactical eyebrows & decorative double slashes above headings
+  const eyebrowTacticalRe = /^(?:\\/\\/\\s*\\d+|0[1-9]\\s*[—\\-\\/:]|\\/\\/\\s*[A-Z]{3,}|SYSTEM\\s+STATUS\\s*:|MODULE\\s*\\d+|ACTIVE\\s*\\|\\s*\\d+|\\d{2}\\s*\\/\\/\\s*[A-Z])/i;
+  let eyebrowHits = 0;
+  for (const el of all) {
+    if (eyebrowHits >= 4 || inCodeLike(el) || !isVisible(el)) continue;
+    const tag = el.tagName.toLowerCase();
+    if (['h1','h2','h3','h4','button','input','select','textarea','th','td'].includes(tag)) continue;
+    if (el.children.length > 2) continue;
+    const txt = (el.innerText || '').trim();
+    if (!txt || txt.length > 72) continue;
+    const cs = getComputedStyle(el);
+    const fs = parseFloat(cs.fontSize || '14');
+    const ls = parseFloat(cs.letterSpacing || '0') || 0;
+    const isMono = /mono|courier|consolas|fira|jetbrains|menlo|sf mono/i.test(cs.fontFamily || '');
+    const isUpper = cs.textTransform === 'uppercase' || (txt.length >= 6 && txt === txt.toUpperCase() && /[A-Z]{4,}/.test(txt));
+    const nextEl = el.nextElementSibling;
+    const beforeHeading = nextEl && /^H[1-4]$/.test(nextEl.tagName);
+    if (eyebrowTacticalRe.test(txt) || (beforeHeading && fs <= 13 && isUpper && isMono && ls >= 1.2)) {
+      eyebrowHits++;
+      addSmell(
+        'monospace_eyebrow',
+        cssPath(el),
+        txt,
+        'Remove decorative tactical/monospace eyebrow; let the section heading carry hierarchy.'
+      );
+    }
+  }
+
+  // 2. Context leakage in user-facing copy
+  const leakRe = /\\b(?:100%\\s+client[- ]side|client[- ]side\\s+webassembly|real\\s+services,\\s*no\\s+mocks|processed\\s+locally\\s+in\\s+your\\s+browser\\s+for\\s+privacy|built\\s+with\\s+(?:hugo|modern\\s+react|tailwind|next\\.?js|three\\.?js)|written\\s+(?:from|in)\\s+neovim)\\b/i;
+  let leakHits = 0;
+  for (const el of all) {
+    if (leakHits >= 3 || inCodeLike(el) || !isVisible(el)) continue;
+    if (el.children.length > 3) continue;
+    const txt = (el.innerText || '').trim();
+    if (!txt || txt.length > 260) continue;
+    const m = txt.match(leakRe);
+    if (m) {
+      leakHits++;
+      addSmell(
+        'context_leakage',
+        cssPath(el),
+        m[0] + ' -> ' + txt.slice(0, 80),
+        'Rewrite copy for the end user task instead of exposing build tools or prompt instructions.'
+      );
+    }
+  }
+
+  // 3. Pulsing badges & fake telemetry on static states
+  const staticBadgeRe = /^(?:active|online|verified|ready|optimal|synced|live|system\\s+ready|status\\s*:\\s*ok|operational)$/i;
+  const activeProcRe = /(loading|running|generating|syncing|streaming|recording|thinking|working|executing|progress|fps)/i;
+  let pulseHits = 0;
+  for (const el of all) {
+    if (pulseHits >= 3 || !isVisible(el)) continue;
+    const cs = getComputedStyle(el);
+    const anim = (cs.animationName || '') + ' ' + (cs.animation || '');
+    const iter = cs.animationIterationCount || '';
+    if (!/(pulse|ping|blink|radar|glow)/i.test(anim) || !/infinite/i.test(iter)) continue;
+    const host = (el.innerText || '').trim().length > 0 ? el : el.parentElement;
+    const txt = ((host && host.innerText) || '').replace(/\\s+/g, ' ').trim();
+    if (txt && txt.length <= 36 && staticBadgeRe.test(txt) && !activeProcRe.test(txt)) {
+      pulseHits++;
+      addSmell(
+        'fake_pulsing_telemetry',
+        cssPath(host || el),
+        txt,
+        'Avoid animated pulsing dots/badges on perpetual static states; reserve animation for in-flight tasks or errors.'
+      );
+    }
+  }
+
+  // 4. Generic Tailwind purple/indigo aurora monoculture
+  const purpleTokenRe = /(?:rgb\\(\\s*(?:99,\\s*102,\\s*241|139,\\s*92,\\s*246|168,\\s*85,\\s*247|79,\\s*70,\\s*229|124,\\s*58,\\s*237)\\s*\\)|#6366f1|#8b5cf6|#a855f7|#4f46e5|#7c3aed)/i;
+  let purpleGradientCount = 0;
+  let auroraBlobCount = 0;
+  let purpleSampleSel = '';
+  for (const el of all) {
+    if (!isVisible(el)) continue;
+    const cs = getComputedStyle(el);
+    const bgImg = cs.backgroundImage || '';
+    const bgCol = cs.backgroundColor || '';
+    const flt = cs.filter || '';
+    const r = el.getBoundingClientRect();
+    if (/gradient\\(/i.test(bgImg) && purpleTokenRe.test(bgImg)) {
+      purpleGradientCount++;
+      if (!purpleSampleSel) purpleSampleSel = cssPath(el);
+    }
+    if ((r.width >= 200 || r.height >= 200) && /blur\\(\\s*(?:[2-9]\\d|\\d{3,})px\\)/i.test(flt) && (purpleTokenRe.test(bgImg) || purpleTokenRe.test(bgCol))) {
+      auroraBlobCount++;
+      if (!purpleSampleSel) purpleSampleSel = cssPath(el);
+    }
+  }
+  if (auroraBlobCount > 0 || purpleGradientCount >= 2) {
+    addSmell(
+      'purple_aurora_monoculture',
+      purpleSampleSel || 'body',
+      `purple_gradients=${purpleGradientCount}, aurora_blurs=${auroraBlobCount}`,
+      'Replace generic #6366f1/#8b5cf6 aurora gradients with domain-appropriate high-contrast neutrals and one deliberate flat accent.'
+    );
+  }
+
+  // 5. Card inception (bordered rounded cards nested >= 3 levels deep)
+  const isCardBox = (el) => {
+    const tag = el.tagName.toLowerCase();
+    if (!['div','section','article','aside','li'].includes(tag)) return false;
+    const cs = getComputedStyle(el);
+    const bw = parseFloat(cs.borderTopWidth || '0') + parseFloat(cs.borderLeftWidth || '0');
+    const br = parseFloat(cs.borderTopLeftRadius || '0');
+    if (bw < 1.5 || br < 8) return false;
+    const r = el.getBoundingClientRect();
+    return r.width >= 140 && r.height >= 56;
+  };
+  let inceptionHits = 0;
+  for (const el of all) {
+    if (inceptionHits >= 2 || !isVisible(el) || !isCardBox(el)) continue;
+    let depth = 1;
+    let cur = el.parentElement;
+    while (cur && cur !== document.body && depth < 4) {
+      if (isCardBox(cur)) depth++;
+      cur = cur.parentElement;
+    }
+    if (depth >= 3) {
+      inceptionHits++;
+      addSmell(
+        'card_inception',
+        cssPath(el),
+        `nested_card_depth=${depth}`,
+        'Avoid nesting bordered rounded cards 3+ levels deep; use whitespace, typography scale, or hairline dividers.'
+      );
+    }
+  }
+
+  // 6. Emoji over-decoration in headings, nav, and primary buttons (>=2 instances)
+  const decoEmojiRe = /^[\\s]*[\\u{1F680}\\u{2728}\\u{1F4A1}\\u{1F525}\\u{26A1}\\u{1F3AF}\\u{1F389}\\u{1F48E}\\u{1F31F}\\u{1F9E0}\\u{1F916}]/u;
+  const emojiCtrls = [];
+  for (const el of document.querySelectorAll('h1, h2, h3, h4, nav a, nav button, button')) {
+    if (!isVisible(el) || el.closest('.chat-msg, .msg, .console-body')) continue;
+    const txt = (el.innerText || '').trim();
+    if (txt && txt.length <= 80 && decoEmojiRe.test(txt)) {
+      emojiCtrls.push({ sel: cssPath(el), txt });
+    }
+  }
+  if (emojiCtrls.length >= 2) {
+    for (const item of emojiCtrls.slice(0, 3)) {
+      addSmell(
+        'emoji_control_decoration',
+        item.sel,
+        item.txt,
+        'Remove decorative emojis from headings/buttons; use clean text or a consistent monochrome icon set.'
+      );
+    }
+  }
+
+  // 7. Performative marketing/RLHF slop copy
+  const hypeRe = /\\b(?:supercharge|unleash|elevate\\s+your|seamlessly\\s+empower|unlock\\s+your\\s+potential|cutting[- ]edge\\s+intuitive|next[- ]generation\\s+(?:platform|solution|experience))\\b|it['’]s\\s+not\\s+just\\s+a\\b.{2,45}(?:—|--|-)\\s*it['’]s/i;
+  let hypeHits = 0;
+  for (const el of document.querySelectorAll('h1, h2, h3, p, span, .subtitle, .tagline, .hero-sub')) {
+    if (hypeHits >= 3 || inCodeLike(el) || !isVisible(el)) continue;
+    if (el.children.length > 3) continue;
+    const txt = (el.innerText || '').trim();
+    if (!txt || txt.length > 260) continue;
+    const m = txt.match(hypeRe);
+    if (m) {
+      hypeHits++;
+      addSmell(
+        'performative_marketing_copy',
+        cssPath(el),
+        m[0] + ' -> ' + txt.slice(0, 80),
+        'Replace vacuous marketing buzzwords with direct, literal, functional copy.'
+      );
+    }
+  }
+
+  const totalCount = Object.values(byCategory).reduce((a, b) => a + b, 0);
+  const score = Math.max(0, Math.round((10 - totalCount * 1.25) * 10) / 10);
+  return {
+    smell_count: totalCount,
+    score,
+    by_category: byCategory,
+    smells,
+    elapsed_ms: Math.round((performance.now() - t0) * 100) / 100,
+  };
+}
+"""
+
 _GAME_STATE_JS = """
 () => {
   const out = {
@@ -617,6 +895,7 @@ class StudioBrowserLab:
                 "--use-gl=angle",
                 "--use-angle=metal",
                 "--enable-webgl",
+                "--enable-unsafe-webgpu",
                 "--ignore-gpu-blocklist",
                 "--enable-gpu-rasterization",
             ]
@@ -774,6 +1053,15 @@ class StudioBrowserLab:
                     content_type="application/javascript; charset=utf-8",
                     headers={"Access-Control-Allow-Origin": "*"},
                     body=three_bytes,
+                )
+                return
+            r187_bytes = get_local_three_r187_asset(req_url)
+            if r187_bytes:
+                await route.fulfill(
+                    status=200,
+                    content_type="application/javascript; charset=utf-8",
+                    headers={"Access-Control-Allow-Origin": "*"},
+                    body=r187_bytes,
                 )
                 return
             if csp_mode == "studio_strict" and req_url.startswith(("http://", "https://")):
@@ -940,6 +1228,8 @@ class StudioBrowserLab:
                 return await self._page.evaluate(_LAYOUT_AUDIT_JS)
             if m == "game_state":
                 return await self._page.evaluate(_GAME_STATE_JS)
+            if m == "ui_smell_audit":
+                return await self._page.evaluate(_UI_SMELL_AUDIT_JS)
             if m == "eval_js":
                 snippet = (expr or "").strip()
                 if not snippet:
@@ -1423,6 +1713,19 @@ class StudioBrowserLab:
                 "description": f"Overlapping UI controls: {'; '.join(la['overlapping_controls'][:3])}",
             })
 
+        # Deterministic Anti-LLM-UI-Smells audit (birep 2026-12-06/08, ~2-8ms, P3_POLISH only)
+        ui_smell_audit = await self.inspect("ui_smell_audit")
+        if isinstance(ui_smell_audit, dict) and not ui_smell_audit.get("error"):
+            if resolved_profile in ("web_app", "svg") and int(ui_smell_audit.get("smell_count") or 0) > 0:
+                for sm in (ui_smell_audit.get("smells") or [])[:4]:
+                    defects.append({
+                        "severity": "P3_POLISH",
+                        "category": f"ui_smell:{sm.get('category', 'slop')}",
+                        "description": f"[{sm.get('selector', '')}] {sm.get('sample', '')} — {sm.get('fix_hint', '')}"[:240],
+                    })
+        else:
+            ui_smell_audit = {"smell_count": 0, "score": 10.0, "by_category": {}, "smells": [], "elapsed_ms": 0.0}
+
         sheet_bytes = stitch_contact_sheet(frames)
         self.screenshots["contact_sheet"] = sheet_bytes
         sheet_b64 = base64.b64encode(sheet_bytes).decode("ascii") if sheet_bytes else ""
@@ -1434,6 +1737,7 @@ class StudioBrowserLab:
             "reload": reload_rep.to_compact_dict(),
             "interaction": interaction_summary,
             "mobile_layout": mobile_layout,
+            "ui_smell_audit": ui_smell_audit,
             "defects": defects,
             "p0_p1_count": len(p0_p1),
             "contact_sheet_b64": sheet_b64,

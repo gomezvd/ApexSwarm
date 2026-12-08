@@ -118,6 +118,28 @@ async def run_tool_swarm(
     max_tokens = int(body.get("max_tokens") or body.get("max_completion_tokens") or 4096)
 
     base_body = _maybe_inject_research_guidance(_maybe_inject_frontend_craft(body))
+    # T4C: Specialize by Subtraction (arXiv:2612.08852) — Zone-1 KV-safe workload tool pruning
+    if (
+        os.environ.get("APEX_TOOL_SUBTRACT_PRUNE", "1").strip().lower() not in ("0", "false", "no", "off")
+        and len(tools) >= 8
+    ):
+        pruned_tools, prune_meta = tool_opt.prune_tools_by_workload(tools, messages)
+        if prune_meta.get("applied"):
+            tools = pruned_tools
+            base_body = {**base_body, "tools": tools}
+            await on_progress(
+                f"[ApexSwarm · Tool Subtraction] Profile={prune_meta['profile']} pruned "
+                f"{prune_meta['before_count']}->{prune_meta['after_count']} tools "
+                f"(-{prune_meta['saved_tokens']} tok / -{prune_meta['reduction_pct']:.1f}%).\n"
+            )
+
+    loaded_files = tool_opt.extract_loaded_files_from_messages(messages)
+    _last_user_low = _last_user_text(messages).lower()
+    is_py_bugfix_turn = (
+        bool(loaded_files)
+        and any(str(p).lower().endswith(".py") for p in loaded_files)
+        and any(k in _last_user_low for k in ("pytest", "bug", "fix", "failed", "1)", "2)", "error"))
+    )
     is_spiral, err_streak, err_excerpt = detect_death_spiral(messages)
     rescue_body = _inject_death_spiral_backtrack(base_body, err_streak, err_excerpt) if is_spiral else base_body
     n_clean_rescue = max(1, lanes // 3) if (is_spiral and lanes >= 3) else 0
@@ -165,7 +187,13 @@ async def run_tool_swarm(
             return {"_error": str(exc)}
 
     min_quorum = max(2, lanes - 1) if lanes >= 3 else lanes
-    if os.environ.get("APEX_TOOL_EARLY_CONSENSUS", "1").strip().lower() not in ("0", "false", "no") and lanes >= 3:
+    _allow_early_tool_cons = (
+        os.environ.get("APEX_TOOL_EARLY_CONSENSUS", "1").strip().lower() not in ("0", "false", "no")
+        and lanes >= 3
+        # Assay Stop-and-Ship Guard (arXiv:2612.10099): never early-ship non-thinking Qwen partial patches on py bugfix
+        and not (is_py_bugfix_turn and is_qwen_primary)
+    )
+    if _allow_early_tool_cons:
         def _extract_tool_sig(res: Any) -> tuple[bool, str | None]:
             if not isinstance(res, dict) or "_error" in res:
                 return False, None
@@ -176,6 +204,11 @@ async def run_tool_swarm(
             tcs = msg.get("tool_calls") or []
             ok_s, _errs_s, _b = validate_tool_calls(tcs, tools, messages=messages)
             if not ok_s or (not tcs and not (msg.get("content") or "").strip()):
+                return False, None
+            e_ok, _ed, _eb, _ep, is_red = tool_opt.verify_edit_tool_against_messages(
+                tcs, messages, tools_spec=tools, allow_fuzzy_salvage=False
+            )
+            if not e_ok or is_red:
                 return False, None
             return True, _candidate_signature(msg)
 
@@ -196,11 +229,19 @@ async def run_tool_swarm(
     lane_cached_tokens = 0
     swarm_total_tokens = 0
     valid_candidates: list[tuple[dict[str, Any], str, float, str, int]] = []  # (msg, finish, bonus, sig, comp_tok)
+    cand_patched_by_sig: dict[str, dict[str, str]] = {}
+    cand_redundant_sigs: set[str] = set()
+    edit_reject_diags: list[str] = []
     invalid_count = 0
 
-    for res in raw_outs:
+    async def _eval_and_append_candidate(
+        res: Any,
+        *,
+        extra_bonus: float = 0.0,
+    ) -> bool:
+        nonlocal lane_prompt_tokens, lane_cached_tokens, swarm_total_tokens, invalid_count
         if not isinstance(res, dict) or "_error" in res:
-            continue
+            return False
         u = res.get("usage") or {}
         p_tok = int(u.get("prompt_tokens") or 0)
         c_tok = int(u.get("completion_tokens") or 0)
@@ -216,17 +257,188 @@ async def run_tool_swarm(
         if fin == "length":
             invalid_count += 1
             proxy.stats.invalid_tool_calls_rejected += 1
-            continue
+            return False
         tcs = msg.get("tool_calls") or []
         ok, errs, bonus = validate_tool_calls(tcs, tools, messages=messages)
         if not ok:
             invalid_count += 1
             proxy.stats.invalid_tool_calls_rejected += 1
-            continue
+            return False
         if not tcs and not (msg.get("content") or "").strip():
             invalid_count += 1
-            continue
-        valid_candidates.append((msg, fin, bonus, _candidate_signature(msg), c_tok))
+            return False
+        e_ok, e_diags, e_bon, e_patched, is_red = tool_opt.verify_edit_tool_against_messages(
+            tcs, messages, tools_spec=tools, allow_fuzzy_salvage=True
+        )
+        if not e_ok:
+            invalid_count += 1
+            proxy.stats.invalid_tool_calls_rejected += 1
+            edit_reject_diags.extend(e_diags)
+            return False
+        sb_bonus = 0.0
+        for p_path, p_code in e_patched.items():
+            if p_path.lower().endswith(".py"):
+                proc = await asyncio.to_thread(apex_sandbox.execute, p_code, node=None, timeout=3)
+                if proc.returncode != 0:
+                    invalid_count += 1
+                    proxy.stats.invalid_tool_calls_rejected += 1
+                    edit_reject_diags.append(
+                        f"sandbox load failed for patched '{p_path}': {(proc.stderr or '')[:160]}"
+                    )
+                    return False
+                sb_bonus += 0.40
+        sig = _candidate_signature(msg)
+        if e_patched:
+            cand_patched_by_sig[sig] = e_patched
+        if is_red:
+            cand_redundant_sigs.add(sig)
+        valid_candidates.append((msg, fin, bonus + e_bon + sb_bonus + extra_bonus, sig, c_tok))
+        return True
+
+    for res in raw_outs:
+        await _eval_and_append_candidate(res)
+
+    # T1 State-vs-Source Pre-Ship Rescue for Python bugfix edit turns (R2_tool_bugfix guard):
+    _has_non_red_edit = any(sig in cand_patched_by_sig for _, _, _, sig, _ in valid_candidates)
+    if (
+        is_py_bugfix_turn
+        and os.environ.get("APEX_TOOL_STATE_VERIFY", "1").strip().lower() not in ("0", "false", "no", "off")
+    ):
+        need_diag_rescue = not _has_non_red_edit
+        need_think_verify = is_qwen_primary and _has_non_red_edit
+        if need_diag_rescue or need_think_verify:
+            verify_sub = dict(base_body)
+            verify_sub["model"] = proxy.backend_model
+            verify_sub["stream"] = False
+            verify_sub["max_tokens"] = min(max_tokens, 16384)
+            verify_sub["temperature"] = 0.2
+            if need_diag_rescue:
+                _loaded_list = ", ".join(sorted(loaded_files.keys())[:4])
+                _diag_note = (
+                    f"[STATE-VS-SOURCE GUARD] File(s) {_loaded_list} are ALREADY loaded in the tool output above. "
+                    "Do NOT call read_file again. Emit ONE edit_file call with an EXACT verbatim old_text substring "
+                    "from the loaded file that fixes ALL listed bugs completely."
+                )
+                if edit_reject_diags:
+                    _diag_note += " Previous rejected attempts: " + " | ".join(edit_reject_diags[:2])
+                verify_sub["messages"] = [*list(verify_sub.get("messages") or []), {"role": "user", "content": _diag_note}]
+            if is_qwen_primary:
+                ctk = dict(verify_sub.get("chat_template_kwargs") or {})
+                ctk["enable_thinking"] = True
+                verify_sub["chat_template_kwargs"] = ctk
+                verify_sub["reasoning_effort"] = "medium"
+            else:
+                verify_sub["reasoning_effort"] = "high"
+                verify_sub["thinking_token_budget"] = 1024
+            try:
+                v_res = await proxy._backend_chat(verify_sub)
+                await _eval_and_append_candidate(v_res, extra_bonus=0.45)
+            except Exception:
+                pass
+
+    # Drop redundant read_file candidates whenever at least one non-redundant valid candidate exists
+    if any(sig not in cand_redundant_sigs for _, _, _, sig, _ in valid_candidates):
+        valid_candidates = [c for c in valid_candidates if c[3] not in cand_redundant_sigs]
+
+    # Bug-catcher sandbox verification on Python bugfix turns (>=1 valid patched .py candidate!):
+    # Catches homogeneous false-accept partial fixes (Assay 2612.10099) even when all fast lanes agree on a 1/3 patch!
+    distinct_py_sigs = [s for s in dict.fromkeys(c[3] for c in valid_candidates) if s in cand_patched_by_sig]
+    if (
+        is_py_bugfix_turn
+        and len(distinct_py_sigs) >= 1
+        and os.environ.get("APEX_TOOL_STATE_VERIFY", "1").strip().lower() not in ("0", "false", "no", "off")
+    ):
+        target_path = next((p for p in loaded_files if p.lower().endswith(".py")), "")
+        if target_path and all(target_path in cand_patched_by_sig.get(s, {}) for s in distinct_py_sigs):
+            orig_src = loaded_files[target_path]
+            test_req = {
+                "model": proxy.backend_model,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": "Return ONLY a concise standalone Python 3 assert script (no external libs, "
+                        "no prose) that tests EVERY bug requirement stated by the user against the code already defined in globals().",
+                    },
+                    {
+                        "role": "user",
+                        "content": f"User bug requirements:\n{_last_user_text(messages)[:1600]}\n\nOriginal buggy `{target_path}`:\n```python\n{orig_src[:3000]}\n```\nWrite concise asserts verifying all listed fixes:",
+                    },
+                ],
+                "max_tokens": 768,
+                "temperature": 0.0,
+                "stream": False,
+            }
+            if is_qwen_primary:
+                test_req["chat_template_kwargs"] = {"enable_thinking": False}
+            else:
+                test_req["reasoning_effort"] = "low"
+                test_req["thinking_token_budget"] = 256
+            try:
+                t_out = await proxy._backend_chat(test_req)
+                t_raw = ((t_out.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                t_code = extract_code_block(t_raw, "python") or t_raw.strip()
+                if t_code and "assert" in t_code:
+                    orig_proc = await asyncio.to_thread(
+                        apex_sandbox.execute, orig_src + "\n\n" + t_code, node=None, timeout=4
+                    )
+                    if orig_proc.returncode != 0:
+                        pass_bonus_by_sig: dict[str, float] = {}
+                        first_fail_err = ""
+                        for s in distinct_py_sigs[:4]:
+                            p_proc = await asyncio.to_thread(
+                                apex_sandbox.execute, cand_patched_by_sig[s][target_path] + "\n\n" + t_code, node=None, timeout=4
+                            )
+                            if p_proc.returncode == 0:
+                                pass_bonus_by_sig[s] = 2.5
+                            elif not first_fail_err:
+                                first_fail_err = (p_proc.stderr or p_proc.stdout or "assertion failed").strip()[-400:]
+                        # If EVERY current patch failed the verified bug-catcher test, run 1 targeted sandbox-feedback repair!
+                        if not pass_bonus_by_sig and first_fail_err:
+                            rep_sub = dict(base_body)
+                            rep_sub["model"] = proxy.backend_model
+                            rep_sub["stream"] = False
+                            rep_sub["max_tokens"] = min(max_tokens, 16384)
+                            rep_sub["temperature"] = 0.15
+                            rep_note = (
+                                f"[STATE-VS-SOURCE SANDBOX FEEDBACK] Your previous partial edit to `{target_path}` FAILED "
+                                f"the bug-verification tests:\n```python\n{t_code[:1200]}\n```\n"
+                                f"Error:\n{first_fail_err}\n"
+                                "Emit ONE complete `edit_file` call replacing the relevant block of the ORIGINAL file "
+                                "loaded above so that ALL numbered bug requirements pass simultaneously."
+                            )
+                            rep_sub["messages"] = [*list(rep_sub.get("messages") or []), {"role": "user", "content": rep_note}]
+                            if is_qwen_primary:
+                                rep_sub["chat_template_kwargs"] = {"enable_thinking": False}
+                            else:
+                                rep_sub["reasoning_effort"] = "high"
+                                rep_sub["thinking_token_budget"] = 1024
+                            try:
+                                rep_out = await proxy._backend_chat(rep_sub)
+                                added = await _eval_and_append_candidate(rep_out, extra_bonus=0.50)
+                                if added:
+                                    rep_sig = valid_candidates[-1][3]
+                                    rep_patched = cand_patched_by_sig.get(rep_sig, {}).get(target_path)
+                                    if rep_patched:
+                                        r_proc = await asyncio.to_thread(
+                                            apex_sandbox.execute, rep_patched + "\n\n" + t_code, node=None, timeout=4
+                                        )
+                                        if r_proc.returncode == 0:
+                                            pass_bonus_by_sig[rep_sig] = 3.0
+                                            await on_progress(
+                                                "[ApexSwarm · State-vs-Source Sandbox] Feedback-guided repair passed bug-catcher tests!\n"
+                                            )
+                            except Exception:
+                                pass
+                        if pass_bonus_by_sig:
+                            valid_candidates = [
+                                (m, f, b + pass_bonus_by_sig.get(s, 0.0), s, ct)
+                                for (m, f, b, s, ct) in valid_candidates
+                            ]
+                            await on_progress(
+                                f"[ApexSwarm · State-vs-Source Sandbox] Bug-catcher test verified {len(pass_bonus_by_sig)}/{len(distinct_py_sigs)} candidate patch(es).\n"
+                            )
+            except Exception:
+                pass
 
     if (is_spiral or not valid_candidates) and getattr(proxy, "specialist_backend_url", None) and getattr(proxy, "specialist_backend_model", None):
         spec_sub = dict(rescue_body if is_spiral else base_body)

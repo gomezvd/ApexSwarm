@@ -12,7 +12,7 @@ set -euo pipefail
 
 RUNTIME_ROOT="${0:A:h:h}"
 DATA_DIR="${APEX_DATA_DIR:-$HOME/Library/Application Support/ApexSwarm}"
-SPLASH_VER="1.7.3"
+SPLASH_VER="1.7.8"
 SPLASH_TAR="splash-${SPLASH_VER}-arm64-macos26.tar.gz"
 SPLASH_URL="https://github.com/incoai/splash/releases/download/${SPLASH_VER}/${SPLASH_TAR}"
 SPLASH_SHA_URL="${SPLASH_URL}.sha256"
@@ -182,16 +182,19 @@ esac
 # --- Discovery helpers (reuses dev workspace or standard caches if already present) ---
 
 find_splash_dir() {
-  local cands=(
-    "$DATA_DIR/runtime/splash-${SPLASH_VER}/splash-${SPLASH_VER}-arm64-macos26"
-    "$RUNTIME_ROOT/runtime/splash-${SPLASH_VER}/splash-${SPLASH_VER}-arm64-macos26"
-    "$HOME/next-lm_v1.0/runtime/splash-${SPLASH_VER}/splash-${SPLASH_VER}-arm64-macos26"
-  )
-  for d in "${cands[@]}"; do
-    if [[ -x "$d/python/bin/python3" ]]; then
-      print -r -- "$d"
-      return 0
-    fi
+  local ver
+  for ver in "${SPLASH_VER}" "1.7.7" "1.7.3"; do
+    local cands=(
+      "$DATA_DIR/runtime/splash-${ver}/splash-${ver}-arm64-macos26"
+      "$RUNTIME_ROOT/runtime/splash-${ver}/splash-${ver}-arm64-macos26"
+      "$HOME/next-lm_v1.0/runtime/splash-${ver}/splash-${ver}-arm64-macos26"
+    )
+    for d in "${cands[@]}"; do
+      if [[ -x "$d/python/bin/python3" ]]; then
+        print -r -- "$d"
+        return 0
+      fi
+    done
   done
   return 1
 }
@@ -557,10 +560,10 @@ SPEC_PY
   exit 0
 fi
 
-# 1. Splash 1.7.3 (~103 MB, includes Python 3.13 + huggingface_hub)
+# 1. Splash 1.7.8 (~114 MB, includes Python 3.13 + huggingface_hub)
 SPLASH_DIR="$(find_splash_dir || true)"
 if [[ -z "$SPLASH_DIR" ]]; then
-  emit_progress 5 "Descargando motor Splash ${SPLASH_VER} (103 MB) desde GitHub..."
+  emit_progress 5 "Descargando motor Splash ${SPLASH_VER} (~114 MB) desde GitHub..."
   TARGET_SPLASH_ROOT="$DATA_DIR/runtime/splash-${SPLASH_VER}"
   mkdir -p "$TARGET_SPLASH_ROOT"
   curl -fL --retry 3 -C - -o "$TARGET_SPLASH_ROOT/$SPLASH_TAR" "$SPLASH_URL"

@@ -598,8 +598,10 @@ final class SwarmCoordinator: ObservableObject {
                                     self.workspaceWatcher?.scanNow()
                                 }
                             }
-                        case .usage, .completed:
+                        case .usage, .completed, .quotaStatus:
                             break
+                        case .permissionResolved(let title, let decision, let reason):
+                            self.appendLog(member: member.name, kind: .system, title: "Permiso ACP: \(decision)", body: "\(title) (\(reason))")
                         }
                     }
                 }

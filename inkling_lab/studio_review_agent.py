@@ -47,6 +47,159 @@ def _compact_json(obj: Any, max_chars: int = 4200) -> str:
     return txt[: max_chars - 32] + '... [truncated]"}'
 
 
+_MOTIVATED_MOVE_RUBRIC = (
+    "MOTIVATED MOVE ANTI-SLOP CHECKLIST (web_app/dashboard): "
+    "Every animation, badge, border, and gradient must communicate real state or hierarchy. "
+    "Flag/remove: (1) decorative monospace tactical eyebrows ('// 01 — MODULE'), "
+    "(2) prompt/stack leakage ('100% Client-Side', 'Built with...'), "
+    "(3) pulsing neon dots/badges on perpetual static states, "
+    "(4) generic #6366f1/#8b5cf6 purple aurora gradients, "
+    "(5) bordered cards nested 3+ levels deep, "
+    "(6) decorative emojis prefixed on headings/buttons, "
+    "(7) vacuous hype copy ('Supercharge', 'Unleash', 'Elevate')."
+)
+
+_MEDIA_OVERFLOW_PATTERNS = (
+    "413",
+    "payload too large",
+    "request entity too large",
+    "too many images",
+    "too many attachments",
+    "context length",
+    "maximum context",
+    "request body",
+    "image limit",
+)
+
+
+def _is_media_or_payload_error(exc: Exception) -> bool:
+    msg = f"{type(exc).__name__}: {exc}".lower()
+    return any(tok in msg for tok in _MEDIA_OVERFLOW_PATTERNS)
+
+
+def recover_media_and_payload(
+    messages: list[dict[str, Any]],
+    *,
+    max_inline_images: int = 2,
+    max_payload_chars: int = 180_000,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """OpenCode v2.4.6-style automatic media recovery: trim older inline base64 images
+    before falling back to full context compaction, preserving the newest `max_inline_images`.
+    """
+    import copy
+
+    out = copy.deepcopy(messages)
+    occurrences: list[tuple[int, int | None, str, int]] = []
+    data_img_re = re.compile(r"data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]{256,}")
+
+    for mi, m in enumerate(out):
+        content = m.get("content")
+        if isinstance(content, list):
+            for pi, part in enumerate(content):
+                if isinstance(part, dict) and part.get("type") == "image_url":
+                    url = str(((part.get("image_url") or {}).get("url")) or "")
+                    if url.startswith("data:image/") or len(url) > 512:
+                        occurrences.append((mi, pi, "image_url", len(url)))
+        elif isinstance(content, str) and "data:image/" in content:
+            for match in data_img_re.finditer(content):
+                occurrences.append((mi, None, "inline_str", len(match.group(0))))
+
+    trimmed_images = 0
+    saved_chars = 0
+    keep = max(0, int(max_inline_images))
+    to_trim = occurrences[:-keep] if keep > 0 else occurrences
+    trim_str_msgs: set[int] = set()
+
+    for mi, pi, kind, sz in to_trim:
+        if kind == "image_url" and pi is not None:
+            kb = max(1, round(sz / 1024))
+            out[mi]["content"][pi] = {
+                "type": "text",
+                "text": f"[trimmed earlier inline image ({kb} KB) for payload recovery; call browser_screenshot to re-inspect if needed]",
+            }
+            trimmed_images += 1
+            saved_chars += sz
+        elif kind == "inline_str":
+            trim_str_msgs.add(mi)
+
+    for mi in trim_str_msgs:
+        c = str(out[mi].get("content") or "")
+        def _repl(m_obj: re.Match[str]) -> str:
+            nonlocal trimmed_images, saved_chars
+            sz = len(m_obj.group(0))
+            trimmed_images += 1
+            saved_chars += sz
+            return f"[trimmed earlier base64 image ({max(1, round(sz / 1024))} KB)]"
+        out[mi]["content"] = data_img_re.sub(_repl, c)
+
+    trimmed_tool_chars = 0
+    est_size = sum(len(json.dumps(m, ensure_ascii=False)) for m in out)
+    if est_size > max_payload_chars:
+        for mi in range(len(out) - 2):
+            if est_size <= max_payload_chars:
+                break
+            m = out[mi]
+            if m.get("role") == "tool" and isinstance(m.get("content"), str) and len(m["content"]) > 1600:
+                old_len = len(m["content"])
+                m["content"] = m["content"][:1200] + f" ... [trimmed {old_len - 1200} chars for payload recovery]"
+                delta = old_len - len(m["content"])
+                est_size -= delta
+                trimmed_tool_chars += delta
+
+    stats = {
+        "trimmed_images": trimmed_images,
+        "saved_chars": saved_chars + trimmed_tool_chars,
+        "trimmed_tool_chars": trimmed_tool_chars,
+        "estimated_chars": est_size,
+    }
+    return out, stats
+
+
+async def call_chat_with_media_recovery(
+    chat_fn: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
+    payload: dict[str, Any],
+    *,
+    max_inline_images: int = 2,
+    max_payload_chars: int = 180_000,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Invoke chat_fn with proactive inline-media budget + automatic retry trimming media on 413/context errors."""
+    base_msgs = list(payload.get("messages") or [])
+    cleaned, stats = recover_media_and_payload(
+        base_msgs,
+        max_inline_images=max_inline_images,
+        max_payload_chars=max_payload_chars,
+    )
+    req = dict(payload)
+    req["messages"] = cleaned
+    retries = 0
+    try:
+        resp = await chat_fn(req)
+        stats["recovery_retries"] = retries
+        return resp, stats
+    except Exception as exc:
+        if not _is_media_or_payload_error(exc):
+            raise
+        last_exc: Exception = exc
+        for fallback_keep, fallback_chars in ((1, 120_000), (0, 64_000)):
+            retries += 1
+            cleaned2, stats2 = recover_media_and_payload(
+                base_msgs,
+                max_inline_images=fallback_keep,
+                max_payload_chars=fallback_chars,
+            )
+            req2 = dict(payload)
+            req2["messages"] = cleaned2
+            try:
+                resp = await chat_fn(req2)
+                stats2["recovery_retries"] = retries
+                return resp, stats2
+            except Exception as exc2:
+                last_exc = exc2
+                if not _is_media_or_payload_error(exc2):
+                    raise
+        raise last_exc
+
+
 def _score_health_tuple(smoke: dict[str, Any], critic: dict[str, Any] | None) -> tuple[int, int, int, int]:
     """Higher is strictly better: (no_p0, no_p1, critic_score, -total_defects)."""
     defects = list(smoke.get("defects") or [])
@@ -297,11 +450,11 @@ REVIEW_AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "browser_inspect",
-            "description": "Inspect the live loaded page: 'aria_refs' (clickable interactive controls with [ref=eN]), 'layout_audit' (overflow, clipping, overlap, broken images, HUD occlusion), 'game_state' (window.__APEX_DEBUG__ / HUD values / slot errors), or 'eval_js' (read-only JS expression).",
+            "description": "Inspect the live loaded page: 'aria_refs' (clickable interactive controls with [ref=eN]), 'layout_audit' (overflow, clipping, overlap, broken images, HUD occlusion), 'game_state' (window.__APEX_DEBUG__ / HUD values / slot errors), 'ui_smell_audit' (deterministic anti-LLM-UI-slop linter), or 'eval_js' (read-only JS expression).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "mode": {"type": "string", "enum": ["aria_refs", "layout_audit", "game_state", "eval_js"]},
+                    "mode": {"type": "string", "enum": ["aria_refs", "layout_audit", "game_state", "ui_smell_audit", "eval_js"]},
                     "expr": {"type": "string", "description": "JavaScript expression to evaluate (only when mode='eval_js')."},
                 },
                 "required": ["mode"],
@@ -425,7 +578,8 @@ async def call_vision_critic(
         "Report ONLY concrete, observable visual or gameplay defects: blank/black canvas, stuck start overlay, "
         "inverted/upside-down/misoriented sprites, corridors/gaps too narrow for player, severe HUD overlap over playfield, "
         "clipped/unreadable text, broken layout, or failure to fulfill the user's explicit visual fix request. "
-        "Be fair and pragmatic: a clean, playable, legible app with zero major defects scores 8-10 and ok=true.\n"
+        + (f"{_MOTIVATED_MOVE_RUBRIC}\n" if profile in ("web_app", "svg") else "")
+        + "Be fair and pragmatic: a clean, playable, legible app with zero major defects scores 8-10 and ok=true.\n"
         'Return ONLY compact JSON: {"ok": true|false, "score": 1-10, "summary": "<short Spanish summary <=140 chars>", '
         '"defects": [{"severity": "P0_CRASH|P1_GAMEPLAY|P2_VISUAL|P3_POLISH", "category": "<slug>", '
         '"description": "<concrete defect in Spanish with exact coordinates/region if visible>", "location_hint": "<e.g. player sprite / HUD top / maze corridor>"}]}.'
@@ -558,6 +712,7 @@ async def run_review_session(
             "score": None,
             "defects": [],
             "steps": steps_trace,
+            "media_recovery": media_recovery_stats,
             "usage": usage,
             "seconds": round(time.perf_counter() - t0, 2),
         }
@@ -671,7 +826,9 @@ async def run_review_session(
             ),
             "polish": (
                 "VISUAL & UX POLISH OBJECTIVE:\n"
-                "Fix any P0/P1/P2 defects found below, plus apply 2-3 high-impact surgical visual/ergonomic improvements "
+                "Fix any P0/P1/P2 defects found below, remove any detected UI smells (`browser_inspect(mode='ui_smell_audit')` "
+                "— Motivated Move checklist: no decorative monospace eyebrows, fake pulsing static badges, purple aurora monoculture, "
+                "card inception, emoji-decorated controls, prompt leakage, or hype copy), plus apply 2-3 high-impact surgical visual/ergonomic improvements "
                 "(framing, contrast, sprite readability, responsiveness, HUD spacing) without breaking any working feature. "
                 "Verify with `qa_run_smoke_matrix` and `browser_screenshot(ask_vision_critic=true)` before `qa_finish`."
             ),
@@ -717,6 +874,7 @@ async def run_review_session(
         finished_summary = ""
         finished_status = ""
         fixed_issues: list[str] = []
+        media_recovery_stats = {"trimmed_images": 0, "saved_chars": 0, "recovery_retries": 0}
 
         for turn in range(max_turns):
             if turn == max_turns - 1 and ws.edits_applied > 0:
@@ -724,7 +882,8 @@ async def run_review_session(
                     "role": "user",
                     "content": f"[SYSTEM BUDGET NOTICE] Final turn ({turn + 1}/{max_turns}). You already applied {ws.edits_applied} edit(s); call `qa_finish` now to run the final regression gate.",
                 })
-            resp = await fixer_chat(
+            resp, mr = await call_chat_with_media_recovery(
+                fixer_chat,
                 {
                     "model": fixer_model,
                     "messages": messages,
@@ -733,8 +892,11 @@ async def run_review_session(
                     "max_tokens": 4096,
                     "temperature": 0.15,
                     "reasoning_effort": "low",
-                }
+                },
             )
+            media_recovery_stats["trimmed_images"] += int(mr.get("trimmed_images") or 0)
+            media_recovery_stats["saved_chars"] += int(mr.get("saved_chars") or 0)
+            media_recovery_stats["recovery_retries"] += int(mr.get("recovery_retries") or 0)
             _acc_usage(usage, resp.get("usage"))
             ch0 = (resp.get("choices") or [{}])[0]
             msg0 = ch0.get("message") or {}

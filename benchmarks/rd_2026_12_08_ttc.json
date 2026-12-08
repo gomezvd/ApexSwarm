@@ -1,0 +1,285 @@
+{
+  "track": "Track T \u2014 Reasoning, TTC, Multi-Agent & Verification (scout-ttc)",
+  "date": "2026-12-08",
+  "machine": "Apple M5 Max 128GB (tb)",
+  "owned_files_modified": [
+    "ApexSwarm/scripts/apex_swarm.py",
+    "ApexSwarm/scripts/apex_sandbox.py",
+    "ApexSwarm/inkling_lab/tool_swarm.py",
+    "ApexSwarm/inkling_lab/photon_context.py",
+    "ApexSwarm/inkling_lab/tool_opt.py",
+    "ApexSwarm/tests/test_rd_ttc_2026_12.py",
+    "ApexSwarm/benchmarks/rd_2026_12_08_ttc.json"
+  ],
+  "verdicts": {
+    "T1_dmtd_and_state_vs_source_contract": {
+      "status": "CONSOLIDADA",
+      "papers": [
+        "arXiv:2612.09306",
+        "arXiv:2612.11030",
+        "arXiv:2612.04609"
+      ],
+      "components": [
+        "DMTDStagnationGuard with Stage-A/Stage-B wait-loop deadline clamping + Wave-3 reserve skip + timeout partial salvage (apex_swarm.py)",
+        "reconcile_multifile_patch_headers bare FILE: contract guard (apex_swarm.py)",
+        "extract_task_contract_anchor + <task_contract_reanchor> in RecGenContextCompactor.compact (photon_context.py)",
+        "verify_edit_tool_against_messages + anti-redundant-read + indentation salvage + bug-catcher sandbox verification (tool_opt.py, tool_swarm.py)"
+      ],
+      "live_evidence": {
+        "EV1_multifile_event_sourced_bug_cluster": {
+          "before_guard_pts": 0.0,
+          "after_guard_pts": 5.0,
+          "max_pts": 5.0,
+          "wall_sec": 158.0,
+          "detail_before": "no_patches_applied (no FILE: headers found)",
+          "detail_after": "6/6 multi-file event-sourcing tests (applied=5)",
+          "header_reconciled": true
+        },
+        "EV2_backwards_compatible_api_and_schema_refactor": {
+          "cpu_contract_grader_before": 0.0,
+          "cpu_contract_grader_after": 1.0,
+          "live_header_reconciled": true,
+          "live_after_pts": 0.0,
+          "live_wall_sec": 342.6,
+          "live_detail": "header reconciled cleanly (eliminated no_patches_applied); downstream runtime_error: ModuleNotFoundError: No module named 'codec'"
+        },
+        "R2_tool_bugfix_Inkling_2_Mini": {
+          "off_pts": 20.0,
+          "off_sec": 16.55,
+          "off_notes": "schema+match_ok, unit=1/3",
+          "on_pts": 30.0,
+          "on_sec": 28.48,
+          "on_notes": "schema+match_ok, unit=3/3",
+          "delta_pts": "+10.0 (PERFECT 30/30)"
+        },
+        "R2_tool_bugfix_Qwen4_35B_no_think_server": {
+          "off_pts": 20.0,
+          "off_sec": 4.57,
+          "on_pts": 20.0,
+          "on_sec": 3.13,
+          "on_v2_pts": 20.0,
+          "on_v2_sec": 4.88,
+          "note": "Live :18970 server pinned --reasoning-effort=none; bug-catcher caught 1/3 defect but solo non-thinking model remained at 1/3 without specialist/thinking lane."
+        },
+        "S1_mini_sql_having_bounded_150s_cap": {
+          "off_pts": 0.0,
+          "off_sec": 150.0,
+          "off_empty": true,
+          "off_tokens": 18334,
+          "on_pts": 1.0,
+          "on_sec": 110.2,
+          "on_empty": false,
+          "on_tokens": 9331,
+          "on_stages": [
+            "dmtd_stage_a_timeout_cut",
+            "dmtd_skip_stage_b_code",
+            "dmtd_skip_review_commit"
+          ],
+          "wall_reduction_pct": -26.5,
+          "token_reduction_pct": -49.1
+        }
+      }
+    },
+    "T2_f2r_and_marginal_gain": {
+      "status": "CONSOLIDADA",
+      "papers": [
+        "arXiv:2612.08857",
+        "arXiv:2612.10487"
+      ],
+      "components": [
+        "f2r_should_stop (cross-family aware, degenerate-zero blocked) in structured() & code() Stage-A",
+        "marginal_gain_should_continue (strict 3-feature Ridge normalized by ktok cost) in structured() & code() Stage-A"
+      ],
+      "live_evidence": {
+        "M1_olympiad_combo_extreme": {
+          "off_pts": 4.0,
+          "max_pts": 4.0,
+          "off_sec": 113.2,
+          "off_tokens": 15117,
+          "on_pts": 4.0,
+          "on_sec": 107.2,
+          "on_tokens": 11302,
+          "wall_delta_pct": -5.3,
+          "token_delta_pct": -25.2
+        },
+        "L1_5x5_skyscraper_latin": {
+          "off_pts": 4.0,
+          "max_pts": 4.0,
+          "off_sec": 63.4,
+          "off_tokens": 6255,
+          "on_pts": 4.0,
+          "on_sec": 43.5,
+          "on_tokens": 6143,
+          "wall_delta_pct": -31.4,
+          "token_delta_pct": -1.8
+        }
+      }
+    },
+    "T3_swe_fuzz_hedge_folio_sparse_ring": {
+      "status": "CONSOLIDADA",
+      "papers": [
+        "arXiv:2612.11350",
+        "arXiv:2612.10817",
+        "arXiv:2612.10848",
+        "arXiv:2612.10221"
+      ],
+      "components": [
+        "apex_sandbox.execute_with_coverage (OS-sandboxed Seatbelt stdlib sys.settrace coverage probe)",
+        "_maybe_cov_guided_fuzz targeted branch test synthesis + V4V audit in code()",
+        "HedgeCounterexampleBank cumulative zero-regression CE verification in multi-round ce_repair",
+        "FolioBranchLedger defeasible two-watched-term nogoods + shared lemmas",
+        "Zone-4 KV-prefix-safe Sparse Ring Visibility (sparse_ring_z4_k2) preserving 100% shared <blackboard> prefix"
+      ],
+      "verification": "OS-sandboxed coverage probe detects untested branches (<150ms) and reaches 1.00 when covered; Hedge CE bank blocks regressing repairs; Folio retraction restores frozen branches; Zone-4 sparse ring preserves 100% prefix KV invariant (test_code_cascade_stage_b_blackboard_and_clean_room PASS)."
+    },
+    "T4_assay_judgefolio1_tool_subtraction": {
+      "status": "CONSOLIDADA",
+      "papers": [
+        "arXiv:2612.10099",
+        "arXiv:2612.10937",
+        "arXiv:2612.08852"
+      ],
+      "T4A_assay_offline": {
+        "suites_audited": [
+          "v40_frontier",
+          "v50_foresight",
+          "v51_hardcore",
+          "real-work-v1"
+        ],
+        "frontier_total_tasks": 41,
+        "frontier_total_wall_sec": 20987.9,
+        "timeout_count": 7,
+        "timeout_burn_sec": 7211.0,
+        "timeout_burn_pct": 34.4,
+        "per_suite_timeout_pct": {
+          "v40_frontier": 41.3,
+          "v50_foresight": 37.3,
+          "v51_hardcore": 15.3
+        },
+        "ev_format_burn_sec": 403.9,
+        "r2_historical_false_accept_rate": "12/17 (70.6%) <= 20/30"
+      },
+      "T4B_judgefolio1_calibration": {
+        "gate_required": ">= +2.0 pp selection gain",
+        "gate_passed": true,
+        "triad_families": [
+          "Inkling-2-Mini",
+          "Qwen4-35B-A3B",
+          "Qwen3.8-27B"
+        ],
+        "empirical_correlation_matrix": {
+          "inkling_vs_qwen4": -0.015,
+          "inkling_vs_qwen38_27b": 0.863,
+          "qwen4_vs_qwen38_27b": -0.364
+        },
+        "calibrated_shares": {
+          "inkling": 0.468,
+          "qwen4": 0.418,
+          "qwen3.8": 0.114
+        },
+        "v3_6pillar_loocv_equal_pct": 79.53,
+        "v3_6pillar_loocv_judgefolio1_pct": 82.27,
+        "v3_6pillar_loocv_delta_pp": 2.74,
+        "v3_6pillar_loocv_sharpe_delta_pp": 4.69,
+        "triad_sharpe_equal": 2.426,
+        "triad_sharpe_judgefolio1": 3.184,
+        "hc_10task_12model_loocv_equal_pct": 66.38,
+        "hc_10task_12model_loocv_judgefolio1_pct": 76.36,
+        "hc_10task_12model_loocv_delta_pp": 9.98,
+        "discrete_triad_100k_v3_delta_pp": 3.0,
+        "discrete_triad_100k_hard_delta_pp": 2.28
+      },
+      "T4C_specialize_by_subtraction": {
+        "gate_required": ">= -20% schema tokens without breaking tests",
+        "gate_passed": true,
+        "catalog_18_tools_base_tokens": 1614,
+        "profile_reductions": {
+          "coding_surgical_edit": {
+            "tools_kept": 7,
+            "tokens": 628,
+            "reduction_pct": 61.1
+          },
+          "readonly_audit": {
+            "tools_kept": 4,
+            "tokens": 351,
+            "reduction_pct": 78.3
+          },
+          "web_research": {
+            "tools_kept": 4,
+            "tokens": 374,
+            "reduction_pct": 76.8
+          },
+          "visual_3d_studio": {
+            "tools_kept": 7,
+            "tokens": 662,
+            "reduction_pct": 59.0
+          }
+        }
+      }
+    }
+  },
+  "raw_part1_live": {
+    "r2_tool_bugfix": [
+      {
+        "backend": "Qwen4-35B-A3B",
+        "mode": "OFF",
+        "pts": 20.0,
+        "max": 30.0,
+        "sec": 4.57,
+        "notes": "schema+match_ok, unit=1/3",
+        "toks": 3180
+      },
+      {
+        "backend": "Qwen4-35B-A3B",
+        "mode": "ON",
+        "pts": 20.0,
+        "max": 30.0,
+        "sec": 3.13,
+        "notes": "schema+match_ok, unit=1/3",
+        "toks": 4095
+      },
+      {
+        "backend": "Inkling-2-Mini",
+        "mode": "OFF",
+        "pts": 20.0,
+        "max": 30.0,
+        "sec": 16.55,
+        "notes": "schema+match_ok, unit=1/3",
+        "toks": 5155
+      },
+      {
+        "backend": "Inkling-2-Mini",
+        "mode": "ON",
+        "pts": 30.0,
+        "max": 30.0,
+        "sec": 28.48,
+        "notes": "schema+match_ok, unit=3/3",
+        "toks": 8460
+      }
+    ],
+    "ev_multifile": [
+      {
+        "task": "EV1_multifile_event_sourced_bug_cluster",
+        "weight": 5.0,
+        "sec": 158.01,
+        "header_reconciled": true,
+        "score_before_guard": 0.0,
+        "detail_before_guard": "no_patches_applied (no FILE: headers found)",
+        "score_after_guard": 5.0,
+        "detail_after_guard": "6/6 multi-file event-sourcing tests (applied=5)",
+        "fraction_after": 1.0
+      },
+      {
+        "task": "EV2_backwards_compatible_api_and_schema_refactor",
+        "weight": 5.0,
+        "sec": 342.64,
+        "header_reconciled": true,
+        "score_before_guard": 0.0,
+        "detail_before_guard": "no_patches_applied (no FILE: headers found)",
+        "score_after_guard": 0.0,
+        "detail_after_guard": "runtime_error: ModuleNotFoundError: No module named 'codec'",
+        "fraction_after": 0.0
+      }
+    ]
+  }
+}

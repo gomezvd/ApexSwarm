@@ -122,6 +122,8 @@ class InklingEngine:
         photon_draft_dir: str | None = None,
         photon_adaptive_k: bool = False,
         photon_fuse_bits: int = 4,
+        phrase_draft_dir: str | None = None,
+        use_splice: bool = False,
         enable_prefix_cache: bool = True,
         k_schedule: tuple[int, int, int, int, int] | None = None,
         bank_extrap_alpha: float = 0.0,
@@ -158,6 +160,12 @@ class InklingEngine:
             apply_expert_adapter(self.model, eff_adapter, verbose=True)
         self.dspark: DSparkDrafter | DFlash2Drafter | None = None
         self.photon_drafter: Any | None = None
+        self.phrase_drafter: Any | None = None
+        self.use_splice = bool(
+            use_splice
+            or drafter_kind == "splice"
+            or os.environ.get("APEX_SPLICE_DRAFT", "").strip().lower() in ("1", "true", "yes", "on")
+        )
         self.photon_adaptive_k = bool(
             photon_adaptive_k
             or os.environ.get("APEX_PHOTON_ADAPTIVE_K", "").strip().lower() in ("1", "true", "yes", "on")
@@ -174,6 +182,23 @@ class InklingEngine:
                     target_hidden_size=target_h,
                     verbose=True,
                 )
+            elif drafter_kind == "phrase":
+                from .phrase_draft import PhraseTreeDrafter, find_local_phrase_draft_dir
+
+                pdir = find_local_phrase_draft_dir(phrase_draft_dir)
+                if pdir is None:
+                    raise FileNotFoundError(f"PhraseTreeDrafter checkpoint not found (preferred={phrase_draft_dir!r})")
+                self.phrase_drafter = PhraseTreeDrafter.from_pretrained(pdir)
+                self.drafter_kind = "phrase"
+            elif drafter_kind == "splice":
+                if phrase_draft_dir:
+                    from .phrase_draft import PhraseTreeDrafter, find_local_phrase_draft_dir
+
+                    pdir = find_local_phrase_draft_dir(phrase_draft_dir)
+                    if pdir is not None:
+                        self.phrase_drafter = PhraseTreeDrafter.from_pretrained(pdir)
+                self.use_splice = True
+                self.drafter_kind = "splice"
             elif drafter_kind == "dflash2" or (drafter_kind == "auto" and find_local_dflash2_dir() is not None):
                 self.dspark = load_dflash2(self.model, dflash2_dir, verbose=True)
                 self.drafter_kind = "dflash2"
@@ -194,6 +219,9 @@ class InklingEngine:
             use_suffix=use_suffix,
             photon_drafter=self.photon_drafter,
             photon_adaptive_k=self.photon_adaptive_k,
+            phrase_drafter=self.phrase_drafter,
+            drafter_kind=self.drafter_kind,
+            use_splice=self.use_splice,
         )
         # Hardware-aware Metal buffer cache cap: 1 GiB on <= 48 GB Macs prevents DFlash2 wired-RAM swap cliffs (4.33x long-ctx fix).
         _total_mem = int(mx.device_info().get("memory_size", 64 * 1024**3)) if mx.metal.is_available() else (64 * 1024**3)
@@ -572,9 +600,11 @@ def main():
     p.add_argument("--kv-mode", default="tiered", choices=["bf16", "q8", "k8v4", "tiered", "k4v4", "convex", "tiered_convex"])
     p.add_argument("--sliding-kv-mode", default="k8v4", choices=["bf16", "k8v4", "k4v4"])
     p.add_argument("--no-dspark", action="store_true")
-    p.add_argument("--drafter", default="auto", choices=["auto", "dflash2", "dspark", "photon", "none"])
+    p.add_argument("--drafter", default="auto", choices=["auto", "dflash2", "dspark", "photon", "phrase", "splice", "none"])
     p.add_argument("--dflash2-dir", default=None, help="Optional path to incoai/Inkling-2-Mini-DFlash2 snapshot")
     p.add_argument("--photon-draft-dir", default=None, help="Optional path to PHOTON-Draft v2 checkpoint dir")
+    p.add_argument("--phrase-draft-dir", default=None, help="Optional path to Phrase-Tree Drafter checkpoint dir")
+    p.add_argument("--use-splice", action="store_true", help="Enable 100%% lossless Splice Editor cursor drafting for code edits")
     p.add_argument("--photon-adaptive-k", action="store_true", help="Enable confidence-gated adaptive_k (K in {0,2,4,8}) for PHOTON-Draft v2")
     p.add_argument("--photon-fuse-bits", type=int, default=4, choices=[0, 4, 8], help="Deploy-time projection fusion quantization bits for PHOTON-Draft v2")
     p.add_argument("--no-prefix-cache", action="store_true")
@@ -600,6 +630,8 @@ def main():
         photon_draft_dir=args.photon_draft_dir,
         photon_adaptive_k=args.photon_adaptive_k,
         photon_fuse_bits=args.photon_fuse_bits,
+        phrase_draft_dir=args.phrase_draft_dir,
+        use_splice=args.use_splice,
         enable_prefix_cache=not args.no_prefix_cache,
         k_schedule=_parse_k_schedule(args.k_schedule),
         bank_extrap_alpha=args.bank_extrap,

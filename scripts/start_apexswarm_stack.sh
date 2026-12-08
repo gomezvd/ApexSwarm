@@ -2,7 +2,7 @@
 # Start (or reuse) the full ApexSwarm local stack — works identically both in
 # the dev workspace AND inside the standalone bundled ApexSwarm Control.app!
 #
-#   1. Backend Engine (`APEX_ENGINE=splash` default: Splash 1.7.3 8L Metal + DFlash2 + Vision on :18888;
+#   1. Backend Engine (`APEX_ENGINE=splash` default: Splash 1.7.8 8L Metal + DFlash2 + Vision on :18888;
 #                      `APEX_ENGINE=clover`: Kapitsa Clover 35B-A3B Multi-Canal Wide Verify + VCORESET on :18938;
 #                      `APEX_ENGINE=tensorfold`: TensorFold PR5610 EXL3 2.50bpw + DFlash2 + Vision (8L máx · ~9.6 GB) on :18960;
 #                      `APEX_ENGINE=llamacpp`: llama-server GGUF on :18888 (optional APEX_LLAMA_LORA for pi / effort=none);
@@ -16,7 +16,9 @@ DATA_DIR="${APEX_DATA_DIR:-$HOME/Library/Application Support/ApexSwarm}"
 _BOOT_RAM_GB="${APEX_MEM_GB:-$(sysctl -n hw.memsize 2>/dev/null | awk '{printf "%d", ($1/1073741824)+0.5}')}"
 if [[ -n "${APEX_ENGINE:-}" ]]; then
   ENGINE="$APEX_ENGINE"
-elif (( _BOOT_RAM_GB < 64 )) && ls -d "$HOME/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/"*/UD-Q* >/dev/null 2>&1; then
+elif (( _BOOT_RAM_GB < 64 )) && (
+  ls -d "$HOME/.cache/huggingface/hub/models--ISTA-DASLab--Qwen4-35B-A3B-GSQ-RCO-GGUF/snapshots/"*/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS* >/dev/null 2>&1   || ls -d "$HOME/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/"*/UD-Q* >/dev/null 2>&1
+); then
   ENGINE="qwen4_xswap"
 elif [[ -d "$HOME/next-lm_v1.0/output/mtplx/models/Qwen3.8-27B-Q4G64-NextLM" ]] \
   || ls -d "$HOME/.cache/huggingface/hub/models--mlx-community--Qwen3.8-27B-4bit/snapshots/"* >/dev/null 2>&1; then
@@ -198,12 +200,15 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
   BACKEND_PORT="${APEX_BACKEND_PORT:-18888}"
   BACKEND_MODEL="${APEX_BACKEND_MODEL:-thinkingmachines/Inkling-2-Mini}"
 
-  # Pin Primary Inkling-2-Mini to Splash 1.7.3 ahead of 1.7.7: Splash 1.7.4-1.7.7 SWA KV auto-release
-  # hits a deterministic assertion ("a state's tail holds a block without its window unit") under
-  # concurrent Inkling tool-calling bursts; Specialist Qwen3.8-27B stays on Splash 1.7.7 (0 crashes).
+  # Prefer Splash 1.7.8 (PR #1034 fixes Inkling concurrent shared-prefix crash, +28.7% 8L warm agg tok/s,
+  # adds --strict-thinking); fall back to 1.7.3 ahead of 1.7.7 (1.7.4-1.7.7 hit SWA KV assert on Inkling).
   SPLASH_DIR=""
-  SPLASH_VER="1.7.3"
+  SPLASH_VER="1.7.8"
   for cand in \
+    "$DATA_DIR/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+    "$RUNTIME_ROOT/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+    "${RUNTIME_ROOT:h}/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+    "$HOME/next-lm_v1.0/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
     "$DATA_DIR/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
     "$RUNTIME_ROOT/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
     "${RUNTIME_ROOT:h}/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
@@ -216,7 +221,9 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
     "$RUNTIME_ROOT/runtime/splash-1.7.2/splash-1.7.2-arm64-macos26"; do
     if [[ -x "$cand/python/bin/python3" ]]; then
       SPLASH_DIR="$cand"
-      if [[ "$cand" == *"1.7.7"* ]]; then
+      if [[ "$cand" == *"1.7.8"* ]]; then
+        SPLASH_VER="1.7.8"
+      elif [[ "$cand" == *"1.7.7"* ]]; then
         SPLASH_VER="1.7.7"
       elif [[ "$cand" == *"1.7.2"* ]]; then
         SPLASH_VER="1.7.2"
@@ -227,7 +234,7 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
     fi
   done
   if [[ -z "$SPLASH_DIR" ]]; then
-    print -u2 "[stack] Splash 1.7.3 not installed. Run bootstrap_apexswarm.sh --install first."
+    print -u2 "[stack] Splash 1.7.8 (or fallback 1.7.3/1.7.7) not installed. Run bootstrap_apexswarm.sh --install first."
     exit 1
   fi
   SPLASH_PY="$SPLASH_DIR/python/bin/python3"
@@ -308,12 +315,17 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
     if [[ -n "$MMPROJ_FILE" && -f "$MMPROJ_FILE" ]]; then
       MMPROJ_ARGS=(--mmproj "$MMPROJ_FILE")
     fi
+    STRICT_THINK_ARGS=()
+    if [[ "${APEX_SPLASH_STRICT_THINKING:-1}" != "0" && ( "$SPLASH_VER" == 1.7.<8-> || "$SPLASH_VER" == 1.<8->.* || "$SPLASH_VER" == <2->.* ) ]]; then
+      STRICT_THINK_ARGS=(--strict-thinking)
+    fi
     (
       cd "$SPLASH_DIR" && exec nohup "$SPLASH_PY" -m install.launcher serve \
         --model "$BACKEND_MODEL" \
         --model-dir "$MODEL_DIR" \
         "${MMPROJ_ARGS[@]}" \
         "${DRAFT_ARGS[@]}" \
+        "${STRICT_THINK_ARGS[@]}" \
         --offline --host 127.0.0.1 --port "$BACKEND_PORT" \
         --max-context "$MAX_CTX" --max-concurrent-requests "$MAX_CONCURRENT" \
         --verify-rows all --decode-share 1.0 --no-webui
@@ -870,12 +882,14 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     stop_worker 18960 || true
     BACKEND_PORT="${APEX_BACKEND_PORT:-18888}"
     BACKEND_MODEL="${APEX_BACKEND_MODEL:-thinkingmachines/Inkling-2-Mini}"
-    # Pin Primary Inkling-2-Mini to Splash 1.7.3 ahead of 1.7.7: Splash 1.7.4-1.7.7 SWA KV auto-release
-    # hits a deterministic assertion ("a state's tail holds a block without its window unit") under
-    # concurrent Inkling tool-calling bursts; Specialist Qwen3.8-27B stays on Splash 1.7.7 (0 crashes).
+    # Prefer Splash 1.7.8 (PR #1034 fixes Inkling concurrent shared-prefix crash, +28.7% 8L warm agg tok/s,
+    # adds --strict-thinking); fall back to 1.7.3 ahead of 1.7.7.
     SPLASH_DIR=""
-    SPLASH_VER="1.7.3"
+    SPLASH_VER="1.7.8"
     for cand in \
+      "$NEXTLM_CAND/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+      "$DATA_DIR/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+      "$RUNTIME_ROOT/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
       "$NEXTLM_CAND/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
       "$DATA_DIR/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
       "$RUNTIME_ROOT/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
@@ -884,7 +898,13 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
       "$RUNTIME_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26"; do
       if [[ -x "$cand/python/bin/python3" ]]; then
         SPLASH_DIR="$cand"
-        [[ "$cand" == *"1.7.7"* ]] && SPLASH_VER="1.7.7"
+        if [[ "$cand" == *"1.7.8"* ]]; then
+          SPLASH_VER="1.7.8"
+        elif [[ "$cand" == *"1.7.7"* ]]; then
+          SPLASH_VER="1.7.7"
+        else
+          SPLASH_VER="1.7.3"
+        fi
         break
       fi
     done
@@ -914,7 +934,11 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
           INK_ECO_ARGS=(--kv-format int8 --idle-release 30s --max-cache-disk 0)
         fi
       fi
-      print -r -- "[stack] Starting Splash ${SPLASH_VER} (${CPU_BRAND} · ${TF_PAR}L · ctx=${TF_CTX} · DFlash2 + Vision) on :$BACKEND_PORT..."
+      INK_STRICT_ARGS=()
+      if [[ "${APEX_SPLASH_STRICT_THINKING:-1}" != "0" && ( "$SPLASH_VER" == 1.7.<8-> || "$SPLASH_VER" == 1.<8->.* || "$SPLASH_VER" == <2->.* ) ]]; then
+        INK_STRICT_ARGS=(--strict-thinking)
+      fi
+      print -r -- "[stack] Starting Splash ${SPLASH_VER} (${CPU_BRAND} · ${TF_PAR}L · ctx=${TF_CTX} · DFlash2 + Vision${INK_STRICT_ARGS:+ · strict-thinking}) on :$BACKEND_PORT..."
       (
         cd "$SPLASH_DIR" && exec nohup "$SPLASH_DIR/python/bin/python3" -m install.launcher serve \
           --model "$BACKEND_MODEL" \
@@ -922,7 +946,7 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
           --draft-model "$INK_DRAFT" \
           --offline --host 127.0.0.1 --port "$BACKEND_PORT" \
           --max-context "$TF_CTX" --max-concurrent-requests "$TF_PAR" \
-          "${INK_ECO_ARGS[@]}" --verify-rows all --decode-share 1.0 --no-webui
+          "${INK_ECO_ARGS[@]}" "${INK_STRICT_ARGS[@]}" --verify-rows all --decode-share 1.0 --no-webui
       ) < /dev/null > "$LOG_DIR/splash-$BACKEND_PORT.log" 2>&1 &
       record_worker "$BACKEND_PORT" "$!"
       for _ in {1..45}; do
@@ -949,15 +973,24 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     fi
     prepare_port "$SPEC_PORT"
     SPLASH_SPEC_RT=""
-    SPLASH_SPEC_VER="1.7.3"
+    SPLASH_SPEC_VER="1.7.8"
     for sp_cand in \
+      "$NEXTLM_CAND/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+      "$DATA_DIR/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+      "$RUNTIME_ROOT/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
       "$NEXTLM_CAND/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
       "$NEXTLM_CAND/.runtime/splash-1.7.7" \
       "$NEXTLM_CAND/.runtime/splash-1.7.3" \
       "$NEXTLM_CAND/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26"; do
       if [[ -x "$sp_cand/engine/splash" && -x "$sp_cand/python/bin/python3" ]]; then
         SPLASH_SPEC_RT="$sp_cand"
-        [[ "$sp_cand" == *"1.7.7"* ]] && SPLASH_SPEC_VER="1.7.7"
+        if [[ "$sp_cand" == *"1.7.8"* ]]; then
+          SPLASH_SPEC_VER="1.7.8"
+        elif [[ "$sp_cand" == *"1.7.7"* ]]; then
+          SPLASH_SPEC_VER="1.7.7"
+        else
+          SPLASH_SPEC_VER="1.7.3"
+        fi
         break
       fi
     done
@@ -1023,11 +1056,19 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     fi
   fi
 
-  # Default-auto Qwen4-35B-A3B UD-Q4_K_XL + RadixArk/DFlash2 via Splash 1.7.7 (APEX_QWEN4_FAST=auto|1|0).
+  # Default-auto Qwen4-35B-A3B + RadixArk/DFlash2 via Splash 1.7.8 (fallback 1.7.7) with StateTier (fp32 running + int8 cached).
+  # Set APEX_QWEN4_PRESET=eco48|iq3_xxs to select ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:IQ3_XXS (-10.7 GB GPU VRAM, +5.4% DFlash2 tok/s).
   # Auto-enabled only on >= 96 GB Macs; on <= 48 GB Macs, co-launching a 3rd large model causes Metal OOM/swap.
   QWEN4_FAST_READY="0"
   QWEN4_PORT="${APEX_QWEN4_PORT:-18970}"
-  QWEN4_MODEL="${APEX_QWEN4_MODEL:-unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL}"
+  QWEN4_PRESET="${APEX_QWEN4_PRESET:-auto}"
+  if [[ -n "${APEX_QWEN4_MODEL:-}" ]]; then
+    QWEN4_MODEL="$APEX_QWEN4_MODEL"
+  elif [[ "$QWEN4_PRESET" == "eco48" || "$QWEN4_PRESET" == "iq3_xxs" || "$QWEN4_PRESET" == "gsq_rco" ]]; then
+    QWEN4_MODEL="ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:IQ3_XXS"
+  else
+    QWEN4_MODEL="unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL"
+  fi
   if (( RAM_GB >= 96 )); then
     QWEN4_MODE="${APEX_QWEN4_FAST:-auto}"
   else
@@ -1035,12 +1076,17 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
   fi
   if [[ "$QWEN4_MODE" != "0" && "$QWEN4_MODE" != "false" && "$QWEN4_MODE" != "no" ]]; then
     SPLASH_Q4_RT=""
+    SPLASH_Q4_VER="1.7.8"
     for sq_cand in \
+      "$NEXTLM_CAND/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+      "$DATA_DIR/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+      "$RUNTIME_ROOT/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
       "$NEXTLM_CAND/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
       "$DATA_DIR/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
       "$RUNTIME_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26"; do
       if [[ -x "$sq_cand/engine/splash" && -x "$sq_cand/python/bin/python3" ]]; then
         SPLASH_Q4_RT="$sq_cand"
+        [[ "$sq_cand" == *"1.7.7"* ]] && SPLASH_Q4_VER="1.7.7"
         break
       fi
     done
@@ -1055,18 +1101,20 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
         prepare_port "$QWEN4_PORT"
         Q4_CONC="${APEX_QWEN4_LANES:-$(( RAM_GB >= 96 ? 8 : 4 ))}"
         Q4_CTX="${APEX_QWEN4_CONTEXT:-32768}"
+        Q4_STATE_FMT="${APEX_QWEN4_STATE_FORMAT:-fp32}"
+        Q4_CACHED_STATES="${APEX_QWEN4_CACHED_STATES:-int8}"
         if (( RAM_GB >= 96 )); then
           Q4_HW_ARGS=(--ple-memory off --expert-memory off --activations auto --verify-rows auto --idle-release off)
         else
           Q4_HW_ARGS=(--ple-memory 2G --expert-memory off --activations bf16 --verify-rows all --idle-release 12s)
         fi
-        print -r -- "[stack] Starting Qwen4-35B-A3B Fast Backend via Splash 1.7.7 (${Q4_CONC}L · ctx=${Q4_CTX} · DFlash2 · thinking=off) on :$QWEN4_PORT..."
+        print -r -- "[stack] Starting Qwen4-35B-A3B Fast Backend via Splash ${SPLASH_Q4_VER} (${Q4_CONC}L · ctx=${Q4_CTX} · StateTier=${Q4_STATE_FMT}/${Q4_CACHED_STATES} · DFlash2 · thinking=off) on :$QWEN4_PORT..."
         (
           cd "$SPLASH_Q4_RT" && exec nohup "$SPLASH_Q4_RT/python/bin/python3" -u -m install.launcher serve \
             --model "$QWEN4_MODEL" --language-only --offline \
             --host 127.0.0.1 --port "$QWEN4_PORT" \
             --max-context "$Q4_CTX" --max-concurrent-requests "$Q4_CONC" \
-            --kv-format int8 --state-format bf16 --reasoning-effort none \
+            --kv-format int8 --state-format "$Q4_STATE_FMT" --cached-states "$Q4_CACHED_STATES" --reasoning-effort none \
             --max-cache-disk 0 --no-webui "${Q4_HW_ARGS[@]}"
         ) < /dev/null > "$LOG_DIR/splash-qwen4-$QWEN4_PORT.log" 2>&1 &
         record_worker "$QWEN4_PORT" "$!"
@@ -1078,10 +1126,10 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
           sleep 1
         done
       elif [[ "$QWEN4_MODE" == "1" || "$QWEN4_MODE" == "true" ]]; then
-        print -u2 "[stack] Warning: APEX_QWEN4_FAST=1 requested but ${QWEN4_MODEL} is not installed locally in Splash 1.7.7; falling back to ${CLOVER_MODEL}."
+        print -u2 "[stack] Warning: APEX_QWEN4_FAST=1 requested but ${QWEN4_MODEL} is not installed locally in Splash ${SPLASH_Q4_VER}; falling back to ${CLOVER_MODEL}."
       fi
     elif [[ "$QWEN4_MODE" == "1" || "$QWEN4_MODE" == "true" ]]; then
-      print -u2 "[stack] Warning: APEX_QWEN4_FAST=1 requested but Splash 1.7.7 runtime not found; falling back to ${CLOVER_MODEL}."
+      print -u2 "[stack] Warning: APEX_QWEN4_FAST=1 requested but Splash 1.7.8/1.7.7 runtime not found; falling back to ${CLOVER_MODEL}."
     fi
   fi
 
@@ -1185,28 +1233,45 @@ if [[ "$ENGINE" == "qwen4" || "$ENGINE" == "qwen4_xswap" ]]; then
   SPEC_PORT="${APEX_SPECIALIST_PORT:-18888}"
   NEXTLM_Q4_ROOT=""
   for nr in "${RUNTIME_ROOT:h}" "$HOME/Documents/next-lm_v1.0" "$HOME/next-lm_v1.0"; do
-    [[ -d "$nr/runtime/splash-1.7.7" ]] && NEXTLM_Q4_ROOT="$nr" && break
+    if [[ -d "$nr/runtime/splash-1.7.8" || -d "$nr/runtime/splash-1.7.7" ]]; then
+      NEXTLM_Q4_ROOT="$nr"
+      break
+    fi
   done
   SPLASH_Q4_RT=""
+  SPLASH_Q4_VER="1.7.8"
   for sq_cand in \
+    "${NEXTLM_Q4_ROOT:+$NEXTLM_Q4_ROOT/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26}" \
+    "$DATA_DIR/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+    "$RUNTIME_ROOT/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
     "${NEXTLM_Q4_ROOT:+$NEXTLM_Q4_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26}" \
     "$DATA_DIR/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
     "$RUNTIME_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26"; do
     if [[ -n "$sq_cand" && -x "$sq_cand/engine/splash" && -x "$sq_cand/python/bin/python3" ]]; then
       SPLASH_Q4_RT="$sq_cand"
+      [[ "$sq_cand" == *"1.7.7"* ]] && SPLASH_Q4_VER="1.7.7"
       break
     fi
   done
   if [[ -z "$SPLASH_Q4_RT" ]]; then
-    print -u2 "[stack] Splash 1.7.7 runtime not found for ENGINE=$ENGINE."
+    print -u2 "[stack] Splash 1.7.8/1.7.7 runtime not found for ENGINE=$ENGINE."
     exit 1
   fi
   BACKEND_MODEL="${APEX_QWEN4_MODEL:-}"
+  QWEN4_PRESET="${APEX_QWEN4_PRESET:-auto}"
+  if [[ -z "$BACKEND_MODEL" && ( "$QWEN4_PRESET" == "eco48" || "$QWEN4_PRESET" == "iq3_xxs" || "$QWEN4_PRESET" == "gsq_rco" ) ]]; then
+    BACKEND_MODEL="ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:IQ3_XXS"
+  fi
   Q4_LINK=""
   if [[ -n "$BACKEND_MODEL" ]]; then
     Q4_LINK="$(cd "$SPLASH_Q4_RT" && "$SPLASH_Q4_RT/python/bin/python3" -m install.models --model "$BACKEND_MODEL" --language-only link 2>/dev/null || true)"
   else
-    for cand_q4 in "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL" "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL"; do
+    if (( RAM_GB < 64 )); then
+      Q4_CANDS=("ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:IQ3_XXS" "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL" "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL")
+    else
+      Q4_CANDS=("unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL" "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL" "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:IQ3_XXS")
+    fi
+    for cand_q4 in "${Q4_CANDS[@]}"; do
       cand_link="$(cd "$SPLASH_Q4_RT" && "$SPLASH_Q4_RT/python/bin/python3" -m install.models --model "$cand_q4" --language-only link 2>/dev/null || true)"
       if [[ -n "$cand_link" && -e "$cand_link" ]]; then
         BACKEND_MODEL="$cand_q4"
@@ -1216,11 +1281,13 @@ if [[ "$ENGINE" == "qwen4" || "$ENGINE" == "qwen4_xswap" ]]; then
     done
   fi
   if [[ -z "$BACKEND_MODEL" || -z "$Q4_LINK" || ! -e "$Q4_LINK" ]]; then
-    print -u2 "[stack] Qwen4-35B-A3B GGUF (UD-Q6_K_XL or UD-Q4_K_XL) not installed in Splash 1.7.7."
+    print -u2 "[stack] Qwen4-35B-A3B GGUF (IQ3_XXS, UD-Q6_K_XL or UD-Q4_K_XL) not installed in Splash ${SPLASH_Q4_VER}."
     exit 1
   fi
   Q4_CTX="${APEX_MAX_CONTEXT:-65536}"
   Q4_CONC="${APEX_SPLASH_LANES:-8}"
+  Q4_STATE_FMT="${APEX_QWEN4_STATE_FORMAT:-fp32}"
+  Q4_CACHED_STATES="${APEX_QWEN4_CACHED_STATES:-int8}"
   Q4_PLE="${APEX_QWEN4_PLE_MEMORY:-$(( RAM_GB >= 96 ? 0 : 1 ))}"
   Q4_PLE_ARG=(--ple-memory 2G)
   [[ "$Q4_PLE" == "0" || "$Q4_PLE" == "off" ]] && Q4_PLE_ARG=(--ple-memory off)
@@ -1229,14 +1296,14 @@ if [[ "$ENGINE" == "qwen4" || "$ENGINE" == "qwen4_xswap" ]]; then
     print -r -- "[stack] Qwen4-35B-A3B Primary already healthy on :$BACKEND_PORT ($BACKEND_MODEL)"
   else
     prepare_port "$BACKEND_PORT"
-    print -r -- "[stack] Starting Qwen4-35B-A3B Primary via Splash 1.7.7 (${Q4_CONC}L · ctx=${Q4_CTX} · ${Q4_PLE_ARG[*]} · Selective-Think) on :$BACKEND_PORT..."
+    print -r -- "[stack] Starting Qwen4-35B-A3B Primary via Splash ${SPLASH_Q4_VER} (${Q4_CONC}L · ctx=${Q4_CTX} · ${Q4_PLE_ARG[*]} · StateTier=${Q4_STATE_FMT}/${Q4_CACHED_STATES} · Selective-Think) on :$BACKEND_PORT..."
     env PYTHONPATH="$SPLASH_Q4_RT" nohup "$SPLASH_Q4_RT/python/bin/python3" -u -P -m server.server "$Q4_LINK" \
       --model "$BACKEND_MODEL" \
       --binary "$SPLASH_Q4_RT/engine/splash" \
       --host 127.0.0.1 --port "$BACKEND_PORT" \
       --max-context "$Q4_CTX" --max-concurrent-requests "$Q4_CONC" \
       "${Q4_PLE_ARG[@]}" --expert-memory off \
-      --kv-format int8 --state-format bf16 \
+      --kv-format int8 --state-format "$Q4_STATE_FMT" --cached-states "$Q4_CACHED_STATES" \
       --idle-release off --max-cache-disk 0 \
       --default-reasoning-effort none --activations auto --no-webui \
       < /dev/null > "$LOG_DIR/splash-qwen4-primary-$BACKEND_PORT.log" 2>&1 &
@@ -1259,27 +1326,41 @@ if [[ "$ENGINE" == "qwen4" || "$ENGINE" == "qwen4_xswap" ]]; then
     [[ -f "$m_cand/config.json" ]] && INK_SPEC_DIR="$m_cand" && break
   done
   SPLASH_INK_RT=""
+  SPLASH_INK_VER="1.7.8"
   for sp_cand in \
+    "$DATA_DIR/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+    "$RUNTIME_ROOT/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+    "${RUNTIME_ROOT:h}/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
+    "$HOME/next-lm_v1.0/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26" \
     "$DATA_DIR/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
     "$RUNTIME_ROOT/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
     "${RUNTIME_ROOT:h}/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
     "$HOME/next-lm_v1.0/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26"; do
-    [[ -x "$sp_cand/python/bin/python3" ]] && SPLASH_INK_RT="$sp_cand" && break
+    if [[ -x "$sp_cand/python/bin/python3" ]]; then
+      SPLASH_INK_RT="$sp_cand"
+      [[ "$sp_cand" == *"1.7.3"* ]] && SPLASH_INK_VER="1.7.3"
+      break
+    fi
   done
   if [[ "$XSWAP_SPEC" != "0" && "$XSWAP_SPEC" != "false" && -n "$INK_SPEC_DIR" && -n "$SPLASH_INK_RT" ]]; then
     INK_SPEC_CTX="${APEX_SPECIALIST_MAX_CONTEXT:-49152}"
     INK_SPEC_DRAFT="$(ls -d "$HOME"/.cache/huggingface/hub/models--incoai--Inkling-2-Mini-DFlash2/snapshots/* 2>/dev/null | tail -n 1 || true)"
+    INK_SPEC_STRICT_ARGS=()
+    if [[ "${APEX_SPLASH_STRICT_THINKING:-1}" != "0" && ( "$SPLASH_INK_VER" == 1.7.<8-> || "$SPLASH_INK_VER" == 1.<8->.* || "$SPLASH_INK_VER" == <2->.* ) ]]; then
+      INK_SPEC_STRICT_ARGS=(--strict-thinking)
+    fi
     if ! curl -fsS -m 2 "http://127.0.0.1:$SPEC_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini"; then
       if (( RAM_GB < 64 )); then
         curl -fsS -m 10 -X POST "http://127.0.0.1:$BACKEND_PORT/v1/memory/release" -H "Content-Type: application/json" -d {} >/dev/null 2>&1 || true
       fi
       prepare_port "$SPEC_PORT"
-      print -r -- "[stack] Starting Inkling-2-Mini NVFP4 Cross-Family Specialist (Exclusive-Swap · 2L · ctx=${INK_SPEC_CTX}) on :$SPEC_PORT..."
+      print -r -- "[stack] Starting Inkling-2-Mini NVFP4 Cross-Family Specialist via Splash ${SPLASH_INK_VER} (Exclusive-Swap · 2L · ctx=${INK_SPEC_CTX}${INK_SPEC_STRICT_ARGS:+ · strict-thinking}) on :$SPEC_PORT..."
       (
         cd "$SPLASH_INK_RT" && exec nohup "$SPLASH_INK_RT/python/bin/python3" -m install.launcher serve \
           --model "thinkingmachines/Inkling-2-Mini" \
           --model-dir "$INK_SPEC_DIR" \
           ${INK_SPEC_DRAFT:+--draft-model "$INK_SPEC_DRAFT"} \
+          "${INK_SPEC_STRICT_ARGS[@]}" \
           --offline --host 127.0.0.1 --port "$SPEC_PORT" \
           --max-context "$INK_SPEC_CTX" --max-concurrent-requests 2 \
           --kv-format int8 --idle-release off --max-cache-disk 0 \

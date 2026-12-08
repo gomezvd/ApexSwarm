@@ -739,3 +739,328 @@ def build_shared_prefix_web_messages(
         {"role": "system", "content": system_contract},
         {"role": "user", "content": "".join(parts)},
     ]
+
+
+# ---------------------------------------------------------------------------
+# T4C: Specialize by Subtraction — Workload-Driven Tool Pruning (arXiv:2612.08852)
+# ---------------------------------------------------------------------------
+_WORKLOAD_TOOL_HINTS: dict[str, tuple[str, ...]] = {
+    "coding_surgical_edit": (
+        "read", "view", "cat", "open", "edit", "write", "patch", "replace", "create",
+        "bash", "shell", "exec", "run", "terminal", "python", "test", "pytest",
+        "grep", "search", "find", "glob", "list", "ls", "dir", "git", "diff",
+    ),
+    "readonly_audit": (
+        "read", "view", "cat", "open", "grep", "search", "find", "glob", "list", "ls",
+        "dir", "git_diff", "git_status", "git_log", "status", "inspect",
+    ),
+    "web_research": (
+        "web", "search", "fetch", "http", "browse", "url", "read", "write", "save",
+    ),
+    "visual_3d_studio": (
+        "read", "edit", "write", "browser", "screenshot", "image", "mflux", "render",
+        "3d", "audit_3d", "visual", "dom", "click", "inspect",
+    ),
+    "swarm_coord": (
+        "swarm", "board", "post", "read", "wait", "status", "edit", "write", "bash", "grep",
+    ),
+}
+
+_WORKLOAD_EXCLUDE_TOKENS: dict[str, tuple[str, ...]] = {
+    "coding_surgical_edit": ("browser", "web", "image", "mflux", "3d", "calendar", "schedule", "email", "mail", "slack", "whatsapp", "audio", "voice", "notebook"),
+    "readonly_audit": ("write", "edit", "patch", "delete", "remove", "commit", "push", "browser", "image", "3d", "calendar", "schedule", "bash", "shell", "exec"),
+    "web_research": ("edit_file", "patch", "git_commit", "calendar", "schedule", "3d", "image", "swarm", "notebook"),
+    "visual_3d_studio": ("git_commit", "calendar", "schedule", "swarm", "notebook", "database", "sql"),
+}
+
+
+def _tool_fn_name(tool_def: dict[str, Any]) -> str:
+    if not isinstance(tool_def, dict):
+        return ""
+    fn = tool_def.get("function") if isinstance(tool_def.get("function"), dict) else tool_def
+    return str(fn.get("name") or "").strip()
+
+
+def _infer_workload_profile(messages: list[dict[str, Any]]) -> str:
+    """Infer coarse deployment/session workload profile from user & system messages (fail-open to 'general')."""
+    user_chunks: list[str] = []
+    for m in messages:
+        role = str(m.get("role") or "").strip().lower()
+        if role in ("user", "system", "developer"):
+            c = m.get("content")
+            if isinstance(c, str):
+                user_chunks.append(c)
+            elif isinstance(c, list):
+                user_chunks.append(" ".join(str(b.get("text") or "") for b in c if isinstance(b, dict)))
+    text = "\n".join(user_chunks[-4:]).lower()
+    if not text.strip():
+        return "general"
+    has_code = any(k in text for k in ("pytest", "bug", "fix", "refactor", "edit_file", "patch", ".py", ".ts", ".rs", ".swift", "compile", "unit test", "function", "class "))
+    has_web = any(k in text for k in ("deep research", "search the web", "arxiv", "citations", "latest news", "web_search", "fetch url"))
+    has_visual = any(k in text for k in ("three.js", "3d scene", "webgl", "generate_image", "mflux", "screenshot", "dashboard ui", "html5"))
+    has_ro = any(k in text for k in ("read-only", "solo lectura", "do not edit", "no edites", "audit only", "only inspect"))
+    if has_ro and not has_visual and not has_web:
+        return "readonly_audit"
+    if has_visual and not has_web:
+        return "visual_3d_studio"
+    if has_web and not has_code:
+        return "web_research"
+    if has_code and not has_visual and not has_web:
+        return "coding_surgical_edit"
+    return "general"
+
+
+def prune_tools_by_workload(
+    tools: list[dict[str, Any]],
+    messages: list[dict[str, Any]],
+    *,
+    min_tools: int = 8,
+    profile: str | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Specialize by Subtraction (arXiv:2612.08852): drop irrelevant tools while keeping retained schemas verbatim."""
+    before_tok = estimate_messages_tokens([], tools=tools) if tools else 0
+    if not tools or len(tools) < int(min_tools):
+        return list(tools or []), {
+            "applied": False,
+            "profile": profile or "below_min_tools",
+            "before_count": len(tools or []),
+            "after_count": len(tools or []),
+            "before_tokens": before_tok,
+            "after_tokens": before_tok,
+            "saved_tokens": 0,
+            "reduction_pct": 0.0,
+            "pruned_names": [],
+        }
+
+    eff_profile = (profile or _infer_workload_profile(messages)).strip().lower()
+    if eff_profile not in _WORKLOAD_TOOL_HINTS:
+        return list(tools), {
+            "applied": False,
+            "profile": eff_profile,
+            "before_count": len(tools),
+            "after_count": len(tools),
+            "before_tokens": before_tok,
+            "after_tokens": before_tok,
+            "saved_tokens": 0,
+            "reduction_pct": 0.0,
+            "pruned_names": [],
+        }
+
+    pinned_names: set[str] = set()
+    prompt_blob_parts: list[str] = []
+    for m in messages:
+        role = str(m.get("role") or "").strip().lower()
+        if role == "tool" and m.get("name"):
+            pinned_names.add(str(m["name"]).strip())
+        for tc in (m.get("tool_calls") or []):
+            fn = tc.get("function") if isinstance(tc, dict) else None
+            if isinstance(fn, dict) and fn.get("name"):
+                pinned_names.add(str(fn["name"]).strip())
+        if role in ("user", "system", "developer"):
+            c = m.get("content")
+            if isinstance(c, str):
+                prompt_blob_parts.append(c.lower())
+    prompt_blob = "\n".join(prompt_blob_parts)
+
+    allow_hints = _WORKLOAD_TOOL_HINTS[eff_profile]
+    exclude_hints = _WORKLOAD_EXCLUDE_TOKENS.get(eff_profile, ())
+
+    retained: list[dict[str, Any]] = []
+    pruned_names: list[str] = []
+    for t in tools:
+        name = _tool_fn_name(t)
+        low = name.lower()
+        if not name or name in pinned_names or (low and low in prompt_blob):
+            retained.append(t)
+            continue
+        is_excluded = any(ex in low for ex in exclude_hints)
+        is_allowed = any(ah in low for ah in allow_hints)
+        if is_allowed and not is_excluded:
+            retained.append(t)
+        else:
+            pruned_names.append(name)
+
+    if not retained or not pruned_names:
+        return list(tools), {
+            "applied": False,
+            "profile": eff_profile,
+            "before_count": len(tools),
+            "after_count": len(tools),
+            "before_tokens": before_tok,
+            "after_tokens": before_tok,
+            "saved_tokens": 0,
+            "reduction_pct": 0.0,
+            "pruned_names": [],
+        }
+
+    after_tok = estimate_messages_tokens([], tools=retained)
+    saved_tok = max(0, before_tok - after_tok)
+    red_pct = round((saved_tok / before_tok) * 100.0, 2) if before_tok > 0 else 0.0
+    return retained, {
+        "applied": True,
+        "profile": eff_profile,
+        "before_count": len(tools),
+        "after_count": len(retained),
+        "before_tokens": before_tok,
+        "after_tokens": after_tok,
+        "saved_tokens": saved_tok,
+        "reduction_pct": red_pct,
+        "pruned_names": pruned_names,
+    }
+
+
+# ---------------------------------------------------------------------------
+# T1: State-vs-Source Tool Verification Guard (arXiv:2612.11030)
+# ---------------------------------------------------------------------------
+def extract_loaded_files_from_messages(messages: list[dict[str, Any]]) -> dict[str, str]:
+    """Reconstruct path -> latest verbatim file content from prior read_file/view_file tool results."""
+    call_paths: dict[str, str] = {}
+    loaded: dict[str, str] = {}
+    for m in messages:
+        role = str(m.get("role") or "").strip().lower()
+        if role == "assistant":
+            for tc in (m.get("tool_calls") or []):
+                if not isinstance(tc, dict):
+                    continue
+                tc_id = str(tc.get("id") or "")
+                fn = tc.get("function") or {}
+                fname = str(fn.get("name") or "").lower()
+                if any(k in fname for k in ("read_file", "view_file", "cat_file", "open_file")):
+                    raw_a = fn.get("arguments") or "{}"
+                    try:
+                        parsed = json.loads(raw_a) if isinstance(raw_a, str) else raw_a
+                    except Exception:
+                        parsed = {}
+                    if isinstance(parsed, dict):
+                        p = str(parsed.get("path") or parsed.get("file_path") or parsed.get("filename") or "").strip()
+                        if p and tc_id:
+                            call_paths[tc_id] = p
+        elif role in ("tool", "tool_result", "toolresult"):
+            tc_id = str(m.get("tool_call_id") or "")
+            p = call_paths.get(tc_id)
+            if p:
+                c = m.get("content")
+                if isinstance(c, str) and c.strip():
+                    loaded[p] = c
+    return loaded
+
+
+def _unique_fuzzy_substring_salvage(source: str, old_text: str) -> str | None:
+    """Recover a UNIQUE exact full-line slice of `source` matching `old_text` modulo leading/trailing whitespace."""
+    if not source or not old_text:
+        return None
+    src_lines = source.splitlines(keepends=True)
+    old_norm = [ln.strip() for ln in old_text.strip().splitlines()]
+    if not old_norm or len(old_norm) > len(src_lines):
+        return None
+    matches: list[str] = []
+    n = len(old_norm)
+    for i in range(len(src_lines) - n + 1):
+        if [src_lines[i + j].strip() for j in range(n)] == old_norm:
+            matches.append("".join(src_lines[i : i + n]).rstrip("\r\n"))
+            if len(matches) > 1:
+                return None
+    return matches[0] if len(matches) == 1 else None
+
+
+def verify_edit_tool_against_messages(
+    tool_calls: list[dict[str, Any]],
+    messages: list[dict[str, Any]],
+    *,
+    tools_spec: list[dict[str, Any]] | None = None,
+    allow_fuzzy_salvage: bool = True,
+) -> tuple[bool, list[str], float, dict[str, str], bool]:
+    """State-vs-Source deterministic gate for candidate edit_file/read_file tool calls.
+
+    Returns ``(is_valid, diagnostics, bonus_delta, patched_files, is_redundant_read)``.
+    """
+    loaded = extract_loaded_files_from_messages(messages)
+    if not loaded or not tool_calls:
+        return True, [], 0.0, {}, False
+
+    available_names = {_tool_fn_name(t).lower() for t in (tools_spec or []) if _tool_fn_name(t)}
+    has_edit_tool = any(any(k in nm for k in ("edit", "write", "patch", "replace")) for nm in available_names)
+
+    diagnostics: list[str] = []
+    bonus_delta = 0.0
+    patched_files: dict[str, str] = {}
+    is_redundant_read = False
+
+    for idx, tc in enumerate(tool_calls):
+        fn = tc.get("function") if isinstance(tc, dict) else None
+        if not isinstance(fn, dict):
+            continue
+        name = str(fn.get("name") or "").strip()
+        low = name.lower()
+        raw_args = fn.get("arguments") or "{}"
+        try:
+            args = json.loads(raw_args) if isinstance(raw_args, str) else (dict(raw_args) if isinstance(raw_args, dict) else {})
+        except Exception:
+            continue
+        if not isinstance(args, dict):
+            continue
+        path = str(args.get("path") or args.get("file_path") or args.get("filename") or "").strip()
+
+        if any(k in low for k in ("read_file", "view_file", "open_file")) and path in loaded:
+            if has_edit_tool and not args.get("start_line") and not args.get("end_line"):
+                is_redundant_read = True
+                diagnostics.append(f"tc[{idx}] ({name}): redundant read of already-loaded '{path}'")
+                bonus_delta -= 0.60
+            continue
+
+        if any(k in low for k in ("edit", "replace", "patch")) and path in loaded:
+            old_key = next((k for k in ("old_text", "old_string", "search", "target") if isinstance(args.get(k), str)), None)
+            new_key = next((k for k in ("new_text", "new_string", "replace", "replacement") if isinstance(args.get(k), str)), None)
+            if old_key and new_key:
+                old_t = args[old_key]
+                new_t = args[new_key]
+                src_text = loaded[path]
+                if not old_t:
+                    diagnostics.append(f"tc[{idx}] ({name}): empty {old_key} for '{path}'")
+                    return False, diagnostics, 0.0, {}, is_redundant_read
+                if old_t not in src_text:
+                    salvaged = _unique_fuzzy_substring_salvage(src_text, old_t) if allow_fuzzy_salvage else None
+                    if salvaged is not None and salvaged in src_text:
+                        args[old_key] = salvaged
+                        old_t = salvaged
+                        if isinstance(fn.get("arguments"), str):
+                            fn["arguments"] = json.dumps(args, ensure_ascii=False)
+                        else:
+                            fn["arguments"] = args
+                    else:
+                        diagnostics.append(f"tc[{idx}] ({name}): {old_key} not found in loaded source of '{path}'")
+                        return False, diagnostics, 0.0, {}, is_redundant_read
+                if old_t == new_t:
+                    diagnostics.append(f"tc[{idx}] ({name}): no-op edit ({old_key} == {new_key})")
+                    return False, diagnostics, 0.0, {}, is_redundant_read
+                patched = src_text.replace(old_t, new_t, 1)
+                if path.lower().endswith(".py"):
+                    try:
+                        ast.parse(patched)
+                    except SyntaxError as exc:
+                        # Salvage common model slip: unindented old_text matched inside indented line while new_text is indented
+                        full_line_hit = _unique_fuzzy_substring_salvage(src_text, old_t) if allow_fuzzy_salvage else None
+                        if full_line_hit and full_line_hit != old_t and full_line_hit in src_text:
+                            patched_alt = src_text.replace(full_line_hit, new_t, 1)
+                            try:
+                                ast.parse(patched_alt)
+                                patched = patched_alt
+                                args[old_key] = full_line_hit
+                                if isinstance(fn.get("arguments"), str):
+                                    fn["arguments"] = json.dumps(args, ensure_ascii=False)
+                                else:
+                                    fn["arguments"] = args
+                            except SyntaxError:
+                                diagnostics.append(
+                                    f"tc[{idx}] ({name}): patched '{path}' has python syntax error line {exc.lineno}: {exc.msg}"
+                                )
+                                return False, diagnostics, 0.0, {}, is_redundant_read
+                        else:
+                            diagnostics.append(
+                                f"tc[{idx}] ({name}): patched '{path}' has python syntax error line {exc.lineno}: {exc.msg}"
+                            )
+                            return False, diagnostics, 0.0, {}, is_redundant_read
+                patched_files[path] = patched
+                bonus_delta += 0.55
+
+    return True, diagnostics, bonus_delta, patched_files, is_redundant_read

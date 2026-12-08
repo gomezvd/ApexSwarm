@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Native first-run Setup Wizard shown automatically on any Mac where Splash 1.7.3,
+/// Native first-run Setup Wizard shown automatically on any Mac where Splash 1.7.8,
 /// the lightweight proxy venv, Inkling-2-Mini NVFP4, or DFlash2 have not yet been downloaded.
 struct SetupWizardView: View {
     @ObservedObject var controller: StackController
@@ -103,8 +103,8 @@ struct SetupWizardView: View {
                             )
                         } else {
                             componentRow(
-                                title: L("Motor Splash 1.7.3 (Metal + Visión + Python 3.13)", "Splash 1.7.3 Engine (Metal + Vision + Python 3.13)"),
-                                source: "GitHub Releases · incoai/splash · ~103 MB · SHA256",
+                                title: L("Motor Splash 1.7.8 (Metal + Visión + Python 3.13)", "Splash 1.7.8 Engine (Metal + Vision + Python 3.13)"),
+                                source: "GitHub Releases · incoai/splash · ~114 MB · SHA256",
                                 installed: controller.setupStatus?.splash_ok == true
                             )
                             Divider().overlay(ApexTheme.hairline)

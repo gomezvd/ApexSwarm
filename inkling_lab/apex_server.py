@@ -28,9 +28,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from collections import Counter
+from collections import Counter, OrderedDict, deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -67,7 +68,7 @@ try:
 except Exception:
     apex_longctx_swarm = None  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
-from inkling_lab import jev_router, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
+from inkling_lab import ipc_photon, jev_router, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     MODEL_AUTO,
     MODEL_FAST,
@@ -155,6 +156,318 @@ def _should_skip_prose_stage_b(
     if _extract_canonical_answer(a_texts[0]) is not None or _extract_canonical_answer(a_texts[1]) is not None:
         return False
     return True
+
+
+
+_PROM_LINE_RE = re.compile(
+    r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?\s+([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|[+-]?Inf|NaN)\s*$"
+)
+_PROM_LABEL_RE = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="((?:\\.|[^\\"])*)"')
+
+
+def _parse_prometheus_metrics(text: str) -> tuple[dict[str, float], list[tuple[str, dict[str, str], float]]]:
+    """Parse Prometheus text exposition format into unlabeled gauges/counters and labeled samples."""
+    plain: dict[str, float] = {}
+    labeled: list[tuple[str, dict[str, str], float]] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = _PROM_LINE_RE.match(line)
+        if not m:
+            continue
+        name, lbl_str, val_str = m.group(1), m.group(2), m.group(3)
+        try:
+            val = float(val_str)
+        except ValueError:
+            continue
+        if val != val or val in (float("inf"), float("-inf")):
+            continue
+        if lbl_str:
+            lbls = {lm.group(1): lm.group(2) for lm in _PROM_LABEL_RE.finditer(lbl_str)}
+            labeled.append((name, lbls, val))
+        else:
+            plain[name] = val
+    return plain, labeled
+
+
+def _percentile(samples: list[float], pct: float) -> float:
+    if not samples:
+        return 0.0
+    s = sorted(samples)
+    if len(s) == 1:
+        return round(float(s[0]), 2)
+    idx = (max(0.0, min(100.0, float(pct))) / 100.0) * (len(s) - 1)
+    lo = int(idx)
+    hi = min(len(s) - 1, lo + 1)
+    frac = idx - lo
+    return round(float(s[lo] * (1.0 - frac) + s[hi] * frac), 2)
+
+
+def _canonicalize_tools_order(tools: list[Any] | None) -> list[Any] | None:
+    """Deterministically sort OpenAI tool specs by function name to prevent Zone-2 prefix cache busts."""
+    if not isinstance(tools, list) or len(tools) <= 1:
+        return tools
+
+    def _tool_sort_key(t: Any) -> str:
+        if isinstance(t, dict):
+            fn = t.get("function")
+            if isinstance(fn, dict) and fn.get("name"):
+                return str(fn["name"])
+            if t.get("name"):
+                return str(t["name"])
+        return json.dumps(t, sort_keys=True, ensure_ascii=False, default=str)
+
+    return sorted(tools, key=_tool_sort_key)
+
+
+
+_STT_DEFAULT_MODEL = "mlx-community/cohere-transcribe-2.0-nano-8bit"
+_STT_WORKER_CODE = r"""
+import json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+def _to_wav_16k(src_path: str, tmp_dir: str) -> tuple[str, bool]:
+    ext = Path(src_path).suffix.lower()
+    if ext in (".wav", ".flac", ".ogg"):
+        return src_path, False
+    out_wav = str(Path(tmp_dir) / (Path(src_path).stem + "_16k.wav"))
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        r = subprocess.run([ffmpeg, "-y", "-i", src_path, "-ar", "16000", "-ac", "1", out_wav], capture_output=True, timeout=20)
+        if r.returncode == 0 and Path(out_wav).is_file():
+            return out_wav, True
+    afconvert = shutil.which("afconvert") or ("/usr/bin/afconvert" if Path("/usr/bin/afconvert").is_file() else None)
+    if afconvert and ext in (".m4a", ".mp4", ".aac", ".caf", ".mp3", ".aiff"):
+        r = subprocess.run([afconvert, "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", src_path, out_wav], capture_output=True, timeout=20)
+        if r.returncode == 0 and Path(out_wav).is_file():
+            return out_wav, True
+    return src_path, False
+
+def main():
+    model_id = sys.argv[1] if len(sys.argv) > 1 else "mlx-community/cohere-transcribe-2.0-nano-8bit"
+    from mlx_audio.stt.utils import load_model
+    t0 = time.perf_counter()
+    model = load_model(model_id)
+    load_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    sys.stdout.write(json.dumps({"ready": True, "model": model_id, "load_ms": load_ms}) + "\n")
+    sys.stdout.flush()
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            req = json.loads(raw)
+        except Exception:
+            continue
+        if req.get("cmd") == "quit":
+            break
+        audio_path = str(req.get("audio_path") or "")
+        lang = str(req.get("language") or "").strip().lower()
+        tmp_dir = str(Path(audio_path).parent)
+        conv_path, created = _to_wav_16k(audio_path, tmp_dir)
+        t1 = time.perf_counter()
+        try:
+            kwargs = {"punctuation": True}
+            if lang and lang not in ("auto", "detect"):
+                kwargs["language"] = lang
+            out = model.generate(conv_path, **kwargs)
+            text = (getattr(out, "text", None) or str(out)).strip()
+            dt_ms = round((time.perf_counter() - t1) * 1000.0, 1)
+            sys.stdout.write(json.dumps({
+                "ok": True,
+                "text": text,
+                "language": getattr(out, "language", None) or (lang or "auto"),
+                "latency_ms": dt_ms,
+                "model": model_id,
+            }, ensure_ascii=False) + "\n")
+        except Exception as exc:
+            sys.stdout.write(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False) + "\n")
+        finally:
+            if created:
+                try:
+                    os.unlink(conv_path)
+                except OSError:
+                    pass
+        sys.stdout.flush()
+
+if __name__ == "__main__":
+    main()
+"""
+
+
+class _LocalAudioTranscriber:
+    """Lazy-loading, idle-unloading local STT manager (Cohere Transcribe 2 Nano / mlx-audio)."""
+
+    def __init__(self, *, idle_unload_sec: float | None = None) -> None:
+        env_idle = os.environ.get("APEX_AUDIO_IDLE_UNLOAD_SEC", "180").strip()
+        self.idle_unload_sec = max(10.0, float(idle_unload_sec if idle_unload_sec is not None else (env_idle or "180")))
+        self.default_model = os.environ.get("APEX_AUDIO_MODEL", _STT_DEFAULT_MODEL).strip() or _STT_DEFAULT_MODEL
+        self._lock = asyncio.Lock()
+        self._proc: asyncio.subprocess.Process | None = None
+        self._loaded_model: str | None = None
+        self._last_used_ts: float = 0.0
+        self._idle_task: asyncio.Task[Any] | None = None
+        self.transcriptions_total: int = 0
+        self.last_latency_ms: float = 0.0
+        self.last_load_ms: float = 0.0
+
+    def resolve_python_bin(self) -> Path | None:
+        candidates: list[Path] = []
+        env_py = os.environ.get("APEX_AUDIO_PYTHON", "").strip()
+        if env_py:
+            candidates.append(Path(env_py).expanduser())
+        candidates.extend([
+            _REPO_ROOT / ".venv-audio" / "bin" / "python",
+            _REPO_ROOT.parent / ".venv-audio" / "bin" / "python",
+            _REPO_ROOT / "output" / "rd_apps_eval" / "audio" / ".venv-audio" / "bin" / "python",
+        ])
+        for c in candidates:
+            if c.is_file() and os.access(c, os.X_OK):
+                return c
+        return None
+
+    def status(self) -> dict[str, Any]:
+        py = self.resolve_python_bin()
+        loaded = self._proc is not None and self._proc.returncode is None
+        return {
+            "available": py is not None,
+            "python_bin": str(py) if py is not None else None,
+            "loaded": loaded,
+            "model": self._loaded_model or self.default_model,
+            "idle_unload_sec": self.idle_unload_sec,
+            "transcriptions_total": self.transcriptions_total,
+            "last_latency_ms": self.last_latency_ms,
+            "last_load_ms": self.last_load_ms,
+        }
+
+    async def unload(self) -> None:
+        proc = self._proc
+        self._proc = None
+        self._loaded_model = None
+        if proc is not None and proc.returncode is None:
+            try:
+                if proc.stdin is not None:
+                    proc.stdin.write(b'{"cmd":"quit"}\n')
+                    await proc.stdin.drain()
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except Exception:
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
+
+    def _schedule_idle_unload(self) -> None:
+        if self._idle_task is not None and not self._idle_task.done():
+            self._idle_task.cancel()
+
+        async def _watchdog() -> None:
+            try:
+                await asyncio.sleep(self.idle_unload_sec)
+                async with self._lock:
+                    if self._proc is not None and (time.monotonic() - self._last_used_ts) >= (self.idle_unload_sec - 0.5):
+                        await self.unload()
+            except asyncio.CancelledError:
+                return
+
+        self._idle_task = asyncio.create_task(_watchdog())
+
+    async def _ensure_worker(self, model_id: str) -> asyncio.subprocess.Process:
+        if self._proc is not None and self._proc.returncode is None and self._loaded_model == model_id:
+            return self._proc
+        await self.unload()
+        py = self.resolve_python_bin()
+        if py is None:
+            raise RuntimeError("Local STT runtime (.venv-audio with mlx-audio>=0.6.10) is not installed")
+        proc = await asyncio.create_subprocess_exec(
+            str(py),
+            "-u",
+            "-c",
+            _STT_WORKER_CODE,
+            model_id,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        assert proc.stdout is not None
+        try:
+            ready_line = await asyncio.wait_for(proc.stdout.readline(), timeout=45.0)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise RuntimeError("Timed out loading local Cohere Transcribe 2 Nano worker")
+        if not ready_line:
+            err_b = await proc.stderr.read() if proc.stderr else b""
+            raise RuntimeError(f"Local STT worker exited during startup: {err_b.decode('utf-8', errors='replace')[:300]}")
+        info = json.loads(ready_line.decode("utf-8", errors="replace"))
+        self.last_load_ms = float(info.get("load_ms") or 0.0)
+        self._proc = proc
+        self._loaded_model = model_id
+        return proc
+
+    async def transcribe_bytes(
+        self,
+        audio_bytes: bytes,
+        *,
+        filename: str = "audio.wav",
+        model: str | None = None,
+        language: str | None = None,
+    ) -> dict[str, Any]:
+        eff_model = (model or "").strip()
+        low = eff_model.lower()
+        if (
+            not eff_model
+            or low in ("whisper-1", "cohere-transcribe", "cohere-transcribe-2-nano", "cohere-transcribe-2.0-nano", "cohere-transcribe-2.0-nano-8bit", "default", "auto")
+            or ("/" not in eff_model and low.startswith("cohere-transcribe"))
+        ):
+            eff_model = self.default_model
+        tmp_dir = _REPO_ROOT / ".tmp" / "stt"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        head = audio_bytes[:16]
+        if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+            suffix = ".wav"
+        elif len(head) >= 8 and head[4:8] == b"ftyp":
+            suffix = ".m4a"
+        elif head[:4] == b"OggS":
+            suffix = ".ogg"
+        elif head[:4] == b"fLaC":
+            suffix = ".flac"
+        elif head[:4] == b"\x1a\x45\xdf\xa3":
+            suffix = ".webm"
+        elif head[:3] == b"ID3":
+            suffix = ".mp3"
+        else:
+            suffix = Path(filename or "audio.wav").suffix or ".wav"
+        tmp_path = tmp_dir / f"stt_{uuid.uuid4().hex[:12]}{suffix}"
+        tmp_path.write_bytes(audio_bytes)
+        try:
+            async with self._lock:
+                proc = await self._ensure_worker(eff_model)
+                assert proc.stdin is not None and proc.stdout is not None
+                req_line = json.dumps({
+                    "audio_path": str(tmp_path),
+                    "language": (language or "").strip(),
+                }, ensure_ascii=False) + "\n"
+                proc.stdin.write(req_line.encode("utf-8"))
+                await proc.stdin.drain()
+                resp_line = await asyncio.wait_for(proc.stdout.readline(), timeout=60.0)
+                if not resp_line:
+                    await self.unload()
+                    raise RuntimeError("Local STT worker closed unexpectedly")
+                res = json.loads(resp_line.decode("utf-8", errors="replace"))
+                self._last_used_ts = time.monotonic()
+                self._schedule_idle_unload()
+                if not res.get("ok"):
+                    raise RuntimeError(str(res.get("error") or "Transcription failed"))
+                self.transcriptions_total += 1
+                self.last_latency_ms = float(res.get("latency_ms") or 0.0)
+                return res
+        finally:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 @dataclass
@@ -270,6 +583,23 @@ class ApexSwarmProxy:
         self._backend_mem_cache_gb: float = 0.0
         self._backend_rss_cache_gb: float = 0.0
         self._backend_mem_ts: float = 0.0
+        self._ttft_samples_ms: deque[float] = deque(maxlen=256)
+        self._primary_prom_cache: dict[str, Any] = {}
+        self._primary_prom_ts: float = 0.0
+        self._fast_prom_cache: dict[str, Any] = {}
+        self._fast_prom_ts: float = 0.0
+        self._specialist_tel_cache: dict[str, Any] = {}
+        self._specialist_tel_ts: float = 0.0
+        # IPC-PHOTON Layer 1 (4-Zone Prefix Compiler + Cache-Bust Auditor)
+        self._ipc_prev_prompts: OrderedDict[str, ipc_photon.CompiledFourZonePrompt] = OrderedDict()
+        self._ipc_audits_total: int = 0
+        self._ipc_cache_bust_count: int = 0
+        self._ipc_busts_by_zone: dict[str, int] = {"zone1": 0, "zone2": 0, "zone3": 0}
+        self._ipc_volatile_leaks_total: int = 0
+        self._ipc_hit_ratio_sum: float = 0.0
+        self._ipc_hit_ratio_n: int = 0
+        self._ipc_last_report: dict[str, Any] | None = None
+        self.audio_transcriber = _LocalAudioTranscriber()
         self._heavy_stage_b_sems: dict[int, asyncio.Semaphore] = {}
         try:
             self.soft_deadline_s: float = max(120.0, float(os.environ.get("APEX_SOFT_DEADLINE_S", "540") or "540"))
@@ -359,6 +689,9 @@ class ApexSwarmProxy:
             self._splash_total_tokens += pred_n
         if not isinstance(t, dict) or not t:
             return
+        prompt_ms = float(t.get("prompt_ms") or t.get("ttft_ms") or 0.0)
+        if prompt_ms > 0.0:
+            self._record_ttft_ms(prompt_ms)
         pred_ms = float(t.get("predicted_ms") or 0.0)
         lane_tps = float(t.get("predicted_per_second") or 0.0)
         if lane_tps <= 0.0 and pred_n > 0 and pred_ms > 0.0:
@@ -484,7 +817,7 @@ class ApexSwarmProxy:
             if parsed_top_gb >= 6.0:
                 active_gb = round(parsed_top_gb, 2)
             elif rss_gb > 0.0:
-                active_gb = round(rss_gb if self._resolved_engine == "tensorfold" else (19.5 + rss_gb), 2)
+                active_gb = round(rss_gb, 2)
         return active_gb, rss_gb
 
     async def _get_backend_memory_gb(self) -> tuple[float, float]:
@@ -612,25 +945,320 @@ class ApexSwarmProxy:
         self._fast_cache_ts = now
         return ok
 
+    def _record_ttft_ms(self, ttft_ms: float) -> None:
+        if ttft_ms > 0.0 and ttft_ms < 3_600_000.0:
+            self._ttft_samples_ms.append(float(ttft_ms))
+
+    def _ttft_percentiles_ms(self, fallback_p50: float = 0.0, fallback_p95: float = 0.0) -> tuple[float, float]:
+        if self._ttft_samples_ms:
+            vals = list(self._ttft_samples_ms)
+            return _percentile(vals, 50.0), _percentile(vals, 95.0)
+        return round(float(fallback_p50 or 0.0), 2), round(float(fallback_p95 or 0.0), 2)
+
+    def _audit_four_zone_prefix(
+        self,
+        payload: dict[str, Any],
+        *,
+        lane_key: str,
+        session_key: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Compile payload into IPC-PHOTON 4-Zone contract and audit consecutive turns for cache busts."""
+        if not isinstance(payload, dict):
+            return None
+        msgs = payload.get("messages")
+        if not isinstance(msgs, list) or not msgs:
+            return None
+        sys_parts: list[str] = []
+        non_sys: list[dict[str, Any]] = []
+        for m in msgs:
+            if not isinstance(m, dict):
+                continue
+            role = str(m.get("role") or "")
+            if role == "system":
+                sys_parts.append(_text_of(m.get("content")))
+            else:
+                non_sys.append({"role": role, "content": _text_of(m.get("content"))})
+        history_turns = non_sys[:-1] if len(non_sys) > 1 else []
+        volatile_tail = non_sys[-1]["content"] if non_sys else ""
+        model_cfg = {
+            "model": str(payload.get("model") or ""),
+            "reasoning_effort": str(payload.get("reasoning_effort") or ""),
+            "enable_thinking": (payload.get("chat_template_kwargs") or {}).get("enable_thinking")
+            if isinstance(payload.get("chat_template_kwargs"), dict)
+            else None,
+        }
+        tools = payload.get("tools") if isinstance(payload.get("tools"), list) else ()
+        compiled = ipc_photon.FourZonePrefixCompiler.compile(
+            model_config=model_cfg,
+            tools=tools,
+            system_instruction="\n\n".join(p for p in sys_parts if p),
+            history_turns=history_turns,
+            volatile_tail=volatile_tail,
+        )
+        leaks = ipc_photon.CacheBustAuditor.scan_volatile_leaks(compiled)
+        if leaks:
+            self._ipc_volatile_leaks_total += len(leaks)
+        if session_key:
+            skey = f"{lane_key}:{session_key}"
+        else:
+            root_seed = str(payload.get("user") or payload.get("session_id") or "")
+            if not root_seed:
+                first_txt = non_sys[0]["content"][:256] if non_sys else ""
+                root_seed = hashlib.sha256(
+                    (str(payload.get("model") or "") + "|" + first_txt).encode("utf-8", errors="replace")
+                ).hexdigest()[:16]
+            skey = f"{lane_key}:{root_seed}"
+        prev = self._ipc_prev_prompts.get(skey)
+        self._ipc_prev_prompts[skey] = compiled
+        self._ipc_prev_prompts.move_to_end(skey)
+        while len(self._ipc_prev_prompts) > 64:
+            self._ipc_prev_prompts.popitem(last=False)
+
+        self._ipc_audits_total += 1
+        if prev is None:
+            rep_dict = {
+                "lane": lane_key,
+                "cache_healthy": True,
+                "busted_zone": "none",
+                "prefix_hit_ratio": 1.0,
+                "warnings": list(leaks),
+                "first_turn": True,
+            }
+            self._ipc_last_report = rep_dict
+            return rep_dict
+
+        rep = ipc_photon.CacheBustAuditor.audit(prev, compiled)
+        self._ipc_hit_ratio_sum += float(rep.prefix_hit_ratio)
+        self._ipc_hit_ratio_n += 1
+        if not rep.cache_healthy:
+            self._ipc_cache_bust_count += 1
+            bz = str(rep.busted_zone or "")
+            zkey = "zone1" if bz.startswith("zone1") else ("zone2" if bz.startswith("zone2") else ("zone3" if bz.startswith("zone3") else bz))
+            if zkey in self._ipc_busts_by_zone:
+                self._ipc_busts_by_zone[zkey] += 1
+        rep_dict = rep.to_dict()
+        rep_dict["lane"] = lane_key
+        rep_dict["first_turn"] = False
+        self._ipc_last_report = rep_dict
+        return rep_dict
+
+    def ipc_photon_telemetry(self) -> dict[str, Any]:
+        audited_ratio = (
+            round(self._ipc_hit_ratio_sum / self._ipc_hit_ratio_n, 4)
+            if self._ipc_hit_ratio_n > 0
+            else None
+        )
+        return {
+            "enabled": True,
+            "audits_total": self._ipc_audits_total,
+            "consecutive_turn_audits": self._ipc_hit_ratio_n,
+            "cache_bust_count": self._ipc_cache_bust_count,
+            "busts_by_zone": dict(self._ipc_busts_by_zone),
+            "volatile_leak_warnings": self._ipc_volatile_leaks_total,
+            "audited_prefix_hit_ratio": audited_ratio,
+            "tracked_sessions": len(self._ipc_prev_prompts),
+            "last_report": self._ipc_last_report,
+        }
+
+    async def _probe_splash_prometheus(self, base_url: str | None, *, cache_kind: str) -> dict[str, Any]:
+        """Query Splash `/metrics` Prometheus exposition for real VRAM, cache hit rate, and TTFT."""
+        if not base_url:
+            return {}
+        now = time.monotonic()
+        if cache_kind == "primary":
+            if now - self._primary_prom_ts < 2.0 and self._primary_prom_ts > 0.0:
+                return self._primary_prom_cache
+        else:
+            if now - self._fast_prom_ts < 2.0 and self._fast_prom_ts > 0.0:
+                return self._fast_prom_cache
+        out: dict[str, Any] = {}
+        try:
+            sess = await self.session()
+            async with sess.get(f"{base_url.rstrip('/')}/metrics", timeout=aiohttp.ClientTimeout(total=1.5)) as r:
+                if r.status == 200:
+                    text = await r.text()
+                    plain, labeled = _parse_prometheus_metrics(text)
+                    if "splash_memory_current_bytes" in plain or "splash_ready" in plain:
+                        mem_cur = plain.get("splash_memory_current_bytes", 0.0)
+                        mem_peak = plain.get("splash_memory_peak_bytes", 0.0)
+                        kv_bytes = plain.get("splash_kv_allocated_bytes", 0.0)
+                        reused = plain.get("splash_cache_reused_tokens_total", 0.0)
+                        prefill_rows = plain.get(
+                            "splash_target_prefill_rows_total",
+                            plain.get("splash_scheduler_prefill_rows_total", 0.0),
+                        )
+                        c_hits = plain.get("splash_cache_hits_total", 0.0)
+                        c_miss = plain.get("splash_cache_cold_misses_total", 0.0)
+                        pressure = "normal"
+                        thermal = "nominal"
+                        for name, lbls, val in labeled:
+                            if name == "splash_memory_pressure" and val >= 0.5:
+                                pressure = lbls.get("state", pressure)
+                            elif name == "splash_thermal_state" and val >= 0.5:
+                                thermal = lbls.get("state", thermal)
+                        hit_ratio: float | None = None
+                        if (reused + prefill_rows) > 0.0:
+                            hit_ratio = round(reused / (reused + prefill_rows), 4)
+                        elif (c_hits + c_miss) > 0.0:
+                            hit_ratio = round(c_hits / (c_hits + c_miss), 4)
+                        out = {
+                            "ok": bool(plain.get("splash_ready", 1.0) >= 0.5),
+                            "vram_gb": round(mem_cur / (1024.0 ** 3), 2),
+                            "peak_gb": round(mem_peak / (1024.0 ** 3), 2),
+                            "kv_gb": round(kv_bytes / (1024.0 ** 3), 2),
+                            "active_lanes": int(plain.get("splash_frontend_active", 0.0)),
+                            "waiting_lanes": int(plain.get("splash_frontend_waiting", 0.0)),
+                            "cache_hits_total": int(c_hits),
+                            "cache_misses_total": int(c_miss),
+                            "cache_reused_tokens": int(reused),
+                            "prefill_rows_total": int(prefill_rows),
+                            "prefix_hit_ratio": hit_ratio,
+                            "ttft_p50_ms": round(plain.get("splash_ttft_p50_milliseconds", 0.0), 2),
+                            "ttft_p95_ms": round(plain.get("splash_ttft_p95_milliseconds", 0.0), 2),
+                            "memory_pressure": pressure,
+                            "thermal_state": thermal,
+                        }
+                    elif "tensorfold:requests_running" in plain:
+                        q_tot = plain.get("tensorfold:prefix_cache_queries_total", 0.0)
+                        h_tot = plain.get("tensorfold:prefix_cache_hits_total", 0.0)
+                        d_tot = plain.get("tensorfold:spec_decode_num_draft_tokens_total", 0.0)
+                        a_tot = plain.get("tensorfold:spec_decode_num_accepted_tokens_total", 0.0)
+                        out = {
+                            "ok": True,
+                            "active_lanes": int(plain.get("tensorfold:requests_running", 0.0)),
+                            "waiting_lanes": int(plain.get("tensorfold:requests_waiting", 0.0)),
+                            "cache_reused_tokens": int(h_tot),
+                            "prefill_rows_total": int(q_tot),
+                            "prefix_hit_ratio": round(h_tot / q_tot, 4) if q_tot > 0 else None,
+                            "spec_accept_rate": round(a_tot / d_tot, 4) if d_tot > 0 else None,
+                        }
+        except Exception:
+            out = {}
+        if cache_kind == "primary":
+            self._primary_prom_cache = out
+            self._primary_prom_ts = now
+        else:
+            self._fast_prom_cache = out
+            self._fast_prom_ts = now
+        return out
+
+    async def _probe_specialist_telemetry(self) -> dict[str, Any]:
+        """Query specialist backend (TensorFold /health + /metrics or Splash /metrics) for real VRAM & spec stats."""
+        if not self.specialist_backend_url:
+            return {}
+        now = time.monotonic()
+        if now - self._specialist_tel_ts < 2.0 and self._specialist_tel_ts > 0.0:
+            return self._specialist_tel_cache
+        base = self.specialist_backend_url.rstrip("/")
+        out: dict[str, Any] = {"ok": False, "url": base, "model": self.specialist_backend_model or ""}
+        try:
+            sess = await self.session()
+            async with sess.get(f"{base}/health", timeout=aiohttp.ClientTimeout(total=1.5)) as r:
+                if r.status == 200:
+                    h = await r.json()
+                    if isinstance(h, dict):
+                        out["ok"] = str(h.get("status") or "ok").lower() == "ok"
+                        out["version"] = h.get("version") or ""
+                        out["backend"] = h.get("backend") or ""
+                        out["max_batch_size"] = int(h.get("max_batch_size") or 0)
+                        mem = h.get("memory")
+                        if isinstance(mem, dict):
+                            act = float(mem.get("active") or 0.0)
+                            pk = float(mem.get("peak") or act)
+                            if act > 0:
+                                out["vram_gb"] = round(act / (1024.0 ** 3), 2)
+                                out["peak_gb"] = round(pk / (1024.0 ** 3), 2)
+                        live = h.get("live")
+                        if isinstance(live, dict):
+                            out["decode_tps"] = round(float(live.get("decode_tokens_per_second") or 0.0), 1)
+                            out["prefill_tps"] = round(float(live.get("prefill_tokens_per_second") or 0.0), 1)
+                            out["active_lanes"] = int(live.get("connections") or 0)
+                            out["waiting_lanes"] = int(live.get("waiting") or 0)
+            async with sess.get(f"{base}/metrics", timeout=aiohttp.ClientTimeout(total=1.5)) as rm:
+                if rm.status == 200:
+                    plain, labeled = _parse_prometheus_metrics(await rm.text())
+                    if "tensorfold:requests_running" in plain or "tensorfold:prompt_tokens_total" in plain:
+                        out["ok"] = True
+                        out["active_lanes"] = int(plain.get("tensorfold:requests_running", out.get("active_lanes", 0)))
+                        out["waiting_lanes"] = int(plain.get("tensorfold:requests_waiting", out.get("waiting_lanes", 0)))
+                        q_tot = plain.get("tensorfold:prefix_cache_queries_total", 0.0)
+                        h_tot = plain.get("tensorfold:prefix_cache_hits_total", 0.0)
+                        d_tot = plain.get("tensorfold:spec_decode_num_draft_tokens_total", 0.0)
+                        a_tot = plain.get("tensorfold:spec_decode_num_accepted_tokens_total", 0.0)
+                        out["prefix_queries_total"] = int(q_tot)
+                        out["prefix_hits_total"] = int(h_tot)
+                        out["prefix_hit_ratio"] = round(h_tot / q_tot, 4) if q_tot > 0 else None
+                        out["spec_draft_tokens_total"] = int(d_tot)
+                        out["spec_accepted_tokens_total"] = int(a_tot)
+                        out["spec_accept_rate"] = round(a_tot / d_tot, 4) if d_tot > 0 else None
+                        lost_changed = 0
+                        bust_lookups = 0
+                        for name, lbls, val in labeled:
+                            if name == "tensorfold:prompt_cache_lost_tokens_total" and lbls.get("reason") == "prompt_changed":
+                                lost_changed += int(val)
+                            elif name == "tensorfold:prompt_cache_lookups_total" and lbls.get("reason") == "prompt_changed":
+                                bust_lookups += int(val)
+                        out["prompt_cache_lost_tokens"] = lost_changed
+                        out["prompt_changed_busts"] = bust_lookups
+                    elif "splash_memory_current_bytes" in plain:
+                        out["ok"] = bool(plain.get("splash_ready", 1.0) >= 0.5)
+                        out["vram_gb"] = round(plain.get("splash_memory_current_bytes", 0.0) / (1024.0 ** 3), 2)
+                        out["peak_gb"] = round(plain.get("splash_memory_peak_bytes", 0.0) / (1024.0 ** 3), 2)
+                        reused = plain.get("splash_cache_reused_tokens_total", 0.0)
+                        p_rows = plain.get("splash_target_prefill_rows_total", 0.0)
+                        out["prefix_hit_ratio"] = round(reused / (reused + p_rows), 4) if (reused + p_rows) > 0 else None
+        except Exception:
+            pass
+        self._specialist_tel_cache = out
+        self._specialist_tel_ts = now
+        return out
+
     async def _splash_metrics_snapshot(self, ready: bool) -> dict[str, Any]:
-        active_gb, rss_gb = (await self._get_backend_memory_gb()) if ready else (0.0, 0.0)
         is_clover = self.resolved_engine == "clover"
         is_strata = self.resolved_engine == "strata"
         is_llamacpp = self.resolved_engine == "llamacpp"
         is_tensorfold = self.resolved_engine == "tensorfold"
         is_hyb = self.is_hybrid
-        fast_ready = (await self._probe_fast_ready()) if is_hyb else False
-        if is_hyb and fast_ready and sys.platform == "darwin":
-            fast_add_gb = 4.6 if jev_router.is_small_fast_model(self.fast_backend_model) else 21.0
-            active_gb = round(active_gb + fast_add_gb, 2)
+
+        # Query real Prometheus / health metrics across all configured Triad backends in parallel!
+        prim_prom_coro = self._probe_splash_prometheus(self.backend_url, cache_kind="primary") if ready else asyncio.sleep(0, result={})
+        fast_ready_coro = self._probe_fast_ready() if is_hyb else asyncio.sleep(0, result=False)
+        fast_prom_coro = self._probe_splash_prometheus(self.fast_backend_url, cache_kind="fast") if (is_hyb and self.fast_backend_url) else asyncio.sleep(0, result={})
+        spec_tel_coro = self._probe_specialist_telemetry() if self.specialist_backend_url else asyncio.sleep(0, result={})
+        prim_prom, fast_ready, fast_prom, spec_tel = await asyncio.gather(
+            prim_prom_coro, fast_ready_coro, fast_prom_coro, spec_tel_coro
+        )
+
+        os_active_gb, rss_gb = (0.0, 0.0)
+        if ready and not prim_prom.get("vram_gb"):
+            os_active_gb, rss_gb = await self._get_backend_memory_gb()
+        primary_vram_gb = float(prim_prom.get("vram_gb") or os_active_gb or 0.0)
+        fast_vram_gb = float(fast_prom.get("vram_gb") or 0.0) if fast_ready else 0.0
+        specialist_vram_gb = float(spec_tel.get("vram_gb") or 0.0) if spec_tel.get("ok") else 0.0
+        active_gb = round(primary_vram_gb + fast_vram_gb + specialist_vram_gb, 2)
+        if active_gb > self._splash_peak_gb:
+            self._splash_peak_gb = active_gb
+        peak_sum = round(
+            float(prim_prom.get("peak_gb") or primary_vram_gb)
+            + (float(fast_prom.get("peak_gb") or fast_vram_gb) if fast_ready else 0.0)
+            + (float(spec_tel.get("peak_gb") or specialist_vram_gb) if spec_tel.get("ok") else 0.0),
+            2,
+        )
+
         kt = self._kapitsa_telemetry if is_clover else {}
         llama_slots = (await self._probe_llamacpp_slots()) if (is_llamacpp and ready) else 0
+        backend_live_lanes = (
+            int(prim_prom.get("active_lanes") or 0)
+            + int(fast_prom.get("active_lanes") or 0)
+            + int(spec_tel.get("active_lanes") or 0)
+        )
         if is_clover:
             n_active = max(len(self._inflight), int(kt.get("active_requests") or 0))
         elif is_llamacpp:
             n_active = max(len(self._inflight), llama_slots)
         else:
-            n_active = len(self._inflight)
+            n_active = max(len(self._inflight), backend_live_lanes)
+
         if is_clover and kt:
             k_dec = float(kt.get("decode_tok_s") or 0.0)
             k_cyc = int(kt.get("cycles") or 0)
@@ -645,15 +1273,20 @@ class ApexSwarmProxy:
                 self._splash_tok_per_step_ema = k_tps_step
             if k_served > self._splash_total_tokens:
                 self._splash_total_tokens = k_served
-        live_tps = (
-            self._splash_tps_ema
-            if self._splash_tps_ema > 0.0
-            else (
-                self._splash_last_tps
-                if self._splash_last_tps > 0.0
-                else round(n_active * (140.0 if (is_clover or is_hyb or is_strata or is_tensorfold) else 65.0), 1)
-            )
-        ) if n_active > 0 else 0.0
+
+        # Real observed TPS only (never fabricate synthetic n_active * 140.0)
+        spec_live_tps = float(spec_tel.get("decode_tps") or 0.0)
+        if n_active > 0:
+            if self._splash_tps_ema > 0.0:
+                live_tps = self._splash_tps_ema
+            elif self._splash_last_tps > 0.0:
+                live_tps = self._splash_last_tps
+            elif spec_live_tps > 0.0:
+                live_tps = spec_live_tps
+            else:
+                live_tps = 0.0
+        else:
+            live_tps = 0.0
         per_lane_tps = round(live_tps / max(1, n_active), 1) if n_active > 0 else 0.0
         lanes_out = [
             {
@@ -667,32 +1300,64 @@ class ApexSwarmProxy:
             }
             for rid, info in sorted(self._inflight.items(), key=lambda kv: kv[1]["slot"])
         ]
-        weights_gb = (
-            (
-                (39.9 if fast_ready else 19.5)
-                if is_hyb
-                else (9.6 if is_tensorfold else (20.4 if is_clover else (16.5 if (is_strata or is_llamacpp) else 19.5)))
-            )
-            if ready
-            else 0.0
+
+        kv_real = round(float(prim_prom.get("kv_gb") or 0.0) + float(fast_prom.get("kv_gb") or 0.0), 2)
+        weights_gb = round(max(0.0, active_gb - kv_real), 2) if active_gb > 0.0 else 0.0
+        kv_est = kv_real if kv_real > 0.0 else round(rss_gb, 2)
+
+        # Real prefix cache hit ratio aggregated across Triad backends (never hardcoded 1.0)
+        cached_tok = (
+            int(prim_prom.get("cache_reused_tokens") or 0)
+            + int(fast_prom.get("cache_reused_tokens") or 0)
+            + int(spec_tel.get("prefix_hits_total") or 0)
+            + (int((kt.get("live") or {}).get("cached_tokens") or kt.get("last_cached_tokens") or 0) if is_clover else 0)
         )
-        kv_est = round(max(0.0, active_gb - weights_gb), 2) if active_gb > 0.0 else round(rss_gb, 2)
-        cached_tok = int((kt.get("live") or {}).get("cached_tokens") or kt.get("last_cached_tokens") or 0) if is_clover else 0
+        total_prefill_denom = (
+            int(prim_prom.get("cache_reused_tokens") or 0)
+            + int(prim_prom.get("prefill_rows_total") or 0)
+            + int(fast_prom.get("cache_reused_tokens") or 0)
+            + int(fast_prom.get("prefill_rows_total") or 0)
+            + int(spec_tel.get("prefix_queries_total") or 0)
+        )
+        ipc_tel = self.ipc_photon_telemetry()
+        if total_prefill_denom > 0:
+            real_prefix_hit_ratio = round(cached_tok / total_prefill_denom, 4)
+        elif ipc_tel.get("audited_prefix_hit_ratio") is not None:
+            real_prefix_hit_ratio = float(ipc_tel["audited_prefix_hit_ratio"])
+        else:
+            real_prefix_hit_ratio = 0.0
+
+        # Real TTFT p50/p95 (proxy observed window, falling back to real Splash Prometheus percentiles)
+        fb_p50 = float(prim_prom.get("ttft_p50_ms") or fast_prom.get("ttft_p50_ms") or 0.0)
+        fb_p95 = float(prim_prom.get("ttft_p95_ms") or fast_prom.get("ttft_p95_ms") or 0.0)
+        ttft_p50_ms, ttft_p95_ms = self._ttft_percentiles_ms(fallback_p50=fb_p50, fallback_p95=fb_p95)
+
+        spec_accept_rate = spec_tel.get("spec_accept_rate")
+        if spec_accept_rate is None and prim_prom.get("spec_accept_rate") is not None:
+            spec_accept_rate = prim_prom.get("spec_accept_rate")
+
+        swap_stats = metal_swap.get_metal_swap_coordinator().stats()
+        total_cache_busts = int(ipc_tel["cache_bust_count"]) + int(spec_tel.get("prompt_changed_busts") or 0)
+
         if is_hyb:
             if sys.platform != "darwin":
-                drafter_label = f"Dual-Brain CUDA (Strata-Inkling 8L + {'Clover 8L' if fast_ready else 'Clover offline'} · DSpark + Visión)"
+                drafter_label = f"Dual-Brain CUDA (Strata-Inkling 8L + {'Fast 8L' if fast_ready else 'Fast offline'} · DSpark + Visión)"
             else:
-                drafter_label = f"Dual-Brain (Splash 8L + {'Clover 8L' if fast_ready else 'Clover offline'} · DFlash2 + Visión)"
+                drafter_label = (
+                    f"Triad Metal (Splash 8L + {'Fast 8L' if fast_ready else 'Fast offline'}"
+                    + (" + Specialist" if spec_tel.get("ok") else "")
+                    + " · DFlash2)"
+                )
         elif is_strata:
             drafter_label = "Strata-Inkling 0.1.70 (CUDA/HIP · DSpark + KV k8v4 + Visión)"
         elif is_llamacpp:
             drafter_label = "llama.cpp CUDA/Vulkan (DFlash2/DSpark + FlashAttn)"
         elif is_tensorfold:
-            drafter_label = "dflash2-nvfp4-32k (TensorFold PR5610 EXL3 2.50bpw · Metal)"
+            drafter_label = "dflash2-nvfp4-32k (TensorFold Metal)"
         elif is_clover:
             drafter_label = "dflash2-b8 + VCORESET (Kapitsa Clover Multi-Canal)"
         else:
-            drafter_label = "dflash2-5L-top16 (Splash 1.7.3 Metal · Visión)"
+            drafter_label = "dflash2-5L-top16 (Splash Metal · Visión)"
         max_l = (8 if self.eco_mode else 16) if is_hyb else (4 if self.eco_mode else 8)
         model_label = f"{self.fast_backend_model} + {self.backend_model}" if is_hyb else self.backend_model
         return {
@@ -704,7 +1369,10 @@ class ApexSwarmProxy:
                 "aggregate_tps": round(live_tps, 1),
                 "last_aggregate_tps": round(self._splash_last_tps, 1),
                 "dflash2_avg_tok_per_step": round(self._splash_tok_per_step_ema, 2),
+                "spec_accept_rate": spec_accept_rate,
                 "step_ms_ema": round(self._splash_step_ms_ema, 2),
+                "ttft_p50_ms": ttft_p50_ms,
+                "ttft_p95_ms": ttft_p95_ms,
                 "total_tokens_emitted": self._splash_total_tokens,
             },
             "memory": {
@@ -712,9 +1380,22 @@ class ApexSwarmProxy:
                 "peak_gb": round(max(self._splash_peak_gb, active_gb), 2),
                 "weights_gb": weights_gb,
                 "pool_kv_gb": kv_est,
+                "primary_vram_gb": round(primary_vram_gb, 2),
+                "fast_vram_gb": round(fast_vram_gb, 2),
+                "specialist_vram_gb": round(specialist_vram_gb, 2),
                 "prefix_cached_tokens": cached_tok,
-                "prefix_hit_ratio": 1.0,
+                "prefix_hit_ratio": real_prefix_hit_ratio,
+                "cache_bust_count": total_cache_busts,
                 "idle_shrink_events": 0,
+                "memory_pressure": prim_prom.get("memory_pressure") or fast_prom.get("memory_pressure") or "normal",
+                "thermal_state": prim_prom.get("thermal_state") or fast_prom.get("thermal_state") or "nominal",
+            },
+            "metal_swap": swap_stats,
+            "ipc_photon": ipc_tel,
+            "backends": {
+                "primary": {"url": self.backend_url, "model": self.backend_model, "ready": ready, **prim_prom},
+                "fast": {"url": self.fast_backend_url, "model": self.fast_backend_model, "ready": fast_ready, **fast_prom} if self.fast_backend_url else None,
+                "specialist": spec_tel if self.specialist_backend_url else None,
             },
             "lanes": lanes_out,
         }
@@ -727,6 +1408,7 @@ class ApexSwarmProxy:
         return self._session
 
     async def close(self):
+        await self.audio_transcriber.unload()
         if self._session is not None and not self._session.closed:
             await self._session.close()
 
@@ -833,6 +1515,8 @@ class ApexSwarmProxy:
                     else:
                         clean_msgs.append(m)
                 p["messages"] = clean_msgs
+        if p.get("tools") and os.environ.get("APEX_IPC_CANONICAL_TOOLS", "1").strip().lower() not in ("0", "false", "no", "off"):
+            p["tools"] = _canonicalize_tools_order(p["tools"])
         _max_ctx = self.effective_context_length(use_fast=use_fast)
         if _max_ctx > 0 and isinstance(p.get("messages"), list):
             _orig_msgs_prep = list(p["messages"])
@@ -921,7 +1605,12 @@ class ApexSwarmProxy:
                                     _mc["content"] = _replace_text_preserving_images(_mc.get("content"), _sl.sliced_prompt)
                                     p["messages"][_mi] = _mc
                             break
+        if p.get("tools") and os.environ.get("APEX_IPC_CANONICAL_TOOLS", "1").strip().lower() not in ("0", "false", "no", "off"):
+            p["tools"] = _canonicalize_tools_order(p["tools"])
+        self._audit_four_zone_prefix(p, lane_key="specialist")
+
         async def _do_specialist_post() -> dict[str, Any]:
+            t_spec0 = time.perf_counter()
             for attempt in range(3):
                 try:
                     async with sess.post(f"{self.specialist_backend_url}/v1/chat/completions", json=p) as resp:
@@ -930,7 +1619,13 @@ class ApexSwarmProxy:
                             continue
                         if resp.status != 200:
                             raise RuntimeError(f"Specialist HTTP {resp.status}: {(await resp.text())[:300]}")
-                        return await resp.json()
+                        out = await resp.json()
+                        t_info = out.get("timings") if isinstance(out, dict) else None
+                        if isinstance(t_info, dict) and float(t_info.get("prompt_ms") or 0.0) > 0.0:
+                            self._record_ttft_ms(float(t_info["prompt_ms"]))
+                        else:
+                            self._record_ttft_ms((time.perf_counter() - t_spec0) * 1000.0)
+                        return out
                 except (aiohttp.ClientError, asyncio.TimeoutError):
                     if attempt == 2:
                         raise
@@ -982,6 +1677,7 @@ class ApexSwarmProxy:
         target_url = self.fast_backend_url if routed_fast else self.backend_url
         p = self._prepare_backend_payload(payload, use_fast=routed_fast)
         p["stream"] = False
+        self._audit_four_zone_prefix(p, lane_key="fast" if routed_fast else "primary")
         rid, conc = self._register_inflight(int(p.get("thinking_token_budget") or 0))
         t0 = time.perf_counter()
         last_err: Exception | None = None
@@ -2344,7 +3040,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                                     "weights_gb": 16.9,
                                     "pool_kv_gb": h.get("pool_kv_gb", 0.0),
                                     "prefix_cached_tokens": h.get("prefix_cached_tokens", 0),
-                                    "prefix_hit_ratio": 1.0,
+                                    "prefix_hit_ratio": float(h.get("prefix_hit_ratio", 0.0) or 0.0),
                                     "idle_shrink_events": 0,
                                 },
                                 "lanes": [],
@@ -2359,6 +3055,17 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         fast_pct = round(100.0 * proxy.stats.cascade_fast_hits / max(1, proxy.stats.tier2_apex_deep), 1)
         verified_pct = round(100.0 * proxy.stats.sandbox_verified_count / max(1, tot_req), 1) if tot_req > 0 else 100.0
 
+        swap_stats = metrics_data.get("metal_swap") or metal_swap.get_metal_swap_coordinator().stats()
+        ipc_tel = metrics_data.get("ipc_photon") or proxy.ipc_photon_telemetry()
+        ttft_p50 = eng.get("ttft_p50_ms")
+        ttft_p95 = eng.get("ttft_p95_ms")
+        if ttft_p50 is None or ttft_p95 is None:
+            ttft_p50, ttft_p95 = proxy._ttft_percentiles_ms()
+        pref_ratio = mem.get("prefix_hit_ratio")
+        if pref_ratio is None:
+            pref_ratio = ipc_tel.get("audited_prefix_hit_ratio") or 0.0
+        bust_cnt = int(mem.get("cache_bust_count") if mem.get("cache_bust_count") is not None else ipc_tel.get("cache_bust_count", 0))
+
         return {
             "ts": time.time(),
             "backend_ok": backend_ok,
@@ -2370,10 +3077,20 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 "aggregate_tps": eng.get("aggregate_tps", 0.0),
                 "last_aggregate_tps": eng.get("last_aggregate_tps", 0.0),
                 "dflash2_speedup_x": eng.get("dflash2_avg_tok_per_step", 0.0),
+                "spec_accept_rate": eng.get("spec_accept_rate"),
                 "active_memory_gb": mem.get("active_gb", 0.0),
+                "primary_vram_gb": mem.get("primary_vram_gb", 0.0),
+                "fast_vram_gb": mem.get("fast_vram_gb", 0.0),
+                "specialist_vram_gb": mem.get("specialist_vram_gb", 0.0),
                 "total_memory_gb": proxy._total_vram_gb,
                 "active_lanes": eng.get("active_lanes", 0),
                 "max_lanes": eng.get("max_lanes", 0),
+                "prefix_hit_ratio": round(float(pref_ratio), 4),
+                "cache_bust_count": bust_cnt,
+                "ttft_p50_ms": round(float(ttft_p50 or 0.0), 2),
+                "ttft_p95_ms": round(float(ttft_p95 or 0.0), 2),
+                "metal_swap_count": int(swap_stats.get("swaps", 0)),
+                "metal_swap_release_ms_total": float(swap_stats.get("release_ms_total", 0.0)),
                 "last_wall_sec": round(proxy.stats.last_wall_sec, 1),
                 "avg_wall_sec": avg_sec,
                 "last_verified_badge": proxy.stats.last_verified_badge,
@@ -2386,6 +3103,10 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 "engine": eng,
                 "memory": mem,
                 "lanes": metrics_data.get("lanes") or [],
+                "ipc_photon": ipc_tel,
+                "metal_swap": swap_stats,
+                "audio_stt": proxy.audio_transcriber.status(),
+                "backends": metrics_data.get("backends"),
                 "proxy": {
                     "tier0_fast": proxy.stats.tier0_fast,
                     "tier1_tool_swarm": proxy.stats.tier1_tool_swarm,
@@ -2787,6 +3508,116 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
 
         return StreamingResponse(_gen(), media_type="text/event-stream")
 
+    @app.get("/v1/swarm/{swarm_id}/wait")
+    async def swarm_wait(
+        swarm_id: str,
+        request: Request,
+        since_seq: int = 0,
+        member: str = "",
+        mentions_only: bool = True,
+        timeout: float = 60.0,
+    ):
+        """Reactive long-poll endpoint for MCP `swarm_wait` (zero busy-polling, event-driven wakeup)."""
+        mgr = _swarm_board.get_swarm_manager()
+        s0 = mgr.get_swarm(swarm_id)
+        if not s0:
+            return JSONResponse({"ok": False, "error": "swarm not found"}, status_code=404)
+
+        caller = member.lstrip("@").strip().lower()
+        since_n = max(0, int(since_seq))
+        wait_budget = max(0.05, min(300.0, float(timeout)))
+
+        def _post_matches(post: dict[str, Any]) -> bool:
+            if not isinstance(post, dict):
+                return False
+            author = str(post.get("author") or "").lstrip("@").strip().lower()
+            if caller and author == caller:
+                return False
+            if not mentions_only or not caller:
+                return True
+            mentions = [str(m).lstrip("@").strip().lower() for m in (post.get("mentions") or [])]
+            if caller in mentions or "all" in mentions:
+                return True
+            txt_low = str(post.get("content") or "").lower()
+            return (f"@{caller}" in txt_low) or ("@all" in txt_low)
+
+        def _member_killed(sw: dict[str, Any]) -> bool:
+            if not caller:
+                return False
+            for m in sw.get("members") or []:
+                if str(m.get("name") or "").lower() == caller and m.get("state") == "killed":
+                    return True
+            return False
+
+        def _check_snapshot(sw: dict[str, Any]) -> tuple[bool, str, list[dict[str, Any]], int]:
+            posts = sw.get("posts") or []
+            latest = len(posts)
+            unseen = [
+                {**p, "seq": since_n + idx + 1}
+                for idx, p in enumerate(posts[since_n:])
+                if isinstance(p, dict)
+            ]
+            if sw.get("status") not in ("running", "active", None) or _member_killed(sw):
+                return True, "status", unseen, latest
+            matched = [p for p in unseen if _post_matches(p)]
+            if matched:
+                return True, ("mention" if mentions_only else "post"), unseen, latest
+            return False, "waiting", unseen, latest
+
+        # Subscribe BEFORE checking current state so no event between check and await can be missed!
+        q = mgr.subscribe(swarm_id)
+        try:
+            woken, reason, unseen, latest = _check_snapshot(s0)
+            if woken:
+                return JSONResponse({
+                    "ok": True,
+                    "woken": True,
+                    "reason": reason,
+                    "since_seq": since_n,
+                    "latest_seq": latest,
+                    "swarm_status": s0.get("status"),
+                    "new_posts": unseen,
+                })
+
+            deadline = time.monotonic() + wait_budget
+            while True:
+                if await request.is_disconnected():
+                    break
+                rem = deadline - time.monotonic()
+                if rem <= 0.0:
+                    break
+                try:
+                    _ev = await asyncio.wait_for(q.get(), timeout=min(rem, 5.0))
+                except asyncio.TimeoutError:
+                    continue
+                sw_now = mgr.get_swarm(swarm_id)
+                if not sw_now:
+                    return JSONResponse({"ok": False, "error": "swarm not found"}, status_code=404)
+                woken, reason, unseen, latest = _check_snapshot(sw_now)
+                if woken:
+                    return JSONResponse({
+                        "ok": True,
+                        "woken": True,
+                        "reason": reason,
+                        "since_seq": since_n,
+                        "latest_seq": latest,
+                        "swarm_status": sw_now.get("status"),
+                        "new_posts": unseen,
+                    })
+
+            sw_end = mgr.get_swarm(swarm_id) or s0
+            _, _, unseen, latest = _check_snapshot(sw_end)
+            return JSONResponse({
+                "ok": True,
+                "woken": False,
+                "reason": "timeout",
+                "since_seq": since_n,
+                "latest_seq": latest,
+                "swarm_status": sw_end.get("status"),
+                "new_posts": unseen,
+            })
+        finally:
+            mgr.unsubscribe(swarm_id, q)
 
     @app.get("/v1/models")
     async def list_models():
@@ -2875,6 +3706,49 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 "data": [item],
             }
         )
+
+    @app.post("/v1/audio/transcriptions")
+    async def audio_transcriptions(request: Request):
+        """OpenAI-compatible local STT endpoint backed by lazy-loaded Cohere Transcribe 2 Nano (mlx-audio)."""
+        if not proxy.audio_transcriber.status()["available"]:
+            return JSONResponse(
+                {"error": {"message": "Local STT runtime (.venv-audio / mlx-audio) is not installed on this host.", "type": "service_unavailable"}},
+                status_code=503,
+            )
+        try:
+            form = await request.form()
+        except Exception as exc:
+            return JSONResponse({"error": {"message": f"Invalid multipart form: {exc}", "type": "invalid_request_error"}}, status_code=400)
+        up_file = form.get("file")
+        if up_file is None or not hasattr(up_file, "read"):
+            return JSONResponse({"error": {"message": "Missing multipart 'file' audio upload.", "type": "invalid_request_error"}}, status_code=400)
+        audio_bytes = await up_file.read()
+        if not audio_bytes:
+            return JSONResponse({"error": {"message": "Uploaded audio file is empty.", "type": "invalid_request_error"}}, status_code=400)
+        filename = str(getattr(up_file, "filename", None) or "recording.wav")
+        req_model = str(form.get("model") or "").strip() or None
+        req_lang = str(form.get("language") or "").strip() or None
+        resp_fmt = str(form.get("response_format") or "json").strip().lower()
+        try:
+            res = await proxy.audio_transcriber.transcribe_bytes(
+                audio_bytes,
+                filename=filename,
+                model=req_model,
+                language=req_lang,
+            )
+        except Exception as exc:
+            return JSONResponse({"error": {"message": str(exc), "type": "transcription_error"}}, status_code=500)
+        if resp_fmt == "text":
+            return HTMLResponse(content=str(res.get("text") or ""), media_type="text/plain; charset=utf-8")
+        if resp_fmt == "verbose_json":
+            return JSONResponse({
+                "task": "transcribe",
+                "language": res.get("language") or "auto",
+                "text": res.get("text") or "",
+                "model": res.get("model") or proxy.audio_transcriber.default_model,
+                "latency_ms": res.get("latency_ms") or 0.0,
+            })
+        return JSONResponse({"text": res.get("text") or "", "language": res.get("language") or "auto", "latency_ms": res.get("latency_ms") or 0.0})
 
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request):

@@ -1,0 +1,201 @@
+{
+  "cycle_date": "2026-12-08",
+  "track": "A (scout-apps)",
+  "machine": "MacBook Pro Apple M5 Max 128 GB (tb, macOS 27.0.1)",
+  "verdicts": {
+    "A1_anti_slop_and_media_recovery": {
+      "verdict": "CONSOLIDADA",
+      "sources": [
+        {
+          "name": "LLM UI Smells (birep)",
+          "date": "2026-12-06/08",
+          "url": "https://gist.github.com/birep/bb865b2799d3f86d55fde62d7911afbb"
+        },
+        {
+          "name": "OpenCode v2.4.6 Media Recovery",
+          "date": "2026-12-08",
+          "url": "https://github.com/anomalyco/opencode/releases/tag/v2.4.6"
+        }
+      ],
+      "metrics": {
+        "sloppy_fixture_categories_detected": "7/7 (10 smells, score 0.0)",
+        "sloppy_fixture_elapsed_ms": 3.3,
+        "clean_fixture_smells": 0,
+        "clean_fixture_elapsed_ms": 1.0,
+        "web_ui_html_smells": 0,
+        "web_ui_html_elapsed_ms": 7.3,
+        "real_demos_3d_games_false_positives": 0,
+        "real_demos_web_detected": {
+          "comparativa-juegos.html": "1 eyebrow (18.0ms)",
+          "mlxserve-home.html": "1 hype copy (13.8ms)"
+        },
+        "media_recovery_6_imgs_proactive_saved_chars": 160092,
+        "media_recovery_413_retry_recovered": true
+      },
+      "files": [
+        "ApexSwarm/inkling_lab/studio_browser_lab.py",
+        "ApexSwarm/inkling_lab/studio_review_agent.py"
+      ]
+    },
+    "A2_acp_v1361_permissions_and_sse_fix": {
+      "verdict": "CONSOLIDADA",
+      "sources": [
+        {
+          "name": "ACP schema-v1.36.1 / v1.23.0 (#2997 speed, #3069 quota/status)",
+          "date": "2026-12-07",
+          "url": "https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v1.36.1"
+        }
+      ],
+      "metrics": {
+        "local_harness_kit_swift_test": "6/6 non-skipped passed (0 failures, 1.608s; 2 skipped external bins)",
+        "apex_swarm_control_app_swiftc_release": "PASS (6.8 MB binary, SDK MacOSX26.5.sdk, 0 errors)",
+        "acp_policies_verified": [
+          "readOnly",
+          "askWriteAndBash",
+          "workspaceSafe",
+          "autoApprove"
+        ],
+        "mock_acp_v1361_e2e_ms": 37,
+        "sse_timeout_fix": "StackController.swift timeoutInterval 3s -> dedicated telemetrySSESession (300s request / 0 resource)"
+      },
+      "files": [
+        "macos/Packages/LocalHarnessKit/Sources/LocalHarnessKit/HarnessTypes.swift",
+        "macos/Packages/LocalHarnessKit/Sources/LocalHarnessKit/ACPHarnessSession.swift",
+        "macos/Packages/LocalHarnessKit/Tests/LocalHarnessKitTests/LocalHarnessKitTests.swift",
+        "macos/ApexSwarmControlApp/Sources/ApexSwarmControlApp/StackController.swift",
+        "macos/ApexSwarmControlApp/Sources/ApexSwarmControlApp/StackController+Harness.swift",
+        "macos/ApexSwarmControlApp/Sources/ApexSwarmControlApp/SwarmCoordinator.swift",
+        "macos/ApexSwarmControlApp/Sources/ApexSwarmControlApp/ApexSwarmControlApp.swift",
+        "macos/ApexSwarmControlApp/Sources/ApexSwarmControlApp/HarnessesSettingsView.swift"
+      ]
+    },
+    "A3_web_ui_picker_viewports_meter_quota_guard": {
+      "verdict": "CONSOLIDADA",
+      "sources": [
+        {
+          "name": "Morph Code v4.0.0/v4.0.1",
+          "date": "2026-12-06",
+          "url": "https://github.com/anymorph-ai/morph-code/releases/tag/v4.0.0"
+        },
+        {
+          "name": "Microsoft FreeHand Resource Meter",
+          "date": "2026-12-06",
+          "url": "https://github.com/microsoft/FreeHand/releases/tag/v0.1.3"
+        }
+      ],
+      "metrics": {
+        "playwright_console_errors": 0,
+        "playwright_page_errors": 0,
+        "ui_smell_audit_score": 10.0,
+        "viewports_verified": {
+          "desktop": "100%",
+          "tablet": "768px",
+          "mobile": "390px"
+        },
+        "dom_picker_verified": true,
+        "resource_meter_verified": true,
+        "quota_exceeded_banner_and_compaction_verified": true,
+        "mic_push_to_talk_client_verified": true
+      },
+      "files": [
+        "ApexSwarm/inkling_lab/web_ui.html"
+      ]
+    },
+    "A4a_gvx_v036_vs_seatbelt": {
+      "verdict": "CONSOLIDADA_SEATBELT_MACOS_Y_VALIDADA_GVX_CROSSPLATFORM",
+      "recommendation": "Usar Seatbelt sandbox-exec para ejecución host-.venv en macOS (14.2 ms, +5.4 ms overhead, 0 dependencias) y adoptar rungvx v0.36 como backend sandbox opcional cross-platform macOS+Windows para contenedores Linux sin Docker/VM (29.3 ms python:3.12-alpine, 12 MB binario).",
+      "sources": [
+        {
+          "name": "gfire-sigs/gvx v0.36.10002026113000",
+          "date": "2026-12-07",
+          "url": "https://github.com/gfire-sigs/gvx/releases/tag/v0.36.10002026113000"
+        }
+      ],
+      "metrics": {
+        "seatbelt_python_cold_start_median_ms": 14.2,
+        "unsandboxed_python_median_ms": 8.8,
+        "seatbelt_overhead_ms": 5.4,
+        "seatbelt_blocks_ssh_read": true,
+        "seatbelt_blocks_network_egress": true,
+        "seatbelt_blocks_outside_write": true,
+        "seatbelt_pytest_pure": "6 passed in 10.70s",
+        "gvx_platform": "hvf (darwin/arm64, zero Docker/sudo)",
+        "gvx_alpine_cached_median_ms": 20.0,
+        "gvx_python312_alpine_first_pull_ms": 2215.2,
+        "gvx_python312_alpine_cached_median_ms": 29.3,
+        "gvx_blocks_host_ssh": true,
+        "gvx_blocks_network_egress": true,
+        "gvx_caveat": "Ejecuta binarios ELF Linux dentro de imagen OCI; no comparte .venv nativo macOS sin wheels Linux."
+      }
+    },
+    "A4b_three_r187_webgpu": {
+      "verdict": "CONSOLIDADA_PARALELO_OPT_IN",
+      "recommendation": "Consolidado bundle paralelo offline ApexSwarm/assets/webgl/three-r187/ (ESM + WebGPU + TSL + OrbitControls + RoomEnvironment) y flag --enable-unsafe-webgpu en StudioBrowserLab, manteniendo three-r160/three.min.js intacto porque r187 eliminó el UMD clásico (404). WebGL2 sigue por defecto (116.3 vs 99.9 FPS en WebGPUBackend Apple) y WebGPU queda disponible opt-in.",
+      "sources": [
+        {
+          "name": "mrdoob/three.js r187 + Dec 8 WebGPU/SSGI/USDZ commits",
+          "date": "2026-12-08",
+          "url": "https://github.com/mrdoob/three.js/commit/399a7b9"
+        }
+      ],
+      "metrics": {
+        "r160_baseline_fps": {
+          "ship_pbr": 101.7,
+          "pagoda_pbr": 102.8,
+          "solar_pbr": 114.4
+        },
+        "r187_v54_scenes_pass": "3/3 (ship_pbr, pagoda_pbr, solar_pbr — 0 errors, non-blank)",
+        "r187_webgpu_40_torusknot_fps": 99.9,
+        "r187_webgpu_backend": "WebGPUBackend (apple)",
+        "r187_webgl_40_torusknot_fps": 116.3,
+        "r187_classic_umd_available": false
+      },
+      "files": [
+        "ApexSwarm/assets/webgl/three-r187/",
+        "ApexSwarm/inkling_lab/studio_browser_lab.py"
+      ]
+    },
+    "A4c_cohere_transcribe_2_nano_mlx": {
+      "verdict": "CONSOLIDADA_E2E_VERIFICADA",
+      "recommendation": "Supera ampliamente ambos gates (RTF 0.006x << 0.15x, Peak Metal 0.570 GB / RSS 0.652 GB << 1.2 GB). Cliente Push-to-Talk cableado en web_ui.html (#micBtn -> /v1/audio/transcriptions) y coordinado con @auditor para exponer el endpoint en apex_server.py.",
+      "sources": [
+        {
+          "name": "Cohere Transcribe 2 & Nano (Apache 2.0)",
+          "date": "2026-12-07",
+          "url": "https://cohere.com/blog/transcribe-2"
+        },
+        {
+          "name": "mlx-audio v0.6.10 (#1281)",
+          "date": "2026-12-07",
+          "url": "https://github.com/Neywa-Labs/mlx-audio/releases/tag/v0.6.10"
+        }
+      ],
+      "metrics": {
+        "model": "mlx-community/cohere-transcribe-2.0-nano-8bit",
+        "load_sec": 0.429,
+        "peak_metal_gb": 0.57,
+        "active_metal_gb": 0.531,
+        "rss_peak_gb": 0.652,
+        "es_tech_6_19s_infer_ms": 40.8,
+        "es_tech_rtf": 0.0066,
+        "en_tech_7_73s_infer_ms": 45.1,
+        "en_tech_rtf": 0.0058,
+        "auto_lang_es_infer_ms": 40.1,
+        "en_semantic_accuracy": "100% (ITN 90%, Web GPU)",
+        "es_semantic_accuracy": "95% (ITN .html, 3 segundos; say TTS leyó SSE como sur-sureste)"
+      },
+      "live_e2e_smoke": {
+        "server": "apex_server.create_app() isolated :19945 -> POST /v1/audio/transcriptions -> _LocalAudioTranscriber",
+        "browser": "Playwright Chromium -> web_ui.html #micBtn / transcribeAudioBlob (zero-ffmpeg WAV16k + MP4)",
+        "es_cold_e2e_ms": 504.7,
+        "en_warm_e2e_ms": 74.0,
+        "worker_load_ms": 242.7,
+        "worker_warm_latency_ms": 65.3,
+        "console_errors": 0,
+        "page_errors": 0,
+        "telemetry_audio_stt_available": true,
+        "idle_unload_sec": 180
+      }
+    }
+  }
+}

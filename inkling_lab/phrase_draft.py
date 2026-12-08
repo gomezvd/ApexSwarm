@@ -112,6 +112,9 @@ class PhraseGenStats:
     neural_steps: int = 0
     ngram_only_steps: int = 0
     hybrid_steps: int = 0
+    splice_cursor_steps: int = 0
+    splice_realign_steps: int = 0
+    splice_accepted_extra: int = 0
     draft_ms_total: float = 0.0
     verify_ms_total: float = 0.0
     depth_histogram: dict[int, int] = field(default_factory=dict)
@@ -152,6 +155,9 @@ class PhraseGenStats:
             "neural_steps": self.neural_steps,
             "ngram_only_steps": self.ngram_only_steps,
             "hybrid_steps": self.hybrid_steps,
+            "splice_cursor_steps": self.splice_cursor_steps,
+            "splice_realign_steps": self.splice_realign_steps,
+            "splice_accepted_extra": self.splice_accepted_extra,
             "mean_draft_ms": round(self.mean_draft_ms, 4),
             "mean_verify_ms": round(self.mean_verify_ms, 4),
             "depth_histogram": {str(k): int(v) for k, v in sorted(self.depth_histogram.items())},
@@ -578,8 +584,13 @@ def verify_phrase_tree_forward(
     n = tree.num_nodes
     x_ids = mx.array([tree.token_ids], dtype=mx.int32)  # (1, N)
 
-    # Fast single-node path (N == 1): zero tree-mask overhead, exact standard target forward!
-    if n == 1:
+    # Fast linear-chain path (N == 1 or single-branch splice/phrase chain):
+    # standard causal mask + contiguous RoPE is mathematically identical to tree attention,
+    # unlocking MLX native fused mx.fast.rope + mask="causal" FlashAttention kernels.
+    is_linear_chain = (n == 1) or all(
+        tree.parent_idx[i] == i - 1 and tree.depths[i] == i for i in range(1, n)
+    )
+    if is_linear_chain:
         logits, h_out, _ = target_forward_with_hidden(
             target_model, x_ids, cache=cache, tap_layers=()
         )
@@ -748,8 +759,9 @@ def phrase_speculative_stream(
 
         # Compact KV strictly to accepted path nodes (excluding bonus_tok which becomes next step's root!)
         compact_accepted_tree_kv(cache, s_past, accepted_nodes)
-        h_anchor = tree_hidden[:, accepted_nodes[-1], :]
-        mx.eval(h_anchor)
+        if drafter is not None:
+            h_anchor = tree_hidden[:, accepted_nodes[-1], :]
+            mx.eval(h_anchor)
         stats.verify_ms_total += (time.perf_counter() - tv0) * 1000.0
         stats.verify_steps += 1
 
@@ -800,3 +812,398 @@ __all__ = [
     "phrase_speculative_stream",
     "verify_phrase_tree_forward",
 ]
+
+
+# ---------------------------------------------------------------------------
+# Splice Editor (arXiv:2612.09699): 100% Lossless Source-Aligned Cursor Splicing
+# ---------------------------------------------------------------------------
+
+
+class SourceSpliceCursor:
+    """Training-free lossless cursor-splice drafter for code edits (arXiv:2612.09699).
+
+    Maintains a monotonic cursor into the source/prompt token buffer so unchanged
+    regions are bulk-copied at up to `max_splice_len` tokens per target forward
+    pass, seamlessly re-aligning forward after inserted/modified edit hunks.
+    """
+
+    def __init__(
+        self,
+        source_tokens: Sequence[int],
+        *,
+        min_splice_len: int = 8,
+        max_splice_len: int = 15,
+        realign_forward_window: int = 2048,
+        max_anchor_positions: int = 32,
+    ) -> None:
+        self.source: tuple[int, ...] = tuple(int(t) for t in source_tokens)
+        self.min_splice_len = max(2, int(min_splice_len))
+        self.max_splice_len = max(self.min_splice_len, int(max_splice_len))
+        self.realign_forward_window = max(128, int(realign_forward_window))
+        self._max_pos = max(4, int(max_anchor_positions))
+
+        # O(|source|) 3-gram and 2-gram anchor tables -> positions immediately AFTER the anchor
+        self._anchor3: dict[tuple[int, int, int], list[int]] = {}
+        self._anchor2: dict[tuple[int, int], list[int]] = {}
+        n = len(self.source)
+        for i in range(n - 2):
+            pos2 = i + 2
+            if pos2 < n:
+                k2 = (self.source[i], self.source[i + 1])
+                lst2 = self._anchor2.setdefault(k2, [])
+                if len(lst2) < self._max_pos:
+                    lst2.append(pos2)
+            pos3 = i + 3
+            if pos3 < n:
+                k3 = (self.source[i], self.source[i + 1], self.source[i + 2])
+                lst3 = self._anchor3.setdefault(k3, [])
+                if len(lst3) < self._max_pos:
+                    lst3.append(pos3)
+
+        self.cursor: int | None = None
+        self.last_aligned_cursor: int = 0
+        self.aligned_streak: int = 0
+        self._last_proposed_starts: dict[tuple[int, ...], int] = {}
+
+        # Diagnostics
+        self.cursor_steps: int = 0
+        self.realign_steps: int = 0
+        self.diverged_steps: int = 0
+        self.total_accepted_extra: int = 0
+
+    def reset(self) -> None:
+        self.cursor = None
+        self.last_aligned_cursor = 0
+        self.aligned_streak = 0
+        self._last_proposed_starts.clear()
+
+    def _rank_positions(self, positions: Sequence[int]) -> list[int]:
+        """Rank candidate re-alignment positions favoring nearest forward continuation from last_aligned_cursor."""
+        anchor = self.last_aligned_cursor
+
+        def _score(pos: int) -> tuple[int, int]:
+            delta = pos - anchor
+            if 0 <= delta <= self.realign_forward_window:
+                return (0, delta)
+            if delta > self.realign_forward_window:
+                return (1, delta)
+            return (2, abs(delta))
+
+        return sorted(positions, key=_score)
+
+    def _effective_splice_len(self, cap: int) -> int:
+        k = min(
+            self.max_splice_len,
+            self.min_splice_len + min(self.max_splice_len - self.min_splice_len, self.aligned_streak * 2),
+        )
+        return max(1, min(k, int(cap)))
+
+    def propose_continuations(
+        self,
+        history_tokens: Sequence[int],
+        *,
+        max_len: int | None = None,
+        max_branches: int = 2,
+    ) -> tuple[list[tuple[int, ...]], str]:
+        """Return `(candidate_phrases, source_tag)` in {'splice_cursor','splice_realign','none'}."""
+        n_src = len(self.source)
+        cap = self.max_splice_len if max_len is None else min(self.max_splice_len, max(1, int(max_len)))
+        self._last_proposed_starts.clear()
+        if n_src < 4 or cap < 1:
+            return [], "none"
+
+        # 1. Fast path: live monotonic cursor aligned with unchanged source region
+        if self.cursor is not None and 0 <= self.cursor < n_src:
+            k_eff = self._effective_splice_len(cap)
+            end = min(n_src, self.cursor + k_eff)
+            if end > self.cursor:
+                cand = self.source[self.cursor : end]
+                self._last_proposed_starts[cand] = self.cursor
+                self.cursor_steps += 1
+                return [cand], "splice_cursor"
+
+        # 2. Re-alignment path: locate nearest forward 3-gram (or 2-gram) anchor in source
+        if len(history_tokens) >= 3:
+            k3 = (int(history_tokens[-3]), int(history_tokens[-2]), int(history_tokens[-1]))
+            pos_list = self._anchor3.get(k3)
+            if pos_list:
+                out: list[tuple[int, ...]] = []
+                seen: set[tuple[int, ...]] = set()
+                k_eff = min(cap, max(self.min_splice_len, 12))
+                for pos in self._rank_positions(pos_list):
+                    end = min(n_src, pos + k_eff)
+                    if end <= pos:
+                        continue
+                    cand = self.source[pos:end]
+                    if cand not in seen:
+                        seen.add(cand)
+                        self._last_proposed_starts[cand] = pos
+                        out.append(cand)
+                        if len(out) >= max(1, int(max_branches)):
+                            break
+                if out:
+                    self.realign_steps += 1
+                    return out, "splice_realign"
+
+        if len(history_tokens) >= 2:
+            k2 = (int(history_tokens[-2]), int(history_tokens[-1]))
+            pos_list2 = self._anchor2.get(k2)
+            if pos_list2:
+                out2: list[tuple[int, ...]] = []
+                seen2: set[tuple[int, ...]] = set()
+                k_eff2 = min(cap, self.min_splice_len)
+                for pos in self._rank_positions(pos_list2):
+                    if self.last_aligned_cursor > 0 and not (0 <= (pos - self.last_aligned_cursor) <= self.realign_forward_window):
+                        continue
+                    end = min(n_src, pos + k_eff2)
+                    if end <= pos:
+                        continue
+                    cand = self.source[pos:end]
+                    if cand not in seen2:
+                        seen2.add(cand)
+                        self._last_proposed_starts[cand] = pos
+                        out2.append(cand)
+                        if len(out2) >= max(1, int(max_branches)):
+                            break
+                if out2:
+                    self.realign_steps += 1
+                    return out2, "splice_realign"
+
+        self.diverged_steps += 1
+        return [], "none"
+
+    def propose_linear(self, history_tokens: Sequence[int], *, max_len: int | None = None) -> tuple[list[int], str]:
+        """Return single best linear continuation for linear-chain verifiers (e.g. Inkling-2-Mini spec_decode)."""
+        cands, src_tag = self.propose_continuations(history_tokens, max_len=max_len, max_branches=1)
+        if not cands:
+            return [], "none"
+        return list(cands[0]), src_tag
+
+    def observe_verification(self, accepted_extra: Sequence[int], bonus_token: int) -> None:
+        """Advance or detach the monotonic source cursor based on exact target verification outcome."""
+        n_extra = len(accepted_extra)
+        self.total_accepted_extra += n_extra
+        n_src = len(self.source)
+        if n_extra <= 0:
+            self.cursor = None
+            self.aligned_streak = 0
+            return
+
+        matched_start: int | None = None
+        acc_tup = tuple(int(t) for t in accepted_extra)
+        for cand, start_pos in self._last_proposed_starts.items():
+            if len(cand) >= n_extra and cand[:n_extra] == acc_tup:
+                matched_start = start_pos
+                break
+
+        if matched_start is None:
+            self.cursor = None
+            self.aligned_streak = 0
+            return
+
+        after_extra = matched_start + n_extra
+        self.last_aligned_cursor = min(n_src, after_extra)
+        if after_extra < n_src and self.source[after_extra] == int(bonus_token):
+            self.cursor = after_extra + 1
+            self.aligned_streak += 1
+        else:
+            self.cursor = None
+            self.aligned_streak = 0
+
+
+def splice_speculative_stream(
+    target_model: Any,
+    prompt_ids: Sequence[int],
+    *,
+    source_tokens: Sequence[int] | None = None,
+    drafter: PhraseTreeDrafter | None = None,
+    max_tokens: int = 256,
+    max_tree_nodes: int = 16,
+    min_confidence: float | None = None,
+    top_k: int | None = None,
+    use_context_ngrams: bool = True,
+    eos_token_ids: set[int] | None = None,
+    stats: PhraseGenStats | None = None,
+) -> Iterator[int]:
+    """100% lossless Splice Editor speculative stream (with optional PhraseTreeDrafter fallback on edits)."""
+    if stats is None:
+        stats = PhraseGenStats()
+    stats.prompt_tokens = len(prompt_ids)
+    eos_set = set(eos_token_ids) if eos_token_ids is not None else set()
+    if max_tokens <= 0:
+        return
+
+    cursor = SourceSpliceCursor(
+        prompt_ids if source_tokens is None else source_tokens,
+        min_splice_len=min(8, max(2, max_tree_nodes - 1)),
+        max_splice_len=max(2, max_tree_nodes - 1),
+    )
+
+    cache = make_target_cache(target_model)
+    t0 = time.perf_counter()
+    x0 = mx.array([list(prompt_ids)], dtype=mx.int32)
+    logits0, h_pre, _ = target_forward_with_hidden(target_model, x0, cache=cache, tap_layers=())
+    next_tok_arr = mx.argmax(logits0[:, -1, :], axis=-1)
+    h_anchor = h_pre[:, -1, :]
+    mx.eval(next_tok_arr, h_anchor)
+    t_first = time.perf_counter()
+    stats.ttft_ms = (t_first - t0) * 1000.0
+
+    root_tok = int(next_tok_arr.item())
+    history: list[int] = list(prompt_ids) + [root_tok]
+    emitted = 1
+    stats.generated_tokens = 1
+    yield root_tok
+    if root_tok in eos_set or emitted >= max_tokens:
+        stats.decode_sec = max(0.0, time.perf_counter() - t_first)
+        return
+
+    t_dec0 = time.perf_counter()
+    while emitted < max_tokens:
+        remaining = max_tokens - emitted
+        node_cap = min(max(1, int(max_tree_nodes)), remaining + 1)
+
+        td0 = time.perf_counter()
+        splice_cands, splice_src = cursor.propose_continuations(
+            history,
+            max_len=max(1, node_cap - 1),
+            max_branches=2,
+        )
+        if splice_cands:
+            if splice_src == "splice_cursor":
+                tree = build_prefix_tree(root_tok, splice_cands, max_tree_nodes=node_cap, source="splice_cursor")
+                stats.splice_cursor_steps += 1
+            else:
+                combined = list(splice_cands)
+                if drafter is not None and len(combined) < 4:
+                    root_emb = extract_target_embeddings(target_model, mx.array([[root_tok]], dtype=mx.int32))[:, 0, :]
+                    p_match, neural_phrases, _ = drafter.predict_top_phrases(h_anchor, root_emb, top_k=top_k)
+                    thresh = drafter.config.min_confidence if min_confidence is None else float(min_confidence)
+                    if p_match >= thresh:
+                        for phr in neural_phrases[:2]:
+                            if phr not in combined:
+                                combined.append(phr)
+                tree = build_prefix_tree(root_tok, combined, max_tree_nodes=node_cap, source="splice_realign")
+                stats.splice_realign_steps += 1
+        elif drafter is not None:
+            root_emb = extract_target_embeddings(target_model, mx.array([[root_tok]], dtype=mx.int32))[:, 0, :]
+            tree = drafter.propose_prefix_tree(
+                h_anchor,
+                root_emb,
+                root_tok,
+                history_tokens=history,
+                min_confidence=min_confidence,
+                top_k=top_k,
+                max_tree_nodes=node_cap,
+                use_context_ngrams=use_context_ngrams,
+            )
+            if tree.source == "early_exit":
+                stats.early_exit_steps += 1
+            elif tree.source == "neural":
+                stats.neural_steps += 1
+            elif tree.source == "ngram":
+                stats.ngram_only_steps += 1
+            else:
+                stats.hybrid_steps += 1
+        else:
+            ng = (
+                find_context_ngram_continuations(history, max_branches=2, max_cont_len=min(8, max(1, node_cap - 1)))
+                if use_context_ngrams
+                else []
+            )
+            tree = build_prefix_tree(root_tok, ng, max_tree_nodes=node_cap, source="ngram" if ng else "early_exit")
+            if tree.source == "early_exit":
+                stats.early_exit_steps += 1
+            else:
+                stats.ngram_only_steps += 1
+
+        stats.draft_ms_total += (time.perf_counter() - td0) * 1000.0
+        stats.total_tree_nodes += tree.num_nodes
+
+        tv0 = time.perf_counter()
+        s_past = int(cache[0].offset)
+        tree_logits, tree_hidden = verify_phrase_tree_forward(target_model, tree, cache)
+        preds = mx.argmax(tree_logits[0], axis=-1)
+        if drafter is not None:
+            mx.eval(preds, tree_hidden)
+        else:
+            mx.eval(preds)
+        pred_list = [int(p) for p in preds.tolist()]
+
+        cur = 0
+        accepted_nodes = [0]
+        new_tokens: list[int] = []
+        bonus_tok = pred_list[0]
+        while True:
+            pred = pred_list[cur]
+            new_tokens.append(pred)
+            if pred in eos_set or (emitted + len(new_tokens)) >= max_tokens:
+                bonus_tok = pred
+                break
+            nxt_node = tree.children.get(cur, {}).get(pred)
+            if nxt_node is not None:
+                cur = nxt_node
+                accepted_nodes.append(cur)
+                bonus_tok = pred_list[cur]
+            else:
+                bonus_tok = pred
+                break
+
+        compact_accepted_tree_kv(cache, s_past, accepted_nodes)
+        h_anchor = tree_hidden[:, accepted_nodes[-1], :]
+        mx.eval(h_anchor)
+        stats.verify_ms_total += (time.perf_counter() - tv0) * 1000.0
+        stats.verify_steps += 1
+
+        n_extra = len(accepted_nodes) - 1
+        accepted_extra_toks = new_tokens[:n_extra]
+        if splice_cands:
+            cursor.observe_verification(accepted_extra_toks, bonus_tok)
+            stats.splice_accepted_extra += n_extra
+        else:
+            cursor.observe_verification((), bonus_tok)
+
+        stats.total_accepted_extra += n_extra
+        stats.depth_histogram[len(new_tokens)] = stats.depth_histogram.get(len(new_tokens), 0) + 1
+
+        hit_eos = False
+        for tid in new_tokens:
+            history.append(tid)
+            emitted += 1
+            stats.generated_tokens = emitted
+            yield tid
+            if tid in eos_set or emitted >= max_tokens:
+                hit_eos = True
+                break
+        if hit_eos:
+            break
+        root_tok = bonus_tok
+
+    stats.decode_sec = max(0.0, time.perf_counter() - t_dec0)
+
+
+def splice_speculative_generate(
+    target_model: Any,
+    prompt_ids: Sequence[int],
+    *,
+    source_tokens: Sequence[int] | None = None,
+    drafter: PhraseTreeDrafter | None = None,
+    max_tokens: int = 256,
+    max_tree_nodes: int = 16,
+    eos_token_ids: set[int] | None = None,
+) -> tuple[list[int], PhraseGenStats]:
+    """Collect full lossless token sequence and timing stats from `splice_speculative_stream`."""
+    stats = PhraseGenStats()
+    out = list(
+        splice_speculative_stream(
+            target_model,
+            prompt_ids,
+            source_tokens=source_tokens,
+            drafter=drafter,
+            max_tokens=max_tokens,
+            max_tree_nodes=max_tree_nodes,
+            eos_token_ids=eos_token_ids,
+            stats=stats,
+        )
+    )
+    return out, stats

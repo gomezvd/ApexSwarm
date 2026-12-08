@@ -457,15 +457,28 @@ extension StackController {
                         maxOutputTokens: liveLimits.defaultOutput,
                         modelLimits: liveLimits.perModel
                     )
-                    let created = ACPHarnessSession(configuration: cfg)
+                    let created = ACPHarnessSession(
+                        configuration: cfg,
+                        permissionPolicy: self.harnessPermissionPolicy,
+                        permissionHandler: { [weak self] req in
+                            guard let self else { return .deny() }
+                            return await self.requestHarnessPermission(req)
+                        }
+                    )
                     self.harnessSessions[sessionKey] = created
                     sessionActor = created
                 }
+                await sessionActor.setPermissionPolicy(self.harnessPermissionPolicy)
+
+                let acpSpeed: HarnessSpeedMode = self.ecoModeEnabled
+                    ? .eco
+                    : (mode == .fast ? .fast : (mode == .max ? .thorough : .standard))
 
                 try await sessionActor.runTurn(
                     prompt: contextualizedPrompt,
                     images: promptImages,
-                    modelId: mode.rawValue
+                    modelId: mode.rawValue,
+                    speedMode: acpSpeed
                 ) { [weak self] event in
                     let elapsed = Date().timeIntervalSince(t0)
                     switch event {
@@ -531,6 +544,22 @@ extension StackController {
 
                     case .completed(let reason, let tot, _, _, let cached):
                         acc.recordCompleted(reason: reason, total: tot, cached: cached, backendBadge: backend.shortBadge)
+
+                    case .quotaStatus(let qs):
+                        Task { @MainActor [weak self] in
+                            self?.lastACPQuotaStatus = qs
+                        }
+
+                    case .permissionResolved(let title, let decision, let reason):
+                        Task { @MainActor [weak self] in
+                            guard let self, self.generationMessageId == msgId else { return }
+                            let icon = decision == "deny" ? "⛔" : "🛡️"
+                            self.appendDeliberation(
+                                sessionId: sessionId,
+                                msgId: msgId,
+                                step: DeliberationStep(timestamp: elapsed, label: "\(icon) Permiso ACP (\(decision)): \(title) [\(reason)]", kind: "route")
+                            )
+                        }
                     }
                 }
 

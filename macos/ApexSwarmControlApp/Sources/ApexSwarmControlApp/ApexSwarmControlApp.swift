@@ -129,6 +129,11 @@ struct MainControlShell: View {
                     .padding(18)
             }
         }
+        .sheet(item: $controller.pendingPermissionRequest) { req in
+            ACPPermissionSheetView(request: req) { decision in
+                controller.resolvePendingPermission(decision)
+            }
+        }
     }
 
     private var navigationRail: some View {
@@ -295,5 +300,89 @@ private struct SidebarTelemetrySummary: View {
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundColor(ApexTheme.textMuted)
         }
+    }
+}
+
+
+private struct ACPPermissionSheetView: View {
+    let request: HarnessPermissionRequest
+    let onDecide: (HarnessPermissionDecision) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: request.isDestructive || request.isOutsideWorkspace ? "exclamationmark.shield.fill" : "checkmark.shield.fill")
+                    .font(.system(size: 20))
+                    .foregroundColor(request.isDestructive || request.isOutsideWorkspace ? ApexTheme.err : ApexTheme.accentBright)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Aprobación de herramienta ACP", "ACP Tool Approval"))
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(ApexTheme.textPrimary)
+                    Text("\(request.toolName) · \(request.toolKind)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(ApexTheme.textSecondary)
+                }
+                Spacer()
+                if request.isDestructive {
+                    Text(L("DESTRUCTIVO", "DESTRUCTIVE"))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(ApexTheme.err.opacity(0.2)))
+                        .foregroundColor(ApexTheme.err)
+                } else if request.isOutsideWorkspace {
+                    Text(L("FUERA DE WORKSPACE", "OUTSIDE WORKSPACE"))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(ApexTheme.warn.opacity(0.2)))
+                        .foregroundColor(ApexTheme.warn)
+                }
+            }
+
+            if !request.commandOrPath.isEmpty {
+                Text(request.commandOrPath)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(ApexTheme.textPrimary)
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(ApexTheme.surface0))
+            } else {
+                Text(request.title)
+                    .font(.system(size: 12))
+                    .foregroundColor(ApexTheme.textSecondary)
+            }
+
+            HStack(spacing: 10) {
+                Button(L("[1] Permitir una vez", "[1] Allow once")) {
+                    onDecide(.allowOnce())
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ApexTheme.accent)
+                .keyboardShortcut("1", modifiers: [])
+
+                if !request.isDestructive && !request.isOutsideWorkspace {
+                    Button(L("[2] Permitir en sesión", "[2] Allow in session")) {
+                        onDecide(.allowAlways())
+                    }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut("2", modifiers: [])
+                }
+
+                Spacer()
+
+                Button(L("[3] Denegar", "[3] Deny")) {
+                    onDecide(.deny())
+                }
+                .buttonStyle(.bordered)
+                .tint(ApexTheme.err)
+                .keyboardShortcut("3", modifiers: [])
+                .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .background(ApexTheme.surface1)
     }
 }

@@ -19,14 +19,20 @@ import re
 import time
 from typing import Any, Sequence
 
-import mlx.core as mx
 import numpy as np
 
-from .convex_kv import (
-    ConvexHierarchicalKVCache,
-    _dequantize_unpack_general,
-    broadcast_inkling_cache,
-)
+try:
+    import mlx.core as mx
+    from .convex_kv import (
+        ConvexHierarchicalKVCache,
+        _dequantize_unpack_general,
+        broadcast_inkling_cache,
+    )
+except Exception:  # pragma: no cover - allow Layer 1 (4-Zone + CacheBustAuditor) on CPU/Windows without MLX
+    mx = None  # type: ignore[assignment]
+    ConvexHierarchicalKVCache = None  # type: ignore[assignment]
+    _dequantize_unpack_general = None  # type: ignore[assignment]
+    broadcast_inkling_cache = None  # type: ignore[assignment]
 from .photon_context import ByteEngramIndex
 
 

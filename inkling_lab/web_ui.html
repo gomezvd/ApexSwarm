@@ -218,6 +218,16 @@
   .delib summary { cursor: pointer; font-weight: 600; color: var(--accent-bright); }
   .delib pre { margin: 6px 0 0; white-space: pre-wrap; font-family: var(--mono); font-size: 11px; color: var(--t2); max-height: 220px; overflow-y: auto; }
 
+  .picker-btn.active { background: var(--ac); color: #fff; border-color: var(--ac); }
+  .mic-recording { background: rgba(239,68,68,0.22) !important; border-color: rgba(239,68,68,0.7) !important; color: #fca5a5 !important; }
+  .picked-elem-bar { display: flex; align-items: center; gap: 8px; padding: 5px 10px; margin-bottom: 6px; border: 1px solid var(--ac-b); border-radius: 8px; background: var(--s2); font-size: 11px; color: var(--t1); }
+  .picked-elem-bar code { font-family: var(--mono); color: var(--ac-hi); font-size: 10.5px; }
+  .resource-meter { display: flex; align-items: center; gap: 10px; padding: 3px 10px; margin-bottom: 5px; font-family: var(--mono); font-size: 10.5px; color: var(--t3); border-top: 1px solid var(--line); }
+  .resource-meter .rm-item { display: inline-flex; align-items: center; gap: 4px; }
+  .resource-meter .rm-val { color: var(--t1); font-weight: 600; }
+  .quota-banner { display: flex; align-items: center; gap: 10px; padding: 7px 12px; margin: 6px 12px 0; border-radius: 8px; border: 1px solid rgba(245,158,11,0.45); background: rgba(245,158,11,0.12); color: #fcd34d; font-size: 11.5px; }
+  .quota-banner.hidden, .picked-elem-bar.hidden { display: none; }
+
   /* Blandiblu Wait Stage (1:1 port of macOS BlandibluWaitStageView.swift) */
   .blandiblu-overlay {
     position: absolute; inset: 0; z-index: 25; overflow: hidden;
@@ -622,6 +632,25 @@
           </div>
 
           <div class="composer">
+            <div class="quota-banner hidden" id="storageQuotaBanner" role="alert">
+              <span id="storageQuotaMsg" style="flex:1;">Almacenamiento local lleno: algunas sesiones antiguas no pudieron guardarse.</span>
+              <button type="button" class="btn xs" id="storageCompactBtn">Compactar sesiones</button>
+              <button type="button" class="btn xs" id="storageDismissBtn">✕</button>
+            </div>
+            <div class="picked-elem-bar hidden" id="pickedElemBar">
+              <span>Elemento seleccionado:</span>
+              <code id="pickedElemSel"></code>
+              <span id="pickedElemMeta" style="color:var(--t3);"></span>
+              <div class="spacer"></div>
+              <button type="button" class="btn xs" id="pickedElemUseReviewBtn">Usar en Review</button>
+              <button type="button" class="btn xs" id="pickedElemClearBtn">✕</button>
+            </div>
+            <div class="resource-meter" id="resourceMeterBar" title="Medidor de recursos por turno (contexto, velocidad, prefix-cache y tiempo)">
+              <span class="rm-item">Ctx <span class="rm-val" id="rmCtxVal">0%</span></span>
+              <span class="rm-item">Vel <span class="rm-val" id="rmTpsVal">— tok/s</span></span>
+              <span class="rm-item">Cache <span class="rm-val" id="rmCacheVal">—</span></span>
+              <span class="rm-item">Últ. <span class="rm-val" id="rmWallVal">—</span></span>
+            </div>
             <div class="slash-popup hidden" id="slashPopup"></div>
             <div class="img-bar hidden" id="imgPreviewBar"></div>
             <div class="composer-bar">
@@ -641,6 +670,7 @@
             <div class="composer-row">
               <input type="file" id="imgFileInput" accept="image/*" multiple style="display:none;" />
               <button class="btn" id="imgBtn" title="Adjuntar una o varias imágenes (o arrastra y suelta)">+ Imagen</button>
+              <button type="button" class="btn" id="micBtn" title="Dictado local bilingüe ES/EN (Cohere Transcribe 2 Nano /v1/audio/transcriptions)">Mic</button>
               <textarea id="promptInput" rows="1" placeholder="Escribe un prompt, arrastra imágenes o usa /swarm, /research, /fast…"></textarea>
               <button class="btn danger" id="stopBtn" style="display:none;">■ Detener</button>
               <button class="btn primary" id="sendBtn">Enviar</button>
@@ -660,6 +690,7 @@
               <button type="button" class="depth-pill" data-vp="tablet">Tablet</button>
               <button type="button" class="depth-pill" data-vp="mobile">Mobile</button>
             </div>
+            <button type="button" class="btn xs picker-btn" id="artPickerBtn" title="Inspeccionar y seleccionar un elemento DOM en la vista previa">⌖ Inspeccionar</button>
             <span class="metric-chip" id="artFpsBadge" title="FPS en vivo del iframe">— FPS</span>
             <button class="btn xs" id="artReloadBtn" title="Recargar vista previa">↻</button>
             <button class="btn xs primary" id="artHarnessBtn" title="Review Agent SSE (9 tools) + Studio Harness">⚡ Pulir / Reparar</button>
@@ -1320,6 +1351,15 @@
     'Rápido': 'Fast',
     'Equilibrado': 'Balanced',
     'Iterar sobre artefacto actual': 'Iterate on current artifact',
+    '⌖ Inspeccionar': '⌖ Inspect',
+    'Inspeccionando…': 'Inspecting…',
+    'Elemento seleccionado:': 'Selected element:',
+    'Usar en Review': 'Use in Review',
+    'Compactar sesiones': 'Compact sessions',
+    'Mic': 'Mic',
+    'Grabando…': 'Recording…',
+    'Transcribiendo…': 'Transcribing…',
+    'Almacenamiento local lleno: algunas sesiones antiguas no pudieron guardarse.': 'Local storage full: older sessions could not be saved.',
     '+ Imagen': '+ Image',
     '■ Detener': '■ Stop',
     'Enviar': 'Send',
@@ -1704,6 +1744,12 @@
     consoleEntries: [],
     iframeErrors: [],
     artifactVersions: [],
+    pickerActive: false,
+    pickedElement: null,
+    storageQuotaExceeded: false,
+    micRecording: false,
+    micRecorder: null,
+    micChunks: [],
     activeVersionIdx: -1,
     reference_assets: [],
     autoHarnessTimer: null,
@@ -1783,8 +1829,76 @@
     }
   }
 
+  function isQuotaError(err) {
+    if (!err) return false;
+    return err.name === 'QuotaExceededError'
+      || err.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+      || err.code === 22
+      || err.code === 1014;
+  }
+
+  function showStorageQuotaWarning(detail) {
+    state.storageQuotaExceeded = true;
+    const banner = $('storageQuotaBanner');
+    const msg = $('storageQuotaMsg');
+    if (msg && detail) msg.textContent = detail;
+    if (banner) banner.classList.remove('hidden');
+  }
+
+  function hideStorageQuotaWarning() {
+    state.storageQuotaExceeded = false;
+    const banner = $('storageQuotaBanner');
+    if (banner) banner.classList.add('hidden');
+  }
+
+  function compactOldSessionsForQuota(sessions) {
+    if (!Array.isArray(sessions)) return sessions;
+    const activeId = state.currentSessionId;
+    return sessions.slice(0, 20).map((s, idx) => {
+      if (!s || s.id === activeId) return s;
+      const slimMsgs = (s.messages || []).slice(-16).map((m) => {
+        if (!m) return m;
+        const copy = Object.assign({}, m);
+        if (Array.isArray(copy.images) && copy.images.length) copy.images = [];
+        if (typeof copy.content === 'string' && copy.content.length > 6000) {
+          copy.content = copy.content.slice(0, 6000) + '\n…[compactado por cuota]';
+        }
+        return copy;
+      });
+      const slimArts = idx < 5 && Array.isArray(s.artifacts) ? s.artifacts.slice(-1) : [];
+      return Object.assign({}, s, { messages: slimMsgs, artifacts: slimArts });
+    });
+  }
+
   function safeStorageSet(key, val) {
-    try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
+    const serialized = JSON.stringify(val);
+    try {
+      localStorage.setItem(key, serialized);
+      if (state.storageQuotaExceeded && key === STORAGE_SESSIONS) hideStorageQuotaWarning();
+      return { ok: true, compacted: false };
+    } catch (err) {
+      if (isQuotaError(err)) {
+        if (key === STORAGE_SESSIONS && Array.isArray(val)) {
+          const compacted = compactOldSessionsForQuota(val);
+          try {
+            localStorage.setItem(key, JSON.stringify(compacted));
+            state.sessions = compacted;
+            showStorageQuotaWarning(t(
+              'Cuota de almacenamiento alcanzada: se compactaron sesiones antiguas para preservar tu trabajo actual.',
+              'Browser storage quota reached: older sessions were compacted to preserve your current work.'
+            ));
+            return { ok: true, compacted: true };
+          } catch {}
+        }
+        showStorageQuotaWarning(t(
+          'Almacenamiento local lleno (QuotaExceededError): exporta tus artefactos o pulsa «Compactar sesiones».',
+          'Local storage is full (QuotaExceededError): export artifacts or click "Compact sessions".'
+        ));
+        try { showToast(t('Aviso: almacenamiento local lleno', 'Warning: local storage full')); } catch {}
+        return { ok: false, quotaExceeded: true };
+      }
+      return { ok: false, error: String(err && err.message || err) };
+    }
   }
 
   function uid(prefix) {
@@ -3564,6 +3678,17 @@ function buildIframeTelemetryScript(runId) {
     'var img="",hasCanvas=false,canvasBlank=false,clickedStart=false,overlayStillVisible=false;' +
     'try{var c=document.querySelector("canvas");if(c&&c.width>0&&c.height>0){hasCanvas=true;try{img=c.toDataURL("image/png");var ctx=c.getContext("2d");if(ctx){var px=ctx.getImageData(0,0,Math.min(32,c.width),Math.min(32,c.height)).data;var sum=0;for(var i=0;i<px.length;i+=4){sum+=px[i]+px[i+1]+px[i+2];}canvasBlank=(sum===0);}}catch(e){}}}' +
     'catch(e){}post({type:"probe_result",reqId:d.reqId,image_data_url:img,interaction:{hasCanvas:hasCanvas,canvasBlank:canvasBlank,clickedStart:clickedStart,overlayStillVisible:overlayStillVisible}});});' +
+    '(function(){' +
+    'var active=false,box=null,lbl=null;' +
+    'function ensureOv(){if(box)return;box=document.createElement("div");box.setAttribute("data-apex-picker-ui","1");box.style.cssText="position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #38bdf8;background:rgba(56,189,248,0.14);border-radius:4px;display:none;box-sizing:border-box;";lbl=document.createElement("div");lbl.setAttribute("data-apex-picker-ui","1");lbl.style.cssText="position:fixed;pointer-events:none;z-index:2147483647;background:#0f172a;color:#e0f2fe;font:600 11px/1.2 monospace;padding:2px 6px;border-radius:4px;border:1px solid #38bdf8;display:none;white-space:nowrap;";document.documentElement.appendChild(box);document.documentElement.appendChild(lbl);}' +
+    'function hideOv(){if(box)box.style.display="none";if(lbl)lbl.style.display="none";}' +
+    'function cssSel(el){if(!el||!el.tagName)return"";var t=el.tagName.toLowerCase();if(el.id)return t+"#"+el.id;var c=typeof el.className==="string"?el.className.trim().split(/\\s+/).filter(Boolean).slice(0,2).join("."):"";var base=c?(t+"."+c):t;var p=el.parentElement;if(!p)return base;var sibs=[].slice.call(p.children).filter(function(x){return x.tagName===el.tagName;});if(sibs.length>1){base+=":nth-of-type("+(sibs.indexOf(el)+1)+")";}return p.id?(p.tagName.toLowerCase()+"#"+p.id+" > "+base):base;}' +
+    'function onMove(ev){if(!active)return;var el=ev.target;if(!el||el.getAttribute&&el.getAttribute("data-apex-picker-ui"))return;ensureOv();var r=el.getBoundingClientRect();box.style.left=r.left+"px";box.style.top=r.top+"px";box.style.width=r.width+"px";box.style.height=r.height+"px";box.style.display="block";lbl.textContent=cssSel(el)+" "+Math.round(r.width)+"x"+Math.round(r.height);lbl.style.left=Math.max(4,r.left)+"px";lbl.style.top=Math.max(4,r.top-22)+"px";lbl.style.display="block";}' +
+    'function onClick(ev){if(!active)return;var el=ev.target;if(!el||el.getAttribute&&el.getAttribute("data-apex-picker-ui"))return;ev.preventDefault();ev.stopPropagation();active=false;hideOv();var r=el.getBoundingClientRect();var cs=getComputedStyle(el);post({type:"element_picked",selector:cssSel(el),tag:el.tagName.toLowerCase(),text:String(el.innerText||"").replace(/\\s+/g," ").trim().slice(0,90),rect:{x:Math.round(r.left),y:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height)},styles:{color:cs.color,bg:cs.backgroundColor,fontSize:cs.fontSize},snippet:String(el.outerHTML||"").replace(/\\s+/g," ").slice(0,220)});}' +
+    'function onKey(ev){if(active&&ev.key==="Escape"){active=false;hideOv();post({type:"picker_cancelled"});}}' +
+    'document.addEventListener("mousemove",onMove,true);document.addEventListener("click",onClick,true);document.addEventListener("keydown",onKey,true);' +
+    'window.addEventListener("message",function(ev){var d=ev.data;if(!d||!d.__apexPicker)return;active=!!d.enabled;if(!active)hideOv();else ensureOv();post({type:"picker_state",active:active});});' +
+    '})();' +
     '})();'
   );
 }
@@ -3720,6 +3845,8 @@ function stripDataUrlPrefix(dataUrl) {
     updateRuntimeBadge();
     renderReferenceAssets();
     if ($('artFpsBadge')) $('artFpsBadge').textContent = art ? '… FPS' : '— FPS';
+    state.pickerActive = false;
+    if ($('artPickerBtn')) { $('artPickerBtn').classList.remove('active'); $('artPickerBtn').textContent = tr('⌖ Inspeccionar'); }
     if (frame) frame.srcdoc = buildSandboxedDoc(art);
     syncViewportSize();
   }
@@ -3741,6 +3868,174 @@ function stripDataUrlPrefix(dataUrl) {
       wrap.classList.remove('framed');
       frame.style.width = '100%';
     }
+  }
+
+  function setPickerActive(enabled) {
+    state.pickerActive = !!enabled;
+    const btn = $('artPickerBtn');
+    if (btn) {
+      btn.classList.toggle('active', state.pickerActive);
+      btn.textContent = state.pickerActive ? tr('Inspeccionando…') : tr('⌖ Inspeccionar');
+    }
+    const frame = $('artFrame');
+    if (frame && frame.contentWindow && typeof frame.contentWindow.postMessage === 'function') {
+      try { frame.contentWindow.postMessage({ __apexPicker: true, enabled: state.pickerActive }, '*'); } catch {}
+    }
+  }
+
+  function renderPickedElement() {
+    const bar = $('pickedElemBar');
+    const selEl = $('pickedElemSel');
+    const metaEl = $('pickedElemMeta');
+    const pe = state.pickedElement;
+    if (!bar) return;
+    if (!pe) {
+      bar.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+    if (selEl) selEl.textContent = pe.selector || pe.tag || '';
+    if (metaEl && pe.rect) {
+      metaEl.textContent = `${pe.rect.w}×${pe.rect.h}px @ (${pe.rect.x},${pe.rect.y})`;
+    }
+  }
+
+  function formatPickedElementTag(pe) {
+    if (!pe) return '';
+    const r = pe.rect || {};
+    return `[DOM ${pe.selector} (${r.w || 0}x${r.h || 0}@${r.x || 0},${r.y || 0}) html="${String(pe.snippet || '').slice(0, 140)}"]`;
+  }
+
+  async function maybeConvertBlobToWav16k(blob) {
+    if (!blob) return { blob, filename: 'dictation.wav' };
+    const t0 = String(blob.type || '').toLowerCase();
+    if (t0.includes('wav')) return { blob, filename: 'dictation.wav' };
+    if (t0.includes('mp4') || t0.includes('m4a')) return { blob, filename: 'dictation.m4a' };
+    // Decode WebM/Opus in browser via Web Audio API into 16 kHz mono PCM WAV (zero ffmpeg dependency)
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC && typeof blob.arrayBuffer === 'function') {
+        const ac = new AC();
+        try {
+          const arr = await blob.arrayBuffer();
+          const decoded = await ac.decodeAudioData(arr.slice(0));
+          const targetSr = 16000;
+          const srcData = decoded.getChannelData(0);
+          const ratio = decoded.sampleRate / targetSr;
+          const outLen = Math.max(1, Math.floor(srcData.length / ratio));
+          const buf = new ArrayBuffer(44 + outLen * 2);
+          const dv = new DataView(buf);
+          const wStr = (off, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); };
+          wStr(0, 'RIFF'); dv.setUint32(4, 36 + outLen * 2, true); wStr(8, 'WAVE');
+          wStr(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true);
+          dv.setUint16(22, 1, true); dv.setUint32(24, targetSr, true); dv.setUint32(28, targetSr * 2, true);
+          dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); wStr(36, 'data'); dv.setUint32(40, outLen * 2, true);
+          for (let i = 0; i < outLen; i++) {
+            const s = Math.max(-1, Math.min(1, srcData[Math.min(srcData.length - 1, Math.floor(i * ratio))] || 0));
+            dv.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+          }
+          return { blob: new Blob([buf], { type: 'audio/wav' }), filename: 'dictation.wav' };
+        } finally {
+          try { await ac.close(); } catch {}
+        }
+      }
+    } catch {}
+    return { blob, filename: t0.includes('ogg') ? 'dictation.ogg' : 'dictation.webm' };
+  }
+
+  async function transcribeAudioBlob(blob) {
+    const btn = $('micBtn');
+    if (btn) { btn.disabled = true; btn.textContent = tr('Transcribiendo…'); }
+    try {
+      const prepared = await maybeConvertBlobToWav16k(blob);
+      const fd = new FormData();
+      fd.append('file', prepared.blob, prepared.filename);
+      fd.append('model', 'cohere-transcribe-2.0-nano');
+      fd.append('language', 'auto');
+      const r = await fetch('/v1/audio/transcriptions', { method: 'POST', body: fd });
+      if (!r.ok) {
+        const msg = (r.status === 404 || r.status === 501 || r.status === 503)
+          ? t('Dictado local no disponible (/v1/audio/transcriptions)', 'Local dictation unavailable (/v1/audio/transcriptions)')
+          : `${t('Error de transcripción', 'Transcription error')} (HTTP ${r.status})`;
+        showToast(msg);
+        return { ok: false, status: r.status };
+      }
+      const data = await r.json();
+      const txt = String((data && data.text) || '').trim();
+      if (txt && $('promptInput')) {
+        const inp = $('promptInput');
+        inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + txt;
+        inp.focus();
+      }
+      return { ok: true, text: txt, language: data && data.language };
+    } catch (err) {
+      showToast(t('No se pudo transcribir el audio local', 'Could not transcribe local audio'));
+      return { ok: false, error: String(err && err.message || err) };
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = tr('Mic'); btn.classList.remove('mic-recording'); }
+    }
+  }
+
+  async function toggleVoiceDictation() {
+    const btn = $('micBtn');
+    if (state.micRecording && state.micRecorder) {
+      state.micRecording = false;
+      try { state.micRecorder.stop(); } catch {}
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showToast(t('Grabación de audio no disponible en este navegador', 'Audio recording unavailable in this browser'));
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      state.micChunks = [];
+      let recOpts = {};
+      if (typeof MediaRecorder.isTypeSupported === 'function') {
+        for (const cand of ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm']) {
+          if (MediaRecorder.isTypeSupported(cand)) { recOpts = { mimeType: cand }; break; }
+        }
+      }
+      const rec = new MediaRecorder(stream, recOpts);
+      state.micRecorder = rec;
+      state.micRecording = true;
+      if (btn) { btn.classList.add('mic-recording'); btn.textContent = tr('Grabando…'); }
+      rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) state.micChunks.push(ev.data); };
+      rec.onstop = async () => {
+        try { stream.getTracks().forEach((tr) => tr.stop()); } catch {}
+        state.micRecorder = null;
+        state.micRecording = false;
+        const blob = new Blob(state.micChunks, { type: rec.mimeType || recOpts.mimeType || 'audio/webm' });
+        state.micChunks = [];
+        if (blob.size > 0) await transcribeAudioBlob(blob);
+        else if (btn) { btn.classList.remove('mic-recording'); btn.textContent = tr('Mic'); }
+      };
+      rec.start();
+    } catch (err) {
+      state.micRecording = false;
+      if (btn) { btn.classList.remove('mic-recording'); btn.textContent = tr('Mic'); }
+      showToast(t('Permiso de micrófono denegado o no disponible', 'Microphone permission denied or unavailable'));
+    }
+  }
+
+  function updateResourceMeter(snap) {
+    const sess = currentSession();
+    const chars = (sess && Array.isArray(sess.messages))
+      ? sess.messages.reduce((acc, m) => acc + String((m && m.content) || '').length, 0)
+      : 0;
+    const estTokens = Math.round(chars / 3.8);
+    const u = (snap && snap.unified) || (state.lastTelemetry && state.lastTelemetry.unified) || {};
+    const ctxMax = Number(u.context_window || u.max_context || 65536) || 65536;
+    const ctxPct = Math.min(100, Math.round((estTokens / ctxMax) * 1000) / 10);
+    if ($('rmCtxVal')) $('rmCtxVal').textContent = `${ctxPct.toFixed(1)}% (${estTokens}t)`;
+    const tps = Number(u.live_tps || 0);
+    if ($('rmTpsVal')) $('rmTpsVal').textContent = tps > 0 ? `${tps.toFixed(1)} tok/s` : '— tok/s';
+    const hitRaw = (u.prefix_hit_ratio !== undefined && u.prefix_hit_ratio !== null)
+      ? Number(u.prefix_hit_ratio)
+      : (u.cache_hit_pct !== undefined ? Number(u.cache_hit_pct) / 100 : null);
+    if ($('rmCacheVal')) $('rmCacheVal').textContent = (hitRaw !== null && !Number.isNaN(hitRaw)) ? `${Math.round(hitRaw * 100)}%` : '—';
+    const wall = Number(u.last_wall_sec || 0);
+    if ($('rmWallVal')) $('rmWallVal').textContent = wall > 0 ? `${wall.toFixed(1)}s` : '—';
   }
 
   function pushConsoleEntry(level, text) {
@@ -4718,6 +5013,7 @@ function stripDataUrlPrefix(dataUrl) {
     // Level 2: KV / Zero-Copy breakdown
     if ($('kvWeights')) $('kvWeights').textContent = `${Number(mem.weights_gb || 0).toFixed(1)} GB`;
     if ($('kvPool')) $('kvPool').textContent = `${Number(mem.pool_kv_gb || 0).toFixed(2)} GB`;
+    updateResourceMeter(snap);
     if ($('kvPeak')) $('kvPeak').textContent = `${Number(mem.peak_gb || 0).toFixed(1)} GB`;
     if ($('kvPrefixTokens')) $('kvPrefixTokens').textContent = String(mem.prefix_cached_tokens || 0);
     if ($('kvPrefixHit')) $('kvPrefixHit').textContent = Math.round(Number(mem.prefix_hit_ratio || 0) * 100) + '%';
@@ -5261,6 +5557,24 @@ print(resp.choices[0].message.content)`;
       b.addEventListener('click', () => { state.viewport = b.dataset.vp; syncViewportSize(); });
     });
     if ($('artReloadBtn')) $('artReloadBtn').addEventListener('click', () => { state.consoleEntries = []; renderArtifactPane(); renderConsole(); });
+    if ($('artPickerBtn')) $('artPickerBtn').addEventListener('click', () => {
+      if (!currentArtifact()) { showToast(t('No hay artefacto activo para inspeccionar', 'No active artifact to inspect')); return; }
+      setPickerActive(!state.pickerActive);
+    });
+    if ($('pickedElemClearBtn')) $('pickedElemClearBtn').addEventListener('click', () => { state.pickedElement = null; renderPickedElement(); });
+    if ($('pickedElemUseReviewBtn')) $('pickedElemUseReviewBtn').addEventListener('click', () => {
+      if (!state.pickedElement) return;
+      const inp = $('reviewInstrInput');
+      const tag = formatPickedElementTag(state.pickedElement);
+      if (inp) { inp.value = (inp.value ? inp.value + ' ' : '') + tag; inp.focus(); }
+    });
+    if ($('storageCompactBtn')) $('storageCompactBtn').addEventListener('click', () => {
+      state.sessions = compactOldSessionsForQuota(state.sessions);
+      const res = safeStorageSet(STORAGE_SESSIONS, state.sessions);
+      if (res && res.ok) { hideStorageQuotaWarning(); showToast(t('Sesiones compactadas correctamente', 'Sessions compacted successfully')); }
+    });
+    if ($('storageDismissBtn')) $('storageDismissBtn').addEventListener('click', () => hideStorageQuotaWarning());
+    if ($('micBtn')) $('micBtn').addEventListener('click', () => toggleVoiceDictation());
     if ($('artAuditBtn')) $('artAuditBtn').addEventListener('click', () => runVisualAudit(false));
     if ($('artReviewBtn')) $('artReviewBtn').addEventListener('click', () => runReviewSession('auto_verify', ($('reviewInstrInput') && $('reviewInstrInput').value || '').trim()));
     if ($('reviewApplyBtn')) $('reviewApplyBtn').addEventListener('click', () => {
@@ -5331,6 +5645,22 @@ print(resp.choices[0].message.content)`;
         const fn = state.probeWaiters[d.reqId];
         delete state.probeWaiters[d.reqId];
         fn(d);
+      } else if (d.type === 'element_picked') {
+        state.pickerActive = false;
+        if ($('artPickerBtn')) { $('artPickerBtn').classList.remove('active'); $('artPickerBtn').textContent = tr('⌖ Inspeccionar'); }
+        state.pickedElement = { selector: d.selector, tag: d.tag, text: d.text, rect: d.rect, styles: d.styles, snippet: d.snippet };
+        renderPickedElement();
+        if ($('iterateArtifactChk')) $('iterateArtifactChk').checked = true;
+        const pInp = $('promptInput');
+        if (pInp) {
+          const tag = formatPickedElementTag(state.pickedElement);
+          if (!pInp.value.includes(d.selector)) {
+            pInp.value = (pInp.value.trim() ? pInp.value.trim() + ' ' : '') + tag + ' ';
+          }
+          pInp.focus();
+        }
+      } else if (d.type === 'picker_cancelled') {
+        setPickerActive(false);
       }
     });
 
@@ -5492,7 +5822,7 @@ print(resp.choices[0].message.content)`;
     const next = (lang === 'en') ? 'en' : 'es';
     currentLang = next;
     state.lang = next;
-    try { localStorage.setItem(STORAGE_LANG_KEY, next); } catch {}
+    try { localStorage.setItem(STORAGE_LANG_KEY, next); } catch (err) { if (isQuotaError(err)) showStorageQuotaWarning(t('Almacenamiento local lleno al guardar idioma.', 'Local storage full while saving language.')); }
     try { document.documentElement.lang = next; } catch {}
     document.querySelectorAll('.lang-btn[data-lang]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.lang === next);
@@ -5543,6 +5873,10 @@ print(resp.choices[0].message.content)`;
     swarmMemberAction,
     handleSwarmSSEEvent,
     applyTelemetrySnapshot,
+    safeStorageSet,
+    setPickerActive,
+    updateResourceMeter,
+    transcribeAudioBlob,
     loadConfig,
     saveConfig,
     runStackAction,

@@ -25,6 +25,25 @@ final class StackController: ObservableObject {
     }() {
         didSet { UserDefaults.standard.set(selectedHarnessBackend.rawValue, forKey: "apex_harness_backend") }
     }
+    @Published var harnessPermissionPolicy: HarnessPermissionPolicy = {
+        if let raw = UserDefaults.standard.string(forKey: "apex_harness_permission_policy"),
+           let parsed = HarnessPermissionPolicy(rawValue: raw) {
+            return parsed
+        }
+        return .workspaceSafe
+    }() {
+        didSet {
+            UserDefaults.standard.set(harnessPermissionPolicy.rawValue, forKey: "apex_harness_permission_policy")
+            let policy = harnessPermissionPolicy
+            let sessions = Array(harnessSessions.values)
+            Task {
+                for s in sessions { await s.setPermissionPolicy(policy) }
+            }
+        }
+    }
+    @Published var pendingPermissionRequest: HarnessPermissionRequest? = nil
+    @Published var lastACPQuotaStatus: HarnessQuotaStatus? = nil
+    private var pendingPermissionContinuation: CheckedContinuation<HarnessPermissionDecision, Never>? = nil
     @Published var selectedComputeDepth: ApexComputeDepth = {
         if let raw = UserDefaults.standard.string(forKey: "apex_compute_depth"),
            let parsed = ApexComputeDepth(rawValue: raw) {
@@ -426,13 +445,40 @@ final class StackController: ObservableObject {
         }
     }
 
+    private lazy var telemetrySSESession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 300
+        cfg.timeoutIntervalForResource = 0
+        cfg.waitsForConnectivity = false
+        return URLSession(configuration: cfg)
+    }()
+
+    func requestHarnessPermission(_ req: HarnessPermissionRequest) async -> HarnessPermissionDecision {
+        // If another prompt is already waiting, deny the overlapping one safely rather than leaking continuations.
+        if let existing = pendingPermissionContinuation {
+            existing.resume(returning: .deny())
+            pendingPermissionContinuation = nil
+        }
+        pendingPermissionRequest = req
+        return await withCheckedContinuation { cont in
+            self.pendingPermissionContinuation = cont
+        }
+    }
+
+    func resolvePendingPermission(_ decision: HarnessPermissionDecision) {
+        let cont = pendingPermissionContinuation
+        pendingPermissionContinuation = nil
+        pendingPermissionRequest = nil
+        cont?.resume(returning: decision)
+    }
+
     private func consumeTelemetryStream() async {
         guard let url = URL(string: "\(proxyBaseURL)/v1/apex/telemetry/stream") else { return }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 3
+        request.timeoutInterval = 300
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         do {
-            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            let (bytes, response) = try await telemetrySSESession.bytes(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200,
                   http.mimeType == "text/event-stream" else { return }
             let decoder = JSONDecoder()

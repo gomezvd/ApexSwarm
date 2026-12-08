@@ -5,6 +5,7 @@ import ast
 import asyncio
 from collections import Counter
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -337,6 +338,399 @@ except ImportError:
     )
 
 
+
+# ===========================================================================
+# R&D 2026-12 TTC Frontier Primitives (T1–T4)
+# ===========================================================================
+
+class DMTDStagnationGuard:
+    """D-MTD Anti-Livelock & Wall-Deadline Circuit-Breaker (arXiv:2612.09306).
+
+    Prevents delegation/verification livelock and hard client TimeoutError empty outputs:
+    - Tracks best verified partial candidate and test-pass progress across rounds.
+    - Signals `"rotate"` on 1st stagnant round (strategy/family rotation).
+    - Signals `"commit"` on >=2 consecutive stagnant rounds OR when <15% wall budget remains,
+      guaranteeing a clean partial/best commit rather than an empty timeout crash.
+    """
+
+    def __init__(
+        self,
+        *,
+        wall_deadline_sec: float = 540.0,
+        max_stagnant_rounds: int = 2,
+        reserve_frac: float = 0.15,
+        enabled: bool = True,
+    ) -> None:
+        self.wall_deadline_sec = max(0.0, float(wall_deadline_sec))
+        self.max_stagnant_rounds = max(1, int(max_stagnant_rounds))
+        self.reserve_frac = min(0.45, max(0.02, float(reserve_frac)))
+        self.enabled = bool(enabled)
+        self.started_at = time.monotonic()
+        self.best_score: tuple = ()
+        self.best_candidate: str = ""
+        self.stagnant_rounds: int = 0
+        self.rotations: int = 0
+        self.last_diff_sig: str = ""
+
+    def elapsed_sec(self) -> float:
+        return max(0.0, time.monotonic() - self.started_at)
+
+    def remaining_sec(self) -> float:
+        if self.wall_deadline_sec <= 0:
+            return float("inf")
+        return max(0.0, self.wall_deadline_sec - self.elapsed_sec())
+
+    def remaining_frac(self) -> float:
+        if self.wall_deadline_sec <= 0:
+            return 1.0
+        return max(0.0, self.remaining_sec() / self.wall_deadline_sec)
+
+    def in_reserve_window(self) -> bool:
+        if not self.enabled or self.wall_deadline_sec <= 0:
+            return False
+        return self.remaining_frac() <= self.reserve_frac
+
+    def record_round(
+        self,
+        score_key: tuple | int | float,
+        candidate: str,
+        *,
+        diff_sig: str = "",
+    ) -> str:
+        """Record round progress and return `'continue'`, `'rotate'`, or `'commit'`."""
+        norm_key = score_key if isinstance(score_key, tuple) else (score_key,)
+        if candidate and (not self.best_candidate or norm_key > self.best_score):
+            self.best_score = norm_key
+            self.best_candidate = candidate
+            self.stagnant_rounds = 0
+            self.last_diff_sig = diff_sig
+            return "commit" if self.in_reserve_window() else "continue"
+
+        if not self.enabled:
+            return "continue"
+
+        # No strict improvement in score_key (or identical diff_sig)
+        self.stagnant_rounds += 1
+        if self.in_reserve_window() or self.stagnant_rounds >= self.max_stagnant_rounds:
+            return "commit"
+        self.rotations += 1
+        return "rotate"
+
+
+_MULTIFILE_HDR_LINE_RE = re.compile(
+    r"^\s*(?:#\s*===\s*FILE:\s*(?P<p1>.+?)\s*===|===\s*FILE:\s*(?P<p2>.+?)\s*===|"
+    r"#\s*File:\s*(?P<p3>.+?)\s*|###\s*(?P<p4>[A-Za-z0-9_./-]+\.[A-Za-z0-9_]+)\s*)$"
+)
+
+
+def reconcile_multifile_patch_headers(prompt: str, patch_text: str) -> tuple[str, bool]:
+    """State-vs-Source Output Contract Guard (arXiv:2612.11030 + 2612.04609) for multi-file patches.
+
+    When `<problem>` explicitly specifies bare `FILE: <filename>` headers (without `# === FILE:`),
+    normalizes `# === FILE: path ===` / `=== FILE: path ===` / `# File: path` headers to `FILE: path`
+    while leaving all `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` blocks untouched.
+    """
+    if not prompt or not patch_text:
+        return patch_text, False
+    # Only convert when prompt explicitly specifies bare `FILE:` and does NOT ask for `# === FILE:`
+    asks_comment_triple = "# === FILE:" in prompt or "=== FILE:" in prompt
+    asks_bare_file = bool(
+        re.search(r"`FILE:\s*<|FILE:\s*<[a-zA-Z0-9_.-]+>|^\s*FILE:\s*[A-Za-z0-9_./-]+\.[a-zA-Z0-9]+", prompt, re.M)
+    )
+    if not asks_bare_file or asks_comment_triple:
+        return patch_text, False
+
+    changed = False
+    out_lines: list[str] = []
+    in_block = False
+    for line in patch_text.splitlines():
+        st = line.strip()
+        if st.startswith("<<<<<<< SEARCH"):
+            in_block = True
+            out_lines.append(line)
+            continue
+        if st.startswith(">>>>>>> REPLACE"):
+            in_block = False
+            out_lines.append(line)
+            continue
+        if not in_block:
+            m = _MULTIFILE_HDR_LINE_RE.match(line)
+            if m:
+                path_s = (m.group("p1") or m.group("p2") or m.group("p3") or m.group("p4") or "").strip().strip("`")
+                if path_s:
+                    out_lines.append(f"FILE: {path_s}")
+                    changed = True
+                    continue
+        out_lines.append(line)
+    return ("\n".join(out_lines) + ("\n" if patch_text.endswith("\n") else ""), changed)
+
+
+def f2r_should_stop(
+    cluster_counts: dict[str, int],
+    *,
+    m_repeat: int = 2,
+    require_cross_family: bool = False,
+    cluster_families: dict[str, set[str]] | None = None,
+    blocked_keys: set[str] | None = None,
+) -> tuple[bool, str | None]:
+    """First-to-Repeat Sampling (F2R, arXiv:2612.08857): stop the instant a valid cluster hits m_repeat."""
+    if not cluster_counts or m_repeat <= 0:
+        return False, None
+    blocked = blocked_keys or set()
+    best_key: str | None = None
+    best_cnt = 0
+    for key, cnt in cluster_counts.items():
+        if not key or key in blocked or _is_suspicious_empty_zero_json(key):
+            continue
+        if cnt < m_repeat:
+            continue
+        if require_cross_family and cluster_families is not None:
+            if len(cluster_families.get(key, set())) < 2:
+                continue
+        if cnt > best_cnt:
+            best_cnt = cnt
+            best_key = key
+    return (best_key is not None), best_key
+
+
+def marginal_gain_should_continue(
+    sample_count: int,
+    vote_margin: int,
+    latest_agrees_with_leader: bool,
+    mean_tokens_per_sample: float,
+    *,
+    min_gain_per_ktok: float = 0.035,
+) -> tuple[bool, float]:
+    """3-Feature Marginal-Gain Budgeted Self-Consistency Gate (arXiv:2612.10487).
+
+    Strictly uses ONLY the 3 paper-validated features (sample_count, vote_margin,
+    latest_agrees_with_leader) divided by running token-cost forecast to avoid the
+    10-feature overfitting penalty demonstrated on 20/24 transfer targets.
+    """
+    n = max(1, int(sample_count))
+    margin = max(0, int(vote_margin))
+    # One-step leader-flip probability * conditional accuracy benefit
+    base_flip = 0.14 if latest_agrees_with_leader else 0.35
+    p_flip = base_flip * math.exp(-0.65 * margin) / math.sqrt(n)
+    cond_benefit = 0.55 if margin <= 1 else (0.30 if margin == 2 else 0.12)
+    expected_gain = p_flip * cond_benefit
+    ktok_cost = max(0.25, float(mean_tokens_per_sample or 512.0) / 1000.0)
+    mg_per_ktok = expected_gain / ktok_cost
+    return (mg_per_ktok >= float(min_gain_per_ktok)), round(mg_per_ktok, 6)
+
+
+class HedgeCounterexampleBank:
+    """Cumulative Counterexample Regression Bank (Hedge, arXiv:2612.10817).
+
+    Stores every discovered counterexample (public I/O, brute-oracle pairs, coverage-fuzz tests,
+    DiffProbe inputs) and verifies every candidate repair against ALL stored counterexamples
+    so fixing CE #k can never silently regress CE #1..k-1.
+    """
+
+    def __init__(self) -> None:
+        self.stdio_pairs: list[tuple[str, str]] = []  # (stdin, expected_stdout)
+        self.assert_suites: list[str] = []
+        self._seen_stdio: set[tuple[str, str]] = set()
+        self._seen_suites: set[str] = set()
+
+    def add_stdio_ce(self, inp: str, expected: str) -> None:
+        key = (inp, expected)
+        if key not in self._seen_stdio:
+            self._seen_stdio.add(key)
+            self.stdio_pairs.append(key)
+
+    def add_suite_ce(self, suite: str) -> None:
+        s = (suite or "").strip()
+        if s and s not in self._seen_suites:
+            self._seen_suites.add(s)
+            self.assert_suites.append(s)
+
+    def count(self) -> int:
+        return len(self.stdio_pairs) + len(self.assert_suites)
+
+    def verify_sync(self, candidate_src: str, *, timeout: int = 4) -> tuple[int, int, list[str]]:
+        """Execute `candidate_src` against ALL stored counterexamples; return (passed, total, fail_notes)."""
+        passed = 0
+        total = 0
+        fails: list[str] = []
+        for idx, (inp, exp) in enumerate(self.stdio_pairs):
+            total += 1
+            proc = apex_sandbox.execute(candidate_src, node=None, timeout=timeout, input_text=inp)
+            got_l = [ln.rstrip() for ln in (proc.stdout or "").strip().splitlines()]
+            exp_l = [ln.rstrip() for ln in exp.strip().splitlines()]
+            if proc.returncode == 0 and got_l == exp_l:
+                passed += 1
+            else:
+                fails.append(f"CE-stdio#{idx + 1}: expected={exp.strip()[:80]!r}, got={(proc.stdout or '').strip()[:80]!r}")
+        for idx, suite in enumerate(self.assert_suites):
+            total += 1
+            src_full = candidate_src + "\n\n" + suite + "\nprint('APEX_CE_OK')\n"
+            if "from __future__ import annotations" not in candidate_src:
+                src_full = "from __future__ import annotations\n" + src_full
+            proc = apex_sandbox.execute(src_full, node=None, timeout=timeout)
+            if proc.returncode == 0 and (proc.stdout or "").rstrip().endswith("APEX_CE_OK"):
+                passed += 1
+            else:
+                fails.append(f"CE-suite#{idx + 1}: {(proc.stderr or 'failed').strip().splitlines()[-1][:100]}")
+        return passed, total, fails
+
+
+class FolioBranchLedger:
+    """Defeasible Nogoods & Shared Lemmas Ledger (Folio, arXiv:2612.10848).
+
+    - Fallible LLM verifier rejections become *defeasible* nogoods (frozen, retractable on audit).
+    - Verified passing checks become shared *lemmas* reused across cross-family lanes.
+    - Two-watched-term indexing avoids O(N*M) entailment checks.
+    """
+
+    def __init__(self) -> None:
+        self.lemmas: list[tuple[str, str]] = []  # (tag, summary)
+        self.nogoods: dict[str, dict] = {}  # ng_id -> {sig, watched, frozen_branches, retracted}
+        self._watch_index: dict[str, set[str]] = {}
+
+    def add_lemma(self, tag: str, summary: str) -> None:
+        s = summary.strip()[:160]
+        if s and all(ex != s for _, ex in self.lemmas) and len(self.lemmas) < 8:
+            self.lemmas.append((tag, s))
+
+    def add_nogood(self, ng_id: str, error_sig: str, watched_terms: list[str], branch_id: str = "") -> None:
+        terms = [t.lower().strip() for t in watched_terms if t and t.strip()][:2]
+        entry = self.nogoods.setdefault(
+            ng_id,
+            {"sig": error_sig[:180], "watched": terms, "frozen_branches": set(), "retracted": False},
+        )
+        if branch_id:
+            entry["frozen_branches"].add(branch_id)
+        for wt in terms:
+            self._watch_index.setdefault(wt, set()).add(ng_id)
+
+    def retract_nogood(self, ng_id: str) -> list[str]:
+        entry = self.nogoods.get(ng_id)
+        if not entry or entry["retracted"]:
+            return []
+        entry["retracted"] = True
+        return sorted(entry["frozen_branches"])
+
+    def matching_active_nogoods(self, text: str) -> list[str]:
+        low = (text or "").lower()
+        hits: list[str] = []
+        checked: set[str] = set()
+        for wt, ng_ids in self._watch_index.items():
+            if wt in low:
+                for ng_id in ng_ids:
+                    if ng_id in checked:
+                        continue
+                    checked.add(ng_id)
+                    entry = self.nogoods[ng_id]
+                    if entry["retracted"]:
+                        continue
+                    if all(w in low for w in entry["watched"]):
+                        hits.append(ng_id)
+        return hits
+
+    def render_lemmas(self, max_items: int = 4) -> str:
+        if not self.lemmas:
+            return ""
+        lines = [f"- [{tag}] {txt}" for tag, txt in self.lemmas[:max_items]]
+        return "Verified shared lemmas:\n" + "\n".join(lines)
+
+
+def build_sparse_ring_blackboards(
+    observations: list[str],
+    n_lanes: int,
+    *,
+    k_neighbors: int = 2,
+    max_islands: int = 3,
+    max_chars: int = 900,
+) -> list[str]:
+    """Sparse Ring-Island Visibility for Multi-Lane Swarms (arXiv:2612.10221).
+
+    Replaces global full-visibility blackboard broadcast (which causes 2x faster premature herding
+    and local-grader overfitting spread) with sparse k-neighbor island views capped to <=max_islands
+    distinct prefix strings so Radix/Splash KV caches stay warm while keeping lineages diverse.
+    """
+    if n_lanes <= 0:
+        return []
+    clean_obs = [o.strip() for o in observations if isinstance(o, str) and o.strip()]
+    if not clean_obs:
+        return ["" for _ in range(n_lanes)]
+    n_islands = max(1, min(int(max_islands), n_lanes))
+    if n_islands == 1 or len(clean_obs) <= 1:
+        body = "\n".join(f"- {o}" for o in clean_obs[:4])
+        txt = (
+            "<blackboard>\n[Sparse Island 0]\n"
+            "Stage A execution facts (verify against <problem>; do not copy blindly):\n"
+            f"{body}\n</blackboard>"
+        )[:max_chars]
+        # Keep last lane clean-room when >=3 lanes
+        return [txt if i < max(1, n_lanes - (1 if n_lanes >= 3 else 0)) else "" for i in range(n_lanes)]
+
+    # Build sparse ring views: each non-clean island sees k_neighbors observations rotated on the ring
+    k_eff = max(1, min(int(k_neighbors), len(clean_obs)))
+    island_texts: list[str] = []
+    # Reserve last island slot for clean-room diversity when n_islands >= 3
+    n_informed_islands = n_islands - 1 if n_islands >= 3 else n_islands
+    for isl in range(n_informed_islands):
+        subset = [clean_obs[(isl + j) % len(clean_obs)] for j in range(k_eff)]
+        body = "\n".join(f"- {o}" for o in subset)
+        txt = (
+            f"<blackboard>\n[Sparse Island {isl}]\n"
+            "Stage A sparse-neighborhood execution facts (verify independently against <problem>):\n"
+            f"{body}\n</blackboard>"
+        )
+        if len(txt) > max_chars:
+            txt = txt[: max_chars - 14].rsplit("\n", 1)[0] + "\n</blackboard>"
+        island_texts.append(txt)
+    if n_islands >= 3:
+        island_texts.append("")  # Clean-room orthogonal lineage island
+
+    return [island_texts[i % len(island_texts)] for i in range(n_lanes)]
+
+
+# T4B: JudgeFolio-1 Calibrated Triad Weights (arXiv:2612.10937)
+# Calibrated via LOO-CV on ApexSwarm/benchmarks/bench_results.json (6-pillar Triad: +2.74 pp LOO-CV,
+# Sharpe 2.426 -> 3.184; v5.1-Hardcore 10-task LOO-CV: +9.98 pp; discrete Triad: +2.28 to +3.00 pp).
+# Normalized around mean 1.0 across the 3 Triad families so single/unknown models default to 1.0.
+JUDGEFOLIO1_TRIAD_SHARES: dict[str, float] = {
+    "inkling": 0.468,
+    "qwen4": 0.418,
+    "qwen3.8": 0.114,
+}
+
+
+def compute_judgefolio1_weights(
+    returns_matrix: list[list[float]],
+    *,
+    prior_strength: float = 0.5,
+) -> list[float]:
+    """Closed-form JudgeFolio-1 portfolio weights (arXiv:2612.10937) from per-item excess returns."""
+    if not returns_matrix or not returns_matrix[0]:
+        return []
+    n_items = len(returns_matrix)
+    n_judges = len(returns_matrix[0])
+    means = [sum(row[j] for row in returns_matrix) / n_items for j in range(n_judges)]
+    row_maj = [sum(row) / n_judges for row in returns_matrix]
+    excess_over_maj = [
+        sum(returns_matrix[i][j] - row_maj[i] for i in range(n_items)) / n_items
+        for j in range(n_judges)
+    ]
+    raw = [max(1e-4, means[j] + float(prior_strength) * excess_over_maj[j]) for j in range(n_judges)]
+    total = sum(raw)
+    return [round(v / total, 6) for v in raw]
+
+
+def judgefolio_family_weight(model_name: str | None) -> float:
+    """Return calibrated JudgeFolio-1 vote multiplier for a Triad model family (mean=1.0)."""
+    low = str(model_name or "").lower()
+    if "inkling" in low:
+        return round(JUDGEFOLIO1_TRIAD_SHARES["inkling"] * 3.0, 4)  # 1.404
+    if "qwen4" in low or "qwen-4" in low:
+        return round(JUDGEFOLIO1_TRIAD_SHARES["qwen4"] * 3.0, 4)    # 1.254
+    if "qwen3.8" in low or "qwen-3.8" in low or "27b" in low:
+        return round(JUDGEFOLIO1_TRIAD_SHARES["qwen3.8"] * 3.0, 4)  # 0.342
+    return 1.0
+
+
 class Swarm:
     def __init__(
         self,
@@ -406,6 +800,22 @@ class Swarm:
         self.v4v_guard_enabled = _env_flag("APEX_V4V_GUARD", True)
         self.logprobs_conf_enabled = _env_flag("APEX_LOGPROBS_CONF", True)
         self.ast_hygiene_enabled = _env_flag("APEX_AST_HYGIENE", True)
+        self.dmtd_enabled = _env_flag("APEX_DMTD_GUARD", True)
+        try:
+            self.wall_deadline_sec = float(os.environ.get("APEX_SWARM_WALL_DEADLINE_SEC", "540") or 0)
+        except ValueError:
+            self.wall_deadline_sec = 540.0
+        self.dmtd = DMTDStagnationGuard(
+            wall_deadline_sec=self.wall_deadline_sec,
+            enabled=self.dmtd_enabled,
+        )
+        self.f2r_enabled = _env_flag("APEX_F2R_STOP", True)
+        self.marginal_gain_enabled = _env_flag("APEX_MARGINAL_GAIN_GATE", True)
+        self.cov_fuzz_enabled = _env_flag("APEX_COV_FUZZ", True)
+        self.sparse_ring_bb_enabled = _env_flag("APEX_SPARSE_RING_BB", True)
+        self.judgefolio_enabled = _env_flag("APEX_JUDGEFOLIO_WEIGHTS", True)
+        self.folio = FolioBranchLedger()
+        self.ce_bank = HedgeCounterexampleBank()
         self.photon_perturb_mode = os.environ.get("APEX_PHOTON_PERTURB", "auto").strip().lower()
         self._photon_variants_cache: dict[tuple[int, str], list] = {}
         self.photon_codet_mode = os.environ.get("APEX_PHOTON_CODET", "0").strip().lower()
@@ -1710,6 +2120,9 @@ class Swarm:
             src_i = item[0]
             res_i = item[1]
             w_i = float(item[2]) if len(item) >= 3 else 1.0
+            if self.judgefolio_enabled and (self.specialist_model or self.fast_model):
+                _last_mod = (self.trace[-1].get("model") if self.trace else None) or self.model
+                w_i *= judgefolio_family_weight(_last_mod)
             answers.append((src_i, res_i))
             if src_i and res_i:
                 try:
@@ -1788,13 +2201,22 @@ class Swarm:
                         break
                     if done_cnt >= min_done:
                         cl_now = _cluster_structured_results(running_pairs)
-                        if cl_now and cl_now[0][1] >= min_lead_votes and _has_irreversible_lead(cl_now, len(pending)):
+                        _f2r_counts = {ans_k: cnt_k for ans_k, cnt_k, _ in cl_now}
+                        _f2r_hit, _f2r_ans = (
+                            f2r_should_stop(_f2r_counts, m_repeat=max(2, min_lead_votes))
+                            if self.f2r_enabled
+                            else (False, None)
+                        )
+                        _irrev_hit = bool(
+                            cl_now and cl_now[0][1] >= min_lead_votes and _has_irreversible_lead(cl_now, len(pending))
+                        )
+                        if _irrev_hit or (_f2r_hit and len(cl_now) == 1):
                             for pt in pending:
                                 pt.cancel()
                             await asyncio.gather(*pending, return_exceptions=True)
                             self.trace.append(
                                 dict(
-                                    stage="zero_grace_irreversible_abort",
+                                    stage="zero_grace_irreversible_abort" if _irrev_hit else "f2r_early_stop",
                                     cancelled=len(pending),
                                     leader_votes=cl_now[0][1],
                                 )
@@ -1904,6 +2326,45 @@ class Swarm:
                     and not _is_suspicious_empty_zero_json(fast_direct_clusters[0][0])
                 )
             )
+            if fast_exec_clusters and not empty_zero_blocked:
+                self.dmtd.record_round(fast_exec_clusters[0][1], fast_exec_clusters[0][0])
+            # T2 Marginal-Gain 3-feature gate (arXiv:2612.10487): skip wasteful Stage-B when leader dominates per ktok
+            if (
+                not fast_hit
+                and self.marginal_gain_enabled
+                and not is_hybrid_sv
+                and not empty_zero_blocked
+                and fast_exec_clusters
+                and len(evidence) >= 2
+            ):
+                _mg_n = sum(c[1] for c in fast_exec_clusters)
+                _mg_second = fast_exec_clusters[1][1] if len(fast_exec_clusters) >= 2 else 0
+                _mg_margin = fast_exec_clusters[0][1] - _mg_second
+                _mg_latest_agrees = bool(fast_exec_pairs and fast_exec_pairs[-1][0] == fast_exec_clusters[0][0])
+                _mg_toks = [
+                    int((r.get("usage") or {}).get("completion_tokens") or 0)
+                    for r in self.trace[t0_fast_exec:]
+                    if r.get("usage")
+                ]
+                _mg_mean_tok = (sum(_mg_toks) / len(_mg_toks)) if _mg_toks else 1024.0
+                _mg_cont, _mg_val = marginal_gain_should_continue(
+                    _mg_n, _mg_margin, _mg_latest_agrees, _mg_mean_tok
+                )
+                if not _mg_cont and _mg_margin >= 2 and _mg_latest_agrees:
+                    fast_hit = True
+                    self.trace.append(
+                        dict(
+                            stage="marginal_gain_early_close",
+                            kind="structured",
+                            samples=_mg_n,
+                            margin=_mg_margin,
+                            mean_tok=round(_mg_mean_tok, 1),
+                            mg_per_ktok=_mg_val,
+                        )
+                    )
+            if not fast_hit and self.dmtd.in_reserve_window() and fast_exec_clusters:
+                fast_hit = True
+                self.trace.append(dict(stage="dmtd_reserve_skip_stage_b", kind="structured"))
             if not fast_hit:
                 bb = WaveBlackboard()
                 if empty_zero_blocked:
@@ -2954,7 +3415,21 @@ class Swarm:
                 d_fsol = d_ftest = 0
                 fsol_quorum = min(3, len(fast_buds))
                 while (p_fsol and d_fsol < fsol_quorum) or (p_ftest and d_ftest < fast_nt):
-                    done_f, _ = await asyncio.wait(p_fsol | p_ftest | p_fspec, return_when=asyncio.FIRST_COMPLETED)
+                    _sa_to: float | None = None
+                    if self.dmtd_enabled and self.wall_deadline_sec > 0:
+                        _rem_s = self.dmtd.remaining_sec()
+                        if d_fsol >= 1 and self.dmtd.in_reserve_window():
+                            self.trace.append(dict(stage="dmtd_stage_a_cut", done_sol=d_fsol, remaining_s=round(_rem_s, 1)))
+                            break
+                        _sa_to = max(1.0, _rem_s - max(10.0, self.wall_deadline_sec * 0.12))
+                    done_f, _ = await asyncio.wait(
+                        p_fsol | p_ftest | p_fspec,
+                        timeout=_sa_to,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if not done_f:
+                        self.trace.append(dict(stage="dmtd_stage_a_timeout_cut", done_sol=d_fsol, elapsed_s=round(self.dmtd.elapsed_sec(), 1)))
+                        break
                     for t in done_f:
                         if t in p_fsol:
                             p_fsol.remove(t)
@@ -2965,13 +3440,15 @@ class Swarm:
                         elif t in p_fspec:
                             p_fspec.remove(t)
                 if p_fsol | p_ftest:
-                    _, rem_ft = await asyncio.wait(p_fsol | p_ftest, timeout=12.0)
+                    _g_ft = 0.0 if self.dmtd.in_reserve_window() else min(12.0, max(0.5, self.dmtd.remaining_sec() * 0.25))
+                    _, rem_ft = await asyncio.wait(p_fsol | p_ftest, timeout=_g_ft) if _g_ft > 0 else (set(), p_fsol | p_ftest)
                     for t in rem_ft:
                         t.cancel()
                     if rem_ft:
                         await asyncio.gather(*rem_ft, return_exceptions=True)
                 if p_fspec:
-                    _, rem_sp = await asyncio.wait(p_fspec, timeout=55.0)
+                    _g_sp = 0.0 if self.dmtd.in_reserve_window() else min(55.0, max(0.5, self.dmtd.remaining_sec() * 0.35))
+                    _, rem_sp = await asyncio.wait(p_fspec, timeout=_g_sp) if _g_sp > 0 else (set(), p_fspec)
                     for t in rem_sp:
                         t.cancel()
                     if rem_sp:
@@ -3104,6 +3581,13 @@ class Swarm:
                         f"[ApexSwarm · Parallel Cross-Family Fast-Hit] {self.specialist_model} + Stage-A agreed on 100% of {len(fast_useful) + len(stdio_public_ex)} tests in Wave 1 (prefer={"primary" if _prefer_prim_sa else "specialist"}) -> instant close!\n"
                     )
                     return candidates[best_s]
+                if perfect_idx:
+                    _sa_best = max(perfect_idx, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
+                    self.dmtd.record_round(
+                        (len(stdio_public_ex), len(fast_useful) + 1),
+                        candidates[_sa_best],
+                    )
+
                 if (not _stage_a_high_trunc) and _spec_perfect_idx and (not _prefer_prim_sa) and self.parallel_specialist and _aggr and (len(fast_useful) + len(stdio_public_ex)) >= 4:
                     best_s = max(_spec_perfect_idx, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
                     self.matrix.append(
@@ -3140,6 +3624,60 @@ class Swarm:
                         f"[ApexSwarm · Cascade Fast-Hit] {len(perfect_idx)}/4 fast solvers passed all {len(fast_useful)} atomic tests -> instant close!\n"
                     )
                     return candidates[best_f]
+                # T2: F2R + 3-feature Marginal-Gain early-close in code() Stage-A (for 2-repeat / 3-test consensus below 4-test threshold)
+                if (
+                    perfect_idx
+                    and (not _stage_a_high_trunc)
+                    and (self.f2r_enabled or self.marginal_gain_enabled)
+                    and (len(fast_useful) + len(stdio_public_ex)) >= 3
+                    and len(perfect_idx) >= 2
+                    and (not self.strict_fast_hit or len({cand_family.get(candidates[i], prim_family) for i in perfect_idx}) >= 2)
+                ):
+                    _perf_fams = {cand_family.get(candidates[i], prim_family) for i in perfect_idx}
+                    _f2r_c_hit, _ = f2r_should_stop(
+                        {"perfect": len(perfect_idx)},
+                        m_repeat=2,
+                        require_cross_family=bool(self.strict_fast_hit),
+                        cluster_families={"perfect": _perf_fams},
+                    )
+                    _non_perf = len(candidates) - len(perfect_idx)
+                    _mg_margin_c = max(0, len(perfect_idx) - _non_perf)
+                    _sa_toks = [
+                        int((r.get("usage") or {}).get("completion_tokens") or 0)
+                        for r in self.trace[t0_fast:]
+                        if r.get("usage")
+                    ]
+                    _sa_mean_tok = (sum(_sa_toks) / len(_sa_toks)) if _sa_toks else 1200.0
+                    _mg_c_cont, _mg_c_val = marginal_gain_should_continue(
+                        len(candidates), _mg_margin_c, True, _sa_mean_tok
+                    )
+                    if (_f2r_c_hit and (not _mg_c_cont or len(_perf_fams) >= 2)) or self.dmtd.in_reserve_window():
+                        _sa_best = max(perfect_idx, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
+                        self.matrix.append(
+                            dict(
+                                stage="f2r_marginal_gain_code_fast_hit",
+                                suites=fast_useful,
+                                candidates=list(candidates),
+                                vectors=fast_vecs,
+                                truncated=[cand_trunc.get(c, False) for c in candidates],
+                                ranking=perfect_idx,
+                                mg_per_ktok=_mg_c_val,
+                            )
+                        )
+                        self.trace.append(
+                            dict(
+                                stage="f2r_marginal_gain_code_fast_hit",
+                                perfect=len(perfect_idx),
+                                total=len(candidates),
+                                families=sorted(_perf_fams),
+                                mg_per_ktok=_mg_c_val,
+                            )
+                        )
+                        await self._progress(
+                            f"[ApexSwarm · F2R+MarginalGain] {len(perfect_idx)}/{len(candidates)} verified candidates "
+                            f"passed 100% ({len(fast_useful) + len(stdio_public_ex)} tests, mg={_mg_c_val:.4f}) -> early close!\n"
+                        )
+                        return candidates[_sa_best]
 
                 # STDIN/STDOUT fast-hit (1-sample fallback): verify fast_solvers and rank by _speed_tier!
                 if not js and len(fast_useful) < 4 and len(stdio_public_ex) == 1:
@@ -3286,6 +3824,12 @@ class Swarm:
                         )
                         return spec_code
 
+            if candidates:
+                _sa_fallback = next((c for c in candidates if not cand_trunc.get(c, False)), candidates[0])
+                self.dmtd.record_round(1, _sa_fallback)
+            if self.dmtd.in_reserve_window() and candidates:
+                self.trace.append(dict(stage="dmtd_skip_stage_b_code", elapsed_s=round(self.dmtd.elapsed_sec(), 1)))
+                return next((c for c in candidates if not cand_trunc.get(c, False)), candidates[0])
             # Stage B: Escalate to deep full-k=8 solvers reusing the SAME warmed Zero-Copy Shared Prefix KV!
             deep_n = 3 if _use_eco48_code else max(4, nsol - len(fast_buds))
             extra_nt = 1 if _use_eco48_code else max(1, ntests - fast_nt)
@@ -3294,11 +3838,46 @@ class Swarm:
             bb_text = bb.render()
             n_clean = max(1, deep_n // 3) if (bb_text and deep_n >= 3) else 0
             n_informed = (deep_n - n_clean) if bb_text else 0
+            # T3c: Cache-Safe Sparse Ring-Island Visibility (arXiv:2612.10221 + PHOTON Zone-4):
+            # Keep `<blackboard>...</blackboard>` 100% byte-identical across informed lanes for Zero-Copy KV
+            # prefix sharing, appending each lane's k=2 sparse neighborhood focus AFTER `</blackboard>`!
+            _ring_obs: list[str] = [
+                *[f"Avoid error: {e}" for e in bb.runtime_errors],
+                *[f"Public I/O failure: {m}" for m in bb.stdio_mismatches],
+                *[f"Disputed test (check spec): {d}" for d in bb.disputed_tests],
+                *list(bb.notes),
+            ]
+            if self.sparse_ring_bb_enabled and bb_text and len(_ring_obs) >= 2 and deep_n >= 3:
+                _ring_islands = build_sparse_ring_blackboards(_ring_obs, n_informed, k_neighbors=2, max_islands=2)
+                lane_bbs = []
+                for _li in range(deep_n):
+                    if _li < n_informed:
+                        _isl_idx = _li % 2
+                        _focus_sub = [_ring_obs[(_isl_idx + _j) % len(_ring_obs)] for _j in range(min(2, len(_ring_obs)))]
+                        lane_bbs.append(
+                            bb_text
+                            + f"\n[Sparse Ring Island {_isl_idx} Focus (k=2): prioritize independently -> "
+                            + " ; ".join(_focus_sub)
+                            + "]"
+                        )
+                    else:
+                        lane_bbs.append("")
+                _bb_mode = "sparse_ring_z4_k2"
+            else:
+                lane_bbs = [(bb_text if i < n_informed else "") for i in range(deep_n)]
+                _bb_mode = "global"
             if bb_text:
-                bb_rec = dict(stage="blackboard", kind=kind, informed=n_informed, clean_room=n_clean, text=bb_text)
+                bb_rec = dict(
+                    stage="blackboard",
+                    kind=kind,
+                    mode=_bb_mode,
+                    informed=sum(1 for b_i in lane_bbs if b_i),
+                    clean_room=sum(1 for b_i in lane_bbs if not b_i),
+                    text=bb_text,
+                )
                 self.blackboards.append(bb_rec)
                 self.trace.append(bb_rec)
-            bb_note = f" + blackboard ({n_informed}/{deep_n} informed, {n_clean} clean-room)" if bb_text else ""
+            bb_note = f" + {_bb_mode} blackboard ({sum(1 for b_i in lane_bbs if b_i)}/{deep_n} informed)" if bb_text else ""
             await self._progress(
                 f"[ApexSwarm · Cascade Stage B] Escalating {deep_n} deep full-k8 solvers + {extra_nt} tests over warmed prefix{bb_note}...\n"
             )
@@ -3309,7 +3888,7 @@ class Swarm:
                         len(fast_buds) + i,
                         deep_buds[i],
                         False,
-                        blackboard=(bb_text if i < n_informed else ""),
+                        blackboard=lane_bbs[i],
                     )
                 )
                 for i in range(deep_n)
@@ -3325,7 +3904,21 @@ class Swarm:
                 (pending_sol and (done_sol < sol_quorum or (deep_sol_tasks and done_deep < 1)))
                 or (pending_test and done_test < test_quorum)
             ):
-                done, _ = await asyncio.wait(pending_sol | pending_test, return_when=asyncio.FIRST_COMPLETED)
+                _sb_to: float | None = None
+                if self.dmtd_enabled and self.wall_deadline_sec > 0:
+                    _rem_b = self.dmtd.remaining_sec()
+                    if (done_sol >= 1 or candidates) and self.dmtd.in_reserve_window():
+                        self.trace.append(dict(stage="dmtd_stage_b_cut", done_sol=done_sol, remaining_s=round(_rem_b, 1)))
+                        break
+                    _sb_to = max(1.0, _rem_b - max(8.0, self.wall_deadline_sec * 0.12))
+                done, _ = await asyncio.wait(
+                    pending_sol | pending_test,
+                    timeout=_sb_to,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    self.trace.append(dict(stage="dmtd_stage_b_timeout_cut", done_sol=done_sol, elapsed_s=round(self.dmtd.elapsed_sec(), 1)))
+                    break
                 for t in done:
                     if t in pending_sol:
                         pending_sol.remove(t)
@@ -3754,6 +4347,18 @@ class Swarm:
                 sum(v),
                 round(w2_cvar[i], 4) if w2_quant_used > 0 else 0.0,
                 budget_scores[i] >= 1024,
+                (
+                    round(
+                        sum(
+                            judgefolio_family_weight(cand_family.get(candidates[k], self.model))
+                            for k in range(len(candidates))
+                            if vectors[k] == v and not trunc_flags[k]
+                        ),
+                        4,
+                    )
+                    if (self.judgefolio_enabled and len(set(cand_family.values())) >= 2)
+                    else float(groups[v])
+                ),
                 groups[v],
                 _speed_tier(cand_ms[i]),
                 cand_hygiene_clean[i],
@@ -3929,40 +4534,155 @@ class Swarm:
                     f"[ApexSwarm · Sound Brute Fuzzer] Promoted sibling ({best_f_res.passed}/{best_f_res.total} vs {fuzz_results[0].passed}/{best_f_res.total}).\n"
                 )
                 return best_f_code
+            # T3b: Hedge Cumulative Counterexample Bank (arXiv:2612.10817) — accumulate every CE and verify 0 regressions!
+            for _inp_s, _exp_s in stdio_public_ex:
+                self.ce_bank.add_stdio_ce(_inp_s, _exp_s)
             if (not best_f_res.perfect) and best_f_res.minimal_ce is not None:
-                ce_prompt = apex_brute_fuzzer.build_counterexample_repair_prompt(
-                    self.p.prompt, best_f_code, best_f_res.minimal_ce, mode="surgical"
-                )
-                ce_raw = await self.ask(
-                    "ce_repair",
-                    ce_prompt,
-                    4096,
-                    768,
-                    use_specialist=bool(self.specialist_endpoint and self.specialist_model),
-                )
-                ce_src = extract_code_block(ce_raw, "python")
-                if ce_src and is_valid_python_syntax(ce_src):
+                cur_code = best_f_code
+                cur_res = best_f_res
+                for _ce_round in range(2):
+                    if cur_res.perfect or cur_res.minimal_ce is None or self.dmtd.in_reserve_window():
+                        break
+                    _ce_inp = getattr(cur_res.minimal_ce, "input_text", None) or getattr(cur_res.minimal_ce, "inp", "")
+                    _ce_exp = getattr(cur_res.minimal_ce, "expected", "")
+                    if _ce_inp and _ce_exp:
+                        self.ce_bank.add_stdio_ce(str(_ce_inp), str(_ce_exp))
+                    ce_prompt = apex_brute_fuzzer.build_counterexample_repair_prompt(
+                        self.p.prompt, cur_code, cur_res.minimal_ce, mode="surgical"
+                    )
+                    if self.ce_bank.count() > 1:
+                        ce_prompt += (
+                            f"\n\n[HEDGE CUMULATIVE CE BANK] Your repair will be checked against ALL "
+                            f"{self.ce_bank.count()} stored counterexamples & public I/O cases — do NOT regress any prior case."
+                        )
+                    ce_raw = await self.ask(
+                        "ce_repair",
+                        ce_prompt,
+                        4096,
+                        768,
+                        use_specialist=bool(self.specialist_endpoint and self.specialist_model) and (_ce_round == 0),
+                    )
+                    ce_src = extract_code_block(ce_raw, "python")
+                    if not (ce_src and is_valid_python_syntax(ce_src)):
+                        break
                     ce_vec, _, _ = await vector_timed(ce_src)
                     ce_stdio_ok = (not n_stdio) or (sum(ce_vec[-n_stdio:]) == n_stdio)
-                    if ce_stdio_ok:
-                        ce_fuzz = await asyncio.to_thread(
-                            apex_brute_fuzzer.eval_candidate_on_oracle_pairs,
-                            ce_src,
-                            oracle.oracle_pairs,
+                    if not ce_stdio_ok:
+                        break
+                    ce_bank_ok, ce_bank_tot, _ = await asyncio.to_thread(self.ce_bank.verify_sync, ce_src)
+                    ce_fuzz = await asyncio.to_thread(
+                        apex_brute_fuzzer.eval_candidate_on_oracle_pairs,
+                        ce_src,
+                        oracle.oracle_pairs,
+                    )
+                    self.trace.append(
+                        dict(
+                            stage="brute_fuzz_ce_repair",
+                            round=_ce_round + 1,
+                            old_passed=cur_res.passed,
+                            new_passed=ce_fuzz.passed,
+                            total=ce_fuzz.total,
+                            ce_bank_passed=ce_bank_ok,
+                            ce_bank_total=ce_bank_tot,
                         )
-                        self.trace.append(
-                            dict(
-                                stage="brute_fuzz_ce_repair",
-                                old_passed=best_f_res.passed,
-                                new_passed=ce_fuzz.passed,
-                                total=ce_fuzz.total,
-                            )
-                        )
-                        if ce_fuzz.passed > best_f_res.passed:
-                            await self._progress(
-                                f"[ApexSwarm · Sound Brute Fuzzer] Counterexample repair rescued solution ({best_f_res.passed}->{ce_fuzz.passed}/{ce_fuzz.total}).\n"
-                            )
-                            return ce_src
+                    )
+                    if ce_fuzz.passed > cur_res.passed and (ce_bank_tot == 0 or ce_bank_ok == ce_bank_tot):
+                        cur_code = ce_src
+                        cur_res = ce_fuzz
+                        self.dmtd.record_round((ce_fuzz.passed, ce_bank_ok), cur_code)
+                    else:
+                        if self.dmtd.record_round((cur_res.passed, ce_bank_ok), cur_code) == "commit":
+                            break
+                if cur_code != best_f_code:
+                    await self._progress(
+                        f"[ApexSwarm · Sound Brute Fuzzer + Hedge CE Bank] Counterexample repair rescued solution "
+                        f"({best_f_res.passed}->{cur_res.passed}/{cur_res.total}, bank={self.ce_bank.count()}).\n"
+                    )
+                    return cur_code
+            return None
+
+        _cov_fuzz_ran = False
+
+        async def _maybe_cov_guided_fuzz(cur_best_idx: int) -> str | None:
+            """T3a: SWE-Fuzz coverage-guided targeted test generation (arXiv:2612.11350)."""
+            nonlocal _cov_fuzz_ran
+            if (
+                _cov_fuzz_ran
+                or js
+                or (not self.cov_fuzz_enabled)
+                or (not candidates)
+                or self.dmtd.in_reserve_window()
+            ):
+                return None
+            cand_src = candidates[cur_best_idx]
+            if len(cand_src.splitlines()) < 18:
+                return None
+            _cov_fuzz_ran = True
+            cov = await asyncio.to_thread(
+                apex_sandbox.execute_with_coverage,
+                cand_src,
+                useful,
+                timeout=5,
+                input_texts=[inp for inp, _ in stdio_public_ex] if stdio_public_ex else None,
+            )
+            uncov = cov.get("uncovered_lines") or []
+            cov_ratio = float(cov.get("coverage_ratio", 1.0))
+            self.trace.append(
+                dict(
+                    stage="swe_fuzz_coverage",
+                    coverage_ratio=cov_ratio,
+                    uncovered_count=len(uncov),
+                    executable_count=len(cov.get("executable_lines") or []),
+                )
+            )
+            if cov_ratio >= 0.95 or len(uncov) < 2:
+                return None
+            uncov_block = "\n".join(f"  L{ln}: {txt}" for ln, txt in uncov[:10])
+            cov_prompt = (
+                "Write ONLY 1 concise standalone Python 3 assert test snippet (<35 lines, no prose) "
+                "grounded strictly in <problem> that exercises the UNTESTED branches below of the current candidate "
+                "to expose any edge-case bug:\n"
+                f"Uncovered lines (coverage={cov_ratio * 100:.1f}%):\n{uncov_block}\n\n"
+                f"Candidate excerpt:\n```python\n{cand_src[:3500]}\n```"
+            )
+            raw_cov_test = await self.ask("blind_test", cov_prompt, 1280, 256)
+            cov_suite = extract_code_block(raw_cov_test, "python")
+            if not cov_suite or not await suite_is_valid(cov_suite):
+                return None
+            # Check how candidates perform on the coverage-targeted suite
+            cov_results = await asyncio.gather(*(check(c_src, cov_suite) for c_src in candidates[:6]))
+            if not any(cov_results):
+                return None  # All failed -> likely invalid/ambiguous test, ignore safely
+            if cov_results[cur_best_idx]:
+                self.folio.add_lemma("swe_fuzz_pass", cov_suite.splitlines()[0][:120])
+                return None
+            # Current best FAILED the coverage-targeted test while a sibling PASSED -> audit with V4V if enabled!
+            if self.v4v_guard_enabled:
+                ok_audit = await self.audit_test_suite(cov_suite, ["failed on current top candidate"], contested=True)
+                if not ok_audit:
+                    self.folio.add_nogood("cov_suite_rejected", "v4v_rejected_cov_suite", ["cov_fuzz"])
+                    return None
+            self.ce_bank.add_suite_ce(cov_suite)
+            passing_siblings = [
+                i for i in range(min(len(candidates), len(cov_results)))
+                if cov_results[i] and i != cur_best_idx and not trunc_flags[i]
+                and (not n_stdio or sum(vectors[i][-n_stdio:]) == n_stdio)
+                and sum(vectors[i]) >= sum(vectors[cur_best_idx]) - 1
+            ]
+            if passing_siblings:
+                winner_i = max(passing_siblings, key=lambda idx_s: (sum(vectors[idx_s]), _speed_tier(cand_ms[idx_s])))
+                self.trace.append(
+                    dict(
+                        stage="swe_fuzz_promote_sibling",
+                        old_idx=cur_best_idx,
+                        new_idx=winner_i,
+                        coverage_ratio=cov_ratio,
+                    )
+                )
+                await self._progress(
+                    f"[ApexSwarm · SWE-Fuzz Coverage] Uncovered-branch test ({cov_ratio * 100:.0f}% cov) exposed bug -> promoted sibling #{winner_i}.\n"
+                )
+                return candidates[winner_i]
             return None
 
         top_agree_idxs = [
@@ -3974,6 +4694,13 @@ class Swarm:
             and any(candidates[i] in specialist_cands for i in top_agree_idxs)
             and any(candidates[i] not in specialist_cands for i in top_agree_idxs)
         )
+        self.dmtd.record_round(
+            (sum(vectors[best][-n_stdio:]) if n_stdio else 0, sum(vectors[best])),
+            candidates[best],
+        )
+        if self.dmtd.in_reserve_window() and not trunc_flags[best]:
+            self.trace.append(dict(stage="dmtd_reserve_early_commit", kind=kind, elapsed_s=round(self.dmtd.elapsed_sec(), 1)))
+            return candidates[best]
         if (
             (len(useful) + n_stdio) >= 2
             and (
@@ -3987,7 +4714,10 @@ class Swarm:
             and not rescued_suites
         ):
             fuzz_pick = await _maybe_sound_brute_fuzz(best)
-            return fuzz_pick if fuzz_pick is not None else candidates[best]
+            if fuzz_pick is not None:
+                return fuzz_pick
+            cov_pick = await _maybe_cov_guided_fuzz(best)
+            return cov_pick if cov_pick is not None else candidates[best]
 
         if len(candidates) > 1 or rescued_suites or (n_stdio and not all(vectors[best][-n_stdio:])):
             other = None
@@ -4158,12 +4888,19 @@ class Swarm:
                             return fuzz_pick
                         return await self.judge(candidates[best], best_child)
 
+        cov_pick = await _maybe_cov_guided_fuzz(best)
+        if cov_pick is not None:
+            return cov_pick
         fuzz_pick = await _maybe_sound_brute_fuzz(best)
         return fuzz_pick if fuzz_pick is not None else candidates[best]
 
     async def patch(self, plans):
         if _env_flag("APEX_PATCH_SWARM", True) and apex_patch_swarm is not None:
-            return await apex_patch_swarm.run_surgical_patch_swarm(self, plans)
+            _patch_out = await apex_patch_swarm.run_surgical_patch_swarm(self, plans)
+            _fixed_out, _hdr_changed = reconcile_multifile_patch_headers(self.p.prompt, _patch_out)
+            if _hdr_changed:
+                self.trace.append(dict(stage="contract_header_reconciled", format="bare_FILE"))
+            return _fixed_out
         base_code, base_kind = extract_embedded_source(self.p.prompt)
         if not base_code and self.frontier_salvage:
             unfenced_py = _extract_unfenced_embedded_python(self.p.prompt)
@@ -4462,9 +5199,41 @@ class Swarm:
                 if self.v4_enabled and self.p.kind in ("py", "python"):
                     _comp_out, _ = apex_v4_arena.sanitize_python_candidate(_comp_out, self.p.prompt)
                 return _comp_out
-        draft = await self.draft()
-        await self._progress("[ApexSwarm · Wave 3] Running execution-grounded contract review...\n")
-        reviewed_out = await apex_review.review(self, draft)
+        try:
+            draft = await self.draft()
+        except (asyncio.TimeoutError, TimeoutError):
+            if self.dmtd.best_candidate:
+                self.trace.append(
+                    dict(stage="dmtd_timeout_salvage_commit", elapsed_s=round(self.dmtd.elapsed_sec(), 1))
+                )
+                return self.dmtd.best_candidate
+            raise
+        if draft:
+            self.dmtd.record_round(1, draft)
+        if self.p.kind == "patch" and draft:
+            draft, _hdr_ch2 = reconcile_multifile_patch_headers(self.p.prompt, draft)
+            if _hdr_ch2:
+                self.trace.append(dict(stage="contract_header_reconciled", format="bare_FILE", at="solve"))
+        if self.dmtd.in_reserve_window():
+            self.trace.append(
+                dict(
+                    stage="dmtd_skip_review_commit",
+                    elapsed_s=round(self.dmtd.elapsed_sec(), 1),
+                    remaining_s=round(self.dmtd.remaining_sec(), 1),
+                )
+            )
+            reviewed_out = draft
+        else:
+            await self._progress("[ApexSwarm · Wave 3] Running execution-grounded contract review...\n")
+            try:
+                reviewed_out = await apex_review.review(self, draft)
+            except (asyncio.TimeoutError, TimeoutError):
+                self.trace.append(dict(stage="dmtd_review_timeout_commit", elapsed_s=round(self.dmtd.elapsed_sec(), 1)))
+                reviewed_out = draft
+        if self.p.kind == "patch" and reviewed_out:
+            reviewed_out, _hdr_ch3 = reconcile_multifile_patch_headers(self.p.prompt, reviewed_out)
+            if _hdr_ch3:
+                self.trace.append(dict(stage="contract_header_reconciled", format="bare_FILE", at="post_review"))
         if self.v4_enabled and self.p.kind in ("py", "python") and reviewed_out:
             reviewed_out, _ = apex_v4_arena.sanitize_python_candidate(reviewed_out, self.p.prompt)
         return reviewed_out

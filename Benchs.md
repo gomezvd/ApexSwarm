@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **138** · Última actualización: `2026-12-08T16:27:28+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **138** · Última actualización: `2026-12-08T23:05:00+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -564,3 +564,26 @@ _Fecha: `2026-12-07` · Verificación: **`155/155 pytest PASS` (16 suites) + `Pa
 | **Coalescing + TTL `30s` (`temp=0.0`, `N=4` + 5.ª llamada)** | `4` llamadas upstream simultáneas + 5.ª upstream | `1` sola llamada upstream (`667.6 ms`) + 5.ª en **`0.82 ms`** | **`-75%` llamadas/coste · `~500×` más rápida en hit TTL** |
 | **Hipótesis descartada empíricamente: `Prime-Then-Parallel`** | Oleada simultánea: `931 ms` (Fast) / `1,571 ms` (Frontier) | Esperando primer token: `2,376 ms` / `2,770 ms` (`+0 pp` cache) | **RECHAZADA** *(vLLM ya coalescea prefijos fríos en vuelo)* |
 <!-- PHOTON-ZONE4-CACHE-SAFE:END -->
+
+<!-- RD-72H-SWARM-2026-12-08:START -->
+### Ciclo I+D 72h (Novedades 5–8 dic 2026 → Prototipado, A/B Real y Consolidación/Descarte en `tb`)
+
+_Fecha: `2026-12-08` · Máquina: `Apple M5 Max · 128 GB (MacBook-Pro-de-Victor.local)` · Versión: `ApexSwarm v0.5.0 / v5.4-rd-2026-12-08 (f8acf5d+)` · Verificación combinada: **`179/179 pytest PASS` (15 suites)** + **`ParityGate CI PASS` (`1.29s`)** + **`6/6 swift test` (`LocalHarnessKit`)** + **`ApexSwarmControlApp` release build OK (`6.8 MB`)** · Fuentes JSON: `benchmarks/rd_2026_12_08_{models,ttc,photon,apps}.json`._
+
+| Frente | Oportunidad (5–8 dic 2026) | Veredicto | Evidencia Medida en `tb` (M5 Max 128 GB) |
+|---|---|---|---|
+| **Motores** | **`Splash 1.7.8` + `--strict-thinking`** *(7 dic)* | **CONSOLIDADA** | `16/16` reqs concurrentes Inkling (`0` HTTP 503); 8L warm **`499.8 → 643.2 agg tok/s` (`+28.7%`)**, cold `+23.5%`; cableado en launchers y app macOS. |
+| **Motores** | **`StateTier` (`--state-format=fp32 --cached-states=int8`, `arXiv:2612.07603`)** | **CONSOLIDADA** | Qwen4 slice fallos `[L1,A3,A4,S1,S2]`: **`18.2 → 36.4/100` (`2×`, `S2 0/4 → 4/4`)** con coste nulo (`127.4s` vs `128.0s`, `-0.37%` tok/s). |
+| **Motores** | **`GSQ-RCO IQ3_XXS` (`ISTA-DASLab`, 5–8 dic)** | **CONSOLIDADA (Eco-48GB)** | GPU VRAM **`24.72 → 14.03 GB` (`-43.2%`)**, DFlash2 **`340.1 tok/s` mediana** (`395.8` pico, `+5.4%–8.1%` vs `UD-Q4_K_XL`), empate `38.5/100` SWE. |
+| **Motores** | **`TensorFold v1.4.0`** *(7 dic)* | **DESCARTADA** | Regresión Metal M5 severa vs `1.3.10`: `Qwen3.8-27B` **`-35.3%`** (`237.3 → 153.4 tok/s`), TTFT 7.2K `+72.5%`, `Inkling EXL3` 8L **`-29.2%`**. Eliminado. |
+| **Motores** | **`incoai/Qwen4-35B-A3B-DFlash2`** *(8 dic)* & **`LPFchan LoRA v3.2`** *(8 dic)* | **DESCARTADAS** | `incoai` pierde **`-13.7%` a 40K** vs `RadixArk` (`226.9` vs `262.9`); LoRA rompe DFlash2 y Qwen4 ya tiene `0/10` fugas Hanzi en ES técnico. |
+| **PHOTON** | **`Splice Editor` (`arXiv:2612.09699`, 6 dic) + `--drafter phrase\|splice`** | **CONSOLIDADA** | Lossless (`KL=0`, `0 MB` pesos): **`4.57×`** Qwen 1.5B (`1,367.7 tok/s`), **`3.67×`** Qwen 3B (`700.9`), **`4.11×`** `Inkling NVFP4` (`176.5 tok/s`, **`+20.8%` vs DFlash2**). |
+| **PHOTON** | **`IPC-PHOTON` Capa 1 + Telemetría Real + `swarm_wait` MCP** | **CONSOLIDADA** | Reemplaza VRAM/TPS/cache sintéticos por sondeo real Tríada (`90.05 GB`, `prefix_hit=0.2983`, `63` cache-busts); `GET /v1/swarm/{id}/wait` reactivo + timeout `90s`. |
+| **PHOTON** | **`LoopSeer` Forest Budgeter (`arXiv:2612.10513`, 7 dic)** | **DESCARTADA** | En MLX `[B,L]` rectangular sobre `Inkling NVFP4`: máx **`+0.98%`** (vs gate `+15%`), `-5.1% a -19.3%` en mixed/easy. Código experimental limpiado. |
+| **TTC** | **`D-MTD` (`2612.09306`) + State-vs-Source Contract Guard (`2612.11030`)** | **CONSOLIDADA** | Live `tb`: **`EV1` `0.0 → 5.0/5.0`** (`6/6`), **`R2_tool_bugfix` Inkling `20 → 30/30`**, **`S1` capped `-26.5%` wall / `-49.1%` tok / `0` vacíos**. |
+| **TTC** | **`F2R` (`2612.08857`) + `Marginal-Gain` (`2612.10487`)** | **CONSOLIDADA** | Live `tb`: **`L1` `-31.4%` wall** (`63.4 → 43.5s`), **`M1` `-25.2%` tokens** (`15.1K → 11.3K`), ambos `4.0/4.0` intactos. |
+| **TTC** | **`SWE-Fuzz` + `Hedge/Folio` + `Sparse Ring Z4` + `JudgeFolio-1` + `Tool Subtraction`** | **CONSOLIDADA** | `JudgeFolio-1` LOO-CV **`+2.74 pp`** `v3.1` / **`+9.98 pp`** Hardcore (Sharpe `2.43 → 3.18`); poda tools **`-59% a -78.3%`** tokens; cobertura Seatbelt `<150 ms`. |
+| **Apps/UX** | **Anti-Slop Linter (`birep`, 6–8 dic) + Media Recovery (`OpenCode v2.4.6`)** | **CONSOLIDADA** | Playwright `tb`: `7/7` categorías slop en **`3.3 ms`**, `0` FP en `web_ui.html` y demos 3D; recorte `-160K chars` y recuperación `HTTP 413` en 1 retry. |
+| **Apps/UX** | **ACP `schema-v1.36.1` Permisos Granulares + Fix SSE `300s` + Element Picker** | **CONSOLIDADA** | Adiós `allow_always` ciego (`workspaceSafe` default + sheet `1/2/3`); `6/6 swift test`, build `6.8 MB`; Picker DOM + Viewports + Resource Meter + Quota Guard (`0` err). |
+| **Voz/3D/Sec** | **`Cohere Transcribe 2 Nano 8-bit` (`mlx-audio 0.6.10`, 7 dic) + `gvx`/Seatbelt + `Three r187`** | **CONSOLIDADA** | Voz ES/EN offline E2E **`74.0 ms` warm / `504.7 ms` cold**, **`0.57 GB` Metal** (`RTF 0.0058x`); Seatbelt `14.2 ms` / `gvx` `20–29 ms`; `r187` paralelo opt-in (`99.9 FPS` WebGPU). |
+<!-- RD-72H-SWARM-2026-12-08:END -->

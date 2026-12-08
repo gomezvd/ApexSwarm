@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-08T16:27:28+01:00",
+  "updated_at": "2026-12-08T23:05:00+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -8895,6 +8895,79 @@
             "reason": "Hosted vLLM already coalesces simultaneous cold waves; staggering Lane 0 -> Lanes 1..N degraded wall-clock from 931->2376 ms (Fast MoE) and 1571->2770 ms (Frontier MoE) with 0 pp extra cache hit."
           }
         ]
+      }
+    },
+    {
+      "id": "rd-72h-swarm-cycle-2026-12-08",
+      "date": "2026-12-08T23:05:00+01:00",
+      "machine": "MacBook-Pro-de-Victor.local (tb)",
+      "chip": "Apple M5 Max · 128 GB (Gen 17 NAX Tensor Units)",
+      "apex_commit": "f8acf5d+",
+      "apex_version": "v0.5.0 / v5.4-rd-2026-12-08",
+      "engine": "Splash 1.7.8 (StateTier fp32/int8, --strict-thinking, GSQ-RCO IQ3_XXS) + TensorFold 1.3.10 + MLX 0.32.2 Splice Editor + Cohere Transcribe 2 Nano 8-bit",
+      "pytest_verified": "179/179 cross-track PASS (15 suites) + ParityGate CI PASS (1.29s) + 6/6 LocalHarnessKit swift test + ApexSwarmControlApp release build OK (6.8 MB)",
+      "sources": [
+        "benchmarks/rd_2026_12_08_models.json",
+        "benchmarks/rd_2026_12_08_ttc.json",
+        "benchmarks/rd_2026_12_08_photon.json",
+        "benchmarks/rd_2026_12_08_apps.json"
+      ],
+      "summary": "72h R&D Swarm Cycle (Dec 5-8, 2026 discoveries empirically validated on M5 Max 128 GB): CONSOLIDATED: Splash 1.7.8 --strict-thinking (+28.7% 8L warm 499.8->643.2 agg tok/s, 16/16 0 HTTP 503), StateTier fp32/int8 on Qwen4 (18.2->36.4/100 on hard failing slice, S2 0/4->4/4, -0.37% tok/s), GSQ-RCO IQ3_XXS Eco-48GB (-43.2% GPU VRAM 24.72->14.03 GB, +5.4% median 340.1 tok/s, tied 38.5 SWE), Splice Editor lossless cursor-splice (4.57x Qwen 1.5B, 3.67x Qwen 3B, 4.11x Inkling NVFP4 = +20.8% vs DFlash2, KL=0), IPC-PHOTON Layer 1 + real Triad telemetry (real 90.05 GB VRAM, prefix_hit 0.2983, 63 cache-busts detected) + reactive swarm_wait MCP, D-MTD anti-livelock + contract guard (EV1 0->5/5, R2 Inkling 20->30/30, S1 capped -26.5% wall/-49.1% tok/0 empty), F2R + Marginal-Gain (L1 -31.4% wall, M1 -25.2% tok, 4/4 intact), SWE-Fuzz coverage + Hedge/Folio + Sparse Ring Z4, JudgeFolio-1 (+2.74 pp v3.1 LOO-CV, +9.98 pp Hardcore) + Specialize-by-Subtraction (-59% to -78.3% tool tokens), Anti-Slop UI Linter (3.3 ms, 7/7 cats, 0 FP) + OpenCode Media Recovery, ACP schema-v1.36.1 granular permissions + 300s SSE fix, DOM Element Picker + Viewports + Resource Meter, Cohere Transcribe 2 Nano 8-bit E2E (74.0 ms warm / 504.7 ms cold, 0.57 GB Metal), Seatbelt 14.2 ms / gvx 20-29 ms sandbox, Three.js r187 opt-in WebGPU (99.9 FPS). DISCARDED WITH PROOF: TensorFold v1.4.0 (-35.3% Qwen3.8-27B, -29.2% Inkling EXL3 8L M5 regression), incoai/Qwen4-35B-A3B-DFlash2 (-13.7% at 40K vs RadixArk), LPFchan Multilingual LoRA v3.2 (breaks DFlash2, 0/10 Hanzi leakage baseline), LoopSeer Forest Budgeter on MLX (+0.98% max vs +15% gate; -5% to -19% on mixed/easy due to rectangular [B,L] MoE scaling).",
+      "track_verdicts": {
+        "models": {
+          "M1_tensorfold_1_4_0": {
+            "verdict": "DESCARTADA",
+            "reason": "100% bit-exact greedy parity vs 1.3.10, but severe Metal M5 speed regression across both Qwen3.8-27B Q4/G64 (-35.3% solo short 237.3->153.4 tok/s, +72.5% 7.2K TTFT 8.87->15.30s, --parallel 2 degrades 2L wall 21.5->34.8s & 95.9s load) and Inkling-2-Mini EXL3-4.5bpw (-13.1% solo, -28.4% 4L, -29.2% 8L 215.0->152.3 agg tok/s). runtime/tensorfold-1.4.0 removed; keep 1.3.10."
+          },
+          "M2a_splash_1_7_8": {
+            "verdict": "CONSOLIDADA",
+            "artifact": "/Users/gomezvd/next-lm_v1.0/runtime/splash-1.7.8/splash-1.7.8-arm64-macos26/engine/splash",
+            "reason": "16/16 concurrent Inkling-2-Mini shared-prefix requests OK (0 HTTP 503), +23.5% cold 8L agg tok/s (340.9->420.9) and +28.7% warm 8L agg tok/s (499.8->643.2) vs Splash 1.7.3, with --strict-thinking active and lower RSS (3.34 vs 3.43 GB)."
+          },
+          "M2b_incoai_qwen4_dflash2": {
+            "verdict": "DESCARTADA",
+            "reason": "Clean --reasoning-effort=none A/B on Splash 1.7.8 vs RadixArk/Qwen4-35B-A3B-Dflash2 shows gains at 4K (+11.8%, 242.5 vs 216.9) and 16K (+15.2%, 278.3 vs 241.5) but regresses at 24K (-3.3%, 245.4 vs 253.7) and 40K (-13.7%, 226.9 vs 262.9); across 2 full runs mean delta is -1.4% (243.6 vs 247.0 tok/s), failing >= +5% long-context gate. Keep RadixArk default."
+          },
+          "M2c_statetier_fp32_int8": {
+            "verdict": "CONSOLIDADA",
+            "flags": "--state-format=fp32 --cached-states=int8",
+            "reason": "On Qwen4-35B-A3B (Splash 1.7.8) over failing task subset [L1,A3,A4,S1,S2], doubles score from 18.2 -> 36.4/100 (+1 full task PASS: S2_semver_or_prerelease 0/4 -> 4/4) at near-zero decode cost (244.4 vs 245.3 tok/s median, -0.37%; faster wall 127.4s vs 128.0s)."
+          },
+          "M3_lpfchan_multilingual_lora_v3_2": {
+            "verdict": "DESCARTADA",
+            "reason": "Neither Splash 1.7.8 (only --loop-adapter) nor TensorFold supports GGUF --lora without breaking DFlash2; moreover baseline Qwen4-35B-A3B on 10 technical Spanish prompts exhibited 0/10 CJK/Hanzi leaks (total_cjk=0)."
+          },
+          "M4a_ista_daslab_gsq_rco_iq3_xxs": {
+            "verdict": "CONSOLIDADA (Eco-48GB / Fast-Lane)",
+            "hf_repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:IQ3_XXS",
+            "reason": "Preserves and exceeds DFlash2 speed on Splash 1.7.8 (340.1 tok/s median, 395.8 tok/s peak on B2, +5.4% to +8.1% faster than UD-Q4_K_XL; 4K 262.2 vs 242.5 tok/s; TTFT 78 vs 89 ms), matches UD-Q4_K_XL 38.5/100 on S1/S3/B2 (B2 PASS 4/4 in 0.85s), while slashing GPU weights by -10.7 GB (14.03 vs 24.72 GB, -43.2%; total RSS 12.97 GB, phys_footprint 28.35 GB with full PLE in RAM)."
+          },
+          "M4b_mlx_0_32_5_and_mlx_vlm_0_8_4": {
+            "verdict": "CONSOLIDADA (verificado en venv aislado; upgrade diferido con nota transformers)",
+            "reason": "mlx 0.32.5 + mlx-vlm 0.8.4 pass tests/test_omlx_mlx_vlm_patch_compat.py (1 passed in 0.02s) and expose qwen4_moe/minicpm5_moe/qwen3_5 cleanly. Caveat: mlx-vlm 0.8.4 upgrades transformers 5.15.0 -> 5.27.0, so prod .venv was left untouched; safe to upgrade .venv once PHOTON/transformers 5.27 smoke is scheduled."
+          }
+        },
+        "ttc": {
+          "T1_dmtd_and_state_vs_source_contract": null,
+          "T2_f2r_and_marginal_gain": null,
+          "T3_swe_fuzz_hedge_folio_sparse_ring": null,
+          "T4_assay_judgefolio1_tool_subtraction": null
+        },
+        "photon": {
+          "P1_ipc_photon_and_real_telemetry": "CONSOLIDADA",
+          "P2_splice_editor_and_phrase_cli": "CONSOLIDADA",
+          "P3_loopseer_forest_budget": "DESCARTADA",
+          "P4_reactive_swarm_mcp_wait": "CONSOLIDADA",
+          "A4c_audio_transcriptions_endpoint": "CONSOLIDADA"
+        },
+        "apps": {
+          "A1_anti_slop_and_media_recovery": "CONSOLIDADA",
+          "A2_acp_v1361_permissions_and_sse_fix": "CONSOLIDADA",
+          "A3_web_ui_picker_viewports_meter_quota_guard": "CONSOLIDADA",
+          "A4a_gvx_v036_vs_seatbelt": "CONSOLIDADA_SEATBELT_MACOS_Y_VALIDADA_GVX_CROSSPLATFORM",
+          "A4b_three_r187_webgpu": "CONSOLIDADA_PARALELO_OPT_IN",
+          "A4c_cohere_transcribe_2_nano_mlx": "CONSOLIDADA_E2E_VERIFICADA"
+        }
       }
     }
   ]

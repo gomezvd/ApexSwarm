@@ -61,6 +61,8 @@ class GenStats:
     dspark_accepted: int = 0
     suffix_drafts: int = 0
     suffix_accepted: int = 0
+    splice_drafts: int = 0
+    splice_accepted: int = 0
     photon_drafts: int = 0
     photon_accepted: int = 0
     draft_ms_total: float = 0.0
@@ -183,27 +185,27 @@ def generate_stream(
     phrase_drafter: Any | None = None,
     drafter_kind: str = "auto",
     photon_adaptive_k: bool = False,
+    use_splice: bool = False,
+    source_tokens: Sequence[int] | None = None,
 ) -> Iterator[int]:
     """Stream generated token IDs with optional lossless DSpark (+ Suffix) or PHOTON-Draft speculation."""
     if stats is None:
         stats = GenStats()
-    if drafter_kind not in ("auto", "dspark", "photon", "phrase"):
+    if drafter_kind not in ("auto", "dspark", "photon", "phrase", "splice"):
         raise ValueError(
-            f"Unsupported drafter_kind={drafter_kind!r}; expected 'auto', 'dspark', 'photon', or 'phrase'"
+            f"Unsupported drafter_kind={drafter_kind!r}; expected 'auto', 'dspark', 'photon', 'phrase', or 'splice'"
         )
-    if drafter_kind == "phrase" or (
-        drafter_kind == "auto" and phrase_drafter is not None and photon_drafter is None and dspark is None
-    ):
-        if phrase_drafter is None:
-            raise ValueError("drafter_kind='phrase' requires phrase_drafter to be provided")
-        from .phrase_draft import PhraseGenStats, phrase_speculative_stream
+    is_mlx_lm_model = (not hasattr(model, "make_cache")) and hasattr(model, "model")
+    if drafter_kind == "splice" and is_mlx_lm_model:
+        from .phrase_draft import PhraseGenStats, splice_speculative_stream
 
         pstats = PhraseGenStats()
         try:
-            yield from phrase_speculative_stream(
+            yield from splice_speculative_stream(
                 model,
-                phrase_drafter,
                 prompt_ids,
+                source_tokens=source_tokens,
+                drafter=phrase_drafter,
                 max_tokens=max_tokens,
                 eos_token_ids=eos_token_ids,
                 stats=pstats,
@@ -214,6 +216,48 @@ def generate_stream(
             stats.ttft_ms = pstats.ttft_ms
             stats.decode_sec = pstats.decode_sec
             stats.verify_steps = pstats.verify_steps
+            stats.splice_drafts = max(0, pstats.total_tree_nodes - pstats.verify_steps)
+            stats.splice_accepted = pstats.splice_accepted_extra
+            stats.photon_drafts = pstats.total_tree_nodes
+            stats.photon_accepted = pstats.total_accepted_extra
+            stats.draft_ms_total = pstats.draft_ms_total
+            stats.verify_ms_total = pstats.verify_ms_total
+        return
+    if drafter_kind == "phrase" or (
+        drafter_kind == "auto" and phrase_drafter is not None and photon_drafter is None and dspark is None
+    ):
+        if phrase_drafter is None:
+            raise ValueError("drafter_kind='phrase' requires phrase_drafter to be provided")
+        from .phrase_draft import PhraseGenStats, phrase_speculative_stream, splice_speculative_stream
+
+        pstats = PhraseGenStats()
+        try:
+            if use_splice:
+                yield from splice_speculative_stream(
+                    model,
+                    prompt_ids,
+                    source_tokens=source_tokens,
+                    drafter=phrase_drafter,
+                    max_tokens=max_tokens,
+                    eos_token_ids=eos_token_ids,
+                    stats=pstats,
+                )
+            else:
+                yield from phrase_speculative_stream(
+                    model,
+                    phrase_drafter,
+                    prompt_ids,
+                    max_tokens=max_tokens,
+                    eos_token_ids=eos_token_ids,
+                    stats=pstats,
+                )
+        finally:
+            stats.prompt_tokens = pstats.prompt_tokens
+            stats.generated_tokens = pstats.generated_tokens
+            stats.ttft_ms = pstats.ttft_ms
+            stats.decode_sec = pstats.decode_sec
+            stats.verify_steps = pstats.verify_steps
+            stats.splice_accepted = pstats.splice_accepted_extra
             stats.photon_drafts = pstats.total_tree_nodes
             stats.photon_accepted = pstats.total_accepted_extra
             stats.draft_ms_total = pstats.draft_ms_total
@@ -241,7 +285,8 @@ def generate_stream(
         eos_token_ids = {model.args.eos_token_id, TOK_END_SAMPLING}
     stats.prompt_tokens = len(prompt_ids)
 
-    use_spec = dspark is not None or (use_suffix and temperature <= 0.0)
+    splice_active = (drafter_kind == "splice" or use_splice) and temperature <= 0.0
+    use_spec = dspark is not None or (use_suffix and temperature <= 0.0) or splice_active
     tap_set = set(tap_ids) if dspark is not None and use_spec else None
 
     cache = model.make_cache(kv_mode=kv_mode, sliding_kv_mode=sliding_kv_mode)
@@ -250,6 +295,17 @@ def generate_stream(
     suffix = SuffixDrafter(min_gram=10, max_gram=14, max_draft=12) if (use_suffix and temperature <= 0.0) else None
     if suffix is not None:
         suffix.reset(prompt_ids)
+    splice_cursor = None
+    splice_history: list[int] | None = None
+    if splice_active:
+        from .phrase_draft import SourceSpliceCursor
+
+        splice_cursor = SourceSpliceCursor(
+            prompt_ids if source_tokens is None else source_tokens,
+            min_splice_len=8,
+            max_splice_len=max(8, min(15, max_draft if max_draft >= 8 else 15)),
+        )
+        splice_history = list(prompt_ids)
 
     # Thinking state tracker for clean thinking_token_budget enforcement
     in_thinking = False
@@ -332,6 +388,8 @@ def generate_stream(
     _track_thinking(first_tok)
     if suffix is not None:
         suffix.extend([first_tok])
+    if splice_history is not None:
+        splice_history.append(first_tok)
     yield first_tok
     if first_tok in eos_token_ids or max_tokens <= 1:
         return
@@ -441,8 +499,15 @@ def generate_stream(
             source = "none"
             draft_toks: list[int] = []
 
+            # 0. Optional lossless Splice Editor cursor (arXiv:2612.09699) for fast aligned code-edit copying
+            if splice_cursor is not None and splice_history is not None and rem >= 2:
+                scand, _ssrc = splice_cursor.propose_linear(splice_history, max_len=min(rem - 1, 15))
+                if scand:
+                    draft_toks = scand
+                    source = "splice"
+
             # 1. Optional ultra-high-precision Suffix Automaton (10+ token verbatim code/JSON matches only)
-            if suffix is not None and rem >= 8:
+            if not draft_toks and suffix is not None and rem >= 8:
                 cand = suffix.propose(min_match_len=8)
                 if cand:
                     draft_toks = cand[: min(len(cand), rem - 1, 12)]
@@ -513,6 +578,11 @@ def generate_stream(
             if source == "dspark":
                 stats.dspark_drafts += len(draft_toks)
                 stats.dspark_accepted += n_match
+            elif source == "splice":
+                stats.splice_drafts += len(draft_toks)
+                stats.splice_accepted += n_match
+                if splice_cursor is not None:
+                    splice_cursor.observe_verification(draft_toks[:n_match], next_tok)
             elif source == "suffix":
                 stats.suffix_drafts += len(draft_toks)
                 stats.suffix_accepted += n_match
@@ -529,6 +599,10 @@ def generate_stream(
             emitted = draft_toks[:n_match] + [next_tok]
             if suffix is not None:
                 suffix.extend(emitted)
+            if splice_history is not None:
+                if source != "splice" and splice_cursor is not None:
+                    splice_cursor.observe_verification((), next_tok)
+                splice_history.extend(emitted)
 
             hit_eos = False
             for tid in emitted:

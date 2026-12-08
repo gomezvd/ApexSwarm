@@ -353,3 +353,141 @@ def execute(source, *, node=None, timeout=4, input_text=None, require_isolation=
             os.unlink(tmp_name)
         except OSError:
             pass
+
+
+def _extract_executable_lines(source: str) -> dict[int, str]:
+    """Return {1-based lineno: source_text} for executable statements inside `source`."""
+    import ast as _ast
+
+    out: dict[int, str] = {}
+    raw_lines = source.splitlines()
+    try:
+        tree = _ast.parse(source)
+    except SyntaxError:
+        return out
+
+    def _is_main_guard(node) -> bool:
+        if not isinstance(node, _ast.If):
+            return False
+        test = node.test
+        return (
+            isinstance(test, _ast.Compare)
+            and isinstance(test.left, _ast.Name)
+            and test.left.id == "__name__"
+        )
+
+    def _walk(node):
+        if _is_main_guard(node):
+            return
+        if isinstance(node, _ast.stmt):
+            if (
+                isinstance(node, _ast.Expr)
+                and isinstance(node.value, _ast.Constant)
+                and isinstance(node.value.value, str)
+            ):
+                return
+            if not isinstance(node, (_ast.Import, _ast.ImportFrom, _ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                ln = getattr(node, "lineno", None)
+                if isinstance(ln, int) and 1 <= ln <= len(raw_lines):
+                    txt = raw_lines[ln - 1].strip()
+                    if txt and not txt.startswith("#"):
+                        out[ln] = txt
+        for child in _ast.iter_child_nodes(node):
+            _walk(child)
+
+    _walk(tree)
+    return out
+
+
+def execute_with_coverage(
+    candidate_src: str,
+    test_suites: list[str] | None = None,
+    *,
+    timeout: int = 5,
+    input_texts: list[str] | None = None,
+    require_isolation: bool = False,
+) -> dict:
+    """SWE-Fuzz (arXiv:2612.11350) OS-sandboxed coverage probe via stdlib `sys.settrace`."""
+    exec_map = _extract_executable_lines(candidate_src)
+    if not exec_map:
+        return {
+            "executable_lines": [],
+            "covered_lines": [],
+            "uncovered_lines": [],
+            "coverage_ratio": 1.0,
+            "passed_all": True,
+        }
+
+    suites = [s for s in (test_suites or []) if isinstance(s, str) and s.strip()]
+    inputs = [x for x in (input_texts or []) if isinstance(x, str)]
+    sentinel = "__APEX_COV_JSON__:"
+
+    driver = (
+        "import io, json, sys\n"
+        f"_CAND_SRC = {candidate_src!r}\n"
+        f"_SUITES = {suites!r}\n"
+        f"_INPUTS = {inputs!r}\n"
+        "_HIT = set()\n"
+        "def _tracer(frame, event, arg):\n"
+        "    if event == 'line' and frame.f_code.co_filename == '<candidate>':\n"
+        "        _HIT.add(frame.f_lineno)\n"
+        "    return _tracer\n"
+        "_passed = True\n"
+        "_code = compile(_CAND_SRC, '<candidate>', 'exec')\n"
+        "if _INPUTS:\n"
+        "    for _inp in _INPUTS:\n"
+        "        _ns = {'__name__': '__main__'}\n"
+        "        _old_in, _old_out = sys.stdin, sys.stdout\n"
+        "        sys.stdin, sys.stdout = io.StringIO(_inp), io.StringIO()\n"
+        "        sys.settrace(_tracer)\n"
+        "        try:\n"
+        "            exec(_code, _ns)\n"
+        "        except SystemExit as _se:\n"
+        "            if _se.code not in (None, 0):\n"
+        "                _passed = False\n"
+        "        except Exception:\n"
+        "            _passed = False\n"
+        "        finally:\n"
+        "            sys.settrace(None)\n"
+        "            sys.stdin, sys.stdout = _old_in, _old_out\n"
+        "if _SUITES or not _INPUTS:\n"
+        "    _ns = {'__name__': 'candidate_mod'}\n"
+        "    sys.settrace(_tracer)\n"
+        "    try:\n"
+        "        exec(_code, _ns)\n"
+        "    except Exception:\n"
+        "        _passed = False\n"
+        "    finally:\n"
+        "        sys.settrace(None)\n"
+        "    for _s in _SUITES:\n"
+        "        sys.settrace(_tracer)\n"
+        "        try:\n"
+        "            exec(compile(_s, '<suite>', 'exec'), _ns)\n"
+        "        except Exception:\n"
+        "            _passed = False\n"
+        "        finally:\n"
+        "            sys.settrace(None)\n"
+        f"print({sentinel!r} + json.dumps({{'covered': sorted(_HIT), 'passed': _passed}}))\n"
+    )
+    proc = execute(driver, node=None, timeout=timeout, require_isolation=require_isolation)
+    covered_set: set[int] = set()
+    passed_all = False
+    for ln in reversed((proc.stdout or "").splitlines()):
+        if ln.startswith(sentinel):
+            try:
+                payload = json.loads(ln[len(sentinel):])
+                covered_set = {int(x) for x in payload.get("covered", []) if int(x) in exec_map}
+                passed_all = bool(payload.get("passed", False))
+            except Exception:
+                pass
+            break
+    exec_sorted = sorted(exec_map.keys())
+    uncovered = [(ln, exec_map[ln]) for ln in exec_sorted if ln not in covered_set]
+    cov_ratio = (len(covered_set) / len(exec_sorted)) if exec_sorted else 1.0
+    return {
+        "executable_lines": exec_sorted,
+        "covered_lines": sorted(covered_set),
+        "uncovered_lines": uncovered,
+        "coverage_ratio": round(cov_ratio, 4),
+        "passed_all": passed_all and proc.returncode == 0,
+    }

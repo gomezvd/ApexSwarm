@@ -74,6 +74,19 @@ struct HarnessesView: View {
                             )
                             Spacer()
                         }
+                        Divider().background(ApexTheme.hairline)
+                        HStack(spacing: 10) {
+                            Text(L("Política de permisos ACP:", "ACP permission policy:"))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(ApexTheme.textSecondary)
+                            Picker("", selection: $controller.harnessPermissionPolicy) {
+                                ForEach(HarnessPermissionPolicy.allCases) { pol in
+                                    Text(L(pol.titleES, pol.titleEN)).tag(pol)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                        }
                     }
                 }
 

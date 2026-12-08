@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -38,22 +40,107 @@ def _member_name() -> str:
     return (os.environ.get("APEX_SWARM_MEMBER") or "coordinator").strip().lower()
 
 
-def _http_req(method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 30.0) -> dict[str, Any]:
+def _resolve_timeout(default: float = 30.0, *, heavy: bool = False, override: Any = None) -> float:
+    """Resolve HTTP timeout: explicit override > APEX_SWARM_HTTP_TIMEOUT > default (90s for merges/snapshots)."""
+    if override is not None:
+        try:
+            v = float(override)
+            if v > 0:
+                return max(1.0, min(600.0, v))
+        except (TypeError, ValueError):
+            pass
+    env_raw = os.environ.get("APEX_SWARM_HTTP_TIMEOUT", "").strip()
+    if env_raw:
+        try:
+            v = float(env_raw)
+            if v > 0:
+                return max(1.0, min(600.0, v))
+        except ValueError:
+            pass
+    return 90.0 if heavy else float(default)
+
+
+def _http_req(method: str, path: str, body: dict[str, Any] | None = None, timeout: float | None = None) -> dict[str, Any]:
     url = f"{_proxy_base_url()}{path}"
+    eff_timeout = _resolve_timeout(30.0, override=timeout)
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"Accept": "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=eff_timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             return json.loads(raw) if raw.strip() else {"ok": True}
     except urllib.error.HTTPError as e:
         raw = e.read().decode("utf-8", errors="replace")[:500]
-        return {"ok": False, "error": f"HTTP {e.code}: {raw}"}
+        return {"ok": False, "status_code": int(e.code), "error": f"HTTP {e.code}: {raw}"}
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+
+def _sse_wait_fallback(
+    sid: str,
+    *,
+    since_seq: int,
+    member: str,
+    mentions_only: bool,
+    timeout_sec: float,
+) -> dict[str, Any]:
+    """Event-driven SSE fallback over `/v1/swarm/{sid}/events` if server lacks `/wait`."""
+    url = f"{_proxy_base_url()}/v1/swarm/{sid}/events"
+    req = urllib.request.Request(url, headers={"Accept": "text/event-stream"}, method="GET")
+    caller = member.lstrip("@").strip().lower()
+    deadline = time.monotonic() + max(0.2, min(300.0, float(timeout_sec)))
+    posts_seen = max(0, int(since_seq))
+    collected: list[dict[str, Any]] = []
+
+    def _matches(post: dict[str, Any]) -> bool:
+        author = str(post.get("author") or "").lstrip("@").strip().lower()
+        if caller and author == caller:
+            return False
+        if not mentions_only or not caller:
+            return True
+        mentions = [str(m).lstrip("@").strip().lower() for m in (post.get("mentions") or [])]
+        if caller in mentions or "all" in mentions:
+            return True
+        txt = str(post.get("content") or "").lower()
+        return (f"@{caller}" in txt) or ("@all" in txt)
+
+    try:
+        with urllib.request.urlopen(req, timeout=max(2.0, timeout_sec + 5.0)) as resp:
+            for raw_line in resp:
+                if time.monotonic() >= deadline:
+                    break
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                try:
+                    ev = json.loads(line[5:].strip())
+                except Exception:
+                    continue
+                etype = str(ev.get("type") or "")
+                payload = ev.get("payload") or {}
+                if etype == "snapshot" and isinstance(payload, dict):
+                    posts = payload.get("posts") or []
+                    posts_seen = len(posts)
+                    unseen = [{**p, "seq": since_seq + i + 1} for i, p in enumerate(posts[since_seq:]) if isinstance(p, dict)]
+                    if payload.get("status") not in ("running", "active", None):
+                        return {"ok": True, "woken": True, "reason": "status", "since_seq": since_seq, "latest_seq": posts_seen, "new_posts": unseen}
+                    if any(_matches(p) for p in unseen):
+                        return {"ok": True, "woken": True, "reason": "mention" if mentions_only else "post", "since_seq": since_seq, "latest_seq": posts_seen, "new_posts": unseen}
+                elif etype == "board_post" and isinstance(payload, dict):
+                    posts_seen += 1
+                    item = {**payload, "seq": posts_seen}
+                    collected.append(item)
+                    if _matches(item):
+                        return {"ok": True, "woken": True, "reason": "mention" if mentions_only else "post", "since_seq": since_seq, "latest_seq": posts_seen, "new_posts": collected}
+                elif etype in ("swarm_stopped", "member_killed"):
+                    return {"ok": True, "woken": True, "reason": "status", "since_seq": since_seq, "latest_seq": posts_seen, "new_posts": collected}
+    except Exception as exc:
+        if "timed out" not in str(exc).lower():
+            return {"ok": False, "error": str(exc)}
+    return {"ok": True, "woken": False, "reason": "timeout", "since_seq": since_seq, "latest_seq": posts_seen, "new_posts": collected}
 
 
 TOOLS_SPEC: list[dict[str, Any]] = [
@@ -181,8 +268,33 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "properties": {
                 "caption": {"type": "string", "description": "Caption describing the milestone or visual state."},
                 "path": {"type": "string", "description": "Optional path to a PNG screenshot inside the workspace."},
+                "timeout_sec": {"type": "number", "description": "Optional HTTP timeout in seconds (default 90s)."},
             },
             "required": ["caption"],
+        },
+    },
+    {
+        "name": "swarm_wait",
+        "description": (
+            "Block reactively (long-poll / SSE, zero busy-polling) until another Swarm member posts a message "
+            "addressing you (@your-name or @all), any post arrives (mentions_only=false), or swarm status changes."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "since_seq": {
+                    "type": "integer",
+                    "description": "Highest post sequence number already seen (0 wakes immediately if a matching post exists).",
+                },
+                "mentions_only": {
+                    "type": "boolean",
+                    "description": "Wake only on @your-name or @all mentions (default true). Set false to wake on any post.",
+                },
+                "timeout_sec": {
+                    "type": "number",
+                    "description": "Maximum seconds to wait before returning woken=false (default 60, max 300).",
+                },
+            },
         },
     },
 ]
@@ -279,6 +391,7 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             ],
             "groups": groups,
             "total_posts": len(posts),
+            "latest_seq": len(posts),
             "recent_posts": posts[-12:],
         }
         if len(posts) > 12:
@@ -298,7 +411,12 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return resp
     if name == "swarm_merge_worker":
         wname = str(args.get("name") or "").lstrip("@").strip().lower()
-        return _http_req("POST", f"/v1/swarm/{sid}/members/{wname}/merge", {})
+        return _http_req(
+            "POST",
+            f"/v1/swarm/{sid}/members/{wname}/merge",
+            {},
+            timeout=_resolve_timeout(90.0, heavy=True, override=args.get("timeout_sec")),
+        )
     if name == "swarm_model":
         wname = str(args.get("name") or "").lstrip("@").strip().lower()
         return _http_req("POST", f"/v1/swarm/{sid}/members/{wname}/model", {
@@ -309,11 +427,36 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         wname = str(args.get("name") or "").lstrip("@").strip().lower()
         return _http_req("POST", f"/v1/swarm/{sid}/members/{wname}/kill", {"caller": me})
     if name == "swarm_snapshot":
-        return _http_req("POST", f"/v1/swarm/{sid}/snapshots", {
-            "caption": str(args.get("caption") or ""),
-            "author": me,
-            "image_path": str(args.get("path") or ""),
+        return _http_req(
+            "POST",
+            f"/v1/swarm/{sid}/snapshots",
+            {
+                "caption": str(args.get("caption") or ""),
+                "author": me,
+                "image_path": str(args.get("path") or ""),
+            },
+            timeout=_resolve_timeout(90.0, heavy=True, override=args.get("timeout_sec")),
+        )
+    if name == "swarm_wait":
+        since_seq = max(0, int(args.get("since_seq") or 0))
+        mentions_only = True if args.get("mentions_only") is None else bool(args.get("mentions_only"))
+        wait_sec = max(0.1, min(300.0, float(args.get("timeout_sec") or 60.0)))
+        qs = urllib.parse.urlencode({
+            "since_seq": since_seq,
+            "member": me,
+            "mentions_only": "true" if mentions_only else "false",
+            "timeout": f"{wait_sec:.2f}",
         })
+        res = _http_req("GET", f"/v1/swarm/{sid}/wait?{qs}", timeout=wait_sec + 15.0)
+        if not res.get("ok") and res.get("status_code") == 404:
+            return _sse_wait_fallback(
+                sid,
+                since_seq=since_seq,
+                member=me,
+                mentions_only=mentions_only,
+                timeout_sec=wait_sec,
+            )
+        return res
     return {"ok": False, "error": f"Unknown tool: {name}"}
 
 

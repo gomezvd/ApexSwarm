@@ -13,12 +13,13 @@ Key capabilities:
 from __future__ import annotations
 
 import asyncio
+import os
 from collections import OrderedDict
 from dataclasses import dataclass, field
 import queue
 import threading
 import time
-from typing import Any
+from typing import Any, Sequence
 
 import mlx.core as mx
 from mlx_lm.models.cache import ArraysCache, CacheList
@@ -219,6 +220,8 @@ class ActiveLane:
             self.stats.thinking_tokens += 1
 
 
+
+
 class ContinuousBatchEngine:
     """Dedicated single-MLX-thread continuous batching engine supporting 1..64 concurrent lanes."""
 
@@ -240,6 +243,9 @@ class ContinuousBatchEngine:
         use_suffix: bool = False,
         photon_drafter: Any | None = None,
         photon_adaptive_k: bool = False,
+        phrase_drafter: Any | None = None,
+        drafter_kind: str = "auto",
+        use_splice: bool = False,
         ipc_nvme_dir: str | None = None,
         ipc_encryption_key: bytes | str | None = None,
         ipc_model_sig: str = "inkling-2-mini",
@@ -249,6 +255,13 @@ class ContinuousBatchEngine:
         self.dspark = dspark
         self.photon_drafter = photon_drafter
         self.photon_adaptive_k = bool(photon_adaptive_k)
+        self.phrase_drafter = phrase_drafter
+        self.drafter_kind = str(drafter_kind or "auto")
+        self.use_splice = bool(
+            use_splice
+            or self.drafter_kind == "splice"
+            or os.environ.get("APEX_SPLICE_DRAFT", "").strip().lower() in ("1", "true", "yes", "on")
+        )
         self.max_lanes = max_lanes
         self.kv_mode = kv_mode
         self.sliding_kv_mode = sliding_kv_mode if sliding_kv_mode != "bf16" else "k8v4"
@@ -624,9 +637,19 @@ class ContinuousBatchEngine:
                 sliding_kv_mode=self.single_sliding_kv_mode,
                 dspark=self.dspark,
                 photon_drafter=self.photon_drafter,
-                drafter_kind="photon" if self.photon_drafter is not None else "auto",
+                phrase_drafter=self.phrase_drafter,
+                drafter_kind=(
+                    "splice"
+                    if self.drafter_kind == "splice"
+                    else (
+                        "phrase"
+                        if (self.drafter_kind == "phrase" or (self.phrase_drafter is not None and self.dspark is None and self.photon_drafter is None))
+                        else ("photon" if self.photon_drafter is not None else "auto")
+                    )
+                ),
                 photon_adaptive_k=self.photon_adaptive_k,
                 use_suffix=self.use_suffix,
+                use_splice=self.use_splice,
                 adaptive_draft=True,
                 max_draft=8 if self.photon_drafter is not None else 7,
                 bank_extrap_alpha=self.bank_extrap_alpha,
@@ -1453,7 +1476,23 @@ class ContinuousBatchEngine:
         drafter_label = (
             "dflash2-5L-top16"
             if isinstance(self.dspark, DFlash2Drafter)
-            else ("dspark-3L-top128" if self.dspark is not None else "none")
+            else (
+                "dspark-3L-top128"
+                if self.dspark is not None
+                else (
+                    "splice+phrase"
+                    if (self.use_splice and self.phrase_drafter is not None)
+                    else (
+                        "splice-cursor"
+                        if self.use_splice
+                        else (
+                            "phrase-tree"
+                            if self.phrase_drafter is not None
+                            else ("photon-draft" if self.photon_drafter is not None else "none")
+                        )
+                    )
+                )
+            )
         )
         return {
             "ts": time.time(),
@@ -1524,7 +1563,12 @@ class ContinuousBatchEngine:
                     continue
 
                 # Single request alone -> full-speed DSpark / DFlash2 / PHOTON-Draft lossless speculative decoding!
-                if len(pending) == 1 and (self.dspark is not None or self.photon_drafter is not None):
+                if len(pending) == 1 and (
+                    self.dspark is not None
+                    or self.photon_drafter is not None
+                    or self.phrase_drafter is not None
+                    or self.use_splice
+                ):
                     self._run_single_dspark(pending[0])
                     continue
 

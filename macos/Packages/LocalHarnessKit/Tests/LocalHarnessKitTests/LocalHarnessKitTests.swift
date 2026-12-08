@@ -331,4 +331,150 @@ final class LocalHarnessKitTests: XCTestCase {
 
         await session.shutdown()
     }
+
+    func testACPPermissionPoliciesAndPathEscapeGuards() {
+        let ws = scratchRoot.appendingPathComponent("perm_ws", isDirectory: true)
+
+        // 1. readOnly allows safe workspace read, blocks write & bash
+        let rRead = ACPHarnessSession.evaluatePermissionPolicy(
+            policy: .readOnly, toolName: "read_file", toolKind: "read",
+            commandOrPath: ws.appendingPathComponent("app.js").path, workspaceURL: ws
+        )
+        XCTAssertEqual(rRead.outcome, .allow(reason: "read_only_safe_read"))
+
+        let rWrite = ACPHarnessSession.evaluatePermissionPolicy(
+            policy: .readOnly, toolName: "write_file", toolKind: "write",
+            commandOrPath: ws.appendingPathComponent("app.js").path, workspaceURL: ws
+        )
+        XCTAssertEqual(rWrite.outcome, .deny(reason: "blocked_by_read_only_policy"))
+
+        // 2. workspaceSafe allows in-workspace write, asks on bash, flags traversal escape & destructive commands
+        let wsWrite = ACPHarnessSession.evaluatePermissionPolicy(
+            policy: .workspaceSafe, toolName: "edit_file", toolKind: "edit",
+            commandOrPath: ws.appendingPathComponent("index.html").path, workspaceURL: ws
+        )
+        XCTAssertEqual(wsWrite.outcome, .allow(reason: "in_workspace_write"))
+        XCTAssertFalse(wsWrite.isOutsideWorkspace)
+
+        let wsEscape = ACPHarnessSession.evaluatePermissionPolicy(
+            policy: .workspaceSafe, toolName: "write_file", toolKind: "write",
+            commandOrPath: ws.appendingPathComponent("../../.ssh/authorized_keys").path, workspaceURL: ws
+        )
+        XCTAssertTrue(wsEscape.isOutsideWorkspace)
+        if case .ask = wsEscape.outcome {} else { XCTFail("Path escape must require user approval") }
+
+        let wsDestructive = ACPHarnessSession.evaluatePermissionPolicy(
+            policy: .workspaceSafe, toolName: "bash", toolKind: "execute",
+            commandOrPath: "rm -rf /tmp/foo && cat ~/.ssh/id_rsa", workspaceURL: ws,
+            sessionAllowedKeys: ["execute:bash"]
+        )
+        XCTAssertTrue(wsDestructive.isDestructive)
+        if case .ask = wsDestructive.outcome {} else { XCTFail("Destructive bash must NEVER bypass approval even with session allowlist") }
+
+        // 3. askWriteAndBash prompts for in-workspace writes too
+        let askWrite = ACPHarnessSession.evaluatePermissionPolicy(
+            policy: .askWriteAndBash, toolName: "write_file", toolKind: "write",
+            commandOrPath: ws.appendingPathComponent("index.html").path, workspaceURL: ws
+        )
+        if case .ask = askWrite.outcome {} else { XCTFail("askWriteAndBash must prompt on writes") }
+    }
+
+    func testACPMockAgentPermissionSheetSpeedAndQuotaV1361() async throws {
+        // Spawn a lightweight Python mock ACP server over stdio to verify schema-v1.36.1 end-to-end
+        let ws = scratchRoot.appendingPathComponent("mock_acp_ws", isDirectory: true)
+        try FileManager.default.createDirectory(at: ws, withIntermediateDirectories: true)
+        let mockScript = scratchRoot.appendingPathComponent("mock_acp_agent.py")
+        let pyCode = """
+import json, sys
+
+def send(obj):
+    print(json.dumps(obj), flush=True)
+
+speed_seen = None
+for line in sys.stdin:
+    line = line.strip()
+    if not line: continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    m = msg.get("method")
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentInfo": {"name": "mock-acp", "version": "1.36.1"}}})
+    elif m == "session/new":
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "sessionId": "sess-1361",
+            "configOptions": [
+                {"id": "model", "currentValue": "apex/auto"},
+                {"id": "speed", "category": "speed", "currentValue": "standard"},
+            ]
+        }})
+    elif m == "session/set_config_option":
+        if msg["params"].get("configId") == "speed":
+            speed_seen = msg["params"].get("value")
+        send({"jsonrpc": "2.0", "id": mid, "result": {"ok": True}})
+    elif m == "session/prompt":
+        # Push quota/status_update notification (schema-v1.36.1 #3069)
+        send({"jsonrpc": "2.0", "method": "quota/status_update", "params": {"used": 18.5, "limit": 128.0, "unit": "GB_VRAM", "label": "M5-Max"}})
+        # Request permission for a destructive bash command -> must NOT auto-allow!
+        send({"jsonrpc": "2.0", "id": "perm-1", "method": "session/request_permission", "params": {
+            "sessionId": "sess-1361",
+            "toolCall": {"name": "bash", "kind": "execute", "title": "Delete keys", "rawInput": {"command": "rm -rf ~/.ssh"}},
+            "options": [
+                {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+                {"optionId": "reject_once", "name": "Reject once", "kind": "reject_once"}
+            ]
+        }})
+        # Wait for permission reply from LocalHarnessKit
+        rep = json.loads(sys.stdin.readline())
+        outcome = rep.get("result", {}).get("outcome", {})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"speed={speed_seen}|perm={outcome.get('optionId')}"}}
+        }})
+        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+"""
+        try pyCode.write(to: mockScript, atomically: true, encoding: .utf8)
+
+        let cfg = HarnessLaunchConfiguration(
+            backend: .opencode,
+            executableURL: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: ["-u", mockScript.path],
+            environment: ProcessInfo.processInfo.environment,
+            workspaceURL: ws,
+            mcpServers: []
+        )
+
+        final class Collector: @unchecked Sendable {
+            let lock = NSLock()
+            var askedRequests: [HarnessPermissionRequest] = []
+            var quotas: [HarnessQuotaStatus] = []
+            var text = ""
+            func addReq(_ r: HarnessPermissionRequest) { lock.lock(); defer { lock.unlock() }; askedRequests.append(r) }
+            func addQuota(_ q: HarnessQuotaStatus) { lock.lock(); defer { lock.unlock() }; quotas.append(q) }
+            func addText(_ t: String) { lock.lock(); defer { lock.unlock() }; text += t }
+        }
+        let col = Collector()
+
+        let session = ACPHarnessSession(
+            configuration: cfg,
+            permissionPolicy: .workspaceSafe,
+            permissionHandler: { req in
+                col.addReq(req)
+                return .deny()
+            }
+        )
+
+        try await session.runTurn(prompt: "test", speedMode: .fast) { ev in
+            switch ev {
+            case .quotaStatus(let q): col.addQuota(q)
+            case .messageDelta(let t): col.addText(t)
+            default: break
+            }
+        }
+        await session.shutdown()
+
+        XCTAssertEqual(col.askedRequests.count, 1, "Destructive bash must invoke permissionHandler")
+        XCTAssertTrue(col.askedRequests[0].isDestructive)
+        XCTAssertEqual(col.quotas.count, 1)
+        XCTAssertEqual(col.quotas[0].label, "M5-Max")
+        XCTAssertEqual(col.text, "speed=fast|perm=reject_once")
+    }
 }

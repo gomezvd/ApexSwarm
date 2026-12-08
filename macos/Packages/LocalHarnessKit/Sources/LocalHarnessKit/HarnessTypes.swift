@@ -81,6 +81,118 @@ public struct HarnessPromptImage: Sendable, Equatable {
     }
 }
 
+public enum HarnessPermissionPolicy: String, CaseIterable, Codable, Identifiable, Sendable {
+    case readOnly = "read_only"
+    case askWriteAndBash = "ask_write_bash"
+    case workspaceSafe = "workspace_safe"
+    case autoApprove = "auto_approve"
+
+    public var id: String { rawValue }
+
+    public var titleES: String {
+        switch self {
+        case .readOnly: return "Solo lectura"
+        case .askWriteAndBash: return "Pedir en escritura y bash"
+        case .workspaceSafe: return "Seguro en workspace"
+        case .autoApprove: return "Auto-aprobar todo"
+        }
+    }
+
+    public var titleEN: String {
+        switch self {
+        case .readOnly: return "Read-only"
+        case .askWriteAndBash: return "Ask on write & bash"
+        case .workspaceSafe: return "Workspace-safe"
+        case .autoApprove: return "Auto-approve all"
+        }
+    }
+}
+
+/// ACP schema-v1.36.1 stabilized `speed` config option category (#2997).
+public enum HarnessSpeedMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case fast = "fast"
+    case standard = "standard"
+    case thorough = "thorough"
+    case eco = "eco"
+
+    public var id: String { rawValue }
+    public var acpValue: String { rawValue }
+}
+
+public struct HarnessPermissionOption: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let optionId: String
+    public let name: String
+    public let kind: String
+
+    public init(optionId: String, name: String, kind: String) {
+        self.id = optionId
+        self.optionId = optionId
+        self.name = name
+        self.kind = kind
+    }
+}
+
+public struct HarnessPermissionRequest: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let toolName: String
+    public let toolKind: String
+    public let title: String
+    public let commandOrPath: String
+    public let isOutsideWorkspace: Bool
+    public let isDestructive: Bool
+    public let options: [HarnessPermissionOption]
+
+    public init(
+        id: String = UUID().uuidString,
+        toolName: String,
+        toolKind: String,
+        title: String,
+        commandOrPath: String,
+        isOutsideWorkspace: Bool,
+        isDestructive: Bool,
+        options: [HarnessPermissionOption]
+    ) {
+        self.id = id
+        self.toolName = toolName
+        self.toolKind = toolKind
+        self.title = title
+        self.commandOrPath = commandOrPath
+        self.isOutsideWorkspace = isOutsideWorkspace
+        self.isDestructive = isDestructive
+        self.options = options
+    }
+}
+
+public enum HarnessPermissionDecision: Sendable, Equatable {
+    case allowOnce(optionId: String? = nil)
+    case allowAlways(optionId: String? = nil)
+    case deny(optionId: String? = nil)
+}
+
+public enum HarnessPolicyOutcome: Sendable, Equatable {
+    case allow(reason: String)
+    case ask(reason: String)
+    case deny(reason: String)
+}
+
+/// ACP schema-v1.36.1 unstable `quota/status` & `quota/status_update` (#3069).
+public struct HarnessQuotaStatus: Sendable, Equatable {
+    public let used: Double?
+    public let limit: Double?
+    public let unit: String
+    public let label: String
+    public let resetAt: String?
+
+    public init(used: Double?, limit: Double?, unit: String, label: String, resetAt: String? = nil) {
+        self.used = used
+        self.limit = limit
+        self.unit = unit
+        self.label = label
+        self.resetAt = resetAt
+    }
+}
+
 public enum HarnessStreamEvent: Sendable {
     case sessionReady(sessionId: String, agentName: String, agentVersion: String)
     case thoughtDelta(String)
@@ -88,6 +200,8 @@ public enum HarnessStreamEvent: Sendable {
     case toolCall(id: String, name: String, title: String, kind: String, status: String, paths: [String])
     case usage(usedTokens: Int, contextWindow: Int)
     case completed(stopReason: String, totalTokens: Int?, inputTokens: Int?, outputTokens: Int?, cachedTokens: Int?)
+    case quotaStatus(HarnessQuotaStatus)
+    case permissionResolved(toolTitle: String, decision: String, reason: String)
 }
 
 public enum HarnessError: LocalizedError {

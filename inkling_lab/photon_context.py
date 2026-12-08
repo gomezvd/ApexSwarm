@@ -23,6 +23,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 import hashlib
 import json
+import os
 from pathlib import Path
 import random
 import re
@@ -510,6 +511,70 @@ def normalize_board_post_to_message(post: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+
+_CONTRACT_LINE_RE = re.compile(
+    r"(?:^\s*(?:\d+[\.)]|[-*]\s+\*\*)|\b(?:MUST|NEVER|ONLY|REQUIRED|EXACT|FILE:|<<<<<<<\s*SEARCH|"
+    r"return\s+only|output\s+contract|schema|json\s+object|def\s+\w+|class\s+\w+)\b)",
+    re.I,
+)
+
+
+def extract_task_contract_anchor(
+    messages: Sequence[dict[str, Any]],
+    *,
+    max_chars: int = 900,
+) -> str:
+    """Extract a compact, deterministic task/contract anchor for post-compaction re-attachment.
+
+    Grounded in arXiv:2612.04609 (*The Agent Amendments*, +8.4 pp on Qwen3.8-27B by preventing
+    compaction from erasing task specifications) and arXiv:2612.11030 (*Remembering Is Not Being
+    Right*, verifying held state against ground-truth sources rather than trusting stale notes).
+    """
+    if not messages:
+        return ""
+    goal = ""
+    for msg in messages:
+        if str(msg.get("role") or "").strip().lower() == "user":
+            txt = _flatten_msg_for_engram(msg).strip()
+            if txt:
+                goal = txt
+                break
+    if not goal:
+        return ""
+    lines = [ln.strip() for ln in goal.splitlines() if ln.strip()]
+    picked: list[str] = []
+    seen: set[str] = set()
+    if lines:
+        head = lines[0][:220]
+        picked.append(head)
+        seen.add(head)
+    for ln in lines[1:]:
+        if _CONTRACT_LINE_RE.search(ln):
+            s = ln[:220]
+            if s not in seen:
+                picked.append(s)
+                seen.add(s)
+            if len(picked) >= 10:
+                break
+    for ln in lines[-3:]:
+        s = ln[:220]
+        if s not in seen and any(
+            tok in s.lower()
+            for tok in ("file:", "search", "json", "return", "output", "must", "only", "format", "contract", "fix")
+        ):
+            picked.append(s)
+            seen.add(s)
+    guard_line = (
+        "STATE-VS-SOURCE GUARD: Before editing or answering, verify all file paths, "
+        "exact substrings, and values against live tool output/source rather than trusting compacted notes."
+    )
+    body = "\n".join(picked)
+    budget = max(200, int(max_chars) - len(guard_line) - 2)
+    if len(body) > budget:
+        body = body[:budget].rstrip() + "..."
+    return f"{body}\n{guard_line}" if body else guard_line
+
+
 class RecGenContextCompactor:
     """PHOTON §2.3.3 RecGen-style Hierarchical Agentic Context Compactor.
 
@@ -534,6 +599,8 @@ class RecGenContextCompactor:
         max_goal_chars: int = 6000,
         summarizer_fn: Callable[[list[dict[str, Any]], int], str] | None = None,
         summary_role: str = "system",
+        reattach_contract_anchor: bool | None = None,
+        max_contract_anchor_chars: int = 900,
     ) -> None:
         self.chunk_size = max(1, int(chunk_size))
         self.local_conditioning = max(0, int(local_conditioning))
@@ -545,6 +612,12 @@ class RecGenContextCompactor:
         self.max_goal_chars = max(512, int(max_goal_chars))
         self.summarizer_fn = summarizer_fn
         self.summary_role = summary_role if summary_role in ("system", "user", "developer") else "system"
+        if reattach_contract_anchor is None:
+            _env_anc = os.environ.get("APEX_PHOTON_CONTRACT_ANCHOR", "1").strip().lower()
+            self.reattach_contract_anchor = _env_anc not in ("0", "false", "no", "off")
+        else:
+            self.reattach_contract_anchor = bool(reattach_contract_anchor)
+        self.max_contract_anchor_chars = max(240, int(max_contract_anchor_chars))
 
     @staticmethod
     def _is_system_role(msg: dict[str, Any]) -> bool:
@@ -989,6 +1062,12 @@ class RecGenContextCompactor:
                 "evidence_chars": len(ev_res["evidence_text"]),
             }
 
+        contract_block = ""
+        if self.reattach_contract_anchor:
+            _anchor = extract_task_contract_anchor(msgs, max_chars=self.max_contract_anchor_chars)
+            if _anchor:
+                contract_block = f"\n\n<task_contract_reanchor>\n{_anchor}\n</task_contract_reanchor>"
+
         meta_msg = {
             "role": self.summary_role,
             "content": (
@@ -997,7 +1076,8 @@ class RecGenContextCompactor:
                 f"chunk_size=\"{self.chunk_size}\" "
                 f"compacted_msgs=\"{len(older_msgs)}\">\n"
                 f"{rendered_meta}"
-                f"{evidence_block}\n"
+                f"{evidence_block}"
+                f"{contract_block}\n"
                 "</recgen_meta_context>"
             ),
         }
@@ -1038,6 +1118,8 @@ class RecGenContextCompactor:
                     "git_hashes": len(all_git),
                     "decisions": len(all_dec),
                 },
+                "contract_reanchored": bool(contract_block),
+                "contract_anchor_chars": len(contract_block),
                 **({"query_retrieval": query_retrieval_meta} if query_retrieval_meta else {}),
             },
         )

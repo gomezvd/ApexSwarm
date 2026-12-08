@@ -55,7 +55,7 @@ if [[ -f "$ROOT_DIR/Resources/ApexSwarmControl.icns" ]]; then
 fi
 
 # Embed our lightweight proprietary runtime so the .app is 100% standalone
-# and can bootstrap Splash 1.7.3 + models on any fresh Apple Silicon Mac!
+# and can bootstrap Splash 1.7.8 + models on any fresh Apple Silicon Mac!
 # Auto-discover all inkling_lab/*.py modules except legacy server.py so newly
 # extracted modules are always embedded automatically.
 RUNTIME_DST="$APP_DIR/Contents/Resources/ApexRuntime"

@@ -40,7 +40,7 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     var title: String {
         switch self {
         case .v52: return L("Multi-Familia v5.3.2 Frontier + PHOTON-JEV (Recomendado)", "Multi-Family v5.3.2 Frontier + PHOTON-JEV (Recommended)")
-        case .splash: return L("Splash 1.7.3 (8L rápido + Visión)", "Splash 1.7.3 (Fast 8L + Vision)")
+        case .splash: return L("Splash 1.7.8 (8L rápido + Visión)", "Splash 1.7.8 (Fast 8L + Vision)")
         case .tensorfold: return L("TensorFold EXL3 2.50bpw (Baja VRAM · 8L rápido)", "TensorFold EXL3 2.50bpw (Low VRAM · Fast 8L)")
         case .hybrid: return L("Híbrido Dual-Brain (Clover + Inkling · 16L)", "Dual-Brain Hybrid (Clover + Inkling · 16L)")
         case .clover: return L("Clover Turbo (8L Multi-Canal)", "Clover Turbo (8L Multi-Lane)")
@@ -50,7 +50,7 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     var shortTitle: String {
         switch self {
         case .v52: return "v5.3.2 Frontier"
-        case .splash: return "Splash 1.7.3"
+        case .splash: return "Splash 1.7.8"
         case .tensorfold: return "TensorFold EXL3"
         case .hybrid: return L("Híbrido (Clover+Inkling)", "Hybrid (Clover+Inkling)")
         case .clover: return "Clover Turbo"
@@ -121,15 +121,15 @@ enum ApexInstallProfile: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .auto: return L("Estándar según RAM (Splash 1.7.3 · NVFP4 / GGUF)", "Standard by RAM (Splash 1.7.3 · NVFP4 / GGUF)")
+        case .auto: return L("Estándar según RAM (Splash 1.7.8 · NVFP4 / GGUF)", "Standard by RAM (Splash 1.7.8 · NVFP4 / GGUF)")
         case .exl3: return L("Baja VRAM / Rápido: EXL3 2.50bpw (TensorFold PR5610 · ~9.6 GB)", "Low VRAM / Fast: EXL3 2.50bpw (TensorFold PR5610 · ~9.6 GB)")
         }
     }
     var subtitle: String {
         switch self {
         case .auto: return L(
-            "Perfil clásico: NVFP4 (~20 GB, ≥32 GB RAM) o GGUF GSQ-RCO en 16–24 GB con Splash 1.7.3.",
-            "Classic profile: NVFP4 (~20 GB, ≥32 GB RAM) or GGUF GSQ-RCO on 16–24 GB with Splash 1.7.3."
+            "Perfil clásico: NVFP4 (~20 GB, ≥32 GB RAM) o GGUF GSQ-RCO en 16–24 GB con Splash 1.7.8.",
+            "Classic profile: NVFP4 (~20 GB, ≥32 GB RAM) or GGUF GSQ-RCO on 16–24 GB with Splash 1.7.8."
         )
         case .exl3: return L(
             "Recomendado para poca VRAM o máxima velocidad: Inkling-2-Mini EXL3 2.50bpw + DFlash2 NVFP4 + Visión (~9.6 GB, 8L máx).",
