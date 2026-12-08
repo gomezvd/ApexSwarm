@@ -15,7 +15,7 @@ final class LocalHarnessKitTests: XCTestCase {
     }
 
     private var scratchRoot: URL {
-        repoRoot.appendingPathComponent(".tmp/swift_harness_tests", isDirectory: true)
+        repoRoot.appendingPathComponent(".tmp/swift_harness_tests_\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
     }
 
     override func tearDown() {
@@ -23,16 +23,42 @@ final class LocalHarnessKitTests: XCTestCase {
         super.tearDown()
     }
 
-    func testRuntimeLocatorFindsBinariesAndBuildsMCP() throws {
+    func testStableHexHashIsDeterministic() {
+        let h1 = HarnessRuntimeLocator.stableHexHash("/Users/demo/workspace/project-a")
+        let h2 = HarnessRuntimeLocator.stableHexHash("/Users/demo/workspace/project-a")
+        let h3 = HarnessRuntimeLocator.stableHexHash("/Users/demo/workspace/project-b")
+        XCTAssertEqual(h1, h2)
+        XCTAssertNotEqual(h1, h3)
+        XCTAssertEqual(h1.count, 16)
+        XCTAssertTrue(h1.allSatisfy { $0.isHexDigit })
+    }
+
+    func testRuntimeLocatorWithMockClientRuntimeAndMCP() throws {
         let dataDir = scratchRoot.appendingPathComponent("data", isDirectory: true)
+        let mockBinDir = dataDir.appendingPathComponent("clients/bin", isDirectory: true)
         let wsDir = scratchRoot.appendingPathComponent("ws", isDirectory: true)
+        try FileManager.default.createDirectory(at: mockBinDir, withIntermediateDirectories: true)
+
+        for name in ["opencode", "omp"] {
+            let bin = mockBinDir.appendingPathComponent(name)
+            try "#!/bin/sh\nexit 0\n".write(to: bin, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
+        }
 
         let ocBin = HarnessRuntimeLocator.locateBinary(for: .opencode, repoRoot: repoRoot, dataDir: dataDir)
         let ompBin = HarnessRuntimeLocator.locateBinary(for: .omp, repoRoot: repoRoot, dataDir: dataDir)
-        XCTAssertNotNil(ocBin, "opencode binary should be discovered in .runtime/ialocal-clients")
-        XCTAssertNotNil(ompBin, "omp binary should be discovered in .runtime/ialocal-clients")
+        XCTAssertNotNil(ocBin, "opencode binary should be discovered in mock clients/bin")
+        XCTAssertNotNil(ompBin, "omp binary should be discovered in mock clients/bin")
 
-        let cfg = try HarnessRuntimeLocator.prepareLaunchConfiguration(
+        let cfg1 = try HarnessRuntimeLocator.prepareLaunchConfiguration(
+            backend: .opencode,
+            repoRoot: repoRoot,
+            dataDir: dataDir,
+            workspaceURL: wsDir,
+            proxyBaseURL: "http://127.0.0.1:18940",
+            modelId: "apex-swarm-auto"
+        )
+        let cfg2 = try HarnessRuntimeLocator.prepareLaunchConfiguration(
             backend: .opencode,
             repoRoot: repoRoot,
             dataDir: dataDir,
@@ -41,15 +67,22 @@ final class LocalHarnessKitTests: XCTestCase {
             modelId: "apex-swarm-auto"
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: wsDir.appendingPathComponent(".git").path))
-        XCTAssertEqual(cfg.mcpServers.first?.name, "apexswarm")
+        XCTAssertEqual(cfg1.mcpServers.first?.name, "apexswarm")
+        XCTAssertEqual(
+            cfg1.environment["OPENCODE_CONFIG"],
+            cfg2.environment["OPENCODE_CONFIG"],
+            "OpenCode session config path must be deterministic across restarts"
+        )
     }
 
-    func testWorkspaceFileWatcherDetectsCreateAndSurgicalEdit() throws {
+    func testWorkspaceFileWatcherDetectsCreateSurgicalEditAndSubdirectoryChanges() throws {
         let wsDir = scratchRoot.appendingPathComponent("watcher_ws", isDirectory: true)
-        try FileManager.default.createDirectory(at: wsDir, withIntermediateDirectories: true)
+        let subDir = wsDir.appendingPathComponent("src", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
 
         let exp1 = expectation(description: "Initial HTML created")
         let exp2 = expectation(description: "Surgical HTML edit detected")
+        let exp3 = expectation(description: "Subdirectory JS edit detected automatically")
         final class Box: @unchecked Sendable {
             let lock = NSLock()
             var items: [WorkspaceFileChange] = []
@@ -59,6 +92,11 @@ final class LocalHarnessKitTests: XCTestCase {
                 items.append(c)
                 return items.count
             }
+            func snapshot() -> [WorkspaceFileChange] {
+                lock.lock()
+                defer { lock.unlock() }
+                return items
+            }
         }
         let box = Box()
 
@@ -66,6 +104,9 @@ final class LocalHarnessKitTests: XCTestCase {
             let count = box.append(change)
             if count == 1 { exp1.fulfill() }
             if count == 2 { exp2.fulfill() }
+            if change.relativePath == "src/app.js" && change.content.contains("sub-edit-v2") {
+                exp3.fulfill()
+            }
         }
         watcher.start()
         defer { watcher.stop() }
@@ -78,13 +119,117 @@ final class LocalHarnessKitTests: XCTestCase {
         watcher.scanNow()
         wait(for: [exp2], timeout: 3.0)
 
-        XCTAssertEqual(box.items.count, 2)
-        XCTAssertEqual(box.items.last?.relativePath, "index.html")
-        XCTAssertTrue(box.items.last?.content.contains("v2-surgical") ?? false)
+        let subFile = subDir.appendingPathComponent("app.js")
+        try "console.log('sub-edit-v2');".write(to: subFile, atomically: true, encoding: .utf8)
+        wait(for: [exp3], timeout: 3.0)
+
+        let captured = box.snapshot()
+        XCTAssertGreaterThanOrEqual(captured.count, 3)
+        XCTAssertTrue(captured.contains(where: { $0.relativePath == "index.html" && $0.content.contains("v2-surgical") }))
+        XCTAssertTrue(captured.contains(where: { $0.relativePath == "src/app.js" && $0.content.contains("sub-edit-v2") }))
+    }
+
+    func testACPHarnessSessionOrderedChunkStreamingModelFallbackAndCancellation() async throws {
+        let wsDir = scratchRoot.appendingPathComponent("mock_acp_ws", isDirectory: true)
+        try FileManager.default.createDirectory(at: wsDir, withIntermediateDirectories: true)
+        let mockScript = wsDir.appendingPathComponent("mock_acp.py")
+        let pySource = """
+        import json, sys, time
+
+        def send_chunked(obj):
+            raw = (json.dumps(obj) + "\\n").encode("utf-8")
+            # Split JSON line across small chunks to verify ordered buffering
+            for i in range(0, len(raw), 11):
+                sys.stdout.buffer.write(raw[i:i+11])
+                sys.stdout.buffer.flush()
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            req = json.loads(line)
+            method = req.get("method")
+            rid = req.get("id")
+            params = req.get("params") or {}
+            if method == "initialize":
+                send_chunked({"jsonrpc": "2.0", "id": rid, "result": {"agentInfo": {"name": "MockACP", "version": "1.0"}}})
+            elif method == "session/new":
+                send_chunked({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "mock-sess-1", "configOptions": [{"id": "model", "currentValue": "apex/apex-swarm-auto"}]}})
+            elif method == "session/set_config_option":
+                if params.get("value") == "apex/fail-model":
+                    send_chunked({"jsonrpc": "2.0", "id": rid, "error": {"code": -32001, "message": "unsupported model"}})
+                else:
+                    send_chunked({"jsonrpc": "2.0", "id": rid, "result": {"ok": True}})
+            elif method == "session/prompt":
+                blocks = params.get("prompt") or []
+                txt = blocks[-1].get("text", "") if blocks else ""
+                if "STALL_FOREVER" in txt:
+                    time.sleep(30)
+                    continue
+                for idx in range(20):
+                    send_chunked({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"text": f"{idx},"}}}
+                    })
+                send_chunked({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn", "usage": {"totalTokens": 42}}})
+            elif method == "session/cancel":
+                pass
+        """
+        try pySource.write(to: mockScript, atomically: true, encoding: .utf8)
+
+        let cfg = HarnessLaunchConfiguration(
+            backend: .omp,
+            executableURL: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: ["-u", mockScript.path],
+            environment: ProcessInfo.processInfo.environment,
+            workspaceURL: wsDir,
+            mcpServers: []
+        )
+        let session = ACPHarnessSession(configuration: cfg)
+
+        final class Collector: @unchecked Sendable {
+            let lock = NSLock()
+            var text = ""
+            func append(_ s: String) {
+                lock.lock(); defer { lock.unlock() }
+                text += s
+            }
+        }
+        let collector = Collector()
+
+        try await session.runTurn(prompt: "ORDERED_TEST", modelId: "fail-model") { ev in
+            if case .messageDelta(let d) = ev {
+                collector.append(d)
+            }
+        }
+        let expected = (0..<20).map { "\($0)," }.joined()
+        XCTAssertEqual(collector.text, expected, "Chunked ACP stdout events must arrive in exact FIFO order")
+
+        // Verify Task cancellation unwinds a stalled prompt cleanly without hanging
+        let cancelTask = Task {
+            try await session.runTurn(prompt: "STALL_FOREVER", modelId: "apex-swarm-auto") { _ in }
+        }
+        try await Task.sleep(nanoseconds: 250_000_000)
+        cancelTask.cancel()
+        do {
+            try await cancelTask.value
+            XCTFail("Cancelled turn should throw CancellationError")
+        } catch is CancellationError {
+            // Expected
+        } catch {
+            // Also acceptable if process terminated during cancel
+        }
+
+        await session.shutdown()
     }
 
     func testACPHarnessSessionStartsBothOpenCodeAndOMP() async throws {
         let dataDir = scratchRoot.appendingPathComponent("acp_data", isDirectory: true)
+        guard HarnessRuntimeLocator.locateBinary(for: .opencode, repoRoot: repoRoot, dataDir: dataDir) != nil,
+              HarnessRuntimeLocator.locateBinary(for: .omp, repoRoot: repoRoot, dataDir: dataDir) != nil else {
+            throw XCTSkip("External opencode/omp binaries not installed on this host")
+        }
         for backend in [HarnessBackendKind.opencode, HarnessBackendKind.omp] {
             let wsDir = scratchRoot.appendingPathComponent("acp_ws_\(backend.rawValue)", isDirectory: true)
             let cfg = try HarnessRuntimeLocator.prepareLaunchConfiguration(
@@ -102,14 +247,16 @@ final class LocalHarnessKitTests: XCTestCase {
     }
 
     func testLiveMultiTurnSurgicalEditAndWatcher() async throws {
-        // Verify live ApexSwarm proxy is reachable on 18940; skip cleanly if offline
+        let dataDir = scratchRoot.appendingPathComponent("live_data", isDirectory: true)
+        guard HarnessRuntimeLocator.locateBinary(for: .omp, repoRoot: repoRoot, dataDir: dataDir) != nil else {
+            throw XCTSkip("External omp binary not installed on this host")
+        }
         guard let url = URL(string: "http://127.0.0.1:18940/health"),
               let (_, resp) = try? await URLSession.shared.data(from: url),
               (resp as? HTTPURLResponse)?.statusCode == 200 else {
             throw XCTSkip("ApexSwarm proxy on 18940 is offline")
         }
 
-        let dataDir = scratchRoot.appendingPathComponent("live_data", isDirectory: true)
         let wsDir = scratchRoot.appendingPathComponent("live_ws", isDirectory: true)
 
         final class EventCollector: @unchecked Sendable {
@@ -149,7 +296,6 @@ final class LocalHarnessKitTests: XCTestCase {
 
         let session = ACPHarnessSession(configuration: cfg)
 
-        // Turn 1: create index.html
         try await session.runTurn(
             prompt: "Usa tu herramienta write para crear exactamente el archivo index.html en este directorio con `<!DOCTYPE html><html><body><h1>TITULO_V1</h1></body></html>` y responde HECHO_1.",
             modelId: "apex-swarm-fast"
@@ -168,7 +314,6 @@ final class LocalHarnessKitTests: XCTestCase {
         let v1 = try String(contentsOf: indexURL, encoding: .utf8)
         XCTAssertTrue(v1.contains("TITULO_V1"))
 
-        // Turn 2: surgical edit on existing index.html in the SAME warm ACP session!
         try await session.runTurn(
             prompt: "Usa tu herramienta edit quirúrgica sobre index.html para cambiar TITULO_V1 por TITULO_V2_QUIRURGICO sin reescribir el resto y responde HECHO_2.",
             modelId: "apex-swarm-fast"

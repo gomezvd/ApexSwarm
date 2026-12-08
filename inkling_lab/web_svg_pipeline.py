@@ -658,6 +658,11 @@ async def run_web_app_pipeline(
             if getattr(proxy, "is_hybrid", False)
             else None
         )
+        spec_chat_fn = (
+            proxy._backend_specialist_chat
+            if getattr(proxy, "specialist_backend_model", None) and hasattr(proxy, "_backend_specialist_chat")
+            else None
+        )
         b_url = getattr(proxy, "backend_url", None)
         p1_res = None
         if prefer_path4:
@@ -691,17 +696,72 @@ async def run_web_app_pipeline(
                 p1_res = p4_res
             elif isinstance(p4_res.get("usage"), dict):
                 _add_swarm_usage(agg_usage, p4_res["usage"])
+        _norm_lvl = str(cprof.get("level") or "balanced").strip().lower()
+        _fast_web_enabled = (
+            raw_strat == "auto"
+            and _norm_lvl in ("balanced", "fast")
+            and domain_guess in ("game_2d", "interactive_app")
+            and not os.environ.get("PYTEST_CURRENT_TEST")
+            and os.environ.get("APEX_FAST_WEB_RACE", "1").strip().lower() not in ("0", "false", "no")
+        )
+        if p1_res is None and _fast_web_enabled:
+            try:
+                from inkling_lab import fast_completions, web_fast_race
+
+                _bm_low = str(getattr(proxy, "backend_model", "") or "").lower()
+                _is_cloud_v4 = any(h in _bm_low for h in ("muse", "beam-", "deepseek", "kimi"))
+                _craft_g = web_parallel_paths._load_web_craft_guidance(prompt, domain_guess)
+                if _is_cloud_v4:
+                    _fr = await web_fast_race.run_cloud_fast_web_race(
+                        lambda pl: proxy._backend_chat(pl, use_fast=False),
+                        proxy.backend_model,
+                        prompt,
+                        domain_guess,
+                        contract=contract,
+                        craft_guidance=_craft_g,
+                        fast_backend_chat=fast_chat_fn,
+                        fast_backend_model=getattr(proxy, "fast_backend_model", None),
+                        specialist_backend_chat=spec_chat_fn,
+                        specialist_backend_model=getattr(proxy, "specialist_backend_model", None),
+                        on_progress=on_progress,
+                    )
+                    if _fr.get("html"):
+                        p1_res = _fr
+                elif b_url and fast_completions.is_inkling_model(proxy.backend_model):
+                    _fr = await web_fast_race.run_local_fast_web_swarm(
+                        lambda pl: proxy._backend_chat(pl, use_fast=False),
+                        proxy.backend_model,
+                        prompt,
+                        domain_guess,
+                        backend_url=str(b_url),
+                        fast_backend_chat=fast_chat_fn,
+                        craft_guidance=_craft_g,
+                        on_progress=on_progress,
+                    )
+                    if _fr.get("html"):
+                        p1_res = _fr
+            except Exception:
+                p1_res = None
         if p1_res is None:
+            import inspect as _inspect
+            p1_kwargs: dict[str, Any] = {
+                "contract": contract,
+                "ref_generator": ref_gen if ref_gen.is_available() else None,
+                "level": str(cprof.get("level") or "balanced"),
+                "on_progress": on_progress,
+                "backend_url": b_url,
+                "fast_backend_chat": fast_chat_fn,
+            }
+            p1_params = _inspect.signature(web_parallel_paths.run_path1_visual_grounded).parameters
+            if "specialist_backend_chat" in p1_params:
+                p1_kwargs["specialist_backend_chat"] = spec_chat_fn
+            if "fast_backend_model" in p1_params:
+                p1_kwargs["fast_backend_model"] = getattr(proxy, "fast_backend_model", None)
             p1_res = await web_parallel_paths.run_path1_visual_grounded(
                 lambda pl: proxy._backend_chat(pl, use_fast=False),
                 proxy.backend_model,
                 prompt,
-                contract=contract,
-                ref_generator=ref_gen if ref_gen.is_available() else None,
-                level=str(cprof.get("level") or "balanced"),
-                on_progress=on_progress,
-                backend_url=b_url,
-                fast_backend_chat=fast_chat_fn,
+                **p1_kwargs,
             )
         if isinstance(p1_res.get("usage"), dict):
             _add_swarm_usage(agg_usage, p1_res["usage"])
@@ -719,7 +779,16 @@ async def run_web_app_pipeline(
             )
             if _hyd_refs:
                 ref_list.extend(_hyd_refs)
-        if html_out and os.environ.get("APEX_PLAYTEST_GUARD", "1").strip().lower() not in ("0", "false", "no"):
+        _p1_stats = p1_res.get("stats") or {}
+        _already_clean = bool(_p1_stats.get("clean_visual_winner"))
+        _p1_pt = _p1_stats.get("playtest") or {}
+        _p1_zero_js_err = (
+            p1_res.get("path") in ("fast_local_hetero_2stage", "fast_local_2layer_universal", "fast_local_2way_universal", "fast_cloud_race", "fast_cloud_web_race")
+            and float(_p1_stats.get("wall_sec") or 0.0) >= 24.0
+            and not (_p1_pt.get("page_errors") or [])
+            and not (_p1_pt.get("console_errors") or [])
+        )
+        if html_out and (not _already_clean) and (not _p1_zero_js_err) and os.environ.get("APEX_PLAYTEST_GUARD", "1").strip().lower() not in ("0", "false", "no"):
             try:
                 hs = await web_playtester.run_harness_step(
                     lambda pl: proxy._backend_chat(pl, use_fast=False),
@@ -733,12 +802,16 @@ async def run_web_app_pipeline(
                 if hs.get("changed") and hs.get("code"):
                     html_out = str(hs["code"])
                     await on_progress("[ApexSwarm · Instant Playtest Guard] Repaired runtime issue before emission!\n")
+                if bool((hs.get("playtest") or {}).get("ok")):
+                    _already_clean = True
             except Exception:
                 pass
         if html_out:
             msg_res: dict[str, Any] = {"role": "assistant", "content": f"```html\n{html_out}\n```"}
             if ref_list:
                 msg_res["x_reference_assets"] = ref_list
+            if _already_clean or bool((p1_res.get("stats") or {}).get("playtest_verified")):
+                msg_res["x_playtest_verified"] = True
             return msg_res, "stop", agg_usage
     bp_hint = ""
     if cprof["plan_web_app"] and not user_imgs:

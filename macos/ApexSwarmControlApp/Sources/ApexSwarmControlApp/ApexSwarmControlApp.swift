@@ -7,7 +7,7 @@ struct ApexSwarmControlApp: App {
     @NSApplicationDelegateAdaptor(StackLifecycleDelegate.self) private var lifecycle
 
     var body: some Scene {
-        WindowGroup("ApexSwarm Control") {
+        WindowGroup("ApexSwarm Control", id: "main") {
             MainControlShell(controller: controller)
                 .frame(minWidth: 1060, minHeight: 700)
                 .preferredColorScheme(.dark)
@@ -16,32 +16,49 @@ struct ApexSwarmControlApp: App {
         .windowStyle(.titleBar)
 
         MenuBarExtra {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    ApexLogoMark(size: 16)
-                    Text("ApexSwarm Control")
-                        .font(.system(size: 12.5, weight: .bold))
-                }
-                MenuTelemetrySummary(telemetry: controller.telemetry)
-                Divider()
-                Button("Abrir Ventana") {
-                    NSApp.activate(ignoringOtherApps: true)
-                    NSApp.windows.first?.makeKeyAndOrderFront(nil)
-                }
-                Button(controller.isOnline ? "Reiniciar Motor" : "Iniciar Motor") {
-                    if controller.isOnline { controller.restartStack() } else { controller.startStack() }
-                }
-                if controller.isOnline {
-                    Button("Detener Motor") { controller.stopStack() }
-                }
-                Divider()
-                Button("Salir") { NSApp.terminate(nil) }
-            }
-            .padding(8)
-            .onAppear { lifecycle.controller = controller }
+            MenuBarControlsView(controller: controller, lifecycle: lifecycle)
         } label: {
             Image(systemName: controller.isOnline ? "triangle.fill" : "bolt.slash")
         }
+    }
+}
+
+private struct MenuBarControlsView: View {
+    @ObservedObject var controller: StackController
+    let lifecycle: StackLifecycleDelegate
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                ApexLogoMark(size: 16)
+                Text("ApexSwarm Control")
+                    .font(.system(size: 12.5, weight: .bold))
+            }
+            MenuTelemetrySummary(telemetry: controller.telemetry)
+            Divider()
+            Button("Abrir Ventana") {
+                NSApp.activate(ignoringOtherApps: true)
+                if let win = NSApp.windows.first(where: {
+                    $0.canBecomeMain && !($0 is NSPanel) && $0.level == .normal
+                }) {
+                    if win.isMiniaturized { win.deminiaturize(nil) }
+                    win.makeKeyAndOrderFront(nil)
+                } else {
+                    openWindow(id: "main")
+                }
+            }
+            Button(controller.isOnline ? "Reiniciar Motor" : "Iniciar Motor") {
+                if controller.isOnline { controller.restartStack() } else { controller.startStack() }
+            }
+            if controller.isOnline {
+                Button("Detener Motor") { controller.stopStack() }
+            }
+            Divider()
+            Button("Salir") { NSApp.terminate(nil) }
+        }
+        .padding(8)
+        .onAppear { lifecycle.controller = controller }
     }
 }
 
@@ -71,6 +88,8 @@ struct MainControlShell: View {
                     switch controller.selectedTab {
                     case .chatStudio:
                         ChatStudioView(controller: controller)
+                    case .swarm:
+                        SwarmStudioView(swarm: controller.swarmCoordinator)
                     case .telemetry:
                         TelemetryDashboardView(telemetry: controller.telemetry)
                     case .harnesses:
@@ -131,6 +150,14 @@ struct MainControlShell: View {
                         Text(tab.rawValue)
                             .font(.system(size: 12.5, weight: controller.selectedTab == tab ? .semibold : .regular))
                         Spacer()
+                        if tab == .swarm, controller.swarmCoordinator.activeWorkingAgentCount > 0 {
+                            Text("\(controller.swarmCoordinator.activeWorkingAgentCount)")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(ApexTheme.accent))
+                        }
                     }
                     .foregroundColor(controller.selectedTab == tab ? ApexTheme.accentBright : ApexTheme.textSecondary)
                     .padding(.horizontal, 12)

@@ -1,0 +1,2286 @@
+<!DOCTYPE html>
+<html lang="es" data-mode="all">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ApexSwarm v5.4 — Guía Interactiva, Arquitectura y Benchmarks Certificados</title>
+<style>
+  :root {
+    --bg: #F8FAFC;
+    --surface: #FFFFFF;
+    --surface-2: #F1F5F9;
+    --obsidian: #0B1120;
+    --obsidian-2: #111827;
+    --border: #E2E8F0;
+    --border-dark: #1E293B;
+    --ink: #0F172A;
+    --ink-2: #334155;
+    --muted: #64748B;
+    --cobalt: #2563EB;
+    --cobalt-soft: #EFF6FF;
+    --emerald: #059669;
+    --emerald-soft: #ECFDF5;
+    --amber: #D97706;
+    --amber-soft: #FFFBEB;
+    --indigo: #4F46E5;
+    --indigo-soft: #EEF2FF;
+    --rose: #E11D48;
+    --radius: 16px;
+    --radius-sm: 10px;
+    --shadow: 0 1px 3px rgba(15,23,42,.05), 0 8px 24px rgba(15,23,42,.04);
+    --shadow-lg: 0 12px 36px rgba(15,23,42,.10);
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+    --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .mono { font-family: var(--font-mono); }
+  .fw4 { font-weight: 400; }
+  .fw6 { font-weight: 600; }
+  .fw7 { font-weight: 700; }
+  .muted { color: var(--muted); }
+  .small { font-size: 0.86rem; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .text-emerald { color: var(--emerald); }
+  .text-cobalt { color: var(--cobalt); }
+  .text-amber { color: var(--amber); }
+  .text-indigo { color: var(--indigo); }
+
+  /* Audience mode visibility */
+  html[data-mode="simple"] .tech-only { display: none !important; }
+  html[data-mode="tech"] .simple-only { display: none !important; }
+
+  /* Sticky Top Navigation */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: rgba(248, 250, 252, 0.90);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1220px;
+    margin: 0 auto;
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    color: var(--ink);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-size: 1.05rem;
+  }
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, #0F172A, #2563EB 60%, #059669);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-size: 0.85rem;
+    font-weight: 800;
+    box-shadow: 0 4px 12px rgba(37,99,235,.25);
+  }
+  .brand-tag {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--emerald-soft);
+    color: var(--emerald);
+    border: 1px solid #A7F3D0;
+  }
+  .nav-links {
+    display: flex;
+    gap: 18px;
+    align-items: center;
+    font-size: 0.88rem;
+    font-weight: 500;
+  }
+  .nav-links a {
+    color: var(--ink-2);
+    text-decoration: none;
+    transition: color .15s;
+  }
+  .nav-links a:hover { color: var(--cobalt); }
+
+  /* Audience Switcher */
+  .mode-switch {
+    display: inline-flex;
+    background: var(--surface-2);
+    padding: 4px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    gap: 2px;
+  }
+  .mode-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 6px 13px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all .18s ease;
+  }
+  .mode-btn.active {
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: 0 1px 4px rgba(15,23,42,.10);
+  }
+
+  /* Layout */
+  .container {
+    max-width: 1220px;
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+  section {
+    padding: 68px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  section:last-of-type { border-bottom: none; }
+
+  /* Hero */
+  .hero {
+    padding: 72px 0 60px;
+    background:
+      radial-gradient(900px 420px at 12% -10%, rgba(37,99,235,.09), transparent 60%),
+      radial-gradient(800px 420px at 88% 0%, rgba(5,150,105,.09), transparent 55%),
+      var(--bg);
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .07em;
+    color: var(--cobalt);
+    background: var(--cobalt-soft);
+    border: 1px solid #BFDBFE;
+    padding: 5px 12px;
+    border-radius: 999px;
+    margin-bottom: 18px;
+  }
+  h1 {
+    margin: 0 0 18px;
+    font-size: clamp(2.1rem, 4.2vw, 3.45rem);
+    line-height: 1.09;
+    letter-spacing: -0.035em;
+    color: var(--ink);
+    max-width: 960px;
+  }
+  .hero-lead {
+    font-size: clamp(1.05rem, 1.5vw, 1.22rem);
+    color: var(--ink-2);
+    max-width: 840px;
+    margin: 0 0 28px;
+  }
+  .hero-cta-row {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 40px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 11px 20px;
+    border-radius: 10px;
+    font-weight: 600;
+    font-size: 0.92rem;
+    text-decoration: none;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: transform .14s, box-shadow .14s, background .14s;
+  }
+  .btn:hover { transform: translateY(-1px); }
+  .btn-primary {
+    background: var(--ink);
+    color: #fff;
+    box-shadow: 0 6px 18px rgba(15,23,42,.18);
+  }
+  .btn-primary:hover { background: #1E293B; }
+  .btn-secondary {
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--border);
+    box-shadow: var(--shadow);
+  }
+  .btn-secondary:hover { border-color: #CBD5E1; }
+
+  /* KPI Grid */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+  }
+  .kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px 22px;
+    box-shadow: var(--shadow);
+    position: relative;
+    overflow: hidden;
+  }
+  .kpi-card::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    background: var(--accent, var(--cobalt));
+  }
+  .kpi-val {
+    font-size: 2.05rem;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    margin-bottom: 6px;
+  }
+  .kpi-label {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--ink);
+    margin-bottom: 4px;
+  }
+  .kpi-sub {
+    font-size: 0.8rem;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+
+  /* Section Headers */
+  .sec-head {
+    max-width: 840px;
+    margin-bottom: 34px;
+  }
+  .sec-num {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--cobalt);
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: clamp(1.6rem, 2.8vw, 2.25rem);
+    letter-spacing: -0.03em;
+    line-height: 1.16;
+  }
+  h3 {
+    margin: 0 0 10px;
+    font-size: 1.16rem;
+    letter-spacing: -0.015em;
+  }
+  .sec-desc {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 1.02rem;
+  }
+
+  /* Cards & Grids */
+  .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 24px;
+    box-shadow: var(--shadow);
+  }
+  .card-dark {
+    background: var(--obsidian);
+    color: #E2E8F0;
+    border: 1px solid var(--border-dark);
+    border-radius: var(--radius);
+    padding: 24px;
+    box-shadow: var(--shadow-lg);
+  }
+  .card-dark .muted { color: #94A3B8; }
+  .callout-simple {
+    background: linear-gradient(135deg, #EFF6FF 0%, #ECFDF5 100%);
+    border: 1px solid #BFDBFE;
+    border-radius: var(--radius);
+    padding: 22px 26px;
+    margin-bottom: 24px;
+  }
+  .callout-tech {
+    background: var(--obsidian);
+    color: #E2E8F0;
+    border: 1px solid #1E293B;
+    border-radius: var(--radius);
+    padding: 22px 26px;
+    margin-top: 20px;
+  }
+  .tag-role {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    padding: 3px 9px;
+    border-radius: 6px;
+    margin-bottom: 10px;
+  }
+  .tag-simple { background: #DBEAFE; color: #1D4ED8; }
+  .tag-tech { background: rgba(56,189,248,.16); color: #38BDF8; }
+
+  /* Comparison split */
+  .vs-list { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 10px; }
+  .vs-list li {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    font-size: 0.93rem;
+  }
+  .ico-x { color: var(--rose); font-weight: 800; }
+  .ico-ok { color: var(--emerald); font-weight: 800; }
+
+  /* Interactive Router Simulator */
+  .sim-shell {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+  }
+  .sim-prompts {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 16px 20px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .sim-pill {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink-2);
+    font-family: var(--font-sans);
+    font-size: 0.84rem;
+    font-weight: 600;
+    padding: 8px 14px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .sim-pill:hover { border-color: var(--cobalt); color: var(--cobalt); }
+  .sim-pill.active {
+    background: var(--ink);
+    color: #fff;
+    border-color: var(--ink);
+  }
+  .sim-body {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap: 24px;
+    padding: 26px;
+  }
+  .sim-steps {
+    display: grid;
+    gap: 12px;
+  }
+  .sim-step {
+    display: grid;
+    grid-template-columns: 34px 1fr;
+    gap: 12px;
+    align-items: start;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--cobalt);
+    background: #fff;
+    box-shadow: 0 4px 14px rgba(37,99,235,.08);
+  }
+  .sim-step-num {
+    width: 32px; height: 32px;
+    border-radius: 9px;
+    background: var(--cobalt);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 0.82rem;
+    display: grid;
+    place-items: center;
+  }
+  .sim-telemetry {
+    background: var(--obsidian);
+    color: #E2E8F0;
+    border-radius: 14px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .sim-kv {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .sim-box {
+    background: rgba(255,255,255,.04);
+    border: 1px solid #1E293B;
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .sim-box .k { font-size: 0.72rem; color: #94A3B8; text-transform: uppercase; letter-spacing: .06em; }
+  .sim-box .v { font-size: 0.96rem; font-weight: 700; color: #F8FAFC; margin-top: 2px; }
+
+  /* Triad Specialist Cards */
+  .model-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 24px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    position: relative;
+  }
+  .model-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    width: fit-content;
+  }
+  .model-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .mm { text-align: left; }
+  .mm .v { font-family: var(--font-mono); font-weight: 700; font-size: 0.95rem; }
+  .mm .l { font-size: 0.72rem; color: var(--muted); }
+
+  /* Hardware RAM Bar */
+  .ram-bar-wrap { margin-top: 14px; }
+  .ram-bar {
+    height: 36px;
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    background: #1E293B;
+    border: 1px solid #334155;
+  }
+  .ram-seg {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: #fff;
+    white-space: nowrap;
+    overflow: hidden;
+    padding: 0 8px;
+    transition: width .35s ease;
+  }
+  .ram-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 10px;
+    font-size: 0.82rem;
+    color: #CBD5E1;
+  }
+  .dot {
+    display: inline-block;
+    width: 10px; height: 10px;
+    border-radius: 3px;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+
+  /* Tabs */
+  .tabs {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 22px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 12px;
+  }
+  .tab-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink-2);
+    font-family: var(--font-sans);
+    font-size: 0.88rem;
+    font-weight: 600;
+    padding: 9px 16px;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .tab-btn:hover { border-color: var(--cobalt); color: var(--cobalt); }
+  .tab-btn.active {
+    background: var(--cobalt);
+    color: #fff;
+    border-color: var(--cobalt);
+    box-shadow: 0 4px 12px rgba(37,99,235,.22);
+  }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* Bars */
+  .pillar-row { margin-bottom: 14px; }
+  .pillar-meta { display: flex; justify-content: space-between; font-size: 0.88rem; margin-bottom: 5px; gap: 10px; flex-wrap: wrap; }
+  .pillar-name { font-weight: 600; }
+  .bar-track {
+    height: 11px;
+    background: var(--surface-2);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width .5s ease;
+  }
+
+  /* Tables */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.87rem;
+  }
+  th {
+    text-align: left;
+    padding: 11px 14px;
+    background: var(--surface-2);
+    color: var(--ink-2);
+    font-weight: 700;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  tr:last-child td { border-bottom: none; }
+  tr.row-highlight { background: #ECFDF5; }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.73rem;
+    font-weight: 700;
+    font-family: var(--font-mono);
+  }
+  .b-pass { background: #DCFCE7; color: #166534; }
+  .b-part { background: #FEF3C7; color: #92400E; }
+  .b-fail { background: #FFE4E6; color: #9F1239; }
+  .pill-sm {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    color: var(--ink-2);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  /* Details */
+  details {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    padding: 12px 16px;
+    margin-top: 16px;
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 0.92rem;
+    color: var(--ink);
+  }
+
+  /* Live Showcase */
+  .demo-frame-wrap {
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid #1E293B;
+    background: #050814;
+    box-shadow: var(--shadow-lg);
+  }
+  .demo-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 16px;
+    background: #0F172A;
+    border-bottom: 1px solid #1E293B;
+    color: #E2E8F0;
+    font-size: 0.82rem;
+  }
+  .demo-dots { display: flex; gap: 6px; }
+  .demo-dots span { width: 10px; height: 10px; border-radius: 50%; display: block; }
+  iframe.live-demo {
+    width: 100%;
+    height: 540px;
+    border: none;
+    display: block;
+    background: #050814;
+  }
+  pre.code-block {
+    margin: 0;
+    padding: 18px;
+    background: #0B1120;
+    color: #E2E8F0;
+    border-radius: 12px;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 0.81rem;
+    line-height: 1.55;
+    border: 1px solid #1E293B;
+    max-height: 460px;
+  }
+  .quote-card {
+    background: linear-gradient(135deg, #FFFFFF 0%, #F8FAFC 100%);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--emerald);
+    border-radius: 14px;
+    padding: 24px 28px;
+    font-size: 1.03rem;
+    color: var(--ink);
+    box-shadow: var(--shadow);
+  }
+  .quote-card p { margin: 0 0 12px; }
+  .quote-card p:last-child { margin-bottom: 0; }
+
+  footer {
+    padding: 40px 0 56px;
+    color: var(--muted);
+    font-size: 0.86rem;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  @media (max-width: 960px) {
+    .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    .grid-3, .grid-2, .sim-body { grid-template-columns: 1fr; }
+    .nav-links { display: none; }
+  }
+  @media (max-width: 560px) {
+    .kpi-grid { grid-template-columns: 1fr; }
+    iframe.live-demo { height: 420px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#inicio">
+      <span class="brand-mark">AS</span>
+      <span>ApexSwarm</span>
+      <span class="brand-tag">v5.4 Triad · Certificado</span>
+    </a>
+    <nav class="nav-links" aria-label="Navegación">
+      <a href="#que-es">Qué es</a>
+      <a href="#como-funciona">Cómo se comporta</a>
+      <a href="#triada">La Tríada</a>
+      <a href="#benchmarks">Benchmarks</a>
+      <a href="#ejemplos">Ejemplos reales</a>
+      <a href="#arranque">Uso</a>
+    </nav>
+    <div class="mode-switch" role="group" aria-label="Nivel de lectura">
+      <button class="mode-btn" data-set-mode="simple" title="Explicación clara sin tecnicismos">Para Todos</button>
+      <button class="mode-btn active" data-set-mode="all" title="Combina visión ejecutiva e ingeniería">Vista Completa</button>
+      <button class="mode-btn" data-set-mode="tech" title="Arquitectura profunda, KLD, PHOTON y telemetría">Ingeniería</button>
+    </div>
+  </div>
+</header>
+
+<section class="hero" id="inicio">
+  <div class="container">
+    <div class="eyebrow">IA Compuesta 100% Local · Apple Silicon · Diciembre 2026</div>
+    <h1>No es un modelo de IA más.<br/>Es un equipo de especialistas con laboratorio propio dentro de tu Mac.</h1>
+    <p class="hero-lead">
+      <strong>ApexSwarm v5.4</strong> combina tres modelos locales complementarios, un controlador instantáneo (<strong>PHOTON-JEV</strong>) y un entorno de pruebas real para responder en <strong>1 segundo</strong> cuando la tarea es sencilla, o activar varias mentes verificadas con tests reales cuando el problema es crítico — con <strong>privacidad absoluta</strong> y <strong>cero coste en la nube</strong>.
+    </p>
+    <div class="hero-cta-row">
+      <a class="btn btn-primary" href="#ejemplos">Probar ejemplos generados por v5.4 ↓</a>
+      <a class="btn btn-secondary" href="#como-funciona">Ver cómo decide en tiempo real</a>
+      <a class="btn btn-secondary" href="#benchmarks">Explorar todos los benchmarks</a>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card" style="--accent: var(--indigo)">
+        <div class="kpi-val text-indigo">96.4 <span style="font-size:1rem;font-weight:600;color:var(--muted)">/ 100</span></div>
+        <div class="kpi-label">Récord local en v3.1-extreme</div>
+        <div class="kpi-sub">22/24 FULL PASS · 0 fallos · 4 de 6 pilares al 100% (Lógica, Debug, Mates, Agéntica)</div>
+      </div>
+      <div class="kpi-card" style="--accent: var(--emerald)">
+        <div class="kpi-val text-emerald">98.5 <span style="font-size:1rem;font-weight:600;color:var(--muted)">/ 100</span></div>
+        <div class="kpi-label">Trabajo Diario Real (real-work-v1)</div>
+        <div class="kpi-sub">Récord absoluto en 209s · 2.68× más rápido y +10 pts sobre v5.3.3</div>
+      </div>
+      <div class="kpi-card" style="--accent: var(--cobalt)">
+        <div class="kpi-val text-cobalt">100% <span style="font-size:1rem;font-weight:600;color:var(--muted)">(12/12)</span></div>
+        <div class="kpi-label">Herramientas + Parches + 36K</div>
+        <div class="kpi-sub">6/6 herramientas reales (0 errores JSON) + 6/6 parches multi-fichero y contexto largo held-out</div>
+      </div>
+      <div class="kpi-card" style="--accent: var(--amber)">
+        <div class="kpi-val text-amber">902.4 <span style="font-size:1rem;font-weight:600;color:var(--muted)">tok/s</span></div>
+        <div class="kpi-label">Velocidad pico en 8 carriles</div>
+        <div class="kpi-sub">Qwen4-35B-A3B UD-Q4_K_XL + DFlash2 · Respuesta rápida en 1.32 s · 50% RAM libre en 128 GB</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="que-es">
+  <div class="container">
+    <div class="sec-head">
+      <div class="sec-num">01 · El concepto</div>
+      <h2>¿Qué es ApexSwarm y por qué supera a un modelo local normal?</h2>
+      <p class="sec-desc">Una explicación transparente en dos niveles: primero el sentido común detrás del sistema; después, los mecanismos exactos de ingeniería que lo hacen posible.</p>
+    </div>
+
+    <div class="callout-simple simple-only">
+      <span class="tag-role tag-simple">Explicación clara · Para cualquier persona</span>
+      <h3 style="margin-top:2px;">La analogía del estudio de ingeniería con laboratorio</h3>
+      <p style="margin:0;color:var(--ink-2);">
+        Cuando usas un modelo de IA tradicional, es como preguntarle todo a <strong>una sola persona hablando de memoria y sin borrador</strong>: si la pregunta es fácil acierta rápido, pero en cuanto tiene que programar, revisar miles de líneas o resolver lógica compleja, puede cometer un pequeño error y seguir adelante convencida de que está bien.
+        <br/><br/>
+        <strong>ApexSwarm funciona al revés:</strong> en tu propio ordenador conviven <strong>tres especialistas distintos</strong> coordinados por un director de tráfico ultrarrápido. Si pides algo directo, responde el velocista en 1 segundo. Si pides software, análisis de contratos/logs o matemáticas difíciles, el equipo genera varias propuestas en paralelo, <strong>las ejecuta en un laboratorio real (sandbox) para comprobar si funcionan de verdad</strong> y solo te entrega la solución cuando supera todas las pruebas.
+      </p>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>❌ Modelo único tradicional (Local o Nube)</h3>
+        <ul class="vs-list">
+          <li><span class="ico-x">✕</span><span><strong>Una sola pasada a ciegas:</strong> escribe la respuesta del tirón; si comete un fallo de lógica o de formato JSON en la línea 30, nunca se da cuenta.</span></li>
+          <li><span class="ico-x">✕</span><span><strong>Mismo esfuerzo para todo:</strong> o es un modelo pequeño y rápido que falla en lo difícil, o es gigante y lento hasta para saludar.</span></li>
+          <li><span class="ico-x">✕</span><span><strong>Punto ciego de familia:</strong> un solo modelo tiende a repetir los mismos sesgos y errores aunque le pidas que se revise a sí mismo.</span></li>
+          <li><span class="ico-x">✕</span><span><strong>Dependencia de la nube (si es remoto):</strong> tus documentos, código fuente y costes mensuales dependen de servidores externos.</span></li>
+        </ul>
+      </div>
+      <div class="card" style="border-color:#A7F3D0;background:linear-gradient(180deg,#FFFFFF 0%,#F0FDF4 100%);">
+        <h3>✅ ApexSwarm v5.4 (Tríada + Sandbox + PHOTON)</h3>
+        <ul class="vs-list">
+          <li><span class="ico-ok">✓</span><span><strong>Verificación mecánica real:</strong> compila código, pasa tests unitarios, valida HTML/JS con <span class="mono">node --check</span> y rechaza llamadas de herramientas mal formadas antes de responderte.</span></li>
+          <li><span class="ico-ok">✓</span><span><strong>Velocidad adaptativa en 1.3 ms:</strong> el router <span class="mono">PHOTON-JEV</span> decide al instante si basta el velocista (<span class="mono">1.3 s</span>) o si hace falta activar el enjambre profundo.</span></li>
+          <li><span class="ico-ok">✓</span><span><strong>Diversidad real entre familias:</strong> combina arquitectura <span class="mono">Qwen4 MoE</span> + <span class="mono">Qwen3.8 Denso 27B</span> + <span class="mono">Inkling-2-Mini NVFP4</span> para eliminar puntos ciegos.</span></li>
+          <li><span class="ico-ok">✓</span><span><strong>100% privado y compatible OpenAI:</strong> corre en tu Mac (48 GB o 128 GB) y se conecta directamente a OpenCode, Cursor, Pi, Antigravity o cualquier cliente OpenAI.</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="callout-tech tech-only">
+      <span class="tag-role tag-tech">Deep-Dive Técnico · Por qué funciona matemáticamente</span>
+      <p style="margin:0 0 10px;">
+        El salto de <strong>69.6–76.0 pts</strong> (modelos locales individuales) hasta <strong>96.4 / 100</strong> en <span class="mono">v3.1-extreme</span> no proviene de inflar parámetros ciegamente, sino de <strong>Test-Time Compute compuesto con oráculos deterministas y ortogonalidad real de familias</strong>:
+      </p>
+      <div class="grid-3" style="margin-top:14px;">
+        <div style="background:rgba(255,255,255,.04);border:1px solid #1E293B;border-radius:10px;padding:14px;">
+          <div class="mono fw7" style="color:#38BDF8;font-size:0.84rem;">1. Oráculos Deterministas</div>
+          <div class="small muted" style="margin-top:4px;">Cada candidato de código, herramienta o web pasa por ejecución real (AST, pytest, contraejemplos, <span class="mono">validate_tool_calls</span>, <span class="mono">node --check</span>) antes de votar o cerrar ola.</div>
+        </div>
+        <div style="background:rgba(255,255,255,.04);border:1px solid #1E293B;border-radius:10px;padding:14px;">
+          <div class="mono fw7" style="color:#34D399;font-size:0.84rem;">2. Error No Correlacionado</div>
+          <div class="small muted" style="margin-top:4px;">Si dos familias distintas (<span class="mono">qwen</span> vs <span class="mono">inkling</span>) coinciden independientemente tras verificación sandbox, la probabilidad conjunta de error cae cuadráticamente.</div>
+        </div>
+        <div style="background:rgba(255,255,255,.04);border:1px solid #1E293B;border-radius:10px;padding:14px;">
+          <div class="mono fw7" style="color:#FBBF24;font-size:0.84rem;">3. Olas Secuenciales Cero-Contención</div>
+          <div class="small muted" style="margin-top:4px;">En memoria unificada Apple Silicon (<span class="mono">614 GB/s</span>), lanzar 3 motores en paralelo satura el bus Metal. <span class="mono">v5.4</span> ejecuta olas secuenciales a máxima velocidad por modelo (hasta <span class="mono">902 tok/s</span>).</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="como-funciona">
+  <div class="container">
+    <div class="sec-head">
+      <div class="sec-num">02 · Comportamiento en vivo</div>
+      <h2>Cómo decide ApexSwarm en cada petición</h2>
+      <p class="sec-desc">Haz clic en cualquier escenario real para ver exactamente qué especialista entra en juego, qué comprobaciones ejecuta y cuánto tarda realmente en <strong>v5.4</strong>.</p>
+    </div>
+
+    <div class="sim-shell">
+      <div class="sim-prompts" role="tablist" aria-label="Escenarios de enrutamiento">
+        <button class="sim-pill active" data-sim="fast">⚡ Pregunta rápida (ES)</button>
+        <button class="sim-pill" data-sim="webapp">🎨 App Web Interactiva</button>
+        <button class="sim-pill" data-sim="tools">🛠️ Bugfix con Herramientas</button>
+        <button class="sim-pill" data-sim="longctx">📄 Auditoría 36.000 tokens</button>
+        <button class="sim-pill" data-sim="hard">🧠 Algoritmo / Lógica Extrema</button>
+      </div>
+      <div class="sim-body">
+        <div>
+          <div class="small muted mono" style="margin-bottom:6px;">FLUJO DE DECISIÓN EN APEXSWARM v5.4</div>
+          <h3 id="sim-title" style="margin-bottom:14px;">Pregunta rápida o conversación diaria</h3>
+          <div class="sim-steps" id="sim-steps"></div>
+        </div>
+        <div class="sim-telemetry">
+          <div>
+            <div class="mono small" style="color:#38BDF8;letter-spacing:.05em;margin-bottom:8px;">TELEMETRÍA REAL CERTIFICADA (v5.4)</div>
+            <div id="sim-summary" style="font-size:0.93rem;color:#E2E8F0;line-height:1.55;"></div>
+          </div>
+          <div class="sim-kv" id="sim-kv"></div>
+          <div class="tech-only" style="background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.25);border-radius:10px;padding:12px;font-size:0.81rem;">
+            <span class="mono fw7" style="color:#38BDF8;">RUTA INTERNA:</span>
+            <span id="sim-tech" class="mono" style="color:#CBD5E1;"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:24px;overflow-x:auto;">
+      <div class="small muted mono" style="margin-bottom:10px;">ARQUITECTURA DE 3 CAPAS · FLUJO DE UNA PETICIÓN EN HTTP://127.0.0.1:18940/V1</div>
+      <svg viewBox="0 0 1100 245" width="100%" style="min-width:760px;height:auto;display:block;" role="img" aria-label="Diagrama de arquitectura de ApexSwarm v5.4">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B" />
+          </marker>
+          <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB" />
+          </marker>
+        </defs>
+        <rect x="10" y="75" width="150" height="92" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+        <text x="85" y="106" text-anchor="middle" font-size="13" font-weight="700" fill="#0F172A">Tu App / Agente</text>
+        <text x="85" y="126" text-anchor="middle" font-size="11" fill="#64748B">OpenCode · Pi · IDE</text>
+        <text x="85" y="146" text-anchor="middle" font-size="10.5" font-family="monospace" fill="#2563EB">POST /v1/chat</text>
+
+        <line x1="160" y1="121" x2="212" y2="121" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-b)"/>
+
+        <rect x="218" y="54" width="190" height="134" rx="14" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+        <text x="313" y="82" text-anchor="middle" font-size="11" font-family="monospace" font-weight="700" fill="#2563EB">CAPA 1 · 1.3 ms</text>
+        <text x="313" y="104" text-anchor="middle" font-size="14" font-weight="800" fill="#0F172A">PHOTON-JEV Router</text>
+        <text x="313" y="126" text-anchor="middle" font-size="11" fill="#334155">Clasifica dificultad, tools,</text>
+        <text x="313" y="142" text-anchor="middle" font-size="11" fill="#334155">riesgo y contexto en 1 token</text>
+        <text x="313" y="168" text-anchor="middle" font-size="10.5" font-family="monospace" fill="#1D4ED8">IPC-PHOTON · 4-Zone Cache</text>
+
+        <path d="M 408 82 C 445 82, 445 44, 482 44" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr)"/>
+        <path d="M 408 121 L 482 121" fill="none" stroke="#D97706" stroke-width="2" marker-end="url(#arr)"/>
+        <path d="M 408 160 C 445 160, 445 198, 482 198" fill="none" stroke="#4F46E5" stroke-width="2" marker-end="url(#arr)"/>
+
+        <rect x="488" y="12" width="265" height="64" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="1.8"/>
+        <text x="504" y="36" font-size="12.5" font-weight="800" fill="#065F46">⚡ Qwen4-35B-A3B UD-Q4_K_XL</text>
+        <text x="504" y="56" font-size="11" fill="#047857">Splash 1.7.7 · 8L · 902 tok/s · Tier 0, Web &amp; Ola 1A</text>
+
+        <rect x="488" y="89" width="265" height="64" rx="12" fill="#FFFBEB" stroke="#D97706" stroke-width="1.8"/>
+        <text x="504" y="113" font-size="12.5" font-weight="800" fill="#92400E">🎯 Qwen3.8-27B Q4/G64 Denso</text>
+        <text x="504" y="133" font-size="11" fill="#B45309">TensorFold 1L · 166 tok/s · Tools, Parches &amp; Rescate</text>
+
+        <rect x="488" y="166" width="265" height="64" rx="12" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.8"/>
+        <text x="504" y="190" font-size="12.5" font-weight="800" fill="#3730A3">🧠 Inkling-2-Mini NVFP4</text>
+        <text x="504" y="210" font-size="11" fill="#4338CA">Splash 1.7.3 · 8L · Lógica, Mates &amp; Algoritmos</text>
+
+        <path d="M 753 44 C 790 44, 790 95, 825 95" fill="none" stroke="#64748B" stroke-width="1.8" marker-end="url(#arr)"/>
+        <path d="M 753 121 L 825 121" fill="none" stroke="#64748B" stroke-width="1.8" marker-end="url(#arr)"/>
+        <path d="M 753 198 C 790 198, 790 148, 825 148" fill="none" stroke="#64748B" stroke-width="1.8" marker-end="url(#arr)"/>
+
+        <rect x="831" y="52" width="255" height="138" rx="14" fill="#0B1120" stroke="#1E293B" stroke-width="2"/>
+        <text x="958" y="80" text-anchor="middle" font-size="11" font-family="monospace" font-weight="700" fill="#34D399">CAPA 3 · VERIFICACIÓN REAL</text>
+        <text x="958" y="102" text-anchor="middle" font-size="14" font-weight="800" fill="#FFFFFF">Laboratorio + Consenso</text>
+        <text x="958" y="124" text-anchor="middle" font-size="11" fill="#CBD5E1">• Sandbox Python / Pytest / AST</text>
+        <text x="958" y="142" text-anchor="middle" font-size="11" fill="#CBD5E1">• Validador JSON Schema &amp; node --check</text>
+        <text x="958" y="160" text-anchor="middle" font-size="11" fill="#CBD5E1">• Consenso real multi-familia (qwen ≠ inkling)</text>
+        <text x="958" y="179" text-anchor="middle" font-size="10.5" font-family="monospace" fill="#38BDF8">✓ Respuesta Certificada</text>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<section id="triada">
+  <div class="container">
+    <div class="sec-head">
+      <div class="sec-num">03 · La Tríada v5.4 y el Diseño Hardware</div>
+      <h2>Tres modelos, cero solapamiento, máxima eficiencia en Apple Silicon</h2>
+      <p class="sec-desc">Cada modelo se ganó su puesto mediante pruebas empíricas reales. Nada sobra y ningún modelo compite contra otro por el ancho de banda de la GPU.</p>
+    </div>
+
+    <div class="grid-3">
+      <div class="model-card">
+        <span class="model-badge" style="background:var(--emerald-soft);color:var(--emerald);">⚡ EL VELOCISTA · PUERTO :18970</span>
+        <h3>Qwen4-35B-A3B <span class="muted fw4">(UD-Q4_K_XL)</span></h3>
+        <p class="small" style="margin:0;color:var(--ink-2);">
+          Arquitectura <strong>MoE (35B totales, solo 3B activos)</strong> con borrador especulativo <span class="mono">RadixArk/DFlash2</span>. Es quien te atiende en 1 segundo, genera aplicaciones web interactivas completas en menos de 30 s y lanza los primeros borradores de código.
+        </p>
+        <div class="tech-only small muted" style="background:var(--surface-2);padding:10px 12px;border-radius:8px;">
+          <strong>Motor:</strong> Splash 1.7.7 · <span class="mono">thinking=off</span> · <span class="mono">top_p=0.80</span> · <span class="mono">presence_penalty=1.5</span> · KLD <span class="mono">0.0375</span> (vs <span class="mono">0.3356</span> en 4-bit uniforme).
+        </div>
+        <div class="model-metrics">
+          <div class="mm"><div class="v text-emerald">902 tok/s</div><div class="l">8 carriles</div></div>
+          <div class="mm"><div class="v">31.6 ms</div><div class="l">TTFT 1L</div></div>
+          <div class="mm"><div class="v">35 GB</div><div class="l">RAM (26GB 48G)</div></div>
+        </div>
+      </div>
+
+      <div class="model-card">
+        <span class="model-badge" style="background:var(--amber-soft);color:var(--amber);">🎯 EL CIRUJANO · PUERTO :18962</span>
+        <h3>Qwen3.8-27B <span class="muted fw4">(Denso Q4/G64)</span></h3>
+        <p class="small" style="margin:0;color:var(--ink-2);">
+          Modelo <strong>denso de 27B</strong> con una precisión quirúrgica excepcional para seguir esquemas JSON estrictos, editar parches multi-fichero sin romper nada, rescatar bucles (<span class="mono">Death-Spiral</span>) y reparar fallos tras pruebas en sandbox.
+        </p>
+        <div class="tech-only small muted" style="background:var(--surface-2);padding:10px 12px;border-radius:8px;">
+          <strong>Motor:</strong> TensorFold 1.3.10 · 1L · <span class="mono">DFlash2</span> + <span class="mono">--loop-guard</span> + <span class="mono">--tool-think-close</span> · caché de prompt 8 GiB.
+        </div>
+        <div class="model-metrics">
+          <div class="mm"><div class="v text-amber">166 tok/s</div><div class="l">1 carril</div></div>
+          <div class="mm"><div class="v">0 err</div><div class="l">JSON Tools</div></div>
+          <div class="mm"><div class="v">17 GB</div><div class="l">RAM fija</div></div>
+        </div>
+      </div>
+
+      <div class="model-card">
+        <span class="model-badge" style="background:var(--indigo-soft);color:var(--indigo);">🧠 EL ESTRATEGA · PUERTO :18888</span>
+        <h3>Inkling-2-Mini <span class="muted fw4">(NVFP4 + Visión)</span></h3>
+        <p class="small" style="margin:0;color:var(--ink-2);">
+          El motor principal de razonamiento profundo de otra familia completamente distinta. Domina <strong>lógica formal (100%)</strong>, <strong>matemáticas olímpicas (100%)</strong>, algoritmos complejos y aporta verificación cruzada ortogonal frente a la familia Qwen.
+        </p>
+        <div class="tech-only small muted" style="background:var(--surface-2);padding:10px 12px;border-radius:8px;">
+          <strong>Motor:</strong> Splash 1.7.3 · 8L · <span class="mono">ctx=65536</span> · <span class="mono">DFlash2</span> + Visión · <span class="mono">verify-rows=all</span> · 4.3 tok/ciclo.
+        </div>
+        <div class="model-metrics">
+          <div class="mm"><div class="v text-indigo">475 tok/s</div><div class="l">8 carriles</div></div>
+          <div class="mm"><div class="v">65K ctx</div><div class="l">Ventana</div></div>
+          <div class="mm"><div class="v">28 GB</div><div class="l">RAM fija</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card-dark" style="margin-top:24px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
+        <div>
+          <span class="tag-role tag-tech" style="margin-bottom:6px;">Co-diseño de Hardware · Auto-adaptativo</span>
+          <h3 style="color:#fff;margin:0;">Un mismo comando se adapta automáticamente a tu Mac (48 GB o 128 GB)</h3>
+        </div>
+        <div class="mode-switch" style="background:#1E293B;border-color:#334155;">
+          <button class="mode-btn active" data-hw="128">M5 Max · 128 GB</button>
+          <button class="mode-btn" data-hw="48" style="color:#94A3B8;">M4 Pro · 48 GB Eco</button>
+        </div>
+      </div>
+      <div class="ram-bar-wrap" id="hw-panel"></div>
+    </div>
+
+    <div class="tech-only" style="margin-top:24px;">
+      <div class="grid-2">
+        <div class="card">
+          <span class="tag-role tag-tech" style="background:#EEF2FF;color:#4F46E5;">Ingeniería v5.4 · Las 3 Palancas Clave</span>
+          <h3>Por qué v5.4 saltó a 96.4 (v3.1) y 98.5 (Real-Work)</h3>
+          <ol style="margin:12px 0 0;padding-left:18px;display:grid;gap:10px;font-size:0.9rem;color:var(--ink-2);">
+            <li><strong>Palanca 1 · Olas Secuenciales Cero-Contención (<span class="mono">APEX_PARALLEL_SPECIALIST=0</span>):</strong> Evita que 3 motores Metal peleen simultáneamente por el mismo bus de 614 GB/s. Resultado: cada carril recupera <span class="mono">131–165 tok/s</span> reales (vs ~50 tok/s con contención).</li>
+            <li><strong>Palanca 2 · Sampling Oficial Qwen4 Non-Thinking (<span class="mono">presence_penalty=1.5</span>, <span class="mono">top_p=0.80</span>, <span class="mono">top_k=20</span>, cap <span class="mono">3072</span>):</strong> Elimina el 100% de bucles repetitivos de 8K tokens; en la sonda frontier de 4 tareas saltó de <span class="mono">44.4</span> (1L) a <strong><span class="mono">95.6/100</span></strong> con 4L + sandbox.</li>
+            <li><strong>Palanca 3 · Ortogonalidad Real Multi-Familia:</strong> Bloquea falsos consensos <span class="mono">Qwen4 + Qwen3.8</span> (ambos clave <span class="mono">"qwen"</span>) bajo <span class="mono">strict_fast_hit</span>, exigiendo verificación cruzada con <span class="mono">Inkling-2-Mini</span>. Recuperó <span class="mono">+5.0 pts</span> inmediatos en validación crítica.</li>
+          </ol>
+        </div>
+
+        <div class="card">
+          <span class="tag-role tag-tech" style="background:#ECFDF5;color:#059669;">Descubrimiento Crítico · Cuantización Qwen4</span>
+          <h3>Por qué la cuantización uniforme 4-bit destruye Qwen4 (y cómo lo resolvimos)</h3>
+          <p class="small" style="color:var(--ink-2);margin:8px 0 14px;">
+            La mala fama online de Qwen4-4bit viene de cuantizaciones uniformes que rompen las puertas GDN/QSA y el router MoE. Mediciones exactas de divergencia KL (KLD, menor es mejor):
+          </p>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="mono small fw6">4-bit uniforme (mlx-community) ❌</span><span class="mono small" style="color:var(--rose);">KLD 0.3356 · Top-1 79.44%</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:100%;background:var(--rose);"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="mono small fw6">Unsloth UD-Q4_K_XL (Elegido v5.4) ✅</span><span class="mono small text-emerald">KLD 0.0375 · Top-1 93.20% · 902 tok/s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:11.2%;background:var(--emerald);"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="mono small fw6">Unsloth UD-Q6_K_XL (Alternativa 50 GB)</span><span class="mono small text-cobalt">KLD 0.0247 · Top-1 94.8% · 646 tok/s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:7.4%;background:var(--cobalt);"></div></div>
+          </div>
+          <p class="small muted" style="margin:10px 0 0;">
+            <strong>9× menos distorsión KL</strong> en <span class="mono">UD-Q4_K_XL</span> con <span class="mono">imatrix</span> dinámico + <span class="mono">35 GB</span> totales (o <span class="mono">26 GB</span> con PLE-SSD en 48 GB) y máxima velocidad de toda la Tríada.
+          </p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:20px;">
+        <span class="tag-role tag-tech" style="background:#EFF6FF;color:#2563EB;">Subsistema PHOTON · Caché, Memoria y Ruteo</span>
+        <div class="grid-3" style="margin-top:8px;">
+          <div>
+            <div class="mono fw7 small text-cobalt">PHOTON-JEV (1.3 ms)</div>
+            <p class="small muted" style="margin:4px 0 0;">Enrutador System-1 sin RAM extra que clasifica en <span class="mono">fast_direct</span>, <span class="mono">hybrid_cascade</span> o <span class="mono">strong_direct</span> y detecta bucles <span class="mono">Death-Spiral</span>. En toda la certificación: <strong>29 rutas, 0 fallbacks</strong>.</p>
+          </div>
+          <div>
+            <div class="mono fw7 small text-indigo">IPC-PHOTON + Zone-4 Waves</div>
+            <p class="small muted" style="margin:4px 0 0;">Compilador de prefijo en 4 zonas (<span class="mono">FourZonePrefixCompiler</span>) + Radix NVMe de 3 niveles + ondas paralelas seguras para caché (<span class="mono">Zone-4</span>) que preservan el prefijo KV entre carriles y herramientas.</p>
+          </div>
+          <div>
+            <div class="mono fw7 small text-emerald">ConvexKV + Engram Compaction</div>
+            <p class="small muted" style="margin:4px 0 0;">Kernel Metal fusionado de decodificación <span class="mono">ConvexKV</span> con posiciones <span class="mono">O(1)</span> y compactación <span class="mono">Engram</span> para sostener sesiones largas de 24K–36K tokens al 100% de exactitud.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="benchmarks">
+  <div class="container">
+    <div class="sec-head">
+      <div class="sec-num">04 · Benchmarks Oficiales Certificados</div>
+      <h2>Resultados reales de ApexSwarm v5.4 en todas las suites</h2>
+      <p class="sec-desc">Todas las mediciones se ejecutaron el <strong>7–8 de diciembre de 2026</strong> sobre el stack por defecto de <strong>ApexSwarm v5.4</strong> en <strong>Apple M5 Max (128 GB)</strong>, con oráculos 100% deterministas (sin jueces subjetivos) y registradas en <span class="mono">Benchs.md</span>.</p>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="t-v3">🏆 v3.1-extreme (96.4/100)</button>
+      <button class="tab-btn" data-tab="t-rw">⚡ Trabajo Real (98.5/100)</button>
+      <button class="tab-btn" data-tab="t-ag">🛠️ Herramientas &amp; Contexto Largo (12/12)</button>
+      <button class="tab-btn" data-tab="t-spd">🚀 Velocidad Multi-Carril (902 tok/s)</button>
+    </div>
+
+    <div class="tab-panel active" id="t-v3">
+      <div class="grid-2">
+        <div class="card">
+          <h3>Desglose por los 6 Pilares · 96.4 / 100</h3>
+          <p class="small muted" style="margin:0 0 18px;">22 de 24 tareas con puntuación perfecta (FULL PASS), 2 parciales (0 fallos totales). 4 de los 6 pilares alcanzan el <strong>100.0%</strong>.</p>
+          <div class="pillar-row"><div class="pillar-meta"><span class="pillar-name">A · Lógica Deductiva</span><span class="mono fw7" style="color:#4F46E5">100.0% <span class="muted fw4">(16.0/16.0 pts · 4/4 FULL)</span></span></div><div class="bar-track"><div class="bar-fill" style="width:100.0%;background:#4F46E5"></div></div></div>
+<div class="pillar-row"><div class="pillar-meta"><span class="pillar-name">B · Algoritmos Extremos</span><span class="mono fw7" style="color:#2563EB">91.7% <span class="muted fw4">(22.0/24.0 pts · 4/5 FULL)</span></span></div><div class="bar-track"><div class="bar-fill" style="width:91.7%;background:#2563EB"></div></div></div>
+<div class="pillar-row"><div class="pillar-meta"><span class="pillar-name">C · Debug Riguroso</span><span class="mono fw7" style="color:#0891B2">100.0% <span class="muted fw4">(18.0/18.0 pts · 4/4 FULL)</span></span></div><div class="bar-track"><div class="bar-fill" style="width:100.0%;background:#0891B2"></div></div></div>
+<div class="pillar-row"><div class="pillar-meta"><span class="pillar-name">D · Ingeniería SWE</span><span class="mono fw7" style="color:#059669">90.0% <span class="muted fw4">(14.4/16.0 pts · 3/4 FULL)</span></span></div><div class="bar-track"><div class="bar-fill" style="width:90.0%;background:#059669"></div></div></div>
+<div class="pillar-row"><div class="pillar-meta"><span class="pillar-name">E · Matemáticas Olímpicas</span><span class="mono fw7" style="color:#D97706">100.0% <span class="muted fw4">(12.0/12.0 pts · 3/3 FULL)</span></span></div><div class="bar-track"><div class="bar-fill" style="width:100.0%;background:#D97706"></div></div></div>
+<div class="pillar-row"><div class="pillar-meta"><span class="pillar-name">F · Agéntica & Contexto</span><span class="mono fw7" style="color:#7C3AED">100.0% <span class="muted fw4">(14.0/14.0 pts · 4/4 FULL)</span></span></div><div class="bar-track"><div class="bar-fill" style="width:100.0%;background:#7C3AED"></div></div></div>
+        </div>
+
+        <div class="card">
+          <h3>Comparativa Local vs Cloud (v3.1-extreme · 24 tareas)</h3>
+          <p class="small muted" style="margin:0 0 18px;">Cómo escala la inteligencia al pasar de modelos locales individuales a la Tríada verificada de ApexSwarm v5.4.</p>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6 muted">ApexSwarm Cloud v3 Max-IQ (Muse-816B + DS4.1 · Referencia Nube)</span><span class="mono fw7 muted">100.0</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:100%;background:#94A3B8;"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw7 text-emerald">★ ApexSwarm v5.4 Default Triad (M5 Max · Local) — NUEVO RÉCORD</span><span class="mono fw7 text-emerald">96.4</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:96.4%;background:var(--emerald);"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">ApexSwarm v5.3.2 Frontier (M5 Max · Local)</span><span class="mono fw6">95.0</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:95%;background:var(--cobalt);"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">ApexSwarm v5.1 Hybrid-Jev (M5 Max · Local)</span><span class="mono fw6">93.8</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:93.8%;background:#60A5FA;"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">Mejor modelo local solo (Inkling-2-Mini SQ-20)</span><span class="mono fw6">88.0</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:88%;background:#CBD5E1;"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">ApexSwarm v5.2 Eco-VRAM (M4 Pro · 48 GB)</span><span class="mono fw6">87.4</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:87.4%;background:#818CF8;"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6 muted">Inkling-2-Mini NVFP4 solo (sin ApexSwarm)</span><span class="mono muted">76.0</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:76%;background:#CBD5E1;"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6 muted">Qwen3.8-27B Q4/G64 solo (sin ApexSwarm)</span><span class="mono muted">69.6</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:69.6%;background:#CBD5E1;"></div></div>
+          </div>
+          <p class="small" style="margin:14px 0 0;color:var(--ink-2);">
+            <strong>+20.4 puntos</strong> sobre el modelo base NVFP4 en solitario y <strong>+26.8 puntos</strong> sobre Qwen3.8-27B en solitario — usando exactamente los mismos pesos locales en tu escritorio.
+          </p>
+        </div>
+      </div>
+
+      <details>
+        <summary>Ver auditoría completa de las 24 tareas de v3.1-extreme (22 PASS · 2 PART · 0 FAIL)</summary>
+        <div class="table-wrap" style="margin-top:14px;">
+          <table>
+            <thead>
+              <tr><th>#</th><th>Tarea</th><th>Pilar</th><th>Estado</th><th class="num">Puntos</th><th class="num">Tiempo</th><th>Verificación del Oráculo</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono muted">01</td><td class="mono fw6">L1_5x5_skyscraper_latin</td><td><span class="pill-sm">LOGIC</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">70.2s</td><td class="muted small">25/25 Skyscraper 5x5 cells exact</td></tr>
+<tr><td class="mono muted">02</td><td class="mono fw6">L2_8agent_epistemic_4type</td><td><span class="pill-sm">LOGIC</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">35.5s</td><td class="muted small">8/8 epistemic agents exact</td></tr>
+<tr><td class="mono muted">03</td><td class="mono fw6">L3_recursive_side_effect_vm</td><td><span class="pill-sm">LOGIC</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">16.6s</td><td class="muted small">4/4 recursive side-effect VM fields exact (ret=23, G_final=45, calls=15, max_depth=5)</td></tr>
+<tr><td class="mono muted">04</td><td class="mono fw6">L4_formal_systems_extreme</td><td><span class="pill-sm">LOGIC</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">484.1s</td><td class="muted small">5/5 extreme formal-systems items exact</td></tr>
+<tr><td class="mono muted">05</td><td class="mono fw6">A1_min_cost_max_flow</td><td><span class="pill-sm">ALGO</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">5.0 / 5.0</td><td class="num mono">225.4s</td><td class="muted small">5/5 passed</td></tr>
+<tr><td class="mono muted">06</td><td class="mono fw6">A2_periodic_lights_teleports</td><td><span class="pill-sm">ALGO</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">5.0 / 5.0</td><td class="num mono">165.5s</td><td class="muted small">5/5 passed</td></tr>
+<tr><td class="mono muted">07</td><td class="mono fw6">A3_functional_lang_closures</td><td><span class="pill-sm">ALGO</span></td><td><span class="badge b-part">PART</span></td><td class="num mono fw6">3.0 / 5.0</td><td class="num mono">862.8s</td><td class="muted small">3/5 passed | let_rec_fib_gcd: SyntaxError: Expected IDENT None, got (&#x27;KEYWORD&#x27;, &#x27;rec&#x27;); precedence_shadow: Assertio</td></tr>
+<tr><td class="mono muted">08</td><td class="mono fw6">A4_lazy_segtree_walk</td><td><span class="pill-sm">ALGO</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">5.0 / 5.0</td><td class="num mono">431.5s</td><td class="muted small">4/4 passed</td></tr>
+<tr><td class="mono muted">09</td><td class="mono fw6">A5_tarjan_scc_bridges</td><td><span class="pill-sm">ALGO</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">646.5s</td><td class="muted small">5/5 passed</td></tr>
+<tr><td class="mono muted">10</td><td class="mono fw6">B1_rotated_pivot_bounds</td><td><span class="pill-sm">DEBUG</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">351.6s</td><td class="muted small">3/3 passed</td></tr>
+<tr><td class="mono muted">11</td><td class="mono fw6">B2_sliding_window_limiter</td><td><span class="pill-sm">DEBUG</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">5.0 / 5.0</td><td class="num mono">144.6s</td><td class="muted small">4/4 passed</td></tr>
+<tr><td class="mono muted">12</td><td class="mono fw6">B3_strict_rfc4180_csv</td><td><span class="pill-sm">DEBUG</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">5.0 / 5.0</td><td class="num mono">340.9s</td><td class="muted small">5/5 passed</td></tr>
+<tr><td class="mono muted">13</td><td class="mono fw6">B4_json_pointer_cycles</td><td><span class="pill-sm">DEBUG</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">318.2s</td><td class="muted small">4/4 passed</td></tr>
+<tr><td class="mono muted">14</td><td class="mono fw6">S1_mini_sql_having</td><td><span class="pill-sm">SWE</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">740.3s</td><td class="muted small">4/4 passed</td></tr>
+<tr><td class="mono muted">15</td><td class="mono fw6">S2_semver_or_prerelease</td><td><span class="pill-sm">SWE</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">549.1s</td><td class="muted small">4/4 passed</td></tr>
+<tr><td class="mono muted">16</td><td class="mono fw6">S3_three_way_merge</td><td><span class="pill-sm">SWE</span></td><td><span class="badge b-part">PART</span></td><td class="num mono fw6">2.4 / 4.0</td><td class="num mono">982.1s</td><td class="muted small">3/5 passed | insert_delete_disjoint: AssertionError: ; same_spot_conflict: AssertionError: </td></tr>
+<tr><td class="mono muted">17</td><td class="mono fw6">S4_js_nested_tx_store</td><td><span class="pill-sm">SWE</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">406.9s</td><td class="muted small">4/4 passed</td></tr>
+<tr><td class="mono muted">18</td><td class="mono fw6">M1_olympiad_combo_extreme</td><td><span class="pill-sm">MATH</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">360.6s</td><td class="muted small">3/3 extreme combinatorics exact (expected 21, 116, 9)</td></tr>
+<tr><td class="mono muted">19</td><td class="mono fw6">M2_number_theory_extreme</td><td><span class="pill-sm">MATH</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">24.8s</td><td class="muted small">3/3 extreme number-theory exact (expected 2007, 67, 107)</td></tr>
+<tr><td class="mono muted">20</td><td class="mono fw6">M3_3d_geom_ray_skew_seg</td><td><span class="pill-sm">MATH</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">518.7s</td><td class="muted small">4/4 passed</td></tr>
+<tr><td class="mono muted">21</td><td class="mono fw6">T1_mvcc_tx_5bugs_surgical</td><td><span class="pill-sm">AGENTIC</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">230.7s</td><td class="muted small">applied=7 | 4/4 passed</td></tr>
+<tr><td class="mono muted">22</td><td class="mono fw6">T2_multi_fx_hold_audit</td><td><span class="pill-sm">AGENTIC</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">3.0 / 3.0</td><td class="num mono">61.4s</td><td class="muted small">multi-fx audit score=1.00 (strict_no_fence=True)</td></tr>
+<tr><td class="mono muted">23</td><td class="mono fw6">T3_12task_3lock_dag_opt</td><td><span class="pill-sm">AGENTIC</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">3.0 / 3.0</td><td class="num mono">434.6s</td><td class="muted small">Valid 12-task 3-lock+cooldown schedule achieving optimal makespan=19</td></tr>
+<tr><td class="mono muted">24</td><td class="mono fw6">T4_28k_dualbug_5hop</td><td><span class="pill-sm">AGENTIC</span></td><td><span class="badge b-pass">PASS</span></td><td class="num mono fw6">4.0 / 4.0</td><td class="num mono">83.8s</td><td class="muted small">6/6 dual-bug ~28K needle facts exact (fee=12000, pen=0, net=7988000)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+
+    <div class="tab-panel" id="t-rw">
+      <div class="grid-2">
+        <div class="card">
+          <h3>Desglose Real-Work v1 · 98.5 / 100 en 209.0s</h3>
+          <p class="small muted" style="margin:0 0 16px;">Mide 4 tareas reales de un día de trabajo: crear una aplicación web interactiva, arreglar un bug usando herramientas, redactar arquitectura en español y responder turnos rápidos.</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Flujo Real</th><th class="num">Puntos</th><th class="num">Tiempo</th><th>Detalle</th></tr></thead>
+              <tbody>
+                <tr class="row-highlight"><td class="mono fw6">R1_webapp_orbital_sim</td><td class="num mono fw7 text-emerald">30.0 / 30</td><td class="num mono">29.11s</td><td class="small muted">HTML completo, smoke OK, 5 controles</td></tr>
+                <tr class="row-highlight"><td class="mono fw6">R2_tool_bugfix</td><td class="num mono fw7 text-emerald">30.0 / 30</td><td class="num mono">25.02s</td><td class="small muted">Esquema + match OK, unit tests 3/3</td></tr>
+                <tr class="row-highlight"><td class="mono fw6">R3_arch_synthesis_es</td><td class="num mono fw7 text-emerald">25.0 / 25</td><td class="num mono">151.93s</td><td class="small muted">5/5 criterios, TTR 0.94, 7.871 chars</td></tr>
+                <tr><td class="mono fw6">R4_fast_dev_turn</td><td class="num mono fw7 text-cobalt">13.5 / 15</td><td class="num mono">2.78s</td><td class="small muted">Respuesta directa instantánea</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Evolución histórica en Trabajo Diario (Calidad y Rapidez)</h3>
+          <p class="small muted" style="margin:0 0 16px;">v5.4 no solo alcanza el techo de calidad (+32.5 pts frente a v5.2 Opt1), sino que reduce el tiempo total a menos de la mitad.</p>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw7 text-emerald">★ v5.4 Default Triad (Levers 1–3 + PHOTON)</span><span class="mono fw7 text-emerald">98.5 pts · 209s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:98.5%;background:var(--emerald);"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">v5.4 Triad (pre-palancas)</span><span class="mono fw6">88.5 pts · 204s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:88.5%;background:#34D399;"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">v5.3.3 Frontier (Splash ANE)</span><span class="mono fw6">88.5 pts · 561s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:88.5%;background:var(--cobalt);"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">v5.3.2 Frontier</span><span class="mono fw6">83.0 pts · 257s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:83%;background:#60A5FA;"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">v5.2 Opt4 · Council 4 Modelos</span><span class="mono fw6">78.0 pts · 480s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:78%;background:#94A3B8;"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6 muted">v5.2 Opt1 · Base anterior</span><span class="mono muted">66.0 pts · 442s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:66%;background:#CBD5E1;"></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-panel" id="t-ag">
+      <div class="card" style="margin-bottom:20px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+          <div>
+            <h3>Herramientas Agénticas Multi-Turno (<span class="mono">bench_apex_tools_real.py</span>)</h3>
+            <p class="small muted" style="margin:0;">6 tareas ejecutando <span class="mono">read_file</span>, <span class="mono">search_grep</span>, <span class="mono">write_file</span>, <span class="mono">run_tests</span> sobre repositorios reales.</p>
+          </div>
+          <div class="mono fw7 text-emerald">ApexSwarm v5.4: 6/6 (100%) · 68.54s · 0 errores JSON <span class="muted fw4">(vs Splash 1L: 75.62s · 1 error)</span></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Tarea</th><th>Flujo</th><th class="num">Turnos</th><th class="num">Splash 1L</th><th class="num">ApexSwarm v5.4</th><th class="num">Mejora</th><th>Ruta v5.4</th><th>Estado</th></tr></thead>
+            <tbody>
+              <tr><td class="mono fw6">T1_routine_read</td><td>Lectura y diagnóstico rápido de bug</td><td class="num mono">1</td><td class="num mono muted">0.86s</td><td class="num mono fw6 text-emerald">1.11s</td><td class="num mono muted">0.77×</td><td class="mono small">fast (1L)</td><td><span class="badge b-pass">PASS</span></td></tr>
+<tr><td class="mono fw6">T2_strict_schema</td><td>Esquema JSON tipado estricto</td><td class="num mono">1</td><td class="num mono muted">2.12s</td><td class="num mono fw6 text-emerald">1.84s</td><td class="num mono text-emerald fw6">1.15×</td><td class="mono small">fast (1L)</td><td><span class="badge b-pass">PASS</span></td></tr>
+<tr><td class="mono fw6">T3_lru_agent_loop</td><td>Bucle agéntico 4 turnos: LRU + AST + 8 asserts</td><td class="num mono">4</td><td class="num mono muted">16.90s</td><td class="num mono fw6 text-emerald">6.34s</td><td class="num mono text-emerald fw6">2.67×</td><td class="mono small">tool_swarm (4L) → fast</td><td><span class="badge b-pass">PASS</span></td></tr>
+<tr><td class="mono fw6">T4_traceback_fix_loop</td><td>Bucle 4 turnos: traceback → parche → pytest real</td><td class="num mono">4</td><td class="num mono muted">8.64s</td><td class="num mono fw6 text-emerald">7.78s</td><td class="num mono text-emerald fw6">1.11×</td><td class="mono small">tool_swarm (4L/6L)</td><td><span class="badge b-pass">PASS</span></td></tr>
+<tr><td class="mono fw6">T5_web_write_gate</td><td>Generación HTML5 + validación node --check</td><td class="num mono">3</td><td class="num mono muted">46.19s</td><td class="num mono fw6 text-emerald">50.73s</td><td class="num mono muted">0.91×</td><td class="mono small">tool_swarm (6L) → fast</td><td><span class="badge b-pass">PASS</span></td></tr>
+<tr><td class="mono fw6">T6_tool_dispatch</td><td>Despacho exacto search_grep</td><td class="num mono">1</td><td class="num mono muted">0.91s</td><td class="num mono fw6 text-emerald">0.74s</td><td class="num mono text-emerald fw6">1.23×</td><td class="mono small">fast (1L)</td><td><span class="badge b-pass">PASS</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+          <div>
+            <h3>Anti-Contaminación: Parches Multi-Fichero y Contexto Largo 24K–36K (<span class="mono">heldout</span>)</h3>
+            <p class="small muted" style="margin:0;">Problemas inéditos fuera de entrenamiento: edición quirúrgica SEARCH/REPLACE + diffs unificados + auditoría forense en documentos de hasta 36.000 tokens.</p>
+          </div>
+          <div class="mono fw7 text-emerald">TOTAL: 6/6 (100.0%) · 3/3 Parches · 3/3 Long-Ctx · 1089.5s</div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Tarea</th><th>Categoría</th><th>Estado</th><th class="num">Tiempo</th><th>Oráculo Verificado</th></tr></thead>
+            <tbody>
+              <tr><td class="mono fw6">P1_lease_fencing_4bugs_sr</td><td><span class="pill-sm">Parche Multi-Fichero</span></td><td><span class="badge b-pass">PASS 100%</span></td><td class="num mono">195.1s</td><td class="muted small">5/5 passed</td></tr>
+<tr><td class="mono fw6">P2_multifile_rate_quota_sr</td><td><span class="pill-sm">Parche Multi-Fichero</span></td><td><span class="badge b-pass">PASS 100%</span></td><td class="num mono">283.9s</td><td class="muted small">5/5 passed</td></tr>
+<tr><td class="mono fw6">P3_unified_diff_cron_matcher</td><td><span class="pill-sm">Parche Multi-Fichero</span></td><td><span class="badge b-pass">PASS 100%</span></td><td class="num mono">224.8s</td><td class="muted small">5/5 passed</td></tr>
+<tr><td class="mono fw6">LC1_24k_cloud_egress_audit</td><td><span class="pill-sm">Auditoría Contexto Largo</span></td><td><span class="badge b-pass">PASS 100%</span></td><td class="num mono">99.3s</td><td class="muted small">6/6 cloud-egress 24K facts exact (rate=6480, egress=129600, credit=32400, final=97200)</td></tr>
+<tr><td class="mono fw6">LC2_30k_supply_chain_bom_audit</td><td><span class="pill-sm">Auditoría Contexto Largo</span></td><td><span class="badge b-pass">PASS 100%</span></td><td class="num mono">133.6s</td><td class="muted small">6/6 supply-chain 30K facts exact (origin=VN, bom=73000, tariff=3540, landed=76540)</td></tr>
+<tr><td class="mono fw6">LC3_36k_incident_config_audit</td><td><span class="pill-sm">Auditoría Contexto Largo</span></td><td><span class="badge b-pass">PASS 100%</span></td><td class="num mono">152.9s</td><td class="muted small">7/7 incident-36K facts exact (corr=req-9f41c8, backoff=550, deadline=230)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-panel" id="t-spd">
+      <div class="grid-2">
+        <div class="card">
+          <h3>Escalado Físico en Apple M5 Max (1L → 8L · tok/s agregados)</h3>
+          <p class="small muted" style="margin:0 0 18px;">Gracias a <span class="mono">DFlash2</span> + <span class="mono">Splash 1.7.7</span>, el velocista de v5.4 casi duplica el ancho de banda paralelo de Inkling-2-Mini y mantiene latencias iniciales de 31 ms.</p>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw7 text-emerald">Qwen4-35B-A3B UD-Q4_K_XL · 8L (v5.4 Default)</span><span class="mono fw7 text-emerald">902.4 tok/s · 61.9% DFlash2</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:100%;background:var(--emerald);"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">Qwen4-35B-A3B UD-Q4_K_XL · 4L (Modo 48 GB)</span><span class="mono fw6">647.6 tok/s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:71.8%;background:#34D399;"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">Qwen4-35B-A3B UD-Q6_K_XL · 8L (50 GB)</span><span class="mono fw6">645.9 tok/s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:71.6%;background:var(--cobalt);"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">Inkling-2-Mini NVFP4 · 8L (Splash 1.7.3)</span><span class="mono fw6">475.2 tok/s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:52.7%;background:var(--indigo);"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">Qwen4-35B-A3B UD-Q4_K_XL · 1L (Respuesta directa)</span><span class="mono fw6">299.7 tok/s · TTFT 31.6 ms</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:33.2%;background:#10B981;"></div></div>
+          </div>
+          <div class="pillar-row">
+            <div class="pillar-meta"><span class="fw6">Qwen3.8-27B Q4/G64 · 1L (TensorFold Especialista)</span><span class="mono fw6">166.3 tok/s</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:18.4%;background:var(--amber);"></div></div>
+          </div>
+        </div>
+
+        <div class="card-dark">
+          <span class="tag-role tag-tech">Telemetría Real del Proxy (:18940)</span>
+          <h3 style="color:#fff;">Distribución medida durante las 4 suites de certificación</h3>
+          <p class="small muted" style="margin:0 0 16px;">Contadores exactos capturados en <span class="mono">/health</span> tras completar <span class="mono">real-work-v1</span>, <span class="mono">bench_apex_tools_real</span>, <span class="mono">heldout</span> y <span class="mono">v3.1-extreme</span>:</p>
+          <div class="sim-kv">
+            <div class="sim-box"><div class="k">Peticiones Totales</div><div class="v">48</div></div>
+            <div class="sim-box"><div class="k">Fallbacks JEV</div><div class="v" style="color:#34D399;">0 (100% estable)</div></div>
+            <div class="sim-box"><div class="k">Tier 0 · Rápido</div><div class="v">10 peticiones</div></div>
+            <div class="sim-box"><div class="k">Tier 1 · Tool-Swarm</div><div class="v">6 peticiones</div></div>
+            <div class="sim-box"><div class="k">Tier 2 · Deep Waves</div><div class="v">32 peticiones</div></div>
+            <div class="sim-box"><div class="k">Tool-Calls Inválidos Bloqueados</div><div class="v" style="color:#FBBF24;">4 interceptados</div></div>
+          </div>
+          <p class="small muted" style="margin:14px 0 0;">
+            Rutas <span class="mono">PHOTON-JEV</span>: <span class="mono">fast_direct=3</span> · <span class="mono">hybrid_cascade=14</span> · <span class="mono">strong_direct=12</span>. Memoria libre del sistema en reposo tras las 4 suites: <strong>50% de 128 GB</strong>.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="ejemplos">
+  <div class="container">
+    <div class="sec-head">
+      <div class="sec-num">05 · Ejemplos Reales Generados por v5.4</div>
+      <h2>Pruébalo tú mismo: artefactos reales sin editar una sola línea</h2>
+      <p class="sec-desc">Todo lo que ves aquí fue generado directamente por <strong>ApexSwarm v5.4</strong> durante esta sesión de certificación. Haz clic, juega con los simuladores en vivo o inspecciona el código verificado.</p>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button class="tab-btn active" data-demo="d1">🪐 App Interactiva 1: Simulador Orbital</button>
+      <button class="tab-btn" data-demo="d2">🌊 App Interactiva 2: Tanque de Ondas 2D</button>
+      <button class="tab-btn" data-demo="d3">⚡ Turno Rápido ES (1.32 s)</button>
+      <button class="tab-btn" data-demo="d4">🐍 Código Python Verificado</button>
+      <button class="tab-btn" data-demo="d5">🩹 Parches Quirúrgicos &amp; 36K</button>
+    </div>
+
+    <div class="demo-panel active" id="d1">
+      <div class="demo-frame-wrap">
+        <div class="demo-toolbar">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div class="demo-dots"><span style="background:#EF4444"></span><span style="background:#F59E0B"></span><span style="background:#10B981"></span></div>
+            <span class="mono fw6">demo1_orbital_sim.html</span>
+            <span class="badge b-pass">node --check PASS</span>
+          </div>
+          <div class="mono small" style="color:#94A3B8;">Generado por ApexSwarm v5.4 en <strong style="color:#34D399;">33.66 s</strong> · 14.8 KB · Haz clic en el cielo para lanzar cometas</div>
+        </div>
+        <iframe class="live-demo" title="Simulador de Mecánica Orbital generado por ApexSwarm v5.4" sandbox="allow-scripts" srcdoc="&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot; data-theme=&quot;dark&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;UTF-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,initial-scale=1&quot;&gt;
+&lt;title&gt;Keplerian Orbital Mechanics Simulator&lt;/title&gt;
+&lt;style&gt;
+:root{--bg:#060a14;--panel:#0c1225;--panel2:#111a35;--border:#1a2548;--text:#e8edf5;--dim:#8899bb;--accent:#f0a030;--glow:#ffd080;--btn:#1a2848;--btnH:#253660;--danger:#e04040;--success:#30c060;--radius:8px}
+*{margin:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:&#x27;Segoe UI&#x27;,system-ui,-apple-system,sans-serif;min-height:100vh;display:flex;flex-direction:column;overflow-x:hidden}
+.hidden{display:none!important}
+header{background:linear-gradient(180deg,#0a0f20 0%,#060a14 100%);border-bottom:1px solid var(--border);padding:12px 24px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header h1{font-size:1.15rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;background:linear-gradient(90deg,var(--accent),var(--glow));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+header .badge{font-size:.65rem;background:var(--panel2);border:1px solid var(--border);border-radius:20px;padding:2px 10px;color:var(--dim);letter-spacing:.08em;text-transform:uppercase}
+.main-wrap{display:flex;flex:1;gap:0;flex-wrap:wrap}
+.canvas-col{flex:1 1 680px;display:flex;align-items:center;justify-content:center;padding:12px;position:relative;min-height:0}
+canvas{border-radius:var(--radius);border:1px solid var(--border);cursor:crosshair;display:block;max-width:100%;height:auto}
+#tooltip{position:absolute;pointer-events:none;background:rgba(8,14,30,.92);border:1px solid var(--accent);border-radius:6px;padding:8px 12px;font-size:.75rem;color:var(--text);line-height:1.5;white-space:nowrap;z-index:10;display:none;backdrop-filter:blur(6px)}
+#tooltip .tt-name{color:var(--accent);font-weight:700;font-size:.85rem}
+#tooltip .tt-row{display:flex;justify-content:space-between;gap:16px}
+#tooltip .tt-label{color:var(--dim)}
+.ctrl-col{width:300px;flex-shrink:0;background:var(--panel);border-left:1px solid var(--border);padding:16px;display:flex;flex-direction:column;gap:14px;overflow-y:auto}
+.ctrl-group{background:var(--panel2);border:1px solid var(--border);border-radius:var(--radius);padding:12px}
+.ctrl-group h3{font-size:.7rem;text-transform:uppercase;letter-spacing:.1em;color:var(--dim);margin-bottom:8px}
+.ctrl-row{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.ctrl-row:last-child{margin-bottom:0}
+.ctrl-row label{font-size:.78rem;color:var(--text);flex:1;min-width:0}
+.ctrl-row .val{font-size:.78rem;color:var(--accent);font-variant-numeric:tabular-nums;min-width:42px;text-align:right}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:3px;background:var(--border);outline:none}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:var(--accent);cursor:pointer;border:2px solid var(--bg)}
+input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px;cursor:pointer}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--btn);color:var(--text);font-size:.8rem;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s;letter-spacing:.03em;user-select:none}
+.btn:hover{background:var(--btnH);border-color:var(--accent)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:linear-gradient(135deg,#c07818,#e09020);border-color:#e09020;color:#fff}
+.btn.primary:hover{background:linear-gradient(135deg,#d08828,#f0a030)}
+.btn.danger{border-color:var(--danger);color:var(--danger)}
+.btn.danger:hover{background:rgba(224,64,64,.15)}
+.btn.active-mode{background:var(--accent);color:#000;border-color:var(--accent);animation:pulse 1.2s infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(240,160,48,.4)}50%{box-shadow:0 0 0 8px rgba(240,160,48,0)}}
+.btn-row{display:flex;gap:8px;flex-wrap:wrap}
+.kpi-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.kpi{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 10px;text-align:center}
+.kpi .kpi-val{font-size:1.1rem;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.kpi .kpi-label{font-size:.6rem;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin-top:2px}
+.legend{display:flex;flex-wrap:wrap;gap:6px}
+.legend-item{display:flex;align-items:center;gap:4px;font-size:.7rem;color:var(--dim)}
+.legend-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+@media(max-width:900px){.main-wrap{flex-direction:column}.ctrl-col{width:100%;border-left:none;border-top:1px solid var(--border)}}
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;header&gt;
+&lt;h1&gt;Keplerian Orbital Simulator&lt;/h1&gt;
+&lt;span class=&quot;badge&quot;&gt;Canvas 2D&lt;/span&gt;
+&lt;span class=&quot;badge&quot; id=&quot;statusBadge&quot;&gt;Running&lt;/span&gt;
+&lt;/header&gt;
+&lt;div class=&quot;main-wrap&quot;&gt;
+&lt;div class=&quot;canvas-col&quot;&gt;
+&lt;canvas id=&quot;simCanvas&quot; width=&quot;780&quot; height=&quot;580&quot;&gt;&lt;/canvas&gt;
+&lt;div id=&quot;tooltip&quot;&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class=&quot;ctrl-col&quot;&gt;
+&lt;div class=&quot;ctrl-group&quot;&gt;
+&lt;h3&gt;Simulation Controls&lt;/h3&gt;
+&lt;div class=&quot;btn-row&quot;&gt;
+&lt;button class=&quot;btn primary&quot; id=&quot;btnPlayPause&quot;&gt;⏸ Pause&lt;/button&gt;
+&lt;button class=&quot;btn danger&quot; id=&quot;btnReset&quot;&gt;↺ Reset&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class=&quot;ctrl-group&quot;&gt;
+&lt;h3&gt;Parameters&lt;/h3&gt;
+&lt;div class=&quot;ctrl-row&quot;&gt;
+&lt;label for=&quot;sliderSpeed&quot;&gt;Time Speed&lt;/label&gt;
+&lt;span class=&quot;val&quot; id=&quot;valSpeed&quot;&gt;1.0×&lt;/span&gt;
+&lt;/div&gt;
+&lt;input type=&quot;range&quot; id=&quot;sliderSpeed&quot; min=&quot;0.1&quot; max=&quot;10&quot; step=&quot;0.1&quot; value=&quot;1&quot;&gt;
+&lt;div class=&quot;ctrl-row&quot; style=&quot;margin-top:8px&quot;&gt;
+&lt;label for=&quot;sliderGravity&quot;&gt;Gravity Multiplier&lt;/label&gt;
+&lt;span class=&quot;val&quot; id=&quot;valGravity&quot;&gt;1.0×&lt;/span&gt;
+&lt;/div&gt;
+&lt;input type=&quot;range&quot; id=&quot;sliderGravity&quot; min=&quot;0.1&quot; max=&quot;5&quot; step=&quot;0.1&quot; value=&quot;1&quot;&gt;
+&lt;div class=&quot;ctrl-row&quot; style=&quot;margin-top:8px&quot;&gt;
+&lt;label for=&quot;chkTrails&quot;&gt;Show Orbital Trails&lt;/label&gt;
+&lt;input type=&quot;checkbox&quot; id=&quot;chkTrails&quot; checked&gt;
+&lt;/div&gt;
+&lt;div class=&quot;ctrl-row&quot;&gt;
+&lt;label for=&quot;chkLabels&quot;&gt;Show Labels&lt;/label&gt;
+&lt;input type=&quot;checkbox&quot; id=&quot;chkLabels&quot; checked&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class=&quot;ctrl-group&quot;&gt;
+&lt;h3&gt;Comet Launcher&lt;/h3&gt;
+&lt;p style=&quot;font-size:.72rem;color:var(--dim);margin-bottom:8px&quot;&gt;Click to arm, then click+drag on canvas to set velocity vector.&lt;/p&gt;
+&lt;div class=&quot;btn-row&quot;&gt;
+&lt;button class=&quot;btn&quot; id=&quot;btnSpawnComet&quot;&gt;☄ Spawn Comet&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class=&quot;ctrl-group&quot;&gt;
+&lt;h3&gt;Statistics&lt;/h3&gt;
+&lt;div class=&quot;kpi-grid&quot;&gt;
+&lt;div class=&quot;kpi&quot;&gt;&lt;div class=&quot;kpi-val&quot; id=&quot;kpiBodies&quot;&gt;6&lt;/div&gt;&lt;div class=&quot;kpi-label&quot;&gt;Bodies&lt;/div&gt;&lt;/div&gt;
+&lt;div class=&quot;kpi&quot;&gt;&lt;div class=&quot;kpi-val&quot; id=&quot;kpiTime&quot;&gt;0&lt;/div&gt;&lt;div class=&quot;kpi-label&quot;&gt;Sim Time (yr)&lt;/div&gt;&lt;/div&gt;
+&lt;div class=&quot;kpi&quot;&gt;&lt;div class=&quot;kpi-val&quot; id=&quot;kpiFPS&quot;&gt;60&lt;/div&gt;&lt;div class=&quot;kpi-label&quot;&gt;FPS&lt;/div&gt;&lt;/div&gt;
+&lt;div class=&quot;kpi&quot;&gt;&lt;div class=&quot;kpi-val&quot; id=&quot;kpiComets&quot;&gt;0&lt;/div&gt;&lt;div class=&quot;kpi-label&quot;&gt;Comets&lt;/div&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class=&quot;ctrl-group&quot;&gt;
+&lt;h3&gt;Legend&lt;/h3&gt;
+&lt;div class=&quot;legend&quot; id=&quot;legendContainer&quot;&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;script&gt;
+(function(){
+&quot;use strict&quot;;
+const $=id=&gt;document.getElementById(id);
+const canvas=$(&#x27;simCanvas&#x27;),ctx=canvas.getContext(&#x27;2d&#x27;);
+const W=canvas.width,H=canvas.height,CX=W/2,CY=H/2;
+const tooltip=$(&#x27;tooltip&#x27;);
+const G=900,SUN_M=1.0;
+let running=true,timeSpeed=1,gravMult=1,showTrails=true,showLabels=true;
+let simTime=0,lastT=performance.now(),fps=60,frameCount=0,fpsTime=0;
+let cometArmed=false,dragStart=null,dragCur=null;
+const stars=[];for(let i=0;i&lt;160;i++)stars.push({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.3+0.3,a:Math.random()*0.7+0.3,tw:Math.random()*Math.PI*2});
+function mkPlanet(name,color,a,e,inc,period,size,angle){
+  const semi=a,ecc=e;
+  const rv=Math.sqrt(G*SUN_M/semi);
+  const v=rv*(1+ecc);
+  const x=CX+semi*Math.cos(angle),y=CY+semi*Math.sin(angle)*Math.cos(inc);
+  const vx=-Math.sin(angle)*v,vy=Math.cos(angle)*v*Math.cos(inc);
+  return{name,color,semi,ecc,inc,period,size,x,y,vx,vy,trail:[],isComet:false,mass:1};
+}
+let bodies=[];
+function resetBodies(){
+  bodies=[
+    mkPlanet(&#x27;Mercury&#x27;,&#x27;#c9a06a&#x27;,70,0.21,0.05,0.24,3,0.5),
+    mkPlanet(&#x27;Venus&#x27;,&#x27;#e8c07a&#x27;,105,0.01,0.03,0.62,4.5,2.1),
+    mkPlanet(&#x27;Earth&#x27;,&#x27;#5aa9e6&#x27;,140,0.02,0.02,1.0,5,4.0),
+    mkPlanet(&#x27;Mars&#x27;,&#x27;#e0704a&#x27;,185,0.09,0.04,1.88,4,1.2),
+    mkPlanet(&#x27;Jupiter&#x27;,&#x27;#d8a05a&#x27;,250,0.05,0.02,11.9,9,3.3)
+  ];
+  simTime=0;
+}
+resetBodies();
+function cometCount(){return bodies.filter(b=&gt;b.isComet).length;}
+function spawnComet(x,y,vx,vy){
+  bodies.push({name:&#x27;Comet &#x27;+(cometCount()+1),color:&#x27;#9be8ff&#x27;,semi:0,ecc:0,inc:0,period:0,size:2.5,x,y,vx,vy,trail:[],isComet:true,mass:0.001});
+}
+function step(dt){
+  const sdt=dt*timeSpeed;
+  simTime+=sdt*0.1;
+  for(const b of bodies){
+    const dx=CX-b.x,dy=CY-b.y,d=Math.hypot(dx,dy)||0.001;
+    const a=G*gravMult*SUN_M/(d*d);
+    b.vx+=dx/d*a*sdt;b.vy+=dy/d*a*sdt;
+    b.x+=b.vx*sdt;b.y+=b.vy*sdt;
+    if(showTrails){b.trail.push({x:b.x,y:b.y});if(b.trail.length&gt;140)b.trail.shift();}
+    else b.trail.length=0;
+  }
+}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  const bg=ctx.createRadialGradient(CX,CY,0,CX,CY,Math.max(W,H)*0.7);
+  bg.addColorStop(0,&#x27;#0d1226&#x27;);bg.addColorStop(1,&#x27;#04060f&#x27;);
+  ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  const t=performance.now()/1000;
+  for(const s of stars){
+    const tw=0.5+0.5*Math.sin(t*1.5+s.tw);
+    ctx.globalAlpha=s.a*tw;ctx.fillStyle=&#x27;#cfe0ff&#x27;;
+    ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,7);ctx.fill();
+  }
+  ctx.globalAlpha=1;
+  ctx.strokeStyle=&#x27;rgba(120,150,220,0.10)&#x27;;ctx.lineWidth=1;
+  for(const b of bodies){
+    if(b.isComet)continue;
+    ctx.beginPath();ctx.ellipse(CX,CY,b.semi,b.semi*Math.cos(b.inc),0,0,7);ctx.stroke();
+  }
+  for(const b of bodies){
+    if(!showTrails||b.trail.length&lt;2)continue;
+    ctx.beginPath();ctx.moveTo(b.trail[0].x,b.trail[0].y);
+    for(let i=1;i&lt;b.trail.length;i++)ctx.lineTo(b.trail[i].x,b.trail[i].y);
+    ctx.strokeStyle=b.color;ctx.globalAlpha=0.45;ctx.lineWidth=1.4;ctx.stroke();ctx.globalAlpha=1;
+  }
+  const sg=ctx.createRadialGradient(CX,CY,0,CX,CY,46);
+  sg.addColorStop(0,&#x27;#fff7d6&#x27;);sg.addColorStop(0.35,&#x27;#ffd76a&#x27;);sg.addColorStop(1,&#x27;rgba(255,150,40,0)&#x27;);
+  ctx.fillStyle=sg;ctx.beginPath();ctx.arc(CX,CY,46,0,7);ctx.fill();
+  ctx.fillStyle=&#x27;#fff3c4&#x27;;ctx.beginPath();ctx.arc(CX,CY,16,0,7);ctx.fill();
+  for(const b of bodies){
+    const g=ctx.createRadialGradient(b.x,b.y,0,b.x,b.y,b.size*3);
+    g.addColorStop(0,b.color);g.addColorStop(1,&#x27;rgba(0,0,0,0)&#x27;);
+    ctx.globalAlpha=0.5;ctx.fillStyle=g;ctx.beginPath();ctx.arc(b.x,b.y,b.size*3,0,7);ctx.fill();ctx.globalAlpha=1;
+    ctx.fillStyle=b.color;ctx.beginPath();ctx.arc(b.x,b.y,b.size,0,7);ctx.fill();
+    ctx.fillStyle=&#x27;rgba(255,255,255,0.55)&#x27;;ctx.beginPath();ctx.arc(b.x-b.size*0.3,b.y-b.size*0.3,b.size*0.35,0,7);ctx.fill();
+    if(showLabels){ctx.fillStyle=&#x27;rgba(220,230,255,0.85)&#x27;;ctx.font=&#x27;10px system-ui&#x27;;ctx.textAlign=&#x27;center&#x27;;ctx.fillText(b.name,b.x,b.y-b.size-6);}
+  }
+  if(dragStart&amp;&amp;dragCur){
+    ctx.strokeStyle=&#x27;#9be8ff&#x27;;ctx.lineWidth=2;ctx.setLineDash([6,4]);
+    ctx.beginPath();ctx.moveTo(dragStart.x,dragStart.y);ctx.lineTo(dragCur.x,dragCur.y);ctx.stroke();ctx.setLineDash([]);
+    const ang=Math.atan2(dragCur.y-dragStart.y,dragCur.x-dragStart.x);
+    ctx.fillStyle=&#x27;#9be8ff&#x27;;ctx.beginPath();
+    ctx.moveTo(dragCur.x,dragCur.y);
+    ctx.lineTo(dragCur.x-12*Math.cos(ang-0.4),dragCur.y-12*Math.sin(ang-0.4));
+    ctx.lineTo(dragCur.x-12*Math.cos(ang+0.4),dragCur.y-12*Math.sin(ang+0.4));
+    ctx.closePath();ctx.fill();
+  }
+}
+function loop(now){
+  const dt=Math.min(0.05,(now-lastT)/1000);lastT=now;
+  if(running)step(dt);
+  draw();
+  frameCount++;fpsTime+=dt;
+  if(fpsTime&gt;=0.5){fps=Math.round(frameCount/fpsTime);frameCount=0;fpsTime=0;}
+  $(&#x27;kpiBodies&#x27;).textContent=bodies.length;
+  $(&#x27;kpiTime&#x27;).textContent=simTime.toFixed(1);
+  $(&#x27;kpiFPS&#x27;).textContent=fps;
+  $(&#x27;kpiComets&#x27;).textContent=cometCount();
+  requestAnimationFrame(loop);
+}
+function canvasPos(e){
+  const r=canvas.getBoundingClientRect();
+  return{x:(e.clientX-r.left)*(W/r.width),y:(e.clientY-r.top)*(H/r.height)};
+}
+canvas.addEventListener(&#x27;mousedown&#x27;,e=&gt;{
+  if(!cometArmed)return;
+  const p=canvasPos(e);dragStart=p;dragCur=p;
+});
+canvas.addEventListener(&#x27;mousemove&#x27;,e=&gt;{
+  const p=canvasPos(e);
+  if(dragStart)dragCur=p;
+  let hover=null;
+  for(const b of bodies){if(Math.hypot(b.x-p.x,b.y-p.y)&lt;b.size+6){hover=b;break;}}
+  if(hover){
+    const d=Math.hypot(CX-hover.x,CY-hover.y);
+    const v=Math.hypot(hover.vx,hover.vy);
+    tooltip.innerHTML=&#x27;&lt;div class=&quot;tt-name&quot;&gt;&#x27;+hover.name+&#x27;&lt;/div&gt;&lt;div class=&quot;tt-row&quot;&gt;&lt;span class=&quot;tt-label&quot;&gt;Velocity&lt;/span&gt;&lt;span&gt;&#x27;+v.toFixed(1)+&#x27; px/s&lt;/span&gt;&lt;/div&gt;&lt;div class=&quot;tt-row&quot;&gt;&lt;span class=&quot;tt-label&quot;&gt;Distance&lt;/span&gt;&lt;span&gt;&#x27;+d.toFixed(1)+&#x27; px&lt;/span&gt;&lt;/div&gt;&lt;div class=&quot;tt-row&quot;&gt;&lt;span class=&quot;tt-label&quot;&gt;Type&lt;/span&gt;&lt;span&gt;&#x27;+(hover.isComet?&#x27;Comet&#x27;:&#x27;Planet&#x27;)+&#x27;&lt;/span&gt;&lt;/div&gt;&#x27;;
+    tooltip.style.display=&#x27;block&#x27;;
+    const r=canvas.getBoundingClientRect();
+    tooltip.style.left=(e.clientX-r.left+14)+&#x27;px&#x27;;
+    tooltip.style.top=(e.clientY-r.top+14)+&#x27;px&#x27;;
+  }else tooltip.style.display=&#x27;none&#x27;;
+});
+canvas.addEventListener(&#x27;mouseup&#x27;,e=&gt;{
+  if(dragStart&amp;&amp;dragCur){
+    const dx=dragCur.x-dragStart.x,dy=dragCur.y-dragStart.y;
+    const len=Math.hypot(dx,dy);
+    if(len&gt;8){
+      const scale=3.2;
+      spawnComet(dragStart.x,dragStart.y,dx*scale,dy*scale);
+      cometArmed=false;$(&#x27;btnSpawnComet&#x27;).classList.remove(&#x27;active-mode&#x27;);
+      $(&#x27;btnSpawnComet&#x27;).textContent=&#x27;☄ Spawn Comet&#x27;;
+    }
+  }
+  dragStart=null;dragCur=null;
+});
+canvas.addEventListener(&#x27;mouseleave&#x27;,()=&gt;{tooltip.style.display=&#x27;none&#x27;;dragStart=null;dragCur=null;});
+$(&#x27;btnPlayPause&#x27;).addEventListener(&#x27;click&#x27;,()=&gt;{
+  running=!running;
+  $(&#x27;btnPlayPause&#x27;).textContent=running?&#x27;⏸ Pause&#x27;:&#x27;▶ Play&#x27;;
+  $(&#x27;statusBadge&#x27;).textContent=running?&#x27;Running&#x27;:&#x27;Paused&#x27;;
+});
+$(&#x27;btnReset&#x27;).addEventListener(&#x27;click&#x27;,()=&gt;{resetBodies();});
+$(&#x27;sliderSpeed&#x27;).addEventListener(&#x27;input&#x27;,e=&gt;{timeSpeed=parseFloat(e.target.value);$(&#x27;valSpeed&#x27;).textContent=timeSpeed.toFixed(1)+&#x27;×&#x27;;});
+$(&#x27;sliderGravity&#x27;).addEventListener(&#x27;input&#x27;,e=&gt;{gravMult=parseFloat(e.target.value);$(&#x27;valGravity&#x27;).textContent=gravMult.toFixed(1)+&#x27;×&#x27;;});
+$(&#x27;chkTrails&#x27;).addEventListener(&#x27;change&#x27;,e=&gt;{showTrails=e.target.checked;});
+$(&#x27;chkLabels&#x27;).addEventListener(&#x27;change&#x27;,e=&gt;{showLabels=e.target.checked;});
+$(&#x27;btnSpawnComet&#x27;).addEventListener(&#x27;click&#x27;,()=&gt;{
+  cometArmed=!cometArmed;
+  $(&#x27;btnSpawnComet&#x27;).classList.toggle(&#x27;active-mode&#x27;,cometArmed);
+  $(&#x27;btnSpawnComet&#x27;).textContent=cometArmed?&#x27;✕ Cancel&#x27;:&#x27;☄ Spawn Comet&#x27;;
+});
+function buildLegend(){
+  const c=$(&#x27;legendContainer&#x27;);c.innerHTML=&#x27;&#x27;;
+  for(const b of bodies){
+    if(b.isComet)continue;
+    const item=document.createElement(&#x27;div&#x27;);item.className=&#x27;legend-item&#x27;;
+    item.innerHTML=&#x27;&lt;span class=&quot;legend-dot&quot; style=&quot;background:&#x27;+b.color+&#x27;&quot;&gt;&lt;/span&gt;&#x27;+b.name;
+    c.appendChild(item);
+  }
+}
+buildLegend();
+requestAnimationFrame(loop);
+})();
+&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;"></iframe>
+      </div>
+    </div>
+
+    <div class="demo-panel" id="d2" style="display:none;">
+      <div class="demo-frame-wrap">
+        <div class="demo-toolbar">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div class="demo-dots"><span style="background:#EF4444"></span><span style="background:#F59E0B"></span><span style="background:#10B981"></span></div>
+            <span class="mono fw6">demo2_wave_lab.html</span>
+            <span class="badge b-pass">node --check PASS</span>
+          </div>
+          <div class="mono small" style="color:#94A3B8;">Generado por ApexSwarm v5.4 en <strong style="color:#34D399;">20.38 s</strong> · 9.2 KB · Haz clic o arrastra sobre el agua</div>
+        </div>
+        <iframe class="live-demo" title="Laboratorio de Interferencia de Ondas 2D generado por ApexSwarm v5.4" sandbox="allow-scripts" srcdoc="&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot; data-theme=&quot;dark&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;UTF-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,initial-scale=1.0&quot;&gt;
+&lt;title&gt;Wave Interference &amp; Double-Slit Ripple Tank Simulator&lt;/title&gt;
+&lt;style&gt;
+:root{--bg:#0a1a1f;--surface:#0f2a30;--card:#133840;--border:#1a5c6a;--accent:#00e5cc;--accent2:#00b8a3;--text:#f1f5f9;--text2:#94b8c0;--shadow:0 4px 24px rgba(0,0,0,.6)}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:&#x27;Segoe UI&#x27;,system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:12px}
+h1{font-family:Georgia,&#x27;Times New Roman&#x27;,serif;font-size:1.4rem;letter-spacing:.04em;text-transform:uppercase;color:var(--accent);text-shadow:0 0 20px rgba(0,229,204,.3);margin:8px 0 4px;text-align:center}
+.subtitle{font-size:.72rem;color:var(--text2);letter-spacing:.12em;text-transform:uppercase;margin-bottom:10px}
+.sim-wrap{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;align-items:flex-start;max-width:1100px;width:100%}
+.canvas-box{position:relative;border:2px solid var(--border);border-radius:8px;box-shadow:var(--shadow),inset 0 0 60px rgba(0,229,204,.05);overflow:hidden;flex-shrink:0}
+canvas{display:block;cursor:crosshair}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:14px;min-width:220px;max-width:260px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:10px}
+.panel-title{font-size:.68rem;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);border-bottom:1px solid var(--border);padding-bottom:6px}
+.ctrl-group{display:flex;flex-direction:column;gap:3px}
+.ctrl-group label{font-size:.72rem;color:var(--text2);letter-spacing:.06em;text-transform:uppercase}
+.ctrl-group .val{font-size:.75rem;color:var(--accent);font-variant-numeric:tabular-nums;float:right}
+input[type=range]{-webkit-appearance:none;width:100%;height:6px;border-radius:3px;background:var(--surface);outline:none;cursor:pointer}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--accent);box-shadow:0 0 6px var(--accent)}
+input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+select,button{font-family:inherit;font-size:.78rem;padding:7px 12px;border-radius:5px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;transition:background .15s,border-color .15s}
+select:hover,button:hover{border-color:var(--accent);background:#1a4a52}
+button:active{transform:scale(.97)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn-primary{background:var(--accent);color:#0a1a1f;font-weight:700;border-color:var(--accent)}
+.btn-primary:hover{background:var(--accent2);border-color:var(--accent2)}
+.btn-row{display:flex;gap:6px;flex-wrap:wrap}
+.kpi{display:flex;justify-content:space-between;font-size:.74rem;padding:4px 0;border-bottom:1px solid rgba(26,92,106,.3)}
+.kpi .k{color:var(--text2)}.kpi .v{color:var(--accent);font-variant-numeric:tabular-nums;font-weight:600}
+.hidden{display:none!important}
+@media(max-width:700px){.sim-wrap{flex-direction:column;align-items:center}.panel{max-width:100%;width:100%}}
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;h1&gt;Wave Interference &amp; Double-Slit Ripple Tank&lt;/h1&gt;
+&lt;p class=&quot;subtitle&quot;&gt;Interactive 2D Wave Equation Simulator&lt;/p&gt;
+&lt;div class=&quot;sim-wrap&quot;&gt;
+&lt;div class=&quot;canvas-box&quot;&gt;
+&lt;canvas id=&quot;waveCanvas&quot; width=&quot;680&quot; height=&quot;520&quot;&gt;&lt;/canvas&gt;
+&lt;/div&gt;
+&lt;div class=&quot;panel&quot;&gt;
+&lt;div class=&quot;panel-title&quot;&gt;Simulation Controls&lt;/div&gt;
+&lt;div class=&quot;ctrl-group&quot;&gt;
+&lt;label&gt;Preset&lt;/label&gt;
+&lt;select id=&quot;presetSelect&quot;&gt;
+&lt;option value=&quot;twoSources&quot;&gt;Two Sources&lt;/option&gt;
+&lt;option value=&quot;doubleSlit&quot;&gt;Double Slit&lt;/option&gt;
+&lt;option value=&quot;standingWave&quot;&gt;Standing Wave&lt;/option&gt;
+&lt;/select&gt;
+&lt;/div&gt;
+&lt;div class=&quot;ctrl-group&quot;&gt;
+&lt;label&gt;Frequency &lt;span class=&quot;val&quot; id=&quot;freqVal&quot;&gt;2.0 Hz&lt;/span&gt;&lt;/label&gt;
+&lt;input type=&quot;range&quot; id=&quot;freqSlider&quot; min=&quot;0.5&quot; max=&quot;6&quot; step=&quot;0.1&quot; value=&quot;2.0&quot;&gt;
+&lt;/div&gt;
+&lt;div class=&quot;ctrl-group&quot;&gt;
+&lt;label&gt;Damping &lt;span class=&quot;val&quot; id=&quot;dampVal&quot;&gt;0.985&lt;/span&gt;&lt;/label&gt;
+&lt;input type=&quot;range&quot; id=&quot;dampSlider&quot; min=&quot;0.95&quot; max=&quot;0.999&quot; step=&quot;0.001&quot; value=&quot;0.985&quot;&gt;
+&lt;/div&gt;
+&lt;div class=&quot;btn-row&quot;&gt;
+&lt;button id=&quot;playPauseBtn&quot; class=&quot;btn-primary&quot;&gt;⏸ Pause&lt;/button&gt;
+&lt;button id=&quot;clearBtn&quot;&gt;✕ Clear&lt;/button&gt;
+&lt;/div&gt;
+&lt;div class=&quot;panel-title&quot; style=&quot;margin-top:6px&quot;&gt;Live Readout&lt;/div&gt;
+&lt;div class=&quot;kpi&quot;&gt;&lt;span class=&quot;k&quot;&gt;FPS&lt;/span&gt;&lt;span class=&quot;v&quot; id=&quot;fpsRead&quot;&gt;0&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;kpi&quot;&gt;&lt;span class=&quot;k&quot;&gt;Energy&lt;/span&gt;&lt;span class=&quot;v&quot; id=&quot;energyRead&quot;&gt;0.00&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;kpi&quot;&gt;&lt;span class=&quot;k&quot;&gt;Grid&lt;/span&gt;&lt;span class=&quot;v&quot; id=&quot;gridRead&quot;&gt;680×520&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;kpi&quot;&gt;&lt;span class=&quot;k&quot;&gt;Sources&lt;/span&gt;&lt;span class=&quot;v&quot; id=&quot;srcRead&quot;&gt;2&lt;/span&gt;&lt;/div&gt;
+&lt;p style=&quot;font-size:.65rem;color:var(--text2);margin-top:4px&quot;&gt;Click or drag on canvas to add ripple sources.&lt;/p&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;script&gt;
+(function(){
+&quot;use strict&quot;;
+const $=id=&gt;document.getElementById(id);
+const canvas=$(&#x27;waveCanvas&#x27;),ctx=canvas.getContext(&#x27;2d&#x27;);
+const W=canvas.width,H=canvas.height;
+const N=Math.floor(W/4),M=Math.floor(H/4); // coarse grid
+const gw=N+1,gh=M+1;
+let cur=new Float32Array(gw*gh),next=new Float32Array(gw*gh);
+let sources=[],preset=&#x27;twoSources&#x27;,freq=2.0,damp=0.985,paused=false;
+let fps=0,lastT=performance.now(),frameCount=0,energy=0;
+const img=ctx.createImageData(W,H);
+function idx(x,y){return y*gw+x;}
+function setSources(list){sources=list;$(&#x27;srcRead&#x27;).textContent=list.length;}
+function applyPreset(p){
+  preset=p;
+  if(p===&#x27;twoSources&#x27;){setSources([{x:W*0.35,y:H*0.5,a:1},{x:W*0.65,y:H*0.5,a:-1}]);}
+  else if(p===&#x27;doubleSlit&#x27;){setSources([{x:W*0.08,y:H*0.42,a:1},{x:W*0.08,y:H*0.58,a:1}]);}
+  else{setSources([{x:W*0.5,y:H*0.5,a:1}]);}
+  cur.fill(0);next.fill(0);
+}
+function dropRipple(x,y,a){
+  const gx=Math.round(x/4),gy=Math.round(y/4);
+  for(let dy=-3;dy&lt;=3;dy++)for(let dx=-3;dx&lt;=3;dx++){
+    const nx=gx+dx,ny=gy+dy;
+    if(nx&lt;1||ny&lt;1||nx&gt;=gw-1||ny&gt;=gh-1)continue;
+    const d=Math.sqrt(dx*dx+dy*dy);
+    if(d&lt;=3)cur[idx(nx,ny)]+=(a||1)*Math.max(0,1-d/3)*2.2;
+  }
+}
+function step(){
+  for(let y=1;y&lt;gh-1;y++)for(let x=1;x&lt;gw-1;x++){
+    const i=idx(x,y);
+    next[i]=(cur[idx(x-1,y)]+cur[idx(x+1,y)]+cur[idx(x,y-1)]+cur[idx(x,y+1)]-cur[i])*0.5*damp;
+  }
+  // sources inject
+  const t=performance.now()/1000;
+  for(const s of sources){
+    const gx=Math.round(s.x/4),gy=Math.round(s.y/4);
+    if(gx&gt;0&amp;&amp;gy&gt;0&amp;&amp;gx&lt;gw-1&amp;&amp;gy&lt;gh-1){
+      next[idx(gx,gy)]+=Math.sin(t*freq*Math.PI*2)*0.9*s.a;
+    }
+  }
+  const tmp=cur;cur=next;next=tmp;
+}
+function render(){
+  let e=0;
+  const data=img.data;
+  for(let y=0;y&lt;H;y++){
+    const gy=Math.min(gh-1,Math.floor(y/4));
+    for(let x=0;x&lt;W;x++){
+      const gx=Math.min(gw-1,Math.floor(x/4));
+      const v=cur[idx(gx,gy)];
+      e+=v*v;
+      const n=Math.max(-1,Math.min(1,v));
+      const o=(y*W+x)*4;
+      if(n&gt;=0){
+        data[o]=Math.floor(20+n*30);
+        data[o+1]=Math.floor(90+n*140);
+        data[o+2]=Math.floor(110+n*120);
+      }else{
+        const m=-n;
+        data[o]=Math.floor(20+m*120);
+        data[o+1]=Math.floor(60-m*30);
+        data[o+2]=Math.floor(90-m*40);
+      }
+      data[o+3]=255;
+    }
+  }
+  energy=e/(W*H);
+  ctx.putImageData(img,0,0);
+  // draw source markers
+  ctx.save();
+  for(const s of sources){
+    ctx.beginPath();ctx.arc(s.x,s.y,5,0,Math.PI*2);
+    ctx.fillStyle=s.a&gt;=0?&#x27;#5ff2d0&#x27;:&#x27;#ff8a5c&#x27;;ctx.fill();
+    ctx.strokeStyle=&#x27;rgba(255,255,255,.6)&#x27;;ctx.stroke();
+  }
+  ctx.restore();
+}
+function loop(now){
+  requestAnimationFrame(loop);
+  frameCount++;
+  if(now-lastT&gt;=500){fps=Math.round(frameCount*1000/(now-lastT));frameCount=0;lastT=now;}
+  if(!paused){
+    const steps=2;
+    for(let i=0;i&lt;steps;i++)step();
+  }
+  render();
+  $(&#x27;fpsRead&#x27;).textContent=fps;
+  $(&#x27;energyRead&#x27;).textContent=energy.toFixed(3);
+}
+// events
+$(&#x27;presetSelect&#x27;).addEventListener(&#x27;change&#x27;,e=&gt;applyPreset(e.target.value));
+$(&#x27;freqSlider&#x27;).addEventListener(&#x27;input&#x27;,e=&gt;{freq=parseFloat(e.target.value);$(&#x27;freqVal&#x27;).textContent=freq.toFixed(1)+&#x27; Hz&#x27;;});
+$(&#x27;dampSlider&#x27;).addEventListener(&#x27;input&#x27;,e=&gt;{damp=parseFloat(e.target.value);$(&#x27;dampVal&#x27;).textContent=damp.toFixed(3);});
+$(&#x27;playPauseBtn&#x27;).addEventListener(&#x27;click&#x27;,()=&gt;{paused=!paused;$(&#x27;playPauseBtn&#x27;).textContent=paused?&#x27;▶ Play&#x27;:&#x27;⏸ Pause&#x27;;});
+$(&#x27;clearBtn&#x27;).addEventListener(&#x27;click&#x27;,()=&gt;{cur.fill(0);next.fill(0);});
+let dragging=false;
+function pos(e){const r=canvas.getBoundingClientRect();const cx=(e.touches?e.touches[0].clientX:e.clientX)-r.left;const cy=(e.touches?e.touches[0].clientY:e.clientY)-r.top;return{x:cx*(W/r.width),y:cy*(H/r.height)};}
+canvas.addEventListener(&#x27;mousedown&#x27;,e=&gt;{dragging=true;const p=pos(e);dropRipple(p.x,p.y,1);});
+window.addEventListener(&#x27;mousemove&#x27;,e=&gt;{if(dragging){const p=pos(e);dropRipple(p.x,p.y,0.6);}});
+window.addEventListener(&#x27;mouseup&#x27;,()=&gt;dragging=false);
+canvas.addEventListener(&#x27;touchstart&#x27;,e=&gt;{e.preventDefault();dragging=true;const p=pos(e);dropRipple(p.x,p.y,1);},{passive:false});
+canvas.addEventListener(&#x27;touchmove&#x27;,e=&gt;{e.preventDefault();if(dragging){const p=pos(e);dropRipple(p.x,p.y,0.6);}},{passive:false});
+canvas.addEventListener(&#x27;touchend&#x27;,()=&gt;dragging=false);
+$(&#x27;gridRead&#x27;).textContent=W+&#x27;×&#x27;+H;
+applyPreset(&#x27;twoSources&#x27;);
+requestAnimationFrame(loop);
+})();
+&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;"></iframe>
+      </div>
+    </div>
+
+    <div class="demo-panel" id="d3" style="display:none;">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px;">
+          <div>
+            <span class="badge b-pass">Tier 0 · Qwen4-35B-A3B</span>
+            <span class="mono small muted" style="margin-left:8px;">Tiempo total: <strong>1.32 s</strong> · 155 tokens · 0 razonamiento innecesario</span>
+          </div>
+        </div>
+        <div class="small muted mono" style="margin-bottom:8px;">PROMPT DEL USUARIO:</div>
+        <div style="background:var(--surface-2);padding:12px 16px;border-radius:10px;margin-bottom:18px;font-size:0.92rem;">
+          «Explica en español claro y en menos de 140 palabras qué diferencia a un sistema de IA local multi-modelo con verificación automática frente a usar un único modelo en la nube. Usa una analogía cotidiana comprensible para cualquier persona.»
+        </div>
+        <div class="small muted mono" style="margin-bottom:8px;">RESPUESTA VERBATIM DE APEXSWARM v5.4:</div>
+        <div class="quote-card">
+          <p><strong>Piensa en un equipo de médicos.</strong></p><p>Un único modelo en la nube es como ir a urgencias y que te atienda un solo doctor general: rápido, pero con riesgos de error y sin segunda opinión.</p><p>Un sistema local multi-modelo con verificación automática es como un equipo de especialistas que revisa tu caso entre ellos: cada uno aporta su experiencia y, antes de darte un diagnóstico, lo contrastan entre sí para confirmar que la respuesta sea correcta.</p><p><strong>La diferencia clave:</strong> en vez de confiar en una sola &quot;opinión&quot; remota, obtienes varias perspectivas que se validan entre sí, con la ventaja adicional de que tus datos nunca salen de tu propio equipo. Más precisión, más privacidad, menos dependencia de un tercero.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="demo-panel" id="d4" style="display:none;">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+          <div>
+            <h3 style="margin:0;">TTLLRUCache O(1) en Python con 6 aserciones de autotest</h3>
+            <p class="small muted" style="margin:2px 0 0;">Generado por <span class="mono">apex-swarm-auto</span> (ruta verificada en sandbox) y ejecutado directamente con Python 3.12.</p>
+          </div>
+          <div>
+            <span class="badge b-pass">exit=0 · All self-tests passed.</span>
+          </div>
+        </div>
+        <pre class="code-block"><code>from collections import OrderedDict
+
+
+class TTLLRUCache:
+    &quot;&quot;&quot;O(1) LRU cache with per-entry TTL. Ordered front=LRU, back=MRU.&quot;&quot;&quot;
+
+    def __init__(self, capacity):
+        if capacity &lt; 1:
+            raise ValueError(&quot;capacity must be &gt;= 1&quot;)
+        self.capacity = capacity
+        self._data = OrderedDict()
+        self.hits = 0
+        self.misses = 0
+        self.evictions = 0
+
+    def get(self, key, now):
+        entry = self._data.get(key)
+        if entry is None:
+            self.misses += 1
+            return None
+        payload, expires_at = entry
+        if now &gt;= expires_at:
+            del self._data[key]
+            self.misses += 1
+            return None
+        self._data.move_to_end(key)
+        self.hits += 1
+        return payload
+
+    def put(self, key, value, ttl, now):
+        if ttl &lt;= 0:
+            raise ValueError(&quot;ttl must be positive&quot;)
+        self._data.pop(key, None)
+        self._data[key] = (value, now + ttl)
+        while len(self._data) &gt; self.capacity:
+            self._data.popitem(last=False)
+            self.evictions += 1
+
+    def stats(self):
+        return {
+            &quot;hits&quot;: self.hits,
+            &quot;misses&quot;: self.misses,
+            &quot;evictions&quot;: self.evictions,
+            &quot;size&quot;: len(self._data),
+            &quot;capacity&quot;: self.capacity,
+        }
+
+
+if __name__ == &quot;__main__&quot;:
+    # 1. capacity eviction
+    c = TTLLRUCache(2)
+    c.put(&quot;a&quot;, 1, 100, 0)
+    c.put(&quot;b&quot;, 2, 100, 0)
+    c.put(&quot;c&quot;, 3, 100, 0)
+    assert c.get(&quot;a&quot;, 0) is None
+
+    # 2. LRU refresh on get
+    c2 = TTLLRUCache(2)
+    c2.put(&quot;a&quot;, 1, 100, 0)
+    c2.put(&quot;b&quot;, 2, 100, 0)
+    assert c2.get(&quot;a&quot;, 1) == 1
+    c2.put(&quot;c&quot;, 3, 100, 1)
+    assert c2.get(&quot;b&quot;, 1) is None
+
+    # 3. TTL expiry (now &gt;= expires_at)
+    c3 = TTLLRUCache(2)
+    c3.put(&quot;x&quot;, 9, 5, 0)
+    assert c3.get(&quot;x&quot;, 5) is None
+
+    # 4. overwrite updates TTL
+    c4 = TTLLRUCache(2)
+    c4.put(&quot;k&quot;, &quot;old&quot;, 10, 0)
+    c4.put(&quot;k&quot;, &quot;new&quot;, 3, 0)
+    assert c4.get(&quot;k&quot;, 2) == &quot;new&quot; and c4.get(&quot;k&quot;, 3) is None
+
+    # 5. non-positive TTL rejected
+    try:
+        TTLLRUCache(1).put(&quot;z&quot;, 1, 0, 0)
+        ok = False
+    except ValueError:
+        ok = True
+    assert ok
+
+    # 6. hit/miss stats
+    c5 = TTLLRUCache(2)
+    c5.put(&quot;a&quot;, 1, 10, 0)
+    c5.get(&quot;a&quot;, 0)
+    c5.get(&quot;missing&quot;, 0)
+    s = c5.stats()
+    assert s[&quot;hits&quot;] == 1 and s[&quot;misses&quot;] == 1
+
+    print(&quot;All self-tests passed.&quot;)</code></pre>
+      </div>
+    </div>
+
+    <div class="demo-panel" id="d5" style="display:none;">
+      <div class="grid-2">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h3 style="margin:0;">Parche Unified Diff (P3 · Cron Matcher)</h3>
+            <span class="badge b-pass">5/5 TESTS PASS</span>
+          </div>
+          <p class="small muted" style="margin:0 0 12px;">Extracto real del diff generado por v5.4 en la suite anti-contaminación <span class="mono">heldout</span> (aplicado limpiamente con <span class="mono">git apply</span>):</p>
+          <pre class="code-block"><code>--- a/cron_eval.py
++++ b/cron_eval.py
+@@ -2,6 +2,8 @@
+ 
+ 
+ def _parse_field(spec: str, min_val: int, max_val: int, is_dow: bool = False) -&gt; set[int]:
++    if is_dow:
++        min_val, max_val = 0, 7
+     values: set[int] = set()
+     for part in spec.split(&quot;,&quot;):
+         part = part.strip()
+@@ -17,20 +19,29 @@
+ 
+         if base == &quot;*&quot;:
+             lo, hi = min_val, max_val
++            for v in range(lo, hi + 1, step):
++                values.add(v)
++            continue
+         elif &quot;-&quot; in base:
+             lo_s, hi_s = base.split(&quot;-&quot;, 1)
+             lo, hi = int(lo_s), int(hi_s)
++            if lo &lt; min_val or hi &gt; max_val or lo &gt; hi:
++                raise ValueError(f&quot;range out of bounds: {lo}-{hi}&quot;)
++            for v in range(lo, hi + 1, step):
++                values.add(v)
++            continue
+         else:
+             val = int(base)
+             if val &lt; min_val or val &gt; max_val:
+                 raise ValueError(f&quot;value out of range: {val}&quot;)
+-            values.add(val)
++            if step == 1:
++                values.add(val)
++            else:
++                for v in range(val, max_val + 1, step):
++                    values.add(v)
+             continue
+-
+-</code></pre>
+        </div>
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h3 style="margin:0;">Parche SEARCH/REPLACE (P1) + Auditoría 36K (LC3)</h3>
+            <span class="badge b-pass">100% EXACTO</span>
+          </div>
+          <p class="small muted" style="margin:0 0 10px;">Edición quirúrgica de 4 bugs de concurrencia en <span class="mono">P1_lease_fencing_4bugs_sr</span>:</p>
+          <pre class="code-block" style="max-height:240px;"><code>&lt;&lt;&lt;&lt;&lt;&lt;&lt; SEARCH
+        if lease is not None and now &gt; lease.expires_at:
+=======
+        if lease is not None and now &gt;= lease.expires_at:
+&gt;&gt;&gt;&gt;&gt;&gt;&gt; REPLACE
+&lt;&lt;&lt;&lt;&lt;&lt;&lt; SEARCH
+        if ttl &lt;= 0:
+            raise ValueError(&quot;ttl must be positive&quot;)
+        lease = self.leases.get(resource)
+        if lease is None or lease.owner != owner:
+            raise LeaseError(&quot;no active lease for owner&quot;)
+        lease.expires_at = lease.expires_at + ttl
+        return lease
+=======
+        if ttl &lt;= 0:
+            raise ValueError(&quot;ttl must be positive&quot;)
+        self._purge_if_expired(resource, now)
+        lease = self.leases.get(resource)
+        if lease is None or lease.owner != owner or lease.token != token:
+            raise LeaseError(&quot;no active lease for owner&quot;)
+        lease.expires_at = now + ttl
+        return lease
+&gt;&gt;&gt;&gt;&gt;&gt;&gt; REPLACE
+&lt;&lt;&lt;&lt;&lt;&lt;&lt; SEARCH
+            next_owner, next_ttl = q.pop()
+            promoted = Lease(
+                resource=resource,
+                owner=next_owner,
+                token=token,
+=======
+            next_owner, next_ttl = q.pop(0)
+            promoted = Lease(
+                resource=resource,
+                owner=next_owner,
+                token=s</code></pre>
+          <div style="margin-top:14px;padding:14px;border-radius:10px;background:var(--emerald-soft);border:1px solid #A7F3D0;">
+            <div class="mono small fw7 text-emerald">LC3_36k_incident_config_audit (36.000 tokens · 152.9s)</div>
+            <div class="small" style="color:#065F46;margin-top:4px;">7/7 incident-36K facts exact (corr=req-9f41c8, backoff=550, deadline=230)</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="arranque">
+  <div class="container">
+    <div class="sec-head">
+      <div class="sec-num">06 · Arranque y Operación</div>
+      <h2>Un solo comando para activar toda la Tríada v5.4</h2>
+      <p class="sec-desc">Totalmente compatible con cualquier cliente OpenAI. Incluye detección automática de memoria (48 GB vs 128 GB) y marcha atrás instantánea si alguna vez la necesitas.</p>
+    </div>
+
+    <div class="grid-2">
+      <div class="card-dark">
+        <span class="tag-role tag-tech">Terminal · Arranque por defecto</span>
+        <pre class="code-block" style="border:none;padding:10px 0 0;background:transparent;"><code># 1. Arrancar la Tríada v5.4 completa (auto 48GB / 128GB)
+./ApexSwarm/scripts/start_apexswarm_stack.sh --restart
+
+# 2. Verificar estado y memoria co-residente
+curl -s http://127.0.0.1:18940/health | python3 -m json.tool
+
+# 3. Rollback instantáneo al stack anterior (si se desea)
+APEX_QWEN4_FAST=0 ./ApexSwarm/scripts/start_apexswarm_stack.sh --restart</code></pre>
+      </div>
+      <div class="card">
+        <h3>Tres perfiles de modelo en el mismo endpoint</h3>
+        <p class="small muted" style="margin:0 0 14px;">Apunta tu editor o agente CLI a <span class="mono">http://127.0.0.1:18940/v1</span> y elige:</p>
+        <div style="display:grid;gap:10px;">
+          <div style="padding:12px 14px;border-radius:10px;background:var(--cobalt-soft);border:1px solid #BFDBFE;">
+            <div class="mono fw7 text-cobalt">apex-swarm-auto <span class="pill-sm" style="background:#fff;">Recomendado</span></div>
+            <div class="small" style="color:var(--ink-2);margin-top:2px;">PHOTON-JEV elige automáticamente entre respuesta instantánea (1.3s), Tool-Swarm o enjambre profundo verificado.</div>
+          </div>
+          <div style="padding:12px 14px;border-radius:10px;background:var(--emerald-soft);border:1px solid #A7F3D0;">
+            <div class="mono fw7 text-emerald">apex-swarm-fast</div>
+            <div class="small" style="color:var(--ink-2);margin-top:2px;">Directo a Qwen4-35B-A3B UD-Q4_K_XL (hasta 902 tok/s en 8L) para chat, resúmenes y prototipado web ultrarrápido.</div>
+          </div>
+          <div style="padding:12px 14px;border-radius:10px;background:var(--indigo-soft);border:1px solid #C7D2FE;">
+            <div class="mono fw7 text-indigo">apex-swarm-max</div>
+            <div class="small" style="color:var(--ink-2);margin-top:2px;">Máxima profundidad multi-familia con sandbox obligatorio para arquitectura crítica, algoritmos y auditorías complejas.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="container" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;">
+    <div>
+      <strong>ApexSwarm v5.4 Default Triad</strong> · Certificado en Apple M5 Max (128 GB) · 8 de diciembre de 2026<br/>
+      <span class="small">Fuente canónica de métricas: <span class="mono">ApexSwarm/Benchs.md</span> &amp; <span class="mono">benchmarks/bench_results.json</span> (120 registros verificados).</span>
+    </div>
+    <div class="mono small">100% Local · 0 dependencias externas · HTML autónomo</div>
+  </div>
+</footer>
+
+<script>
+(function() {
+  // 1. Dual-audience reading mode switch
+  const modeBtns = document.querySelectorAll('[data-set-mode]');
+  modeBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const m = btn.getAttribute('data-set-mode');
+      document.documentElement.setAttribute('data-mode', m);
+      modeBtns.forEach(b => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  // 2. Interactive Router Simulator
+  const SIM_DATA = {
+    fast: {
+      title: 'Pregunta rápida o explicación en español',
+      summary: 'PHOTON-JEV detecta al instante que no necesita herramientas ni verificación pesada. Despacha directamente al velocista Qwen4-35B-A3B en modo directo (sin cadena de pensamiento innecesaria).',
+      steps: [
+        ['1', 'PHOTON-JEV (1.3 ms)', 'Clasifica la petición como Tier 0 · Baja complejidad · Sin herramientas.'],
+        ['2', 'Qwen4-35B-A3B (1L · 300 tok/s)', 'Genera una respuesta clara y directa con TTFT de 31.6 ms.'],
+        ['3', 'Entrega inmediata', 'Sin espera de verificación innecesaria. Experiencia instantánea.']
+      ],
+      kv: [['Tiempo real', '1.32 s – 2.78 s'], ['Especialista', 'Qwen4-35B-A3B'], ['Tier / Ruta', 'Tier 0 · fast_direct'], ['Score Real-Work', '13.5 / 15 (R4)']],
+      tech: 'PHOTON-JEV -> fast_direct -> :18970 (Splash 1.7.7 · reasoning_effort=none · presence_penalty=1.5)'
+    },
+    webapp: {
+      title: 'Crear una aplicación web interactiva completa (HTML5 + Canvas)',
+      summary: 'Qwen4-35B-A3B genera el código completo con estética cuidada en menos de 30 segundos y el laboratorio de ApexSwarm valida sintaxis JavaScript (node --check) y presencia de controles antes de mostrarla.',
+      steps: [
+        ['1', 'PHOTON-JEV (1.3 ms)', 'Identifica creación de artefacto Web/Canvas interactivo.'],
+        ['2', 'Qwen4-35B-A3B (Splash 1.7.7)', 'Sintetiza HTML5 + CSS + Canvas 2D autónomo en 20–33 segundos.'],
+        ['3', 'Validación automática', 'Comprueba estructura HTML completa, controles y cero errores JS con node --check.']
+      ],
+      kv: [['Tiempo real', '20.4 s – 33.7 s'], ['Especialista', 'Qwen4-35B-A3B'], ['Validación', 'node --check PASS'], ['Score Real-Work', '30.0 / 30 (R1)']],
+      tech: 'PHOTON-JEV -> web_fast_path -> :18970 (UD-Q4_K_XL) -> validate_web_artifact + node --check'
+    },
+    tools: {
+      title: 'Arreglar un bug en un repositorio usando herramientas reales',
+      summary: 'El enjambre de herramientas (Tool-Swarm) lee archivos, busca patrones con grep, aplica el parche y ejecuta pytest. Si una llamada JSON sale mal formada, el validador la bloquea y corrige antes de ejecutar.',
+      steps: [
+        ['1', 'PHOTON-JEV + Tool-Swarm', 'Activa ruta Tier 1 con esquema JSON estricto y guardias de formato.'],
+        ['2', 'Qwen3.8-27B Denso + Inkling', 'Diagnostican el traceback, proponen el parche exacto y ejecutan herramientas reales.'],
+        ['3', 'Ejecución pytest real', 'El sandbox verifica los tests unitarios (3/3 y 6/6 PASS) con 0 errores de esquema.']
+      ],
+      kv: [['Tiempo real', '6.3 s – 25.0 s'], ['Especialista', 'Qwen3.8-27B + Triad'], ['Errores JSON', '0 (4 bloqueados)'], ['Score Certificado', '30/30 R2 · 6/6 Tools']],
+      tech: 'PHOTON-JEV -> tier1_tool_swarm (4L–6L) -> validate_tool_calls -> :18962 (TensorFold --tool-think-close)'
+    },
+    longctx: {
+      title: 'Auditoría forense sobre 36.000 tokens de logs y contratos',
+      summary: 'En documentos extensos donde los modelos normales pierden detalles en el centro ("lost in the middle"), la arquitectura de prefijo de 4 zonas IPC-PHOTON + contexto largo de Inkling/Qwen4 extrae cada cifra exacta.',
+      steps: [
+        ['1', 'IPC-PHOTON (4-Zone Prefix)', 'Mantiene el prefijo del documento cacheado sin recalcular bloques estables.'],
+        ['2', 'Extracción multi-salto', 'Cruza trazas, correlaciones y reglas de negocio a lo largo de 24K–36K tokens.'],
+        ['3', 'Verificación de invariantes', 'Contrasta aritmética exacta (tarifas, plazos, IDs) antes de emitir la auditoría.']
+      ],
+      kv: [['Tiempo real', '99 s – 153 s'], ['Ventana probada', '24K – 36K tokens'], ['Hechos exactos', '19 / 19 (100%)'], ['Suite Held-Out', '3/3 PASS (100%)']],
+      tech: 'PHOTON-JEV -> longctx_swarm -> IPC-PHOTON 4-Zone + ConvexKV -> :18888 (65K ctx) + :18970'
+    },
+    hard: {
+      title: 'Algoritmos competitivos, lógica formal y matemáticas olímpicas',
+      summary: 'Aquí brilla toda la Tríada sin contención de GPU: Qwen4 lanza borradores veloces en Ola 1A; si no hay consenso verificado multi-familia, Inkling-2-Mini (8L) y Qwen3.8-27B resuelven y reparan en sandbox hasta superar todos los tests.',
+      steps: [
+        ['1', 'Ola 1A · Qwen4-35B (4L · 647 tok/s)', 'Explora soluciones rápidas con sampling oficial sin bucles (cap 3072).'],
+        ['2', 'Ola 1B · Inkling-2-Mini (8L) + Sandbox', 'Razonamiento profundo de otra familia; ejecuta Python y tests de borde.'],
+        ['3', 'Palanca 3 · Consenso Ortogonal + CE-Repair', 'Solo cierra cuando pruebas + familias distintas (qwen ≠ inkling) coinciden al 100%.']
+      ],
+      kv: [['Lógica & Mates', '100.0% (7/7)'], ['Algoritmos', '91.7% (+12.7 pts)'], ['Suite v3.1-extreme', '96.4 / 100'], ['Fallos totales', '0 de 24 tareas']],
+      tech: 'PHOTON-JEV -> strong_direct + Stage A (APEX_PARALLEL_SPECIALIST=0) -> :18970 -> :18888 (8L) -> :18962 ce_repair'
+    }
+  };
+
+  const simTitle = document.getElementById('sim-title');
+  const simSteps = document.getElementById('sim-steps');
+  const simSummary = document.getElementById('sim-summary');
+  const simKv = document.getElementById('sim-kv');
+  const simTech = document.getElementById('sim-tech');
+  const simPills = document.querySelectorAll('[data-sim]');
+
+  function renderSim(key) {
+    const d = SIM_DATA[key];
+    simTitle.textContent = d.title;
+    simSummary.textContent = d.summary;
+    simTech.textContent = d.tech;
+    simSteps.innerHTML = d.steps.map(s => `
+      <div class="sim-step">
+        <div class="sim-step-num">${s[0]}</div>
+        <div>
+          <div class="fw7" style="font-size:0.93rem;">${s[1]}</div>
+          <div class="small muted">${s[2]}</div>
+        </div>
+      </div>`).join('');
+    simKv.innerHTML = d.kv.map(([k, v]) => `
+      <div class="sim-box"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+  }
+  simPills.forEach(p => {
+    p.addEventListener('click', () => {
+      simPills.forEach(x => x.classList.toggle('active', x === p));
+      renderSim(p.getAttribute('data-sim'));
+    });
+  });
+  renderSim('fast');
+
+  // 3. Hardware RAM Visualizer
+  const HW_DATA = {
+    '128': {
+      desc: 'Modo Co-Residente de Máximo Rendimiento (Apple M5 Max · 128 GB): los 3 especialistas permanecen calientes en RAM unificada (80 GB / 128 GB), dejando 48 GB libres para macOS y tus apps sin paginación ni tiempos de recarga.',
+      segs: [
+        ['Qwen4-35B (35 GB)', 27.3, '#059669'],
+        ['Inkling-2-Mini (28 GB)', 21.9, '#4F46E5'],
+        ['Qwen3.8-27B (17 GB)', 13.3, '#D97706'],
+        ['macOS + Libre (48 GB)', 37.5, '#334155']
+      ],
+      flags: 'Qwen4: 8L · --ple-memory off · --idle-release off (902.4 tok/s) | Inkling: 8L · ctx=65536 | Qwen3.8: 1L · cache 8 GiB'
+    },
+    '48': {
+      desc: 'Modo Eco-VRAM Inteligente (Apple M4 Pro · 48 GB): Qwen4 activa streaming de embeddings PLE desde SSD (--ple-memory 2G) reduciendo su pico de 35 GB a ~26 GB, y libera RAM a <1 GiB tras 12 s inactivo (recarga en solo 1.54 s).',
+      segs: [
+        ['Qwen4 PLE-SSD (~26 GB ráfaga)', 54.2, '#059669'],
+        ['Especialista bajo demanda (17 GB)', 35.4, '#D97706'],
+        ['Reserva SO (~5 GB)', 10.4, '#334155']
+      ],
+      flags: 'Qwen4: 4L · --ple-memory 2G · --activations bf16 · --idle-release 12s (647.6 tok/s · recarga 1.54 s)'
+    }
+  };
+  const hwPanel = document.getElementById('hw-panel');
+  const hwBtns = document.querySelectorAll('[data-hw]');
+  function renderHw(k) {
+    const h = HW_DATA[k];
+    hwPanel.innerHTML = `
+      <p class="small" style="color:#CBD5E1;margin:0 0 14px;">${h.desc}</p>
+      <div class="ram-bar">
+        ${h.segs.map(([lbl, pct, col]) => `<div class="ram-seg" style="width:${pct}%;background:${col}">${lbl}</div>`).join('')}
+      </div>
+      <div class="ram-legend">
+        ${h.segs.map(([lbl, pct, col]) => `<span><span class="dot" style="background:${col}"></span>${lbl}</span>`).join('')}
+      </div>
+      <div class="tech-only mono small" style="margin-top:12px;color:#38BDF8;">${h.flags}</div>`;
+  }
+  hwBtns.forEach(b => {
+    b.addEventListener('click', () => {
+      hwBtns.forEach(x => {
+        const act = x === b;
+        x.classList.toggle('active', act);
+        x.style.color = act ? '#0F172A' : '#94A3B8';
+      });
+      renderHw(b.getAttribute('data-hw'));
+    });
+  });
+  hwBtns[0].style.color = '#0F172A';
+  renderHw('128');
+
+  // 4. Benchmark Tabs
+  const tabBtns = document.querySelectorAll('[data-tab]');
+  const tabPanels = document.querySelectorAll('.tab-panel');
+  tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-tab');
+      tabBtns.forEach(b => b.classList.toggle('active', b === btn));
+      tabPanels.forEach(p => p.classList.toggle('active', p.id === id));
+    });
+  });
+
+  // 5. Live Demo Tabs
+  const demoBtns = document.querySelectorAll('[data-demo]');
+  const demoPanels = document.querySelectorAll('.demo-panel');
+  demoBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-demo');
+      demoBtns.forEach(b => b.classList.toggle('active', b === btn));
+      demoPanels.forEach(p => { p.style.display = (p.id === id) ? 'block' : 'none'; });
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -9,7 +9,8 @@ struct SetupWizardView: View {
         ZStack {
             ApexTheme.surface0.ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: 18) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 14) {
                     ApexLogoMark(size: 46)
                     VStack(alignment: .leading, spacing: 3) {
@@ -212,14 +213,17 @@ struct SetupWizardView: View {
                     }
                 }
             }
-            .padding(28)
-            .frame(maxWidth: 680)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(ApexTheme.surface1)
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(ApexTheme.hairlineStrong, lineWidth: 1))
-            )
-            .shadow(color: Color.black.opacity(0.5), radius: 30)
+                .padding(28)
+                .frame(maxWidth: 680)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(ApexTheme.surface1)
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(ApexTheme.hairlineStrong, lineWidth: 1))
+                )
+                .shadow(color: Color.black.opacity(0.5), radius: 30)
+                .padding(24)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 

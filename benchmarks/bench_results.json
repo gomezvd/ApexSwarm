@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-07T21:10:00+01:00",
+  "updated_at": "2026-12-08T00:54:02+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -10,7 +10,7 @@
       "chip": "Apple M5 Max",
       "ram_gb": 128,
       "os": "Darwin 27.0.0 (arm64)",
-      "gpu_features": "Metal Unified Memory"
+      "gpu_features": "Gen 17 NAX Tensor Units"
     },
     "m4pro-48gb-local": {
       "id": "m4pro-48gb-local",
@@ -6321,6 +6321,364 @@
           }
         ],
         "peak_agg_tps": 902.4
+      }
+    },
+    {
+      "record_id": "realwork_m5max-128gb-tb_apexswarm-v5-4-triad-inkling-8l-qwen3-8-27b-qwen4-35b-ud-q4-k-xl-8l",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07 19:56:38",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v5.4-triad-optin",
+        "git_commit": "f4051eb",
+        "engine": "ApexSwarm Hybrid/Council"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.4 Triad (Inkling 8L + Qwen3.8-27B + Qwen4-35B UD-Q4_K_XL 8L)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "real-work-v1",
+        "profile": "full",
+        "scope": "4-daily-workflows",
+        "tasks_count": 4,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 88.5,
+        "max_score": 100.0,
+        "wall_sec": 204.25,
+        "subtasks": {
+          "R4_fast_dev_turn": {
+            "pts": 13.5,
+            "max": 15.0,
+            "sec": 5.53,
+            "notes": "dt=5.53s"
+          },
+          "R2_tool_bugfix": {
+            "pts": 20.0,
+            "max": 30.0,
+            "sec": 10.67,
+            "notes": "schema+match_ok, unit=1/3"
+          },
+          "R3_arch_synthesis_es": {
+            "pts": 25.0,
+            "max": 25.0,
+            "sec": 157.01,
+            "notes": "checks=5/5, ttr=0.78, chars=5952"
+          },
+          "R1_webapp_orbital_sim": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 30.95,
+            "notes": "complete_html, smoke_ok(bonus=1.0), controls=6"
+          }
+        }
+      }
+    },
+    {
+      "record_id": "v3_m5max-128gb-tb_quick_all-6-pillars_apexswarm-v5-4-triad-wave1a-turbo-inkling-8l-qwen3-8-27b-qwen4-35b-ud-q4",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T21:16:17",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v5.4",
+        "git_commit": "f73b9af",
+        "engine": "generic"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.4 Triad Wave1A-Turbo (Inkling 8L + Qwen3.8-27B + Qwen4-35B UD-Q4_K_XL 8L)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "v3.1-extreme",
+        "profile": "quick",
+        "scope": "all-6-pillars",
+        "tasks_count": 13,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 88.8,
+        "max_score": 100.0,
+        "earned_pts": 49.75,
+        "raw_max_pts": 56.0,
+        "tier": "S-Tier (Frontier)",
+        "speed_tier": "🟡 Medio (30-69)",
+        "decode_tok_s": 34.39,
+        "wall_tok_s": 39.06,
+        "ttft_ms": 11.5,
+        "wall_sec": 2591.07,
+        "efficiency_index": 49.12,
+        "pillars": {
+          "A_logic": 100.0,
+          "B_algo": 93.3,
+          "C_debug": 86.1,
+          "D_swe": 75.0,
+          "E_math": 75.0,
+          "F_agentic": 100.0
+        }
+      }
+    },
+    {
+      "record_id": "v3_m5max-128gb-tb_full_subset-4p_apexswarm-v5-4-triad-levers1-3-zerocontention-qwen4sampling-truecrossfam",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T21:52:35",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v5.4",
+        "git_commit": "f73b9af",
+        "engine": "generic"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.4 Triad Levers1-3 (ZeroContention + Qwen4Sampling + TrueCrossFamily)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "v3.1-extreme",
+        "profile": "full",
+        "scope": "subset-4p",
+        "tasks_count": 4,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 93.1,
+        "max_score": 100.0,
+        "earned_pts": 16.75,
+        "raw_max_pts": 18.0,
+        "tier": "S-Tier (Frontier)",
+        "speed_tier": "🟡 Medio (30-69)",
+        "decode_tok_s": 30.93,
+        "wall_tok_s": 29.32,
+        "ttft_ms": 23.0,
+        "wall_sec": 1343.11,
+        "efficiency_index": 50.01,
+        "pillars": {
+          "A_logic": null,
+          "B_algo": 100.0,
+          "C_debug": 75.0,
+          "D_swe": 100.0,
+          "E_math": 100.0,
+          "F_agentic": null
+        }
+      }
+    },
+    {
+      "record_id": "v3_m5max-128gb-tb_full_all-6-pillars_apexswarm-v5-4-default-triad-m5-max-128gb",
+      "date": "2026-12-08",
+      "timestamp": "2026-12-08T00:50:50",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v5.4",
+        "git_commit": "f73b9af",
+        "engine": "generic"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.4 Default Triad (M5 Max 128GB)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "v3.1-extreme",
+        "profile": "full",
+        "scope": "all-6-pillars",
+        "tasks_count": 24,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 96.4,
+        "max_score": 100.0,
+        "earned_pts": 96.4,
+        "raw_max_pts": 100.0,
+        "tier": "S-Tier (Frontier)",
+        "speed_tier": "🐢 Lento (<30)",
+        "decode_tok_s": 29.37,
+        "wall_tok_s": 33.86,
+        "ttft_ms": 467.7,
+        "wall_sec": 8487.28,
+        "efficiency_index": 51.04,
+        "pillars": {
+          "A_logic": 100.0,
+          "B_algo": 91.7,
+          "C_debug": 100.0,
+          "D_swe": 90.0,
+          "E_math": 100.0,
+          "F_agentic": 100.0
+        }
+      }
+    },
+    {
+      "record_id": "realwork_m5max-128gb-tb_apexswarm-v5-4-default-triad-m5-max-128gb",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07 22:08:16",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v5.4-default-triad",
+        "git_commit": "f73b9af",
+        "engine": "ApexSwarm Hybrid/Council"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.4 Default Triad (M5 Max 128GB)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "real-work-v1",
+        "profile": "full",
+        "scope": "4-daily-workflows",
+        "tasks_count": 4,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 98.5,
+        "max_score": 100.0,
+        "wall_sec": 208.97,
+        "subtasks": {
+          "R4_fast_dev_turn": {
+            "pts": 13.5,
+            "max": 15.0,
+            "sec": 2.78,
+            "notes": "dt=2.78s"
+          },
+          "R2_tool_bugfix": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 25.02,
+            "notes": "schema+match_ok, unit=3/3"
+          },
+          "R3_arch_synthesis_es": {
+            "pts": 25.0,
+            "max": 25.0,
+            "sec": 151.93,
+            "notes": "checks=5/5, ttr=0.94, chars=7871"
+          },
+          "R1_webapp_orbital_sim": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 29.11,
+            "notes": "complete_html, smoke_ok(bonus=1.0), controls=5"
+          }
+        }
+      }
+    },
+    {
+      "record_id": "v54-default-triad-heldout-patches-longctx-2026-12-07",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T22:29:11+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "hostname": "MacBook-Pro-de-Victor.local",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "gpu_features": "Gen 17 NAX Tensor Units"
+      },
+      "software": {
+        "apexswarm_version": "v5.4-default-triad",
+        "git_commit": "f73b9af",
+        "engine": "Splash 1.7.3 + TensorFold 1.3.10 + Splash 1.7.7 + PHOTON-JEV"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.4 Default Triad (M5 Max 128GB)",
+        "model_id": "apex-swarm-auto",
+        "primary_model": "thinkingmachines/Inkling-2-Mini (NVFP4 8L Splash 1.7.3)",
+        "specialist_model": "Qwen3.8-27B Q4/G64 (1L TensorFold 1.3.10)",
+        "fast_model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL (8L Splash 1.7.7 + DFlash2)"
+      },
+      "suite": {
+        "id": "longctx-patches-heldout",
+        "name": "bench_longctx_and_patches (heldout)",
+        "profile": "heldout",
+        "scope": "6-heldout-tasks",
+        "tasks_count": 6,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 100.0,
+        "max_score": 100.0,
+        "passed": 6,
+        "total": 6,
+        "patch_pct": 100.0,
+        "longctx_pct": 100.0,
+        "wall_sec": 1089.5
+      }
+    },
+    {
+      "record_id": "v54-default-triad-tools-real-2026-12-07",
+      "date": "2026-12-07",
+      "timestamp": "2026-12-07T22:10:51+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "hostname": "MacBook-Pro-de-Victor.local",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "gpu_features": "Gen 17 NAX Tensor Units"
+      },
+      "software": {
+        "apexswarm_version": "v5.4-default-triad",
+        "git_commit": "f73b9af",
+        "engine": "Splash 1.7.3 + TensorFold 1.3.10 + Splash 1.7.7 + PHOTON-JEV"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.4 Default Triad (M5 Max 128GB)",
+        "model_id": "apex-swarm-auto",
+        "primary_model": "thinkingmachines/Inkling-2-Mini (NVFP4 8L Splash 1.7.3)",
+        "specialist_model": "Qwen3.8-27B Q4/G64 (1L TensorFold 1.3.10)",
+        "fast_model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL (8L Splash 1.7.7 + DFlash2)"
+      },
+      "suite": {
+        "id": "tools-real-v1",
+        "name": "bench_apex_tools_real",
+        "profile": "full",
+        "scope": "6-tool-scenarios",
+        "tasks_count": 6,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 100.0,
+        "max_score": 100.0,
+        "passed": 6,
+        "total": 6,
+        "wall_sec": 68.54,
+        "avg_sec": 11.42,
+        "schema_errors": 0,
+        "baseline_splash_1L_sec": 75.62,
+        "baseline_schema_errors": 1
       }
     }
   ],

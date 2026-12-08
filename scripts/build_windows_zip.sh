@@ -1,62 +1,80 @@
-#!/usr/bin/env zsh
-# Builds the portable ApexSwarm-Windows-Installer.zip from the latest ApexSwarm sources.
-
+#!/usr/bin/env bash
+# Builds the portable ApexSwarm-Windows-Installer-0.3.2.zip from the latest ApexSwarm sources.
+# Never mutates tracked windows/ApexSwarmControl.ico in place.
 set -euo pipefail
 
-ROOT="${0:A:h:h}"
-STAGE="$ROOT/.tmp/apexswarm-win-stage"
+VERSION="0.3.2"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 OUT_DIR="$ROOT/output/apps"
-OUT_ZIP="$OUT_DIR/ApexSwarm-Windows-Installer.zip"
+STAGE="$OUT_DIR/.apexswarm-win-zip-stage-$$"
+BUNDLE="$STAGE/ApexSwarm-Windows"
+OUT_ZIP="$OUT_DIR/ApexSwarm-Windows-Installer-${VERSION}.zip"
 ICON_PNG="$ROOT/macos/ApexSwarmControlApp/Resources/ApexSwarmIcon_1024.png"
 
-rm -rf "$STAGE"
-mkdir -p "$STAGE/ApexSwarm-Windows/inkling_lab" "$STAGE/ApexSwarm-Windows/scripts" "$STAGE/ApexSwarm-Windows/windows" "$OUT_DIR"
+cleanup() {
+  rm -rf "$STAGE"
+}
+trap cleanup EXIT
 
-# Generate Windows .ico from macOS 1024px icon if Pillow is available
-if [[ -f "$ICON_PNG" ]]; then
-  PY_BIN="$ROOT/.venv/bin/python"
-  if [[ ! -x "$PY_BIN" && -x "$ROOT/../.venv/bin/python" ]]; then
-    PY_BIN="$ROOT/../.venv/bin/python"
+mkdir -p "$BUNDLE/inkling_lab" "$BUNDLE/scripts" "$BUNDLE/assets" "$BUNDLE/windows" "$OUT_DIR"
+
+# Copy ALL inkling_lab/*.py + web_ui.html (complete runtime: jev_router, routing, swarm_board, etc.)
+for pyf in "$ROOT/inkling_lab"/*.py; do
+  [[ -f "$pyf" ]] || continue
+  cp "$pyf" "$BUNDLE/inkling_lab/$(basename "$pyf")"
+done
+if [[ -f "$ROOT/inkling_lab/web_ui.html" ]]; then
+  cp "$ROOT/inkling_lab/web_ui.html" "$BUNDLE/inkling_lab/web_ui.html"
+fi
+[[ -f "$BUNDLE/inkling_lab/__init__.py" ]] || touch "$BUNDLE/inkling_lab/__init__.py"
+
+# Copy ALL scripts/*.py
+for sf in "$ROOT/scripts"/*.py; do
+  [[ -f "$sf" ]] || continue
+  cp "$sf" "$BUNDLE/scripts/$(basename "$sf")"
+done
+
+# Copy assets/photon_jev and assets/webgl when present
+for asset_sub in photon_jev webgl; do
+  if [[ -d "$ROOT/assets/$asset_sub" ]]; then
+    cp -R "$ROOT/assets/$asset_sub" "$BUNDLE/assets/$asset_sub"
   fi
+done
+
+# Copy Windows runtime scripts, launchers, icon, and compiled launcher EXE (without mutating repo files)
+for wf in "$ROOT/windows"/*; do
+  [[ -e "$wf" ]] || continue
+  base="$(basename "$wf")"
+  [[ "$base" == "src" || "$base" == *.pdb ]] && continue
+  cp -R "$wf" "$BUNDLE/windows/$base"
+done
+if [[ -f "$ROOT/windows/LEEME_WINDOWS.txt" ]]; then
+  cp "$ROOT/windows/LEEME_WINDOWS.txt" "$BUNDLE/LEEME_WINDOWS.txt"
+fi
+
+# Generate staged .ico ONLY if missing from tracked windows/ (never mutate tracked file in place!)
+if [[ ! -f "$BUNDLE/windows/ApexSwarmControl.ico" && -f "$ICON_PNG" ]]; then
+  PY_BIN="$ROOT/.venv/bin/python"
+  [[ ! -x "$PY_BIN" && -x "$ROOT/../.venv/bin/python" ]] && PY_BIN="$ROOT/../.venv/bin/python"
   [[ -x "$PY_BIN" ]] || PY_BIN="python3"
   "$PY_BIN" -c "
 from PIL import Image
 im = Image.open('$ICON_PNG').convert('RGBA')
-im.save('$ROOT/windows/ApexSwarmControl.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])
-print('[build] Generated windows/ApexSwarmControl.ico')
-" 2>/dev/null || echo "[build] Pillow not available; skipping .ico generation"
+im.save('$BUNDLE/windows/ApexSwarmControl.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])
+print('[build] Generated staged ApexSwarmControl.ico')
+" 2>/dev/null || echo "[build] Pillow not available; skipping staged .ico generation"
 fi
-
-# Copy latest Layer 3 runtime (auto-discover all inkling_lab/*.py except legacy server.py)
-# plus unified Web UI, scripts/apex_*.py, scripts/swarm_code_utils.py, and Windows installer.
-for pyf in "$ROOT/inkling_lab"/*.py(N); do
-  base="${pyf:t}"
-  [[ "$base" == "server.py" ]] && continue
-  cp "$pyf" "$STAGE/ApexSwarm-Windows/inkling_lab/$base"
-done
-if [[ -f "$ROOT/inkling_lab/web_ui.html" ]]; then
-  cp "$ROOT/inkling_lab/web_ui.html" "$STAGE/ApexSwarm-Windows/inkling_lab/"
-fi
-[[ -f "$STAGE/ApexSwarm-Windows/inkling_lab/__init__.py" ]] || touch "$STAGE/ApexSwarm-Windows/inkling_lab/__init__.py"
-for sf in "$ROOT/scripts"/apex_*.py(N); do
-  cp "$sf" "$STAGE/ApexSwarm-Windows/scripts/${sf:t}"
-done
-for extra_sf in swarm_code_utils.py mflux_server.py; do
-  if [[ -f "$ROOT/scripts/$extra_sf" ]]; then
-    cp "$ROOT/scripts/$extra_sf" "$STAGE/ApexSwarm-Windows/scripts/$extra_sf"
-  fi
-done
-cp -R "$ROOT/windows/"* "$STAGE/ApexSwarm-Windows/windows/"
 
 # Convenience root launcher inside the zip
-cat > "$STAGE/ApexSwarm-Windows/Instalar-ApexSwarm.bat" <<'BATEOF'
+cat > "$BUNDLE/Instalar-ApexSwarm.bat" <<'BATEOF'
 @echo off
-call "%~dp0windows\Instalar-ApexSwarm.bat"
+chcp 65001 >nul
+call "%~dp0windows\Instalar-ApexSwarm.bat" %*
 BATEOF
 
 rm -f "$OUT_ZIP"
-(cd "$STAGE" && zip -qr "$OUT_ZIP" "ApexSwarm-Windows")
-rm -rf "$STAGE"
+(cd "$STAGE" && zip -qr -9 "$OUT_ZIP" "ApexSwarm-Windows")
 
 ls -lh "$OUT_ZIP"
 echo "[build] Ready -> $OUT_ZIP"

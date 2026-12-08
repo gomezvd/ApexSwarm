@@ -234,10 +234,16 @@ SPRITE_STACKING_CRAFT_GUIDE: str = (
 )
 
 THREEJS_PBR_CRAFT_GUIDE: str = (
-    "3D PBR, NATURAL MULTI-MATERIAL REALISM & LIGHTING CRAFT (THREE.JS):\n"
-    "- Natural Multi-Material Palette: give every physical part its own authentic real-world material color & roughness (e.g., dark charcoal/slate ceramic roof tiles `#262a33` vs warm cypress/cedar timber `#7a492a` vs cream lime-plaster shoji `#f4ecd8` vs vermilion beams `#b63226`, mossy granite `#5e645b`, natural foliage, twilight sky gradient, and deep reflective water) — NEVER paint an entire building or world in a single `palette.primary` UI color!\n"
-    "- Procedural Sky/Env IBL & Parametric Geometry: populate `THREE.PMREMGenerator` -> `scene.environment` (`ACESFilmicToneMapping`), and leverage mathematical 3D helpers (`state.api3d`: `radialTerrain`, `displacedSphere`, `hemisphere`, `flaredRoof`, `curvedTube`, `fbm2`, `scatter`).\n"
-    "- Soft Radial-Alpha Particles & 55-70% Framing: use `THREE.CanvasTexture` (`ctx.createRadialGradient` fading to `rgba(...,0)`) on `THREE.PointsMaterial` (`transparent: true, depthWrite: false`), add contact shadows, and frame subjects to 55-70% of the viewport."
+    "3D PBR, ARCHITECTURAL ARTICULATION, MULTI-MATERIAL REALISM & LIGHTING CRAFT (THREE.JS r160):\n"
+    "- Strict 3D Coordinate Frame (`+Z` = Forward, `+Y` = Up, `+X` = Right, `y = 0` = Ground) & Zero-Collision Zones: build EVERY vehicle, ship, bridge, and building with its longitudinal axis along `+Z` (`+Y` vertical, `+X` lateral) so hulls, tracks, roadwheels, gun barrels, masts, and roofs ALWAYS align parallel and NEVER sit crossed at 90°! Enforce disjoint `(x, z)` footprints (e.g. road `x in [-3.5, +3.5]` strictly clear; buildings at `|x| >= 7.5`; poles/trees outside the camera-to-hero sightline) and ALWAYS call `geo.center()` after `ExtrudeGeometry` so roofs NEVER shift off house walls!\n"
+    "- Sculpted Diorama Plinth & Multi-Material Terrain: for dioramas and landscapes, sculpt a high-subdivision terrain (`PlaneGeometry(W, D, 96, 96)` with wheel ruts, raised roadside embankments, and vertex/texture color blending) mounted on a crisp beveled dark museum diorama pedestal (`BoxGeometry` plinth rim under the earth slab) so the vignette feels like a museum-grade 1:35 scale miniature.\n"
+    "- Procedural PBR Texture Generators (`map` + `bumpMap` + `roughnessMap` + `alphaMap`): write reusable `256x256`/`512x512` `CanvasTexture` builders for weathered steel/camouflage/zimmerit, timber planks, masonry courses, clay roof tiles, muddy ruts, bark, AND radial-gradient `alphaMap` masks for puddles/decals (NEVER render puddles as sharp-cornered square `PlaneGeometry` rectangles!).\n"
+    "- Studio Environment IBL & Post-Processing: populate `scene.environment` via `THREE.PMREMGenerator` (`RoomEnvironment` from `three/addons/environments/RoomEnvironment.js` or a procedural sky dome) with `ACESFilmicToneMapping` so wet mud/puddles (`MeshPhysicalMaterial` with `clearcoat: 0.95, roughness: 0.06, alphaMap, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2`), water, glass, and metal reflect the sky; optionally add subtle `EffectComposer` + `UnrealBloomPass` (`strength <= 0.28, threshold >= 0.85`).\n"
+    "- Zero Primitive Programmer-Art Slop:\n"
+    "  * Vegetation/Bocage/Trees: NEVER use smooth round `SphereGeometry` balloons or isolated single pebbles! Build raised embankments and multi-branch `CylinderGeometry`/`TubeGeometry` trunks crowned by 7-14 overlapping vertex-displaced `IcosahedronGeometry(r, 1)` foliage clusters (`flatShading: true, roughness: 0.90` in 3 tonal shades + grass/petal particles).\n"
+    "  * Pagodas/Architecture: NEVER use simple `ConeGeometry` cones for Asian roofs or uncentered `ExtrudeGeometry`! Build centered 4-sided hipped curved eaves (`CylinderGeometry(rTop, rBot, h, 4)` rotated `Math.PI/4` + flared lower skirt + upturned corner rafters, `dougong` brackets, railings, shoji cores, `sorin` spire), or centered two-slope gable roofs (`geo.center()`) with stone/half-timbered walls, dormers, chimneys, glowing warm windows, and shutters.\n"
+    "  * Vehicles & Vessels: articulate >= 22 sub-meshes (sloped hull/glacis, tracks + interleaved/paired roadwheels + return rollers + drive sprockets + idlers, fenders, Schürzen side skirts, turret + mantlet + stepped barrel + muzzle brake + cupola + hatches + Balkenkreuz/markings + headlights + exhausts + stowage; or lofted planked ship hull, gunports, bowsprit, 3 masts, yards, standing/running rigging, and wind-bellied `PlaneGeometry` sails).\n"
+    "  * Rain & Weather: render rain as slanted velocity-stretched `LineSegments` streaks + expanding `RingGeometry` puddle ripples, NEVER round snow-dot `Points`."
 )
 
 VERLET_CONTINUUM_CRAFT_GUIDE: str = (
@@ -255,9 +261,9 @@ WEBGL_SDF_CRAFT_GUIDE: str = (
 
 ANTI_AI_VISUAL_JUDGE_RUBRIC: str = (
     "Visual Craft & Anti-AI-Slop Rubric:\n"
-    "- Penalize cookie-cutter AI tells: identical dark-navy rounded-pill top header bars, generic purple-blue SaaS gradients, emoji-as-icons, lorem/fake KPIs, and any overlapping HUD/text/controls.\n"
+    "- Penalize cookie-cutter AI tells & HUD clutter: full-width opaque header/footer banners, dual left+right sidebars covering >18% of a 3D canvas, generic purple-blue SaaS gradients, emoji-as-icons, and any overlapping text/controls.\n"
     "- 2D/2.5D Games & Worlds: strongly prefer volumetric 2.5D sprite-stacked or richly shaded multi-part sprites with grounded cast shadows, Y-sorted depth, and sub-stepped Verlet continuum physics over flat programmer-art `ctx.arc` circles, stick-figures, or bare rectangles (unless flat minimalism was requested).\n"
-    "- 3D Scenes & Shaders: strongly prefer sky/IBL-lit (`PMREMGenerator` / `scene.environment`) PBR materials with curved parametric silhouettes, optical bloom, soft radial-gradient particles, and framed 55-70% subject coverage (or volumetric WebGL2 SDF raymarching with smooth `smin`/ACES glow) over pitch-black unlit `MeshStandardMaterial` meshes or square untextured particle blocks.\n"
+    "- 3D Scenes & Dioramas: HEAVILY PENALIZE: (1) foreground poles/trees/walls blocking the hero subject, (2) roofs or meshes shifted off walls or colliding with vehicles/roads, (3) isolated green `IcosahedronGeometry`/`SphereGeometry` pebbles scattered as bushes or square-cornered `PlaneGeometry` puddles, (4) cone pagoda roofs, flat box hulls, 90°-misaligned tracks/barrels, or snow-dot rain, and (5) oversized opaque sidebars crowding the 3D scene. Strongly reward: unobstructed 3/4 scenic diorama framing on a sculpted plinth, minimalist single-corner translucent glass HUD (>=88% open canvas), >=22 articulated sub-parts, organic radial-alpha puddles, dense multi-tuft vegetation, procedural `CanvasTexture` PBR maps, and `PMREMGenerator` IBL reflections.\n"
     "- Editorial & UI: prefer bespoke typographic hierarchy, `tabular-nums` data alignment, intentional 4-layer surface tokens, and crisp interactive controls over generic template card grids."
 )
 
@@ -466,6 +472,16 @@ _STRONG_3D_SCENE_RE = re.compile(
     r"|\b(?:vertex|fragment)\s+shader\b)",
     re.IGNORECASE,
 )
+_STRICT_3D_NO_BARE_WEBGL_RE = re.compile(
+    r"(?:\bthree\.?js\b|\b3d\b|\bdiorama\b|\bpagoda\b|\bgalleon\b"
+    r"|\bpbr\b|\borbit\s*controls?\b|\bisometric\s+3d\b|\borrery\b"
+    r"|\b(?:vertex|fragment)\s+shader\b)",
+    re.IGNORECASE,
+)
+_OPTIONAL_WEBGL_BG_RE = re.compile(
+    r"(?:canvas\s+webgl2?\s+(?:o|or|/)\s+canvas\s*2d|canvas\s*2d\s+(?:o|or|/)\s+(?:canvas\s+)?webgl2?|html5\s*/\s*webgl2?)",
+    re.IGNORECASE,
+)
 
 _VERLET_CONTINUUM_RE = re.compile(
     r"(?:\bverlet\b|\bcloth\b|\bfabric\b|\bcurtain\b|\btearable\b"
@@ -490,12 +506,17 @@ def _is_shader_sdf_prompt(text: str) -> bool:
 
 def classify_web_domain(prompt: str) -> str:
     """Classify a web synthesis prompt into `'shader_sdf'`, `'3d_scene'`, `'game_2d'`, or `'interactive_app'`."""
-    text = (prompt or "").strip()
+    text = re.sub(r"\n*\[Deliver as [^\]]+\]\s*$", "", (prompt or "").strip(), flags=re.IGNORECASE).strip()
     if not text:
         return "interactive_app"
     if _is_shader_sdf_prompt(text):
         return "shader_sdf"
-    if _STRONG_3D_SCENE_RE.search(text) or _EXPLICIT_3D_RE.search(text):
+    text_no_opt_webgl = _OPTIONAL_WEBGL_BG_RE.sub("canvas 2d", text)
+    if _EXPLICIT_2D_GAME_DOMAIN_RE.search(text):
+        if _STRICT_3D_NO_BARE_WEBGL_RE.search(text_no_opt_webgl):
+            return "3d_scene"
+        return "game_2d"
+    if _STRONG_3D_SCENE_RE.search(text_no_opt_webgl) or _EXPLICIT_3D_RE.search(text_no_opt_webgl):
         return "3d_scene"
     if re.search(r"\bshaders?\b", text, re.IGNORECASE) and not _EXPLICIT_2D_GAME_DOMAIN_RE.search(text):
         return "shader_sdf"
@@ -717,7 +738,11 @@ def build_web_craft_guidance(
 
     if effective_dom == "shader_sdf":
         domain_block = WEBGL_SDF_CRAFT_GUIDE
-    elif effective_dom == "3d_scene" or (_EXPLICIT_3D_RE.search(raw) and not _is_shader_sdf_prompt(raw)):
+    elif effective_dom == "3d_scene" or (
+        effective_dom != "game_2d"
+        and _EXPLICIT_3D_RE.search(_OPTIONAL_WEBGL_BG_RE.sub("canvas 2d", raw))
+        and not _is_shader_sdf_prompt(raw)
+    ):
         domain_block = THREEJS_PBR_CRAFT_GUIDE
     elif _VERLET_CONTINUUM_RE.search(raw):
         domain_block = VERLET_CONTINUUM_CRAFT_GUIDE

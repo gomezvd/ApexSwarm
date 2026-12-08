@@ -2,6 +2,7 @@ import Foundation
 
 enum ApexControlTab: String, CaseIterable, Identifiable {
     case chatStudio = "Estudio"
+    case swarm = "Swarm"
     case telemetry = "Telemetría"
     case harnesses = "Integraciones"
     case settings = "Motor y Ajustes"
@@ -10,6 +11,7 @@ enum ApexControlTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .chatStudio: return "rectangle.split.2x1"
+        case .swarm: return "person.3.sequence.fill"
         case .telemetry: return "waveform.path.ecg"
         case .harnesses: return "terminal"
         case .settings: return "slider.horizontal.3"
@@ -18,6 +20,7 @@ enum ApexControlTab: String, CaseIterable, Identifiable {
 }
 
 enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
+    case v52 = "v52"
     case splash = "splash"
     case tensorfold = "tensorfold"
     case hybrid = "hybrid"
@@ -27,6 +30,7 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .v52: return "Multi-Familia v5.3.2 Frontier + PHOTON-JEV (Recomendado)"
         case .splash: return "Splash 1.7.3 (8L rápido + Visión)"
         case .tensorfold: return "TensorFold EXL3 2.50bpw (Baja VRAM · 8L rápido)"
         case .hybrid: return "Híbrido Dual-Brain (Clover + Inkling · 16L)"
@@ -36,6 +40,7 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     }
     var shortTitle: String {
         switch self {
+        case .v52: return "v5.3.2 Frontier"
         case .splash: return "Splash 1.7.3"
         case .tensorfold: return "TensorFold EXL3"
         case .hybrid: return "Híbrido (Clover+Inkling)"
@@ -45,6 +50,7 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     }
     var subtitle: String {
         switch self {
+        case .v52: return "Inkling-2-Mini 8L + Especialista Qwen3.8-27B ANE + PHOTON-JEV (<2 ms) · auto-adapta 48 GB Eco / 128 GB Max-IQ"
         case .splash: return "NVFP4+MXFP8 Metal + DFlash2 + Visión · ~525 tok/s · revisión visual en vivo"
         case .tensorfold: return "Inkling-2-Mini EXL3 2.50bpw + DFlash2 NVFP4 + Visión (PR5610) · ~9.6 GB RAM · hasta 665 tok/s en 8L (ideal poca VRAM o máxima velocidad)"
         case .hybrid: return "Clover 35B-A3B (borradores ultrarrápidos) + Inkling-2-Mini (juez/verificador/visión) · ~41 GB RAM (Mac ≥64 GB)"
@@ -54,6 +60,7 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     }
     var port: Int {
         switch self {
+        case .v52: return 18888
         case .splash: return 18888
         case .tensorfold: return 18960
         case .hybrid: return 18888
@@ -63,11 +70,19 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     }
     var logFilename: String {
         switch self {
+        case .v52: return "tensorfold-inkling-18888.log"
         case .splash: return "splash-18888.log"
         case .tensorfold: return "tensorfold-18960.log"
         case .hybrid: return "splash-18888.log"
         case .clover: return "clover-18938.log"
         case .mlx: return "backend-server.log"
+        }
+    }
+
+    var fallbackLogFilenames: [String] {
+        switch self {
+        case .v52: return ["splash-18888.log"]
+        default: return []
         }
     }
 }
@@ -97,18 +112,33 @@ enum ApexComputeDepth: String, CaseIterable, Identifiable, Codable {
     case ultra = "xhigh"
 
     var id: String { rawValue }
-    var title: String {
+    var apexComputeLevel: String {
         switch self {
-        case .balanced: return "Equilibrado"
-        case .deep: return "Profundo (Plan + 4L)"
-        case .ultra: return "Ultra (Máx. cómputo)"
+        case .balanced: return "balanced"
+        case .deep: return "deep"
+        case .ultra: return "ultra"
         }
     }
-    var shortTitle: String {
+    var title: String {
         switch self {
-        case .balanced: return "Normal"
-        case .deep: return "Profundo"
+        case .balanced: return "Rápido <30s"
+        case .deep: return "Pro"
         case .ultra: return "Ultra"
+        }
+    }
+    var shortTitle: String { title }
+    var iconName: String {
+        switch self {
+        case .balanced: return "bolt.fill"
+        case .deep: return "sparkles"
+        case .ultra: return "crown.fill"
+        }
+    }
+    var helpText: String {
+        switch self {
+        case .balanced: return "Rápido (<30s): síntesis rápida verificada en Chromium con 0 errores (~16–28s)"
+        case .deep: return "Pro (~115s): PlanSearch + arquitectura profunda + juez visual VLM sobre capturas reales"
+        case .ultra: return "Ultra (~145s): máxima calidad de estudio (hasta 32K tokens, 3–4 carriles y pulido visual monotónico)"
         }
     }
 }
@@ -183,47 +213,6 @@ struct ArtifactVersion: Identifiable, Codable, Equatable {
 
     var isWebPreviewable: Bool { kind.isWebPreviewable }
     var isSandboxRunnable: Bool { kind.isSandboxRunnable }
-}
-
-// MARK: - Layer 4 Studio Harness Models
-
-enum StudioHarnessMode: String, CaseIterable, Identifiable, Codable {
-    case autoFix = "auto_fix"
-    case polish = "polish"
-
-    var id: String { rawValue }
-}
-
-struct StudioHarnessPlaytest: Codable, Equatable {
-    var ok: Bool?
-    var console_errors: [String]?
-    var page_errors: [String]?
-    var is_blank: Bool?
-    var frame_delta: Double?
-}
-
-struct StudioHarnessStepRequest: Codable {
-    var code: String
-    var prompt: String
-    var client_errors: [String]
-    var snapshot_b64: String?
-    var reference_b64: String?
-    var mode: String
-}
-
-struct StudioHarnessStepResponse: Codable, Equatable {
-    var ok: Bool
-    var changed: Bool
-    var action: String?
-    var code: String?
-    var summary: String?
-    var playtest: StudioHarnessPlaytest?
-}
-
-struct StudioReferenceAsset: Identifiable, Codable, Equatable {
-    var id: UUID = UUID()
-    var role: String
-    var data_url: String
 }
 
 struct DeliberationStep: Identifiable, Codable, Equatable {
@@ -438,18 +427,23 @@ struct RecentRunRow: Codable, Identifiable {
 
 // MARK: - Unified Studio Review Session SSE Models
 
-struct StudioReviewStepEvent: Codable, Equatable {
-    var ts: Double?
-    var kind: String?
-    var label: String?
+struct StudioReviewStepEvent: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var ts: Double
+    var kind: String
+    var label: String
+
+    enum CodingKeys: String, CodingKey {
+        case ts, kind, label
+    }
 }
 
 struct StudioReviewSessionRequest: Codable {
     var code: String
     var prompt: String
     var instruction: String
-    var client_errors: [String]
     var mode: String
+    var client_errors: [String]
     var profile: String
     var csp_mode: String
     var stream: Bool

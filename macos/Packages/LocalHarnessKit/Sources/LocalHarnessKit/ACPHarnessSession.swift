@@ -6,6 +6,10 @@ public actor ACPHarnessSession {
     private var stdinHandle: FileHandle?
     private var stdoutHandle: FileHandle?
     private var stderrHandle: FileHandle?
+    private var stdoutContinuation: AsyncStream<Data>.Continuation?
+    private var stderrContinuation: AsyncStream<String>.Continuation?
+    private var stdoutConsumerTask: Task<Void, Never>?
+    private var stderrConsumerTask: Task<Void, Never>?
 
     private var stdoutBuffer = Data()
     private var stderrTail = ""
@@ -50,16 +54,42 @@ public actor ACPHarnessSession {
         proc.standardOutput = outPipe
         proc.standardError = errPipe
 
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] fh in
-            let chunk = fh.availableData
-            guard !chunk.isEmpty, let self else { return }
-            Task { await self.ingestStdout(chunk) }
+        let (outStream, outCont) = AsyncStream<Data>.makeStream()
+        let (errStream, errCont) = AsyncStream<String>.makeStream()
+        self.stdoutContinuation = outCont
+        self.stderrContinuation = errCont
+
+        self.stdoutConsumerTask = Task { [weak self] in
+            for await chunk in outStream {
+                guard let self else { break }
+                await self.ingestStdout(chunk)
+            }
         }
-        errPipe.fileHandleForReading.readabilityHandler = { [weak self] fh in
+        self.stderrConsumerTask = Task { [weak self] in
+            for await text in errStream {
+                guard let self else { break }
+                await self.ingestStderr(text)
+            }
+        }
+
+        outPipe.fileHandleForReading.readabilityHandler = { fh in
             let chunk = fh.availableData
-            guard !chunk.isEmpty, let self else { return }
+            if chunk.isEmpty {
+                fh.readabilityHandler = nil
+                outCont.finish()
+                return
+            }
+            outCont.yield(chunk)
+        }
+        errPipe.fileHandleForReading.readabilityHandler = { fh in
+            let chunk = fh.availableData
+            if chunk.isEmpty {
+                fh.readabilityHandler = nil
+                errCont.finish()
+                return
+            }
             if let text = String(data: chunk, encoding: .utf8) {
-                Task { await self.ingestStderr(text) }
+                errCont.yield(text)
             }
         }
         proc.terminationHandler = { [weak self] terminated in
@@ -86,7 +116,7 @@ public actor ACPHarnessSession {
                 "version": "1.0.0",
             ],
         ]
-        let initData = try await sendRequest(method: "initialize", params: initParams)
+        let initData = try await sendRequest(method: "initialize", params: initParams, timeoutSeconds: 60)
         if let initObj = try? JSONSerialization.jsonObject(with: initData) as? [String: Any],
            let res = initObj["result"] as? [String: Any],
            let info = res["agentInfo"] as? [String: Any] {
@@ -101,7 +131,7 @@ public actor ACPHarnessSession {
             "cwd": config.workspaceURL.path,
             "mcpServers": config.mcpServers.map { $0.acpDictionary() },
         ]
-        let sessData = try await sendRequest(method: "session/new", params: newSessionParams)
+        let sessData = try await sendRequest(method: "session/new", params: newSessionParams, timeoutSeconds: 60)
         guard let sessObj = try? JSONSerialization.jsonObject(with: sessData) as? [String: Any],
               let res = sessObj["result"] as? [String: Any],
               let sid = res["sessionId"] as? String, !sid.isEmpty else {
@@ -133,8 +163,9 @@ public actor ACPHarnessSession {
                     "configId": "model",
                     "value": targetModel,
                 ]
-                _ = try? await sendRequest(method: "session/set_config_option", params: setParams)
-                currentModelValue = targetModel
+                if (try? await sendRequest(method: "session/set_config_option", params: setParams, timeoutSeconds: 30)) != nil {
+                    currentModelValue = targetModel
+                }
             }
         }
 
@@ -158,7 +189,7 @@ public actor ACPHarnessSession {
             "sessionId": ready.sessionId,
             "prompt": promptBlocks,
         ]
-        let respData = try await sendRequest(method: "session/prompt", params: promptParams)
+        let respData = try await sendRequest(method: "session/prompt", params: promptParams, timeoutSeconds: 1800)
         var stopReason = "end_turn"
         var totTok: Int?
         var inTok: Int?
@@ -201,7 +232,12 @@ public actor ACPHarnessSession {
 
     // MARK: - Internal JSON-RPC Plumbing
 
-    private func sendRequest(method: String, params: [String: Any]) async throws -> Data {
+    private func sendRequest(
+        method: String,
+        params: [String: Any],
+        timeoutSeconds: TimeInterval = 60
+    ) async throws -> Data {
+        try Task.checkCancellation()
         let reqId = nextRpcId
         nextRpcId += 1
         let payload: [String: Any] = [
@@ -210,12 +246,45 @@ public actor ACPHarnessSession {
             "method": method,
             "params": params,
         ]
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
-            pendingRequests[reqId] = cont
-            if !writeJSONLine(payload) {
-                pendingRequests.removeValue(forKey: reqId)
-                cont.resume(throwing: HarnessError.processExited(-1, stderrTail))
+
+        let timeoutTask: Task<Void, Never>? = timeoutSeconds > 0 ? Task { [weak self] in
+            let ns = UInt64(max(0.1, timeoutSeconds) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+            guard !Task.isCancelled, let self else { return }
+            await self.failPendingRequest(
+                id: reqId,
+                error: HarnessError.timedOut("\(method) excedió \(Int(timeoutSeconds))s")
+            )
+        } : nil
+        defer { timeoutTask?.cancel() }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+                if Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                pendingRequests[reqId] = cont
+                if !writeJSONLine(payload) {
+                    if let removed = pendingRequests.removeValue(forKey: reqId) {
+                        removed.resume(throwing: HarnessError.processExited(-1, stderrTail))
+                    }
+                }
             }
+        } onCancel: {
+            Task { [weak self] in
+                guard let self else { return }
+                if method == "session/prompt" {
+                    await self.cancelTurn()
+                }
+                await self.failPendingRequest(id: reqId, error: CancellationError())
+            }
+        }
+    }
+
+    private func failPendingRequest(id: Int, error: Error) {
+        if let cont = pendingRequests.removeValue(forKey: id) {
+            cont.resume(throwing: error)
         }
     }
 
@@ -392,6 +461,14 @@ public actor ACPHarnessSession {
     private func cleanupProcessHandles() {
         stdoutHandle?.readabilityHandler = nil
         stderrHandle?.readabilityHandler = nil
+        stdoutContinuation?.finish()
+        stderrContinuation?.finish()
+        stdoutContinuation = nil
+        stderrContinuation = nil
+        stdoutConsumerTask?.cancel()
+        stderrConsumerTask?.cancel()
+        stdoutConsumerTask = nil
+        stderrConsumerTask = nil
         try? stdinHandle?.close()
         if let proc = process, proc.isRunning {
             proc.terminate()
@@ -401,5 +478,6 @@ public actor ACPHarnessSession {
         stderrHandle = nil
         process = nil
         acpSessionId = nil
+        stdoutBuffer.removeAll(keepingCapacity: false)
     }
 }

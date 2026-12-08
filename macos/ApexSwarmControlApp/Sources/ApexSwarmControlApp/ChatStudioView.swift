@@ -2,10 +2,19 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct ChatScrollBottomMaxYKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 struct ChatStudioView: View {
     @ObservedObject var controller: StackController
     @State private var draftPrompt: String = ""
     @State private var showSessionsDrawer: Bool = false
+    @State private var stickToBottom: Bool = true
+    @State private var waitBus = BlandibluInteractionBus()
 
     private let starterPrompts: [(String, String, String)] = [
         ("gamecontroller", "Tetris Espacial", "Crea un juego de Tetris con inspiracion espacial, con planetas orbitando y galaxias con cientos de estrellas rotando en el fondo"),
@@ -22,9 +31,16 @@ struct ChatStudioView: View {
                 chatPane
                     .frame(minWidth: 380, idealWidth: controller.showStudioPane ? 480 : 960, maxWidth: .infinity)
                 if controller.showStudioPane {
-                    LiveArtifactPane(controller: controller)
+                    LiveArtifactPane(controller: controller, interactionBus: waitBus)
                         .frame(minWidth: 440, idealWidth: 640, maxWidth: .infinity)
                 }
+            }
+            .overlay {
+                StudioWaitOverlay(
+                    controller: controller,
+                    telemetry: controller.telemetry,
+                    bus: waitBus
+                )
             }
         }
         .background(ApexTheme.surface0)
@@ -66,17 +82,6 @@ struct ChatStudioView: View {
             .pickerStyle(.menu)
             .frame(width: 152)
 
-            if controller.selectedMode != .fast {
-                Picker("", selection: $controller.selectedComputeDepth) {
-                    ForEach(ApexComputeDepth.allCases) { d in
-                        Text(d.title).tag(d)
-                    }
-                }
-                .pickerStyle(.menu)
-                .frame(width: 148)
-                .help("Nivel de cómputo en inferencia: Normal, Profundo (PlanSearch + 4L) o Ultra (máxima reflexión + verificación monótona)")
-            }
-
             Button(action: { controller.researchModeEnabled.toggle() }) {
                 HStack(spacing: 5) {
                     Image(systemName: controller.researchModeEnabled ? "magnifyingglass.circle.fill" : "magnifyingglass.circle")
@@ -87,6 +92,27 @@ struct ChatStudioView: View {
             .buttonStyle(.bordered)
             .tint(controller.researchModeEnabled ? ApexTheme.accent : ApexTheme.textSecondary)
             .help("Activar pipeline de Investigación Profunda (descomposición en ejes, análisis paralelo Zero-Copy KV y síntesis verificada sin URLs inventadas)")
+
+            Button(action: {
+                controller.swarmModeEnabled.toggle()
+                if controller.swarmModeEnabled {
+                    controller.researchModeEnabled = false
+                    if !draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("/swarm") {
+                        draftPrompt = "/swarm " + draftPrompt
+                    }
+                } else if draftPrompt.lowercased().hasPrefix("/swarm ") {
+                    draftPrompt = String(draftPrompt.dropFirst(7))
+                }
+            }) {
+                HStack(spacing: 5) {
+                    Image(systemName: controller.swarmModeEnabled ? "person.3.sequence.fill" : "person.3.sequence")
+                    Text("Swarm")
+                }
+                .font(.system(size: 11.5, weight: .semibold))
+            }
+            .buttonStyle(.bordered)
+            .tint(controller.swarmModeEnabled ? ApexTheme.ok : ApexTheme.textSecondary)
+            .help("Lanzar un Swarm multi-agente en paralelo (/swarm) con interfaz estilo Antigravity y workers OMP v19.4")
 
             Button(action: { controller.showStudioPane.toggle() }) {
                 HStack(spacing: 5) {
@@ -106,36 +132,151 @@ struct ChatStudioView: View {
     // MARK: - Chat Pane
 
     private var chatPane: some View {
-        HStack(spacing: 0) {
-            if showSessionsDrawer {
-                sessionsSidebar
-                Divider().background(ApexTheme.hairline)
-            }
+        ZStack(alignment: .leading) {
             VStack(spacing: 0) {
-                if controller.currentSession.messages.isEmpty {
-                    welcomeEmptyView
-                } else {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 14) {
-                                ForEach(controller.currentSession.messages) { msg in
-                                    ChatMessageCard(msg: msg, controller: controller)
-                                        .id(msg.id)
-                                }
+                GeometryReader { chatGeo in
+                    Group {
+                        if controller.currentSession.messages.isEmpty {
+                            WelcomeEmptyOrWaitSpace(
+                                controller: controller,
+                                telemetry: controller.telemetry,
+                                bus: waitBus
+                            ) {
+                                welcomeEmptyView
                             }
-                            .padding(16)
-                        }
-                        .onChange(of: controller.currentSession.messages.last?.content) { _, _ in
-                            if let lastId = controller.currentSession.messages.last?.id {
-                                proxy.scrollTo(lastId, anchor: .bottom)
+                        } else {
+                            let bottomRunway: CGFloat = controller.isGenerating
+                                ? max(220, min(chatGeo.size.height * 0.44, 340))
+                                : 16
+                            ScrollViewReader { proxy in
+                                ZStack(alignment: .bottomTrailing) {
+                                    ScrollView {
+                                        VStack(spacing: 0) {
+                                            VStack(alignment: .leading, spacing: 14) {
+                                                ForEach(controller.currentSession.messages) { msg in
+                                                    ChatMessageCard(msg: msg, controller: controller)
+                                                        .id(msg.id)
+                                                }
+                                            }
+                                            .padding(16)
+
+                                            StudioEmptySpaceSensor(slot: .chatEmpty, bus: waitBus)
+                                                .frame(
+                                                    maxWidth: .infinity,
+                                                    minHeight: bottomRunway,
+                                                    maxHeight: controller.isGenerating ? .infinity : bottomRunway
+                                                )
+                                                .background(
+                                                    GeometryReader { anchorGeo in
+                                                        Color.clear.preference(
+                                                            key: ChatScrollBottomMaxYKey.self,
+                                                            value: anchorGeo.frame(in: .named("chatScrollArea")).maxY
+                                                        )
+                                                    }
+                                                )
+                                                .id("chat-empty-wait-slot")
+                                        }
+                                        .frame(minHeight: chatGeo.size.height, alignment: .top)
+                                    }
+                                    .coordinateSpace(name: "chatScrollArea")
+                                    .onPreferenceChange(ChatScrollBottomMaxYKey.self) { maxY in
+                                        let distanceFromBottom = maxY - chatGeo.size.height
+                                        let nearBottom = distanceFromBottom <= 96
+                                        if stickToBottom != nearBottom {
+                                            stickToBottom = nearBottom
+                                        }
+                                    }
+                                    .onAppear {
+                                        stickToBottom = true
+                                        proxy.scrollTo("chat-empty-wait-slot", anchor: .bottom)
+                                    }
+                                    .onChange(of: controller.currentSessionId) { _, _ in
+                                        stickToBottom = true
+                                        DispatchQueue.main.async {
+                                            proxy.scrollTo("chat-empty-wait-slot", anchor: .bottom)
+                                        }
+                                    }
+                                    .onChange(of: controller.currentSession.messages.count) { _, _ in
+                                        stickToBottom = true
+                                        withAnimation(.easeOut(duration: 0.22)) {
+                                            proxy.scrollTo("chat-empty-wait-slot", anchor: .bottom)
+                                        }
+                                    }
+                                    .onChange(of: controller.currentSession.messages.last?.content) { _, _ in
+                                        if stickToBottom {
+                                            proxy.scrollTo("chat-empty-wait-slot", anchor: .bottom)
+                                        }
+                                    }
+                                    .onChange(of: controller.currentSession.messages.last?.deliberation.count) { _, _ in
+                                        if stickToBottom {
+                                            withAnimation(.easeOut(duration: 0.18)) {
+                                                proxy.scrollTo("chat-empty-wait-slot", anchor: .bottom)
+                                            }
+                                        }
+                                    }
+                                    .onChange(of: controller.isGenerating) { _, generating in
+                                        if generating {
+                                            stickToBottom = true
+                                            withAnimation(.easeOut(duration: 0.22)) {
+                                                proxy.scrollTo("chat-empty-wait-slot", anchor: .bottom)
+                                            }
+                                        }
+                                    }
+
+                                    if !stickToBottom {
+                                        Button(action: {
+                                            stickToBottom = true
+                                            withAnimation(.easeOut(duration: 0.22)) {
+                                                proxy.scrollTo("chat-empty-wait-slot", anchor: .bottom)
+                                            }
+                                        }) {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "arrow.down")
+                                                    .font(.system(size: 10, weight: .bold))
+                                                Text("Ir al final")
+                                                    .font(.system(size: 11, weight: .semibold))
+                                            }
+                                            .foregroundColor(ApexTheme.textPrimary)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(
+                                                Capsule()
+                                                    .fill(ApexTheme.surface3.opacity(0.95))
+                                                    .overlay(Capsule().stroke(ApexTheme.accentBorder, lineWidth: 1))
+                                                    .shadow(color: Color.black.opacity(0.35), radius: 6)
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(12)
+                                        .transition(.opacity)
+                                    }
+                                }
                             }
                         }
                     }
+                    .background(BlandibluAnchorView(slot: .chatViewport, bus: waitBus))
                 }
                 Divider().background(ApexTheme.hairline)
                 composerBar
             }
+
+            if showSessionsDrawer {
+                Color.black.opacity(0.32)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            showSessionsDrawer = false
+                        }
+                    }
+                HStack(spacing: 0) {
+                    sessionsSidebar
+                    Divider().background(ApexTheme.hairlineStrong)
+                }
+                .shadow(color: Color.black.opacity(0.45), radius: 14, x: 4, y: 0)
+                .transition(.move(edge: .leading))
+            }
         }
+        .animation(.easeInOut(duration: 0.18), value: showSessionsDrawer)
     }
 
     private var sessionsSidebar: some View {
@@ -170,7 +311,10 @@ struct ChatStudioView: View {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(controller.sessions) { s in
                         HStack(spacing: 4) {
-                            Button(action: { controller.selectSession(s.id) }) {
+                            Button(action: {
+                                controller.selectSession(s.id)
+                                showSessionsDrawer = false
+                            }) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(s.title)
                                         .font(.system(size: 11.5, weight: s.id == controller.currentSessionId ? .semibold : .regular))
@@ -303,25 +447,60 @@ struct ChatStudioView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .disabled(controller.isGenerating)
-                .help("Cambiar el harness integrado (OpenCode v2, OMP v18 o Directo SSE)")
+                .help("Cambiar el harness integrado (OpenCode v2, OMP v19.4 o Directo SSE)")
+
+                if controller.selectedMode != .fast {
+                    HStack(spacing: 2) {
+                        ForEach(ApexComputeDepth.allCases) { depth in
+                            let isSelected = controller.selectedComputeDepth == depth
+                            Button(action: { controller.selectedComputeDepth = depth }) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: depth.iconName)
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                    Text(depth.title)
+                                        .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
+                                }
+                                .foregroundColor(isSelected ? .white : ApexTheme.textSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    Capsule()
+                                        .fill(isSelected ? (depth == .ultra ? ApexTheme.warn : ApexTheme.accent) : Color.clear)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(controller.isGenerating)
+                            .help(depth.helpText)
+                        }
+                    }
+                    .padding(2)
+                    .background(
+                        Capsule()
+                            .fill(ApexTheme.surface2)
+                            .overlay(Capsule().stroke(ApexTheme.hairline, lineWidth: 1))
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(2)
+                }
 
                 if controller.effectiveHarnessBackend != .directApex {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: "sparkles")
                             .font(.system(size: 9.5))
                             .foregroundColor(controller.isApexMCPServerPresent ? ApexTheme.ok : ApexTheme.warn)
-                        Text(controller.isApexMCPServerPresent ? "MCP · Web · QA · Sandbox · Imágenes" : "ACP sin MCP")
+                        Text(controller.isApexMCPServerPresent ? "MCP" : "Sin MCP")
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                             .foregroundColor(ApexTheme.textSecondary)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 3.5)
                     .background(
                         Capsule()
                             .fill(ApexTheme.surface2)
                             .overlay(Capsule().stroke(ApexTheme.hairline, lineWidth: 1))
                     )
+                    .help("MCP activo: Web · QA · Sandbox · Imágenes")
                 }
 
                 Spacer()
@@ -387,6 +566,60 @@ struct ChatStudioView: View {
                 }
             }
 
+            if draftPrompt.trimmingCharacters(in: .whitespaces).hasPrefix("/") && !draftPrompt.contains(" ") {
+                let query = draftPrompt.trimmingCharacters(in: .whitespaces).lowercased()
+                let slashItems: [(String, String, String)] = [
+                    ("/swarm", "person.3.sequence.fill", "Lanzar Swarm multi-agente en paralelo (OMP v19.4 + Tablón estilo Antigravity)"),
+                    ("/research", "magnifyingglass.circle.fill", "Investigación profunda multi-eje con búsqueda en vivo y citas verificadas"),
+                    ("/fast", "bolt.fill", "Respuesta directa ultrarrápida en 1 carril"),
+                ].filter { $0.0.hasPrefix(query) }
+                if !slashItems.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(slashItems, id: \.0) { cmd, icon, desc in
+                            Button(action: {
+                                draftPrompt = "\(cmd) "
+                                if cmd == "/swarm" {
+                                    controller.swarmModeEnabled = true
+                                    controller.researchModeEnabled = false
+                                } else if cmd == "/research" {
+                                    controller.researchModeEnabled = true
+                                    controller.swarmModeEnabled = false
+                                } else if cmd == "/fast" {
+                                    controller.selectedMode = .fast
+                                    controller.researchModeEnabled = false
+                                    controller.swarmModeEnabled = false
+                                }
+                            }) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: icon)
+                                        .font(.system(size: 12))
+                                        .foregroundColor(cmd == "/swarm" ? ApexTheme.ok : ApexTheme.accentBright)
+                                        .frame(width: 18)
+                                    Text(cmd)
+                                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                        .foregroundColor(ApexTheme.textPrimary)
+                                    Text(desc)
+                                        .font(.system(size: 11.5))
+                                        .foregroundColor(ApexTheme.textSecondary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 7).fill(ApexTheme.surface2))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(ApexTheme.surface1)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(ApexTheme.accentBorder, lineWidth: 1))
+                    )
+                }
+            }
+
             HStack(alignment: .bottom, spacing: 10) {
                 Button(action: { controller.pickImagesFromPanel() }) {
                     Image(systemName: "photo.badge.plus")
@@ -401,7 +634,7 @@ struct ChatStudioView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(controller.isGenerating)
-                .help("Adjuntar imagen o captura para visión (Splash 1.7.3)")
+                .help("Adjuntar imagen o captura para visión")
 
                 TextField("Describe una aplicación, juego, algoritmo o adjunta una imagen...", text: $draftPrompt, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -523,6 +756,7 @@ private struct ChatMessageCard: View {
     @ObservedObject var controller: StackController
     @State private var showDelib: Bool = false
     @State private var showReasoning: Bool = false
+    @State private var expandFullContent: Bool = false
 
     var body: some View {
         VStack(alignment: msg.role == "user" ? .trailing : .leading, spacing: 7) {
@@ -708,24 +942,44 @@ private struct ChatMessageCard: View {
             }
 
             if !msg.content.isEmpty {
-                ChatMarkdown(source: displayedContent)
-                    .equatable()
-                    .font(.system(size: 12.5))
-                    .foregroundColor(ApexTheme.textPrimary)
-                    .textSelection(.enabled)
-                    .padding(11)
-                    .frame(maxWidth: .infinity, alignment: msg.role == "user" ? .trailing : .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 11)
-                            .fill(msg.role == "user" ? ApexTheme.surface3 : ApexTheme.surface2)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11)
-                                    .stroke(msg.role == "user" ? ApexTheme.accentBorder : ApexTheme.hairline, lineWidth: 1)
-                            )
-                    )
+                let rendered = displayedContentResult
+                VStack(alignment: msg.role == "user" ? .trailing : .leading, spacing: 6) {
+                    ChatMarkdown(source: expandFullContent ? msg.content : rendered.text)
+                        .equatable()
+                        .font(.system(size: 12.5))
+                        .foregroundColor(ApexTheme.textPrimary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: msg.role == "user" ? .trailing : .leading)
+
+                    if rendered.wasCollapsed {
+                        Button(action: { expandFullContent.toggle() }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: expandFullContent ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(expandFullContent ? "Contraer bloque de código" : "Mostrar código completo en el chat")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundColor(ApexTheme.accent)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
+                    }
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: msg.role == "user" ? .trailing : .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 11)
+                        .fill(msg.role == "user" ? ApexTheme.surface3 : ApexTheme.surface2)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11)
+                                .stroke(msg.role == "user" ? ApexTheme.accentBorder : ApexTheme.hairline, lineWidth: 1)
+                        )
+                )
             } else if msg.role == "assistant" && controller.isGenerating {
                 HStack(spacing: 8) {
-                    ProgressView().scaleEffect(0.7)
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 16, height: 16)
                     Text("Elaborando y verificando respuesta...")
                         .font(.system(size: 12))
                         .foregroundColor(ApexTheme.textSecondary)
@@ -735,35 +989,80 @@ private struct ChatMessageCard: View {
         }
     }
 
-    private var displayedContent: String {
-        let trimmed = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lowerHead = String(trimmed.prefix(120)).lowercased()
-        let isStreamingArtifact = (
-            msg.artifactId == nil
-            && msg.content.count > 240
-            && (
-                lowerHead.hasPrefix("```html")
-                || lowerHead.hasPrefix("```svg")
-                || lowerHead.hasPrefix("<!doctype html")
-                || lowerHead.hasPrefix("<html")
-                || lowerHead.hasPrefix("<svg")
-                || msg.content.contains("```html\n")
-                || msg.content.contains("```svg\n")
-            )
-        )
-        guard (msg.artifactId != nil && msg.content.count > 600) || isStreamingArtifact else {
-            return msg.content
+    private static let fencedCodeRegex = try? NSRegularExpression(
+        pattern: "```([a-zA-Z0-9_+-]*)\\s*\\n([\\s\\S]*?)```",
+        options: []
+    )
+
+    /// Preserves 100% of prose/explanations at any length and only collapses truly large
+    /// code/HTML/SVG blocks that already live in Vista Previa (or are actively streaming HTML/SVG).
+    private var displayedContentResult: (text: String, wasCollapsed: Bool) {
+        let raw = msg.content
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerHead = String(trimmed.prefix(160)).lowercased()
+
+        // 1. Raw unfenced HTML/SVG document (streaming or completed)
+        if raw.count > 400 && (
+            lowerHead.hasPrefix("<!doctype html")
+            || lowerHead.hasPrefix("<html")
+            || lowerHead.hasPrefix("<svg")
+        ) {
+            let note = msg.artifactId != nil
+                ? "*Código completo en Vista Previa*"
+                : "*Preparando Vista Previa interactiva…*"
+            return (note, true)
         }
-        let preview = String(msg.content.prefix(700))
-        let note = msg.artifactId != nil
-            ? "*Código completo en Vista Previa*"
-            : "*Preparando Vista Previa interactiva…*"
-        if let fence = preview.range(of: "```") {
-            let lead = preview[..<fence.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-            return lead.isEmpty ? note : (lead + "\n\n" + note)
+
+        // 2. Actively streaming an unclosed ```html or ```svg block: keep ALL prose before it!
+        if msg.artifactId == nil,
+           let openRange = raw.range(of: "```html\n", options: [.caseInsensitive])
+            ?? raw.range(of: "```svg\n", options: [.caseInsensitive]) {
+            let afterOpen = raw[openRange.upperBound...]
+            if !afterOpen.contains("```") && afterOpen.count > 240 {
+                let lead = raw[..<openRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+                let note = "*Preparando Vista Previa interactiva…*"
+                return (lead.isEmpty ? note : (lead + "\n\n" + note), true)
+            }
         }
-        if preview.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") { return note }
-        return preview + "\n\n…\n\n" + note
+
+        // 3. Completed message with an artifact: ONLY replace individual huge fenced code blocks,
+        //    never truncating surrounding prose or small/medium inline code examples.
+        guard msg.artifactId != nil, let regex = Self.fencedCodeRegex else {
+            return (raw, false)
+        }
+
+        let ns = raw as NSString
+        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return (raw, false) }
+
+        var result = ""
+        var cursor = 0
+        var collapsedAny = false
+
+        for m in matches {
+            let lang = ns.substring(with: m.range(at: 1)).lowercased().trimmingCharacters(in: .whitespaces)
+            let bodyLen = m.range(at: 2).length
+            let isWebBlock = (lang == "html" || lang == "htm" || lang == "svg")
+            let threshold = isWebBlock ? 1200 : 2800
+
+            if bodyLen >= threshold {
+                if m.range.location > cursor {
+                    result += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+                }
+                let label = lang.isEmpty ? "código" : lang.uppercased()
+                result += "\n*Bloque \(label) completo en Vista Previa (\(bodyLen) caracteres)*\n"
+                cursor = m.range.location + m.range.length
+                collapsedAny = true
+            }
+        }
+
+        if !collapsedAny {
+            return (raw, false)
+        }
+        if cursor < ns.length {
+            result += ns.substring(from: cursor)
+        }
+        return (result.trimmingCharacters(in: .whitespacesAndNewlines), true)
     }
 }
 
@@ -777,19 +1076,43 @@ private struct ChatMarkdown: View, Equatable {
     }
 
     private var blocks: [Block] {
-        guard let markdown = try? AttributedString(markdown: source) else {
+        guard let markdown = try? AttributedString(
+            markdown: source,
+            options: AttributedString.MarkdownParsingOptions(
+                allowsExtendedAttributes: true,
+                interpretedSyntax: .full,
+                failurePolicy: .returnPartiallyParsedIfPossible
+            )
+        ) else {
             return [Block(id: 0, kinds: [], text: AttributedString(source))]
         }
         var parsed: [Block] = []
+        var lastCellIdentity: Int? = nil
         for run in markdown.runs {
             let components = run.presentationIntent?.components ?? []
-            let id = components.first?.identity ?? 0
+            // Group table cells belonging to the same table row onto one structured row
+            let tableRowComponent = components.first {
+                switch $0.kind {
+                case .tableHeaderRow, .tableRow: return true
+                default: return false
+                }
+            }
+            let tableCellComponent = components.first {
+                if case .tableCell = $0.kind { return true }
+                return false
+            }
+
+            let id = tableRowComponent?.identity ?? components.first?.identity ?? 0
             let text = AttributedString(markdown[run.range])
             if let last = parsed.indices.last, parsed[last].id == id {
+                if let cellId = tableCellComponent?.identity, cellId != lastCellIdentity {
+                    parsed[last].text += AttributedString("  |  ")
+                }
                 parsed[last].text += text
             } else {
                 parsed.append(Block(id: id, kinds: components.map(\.kind), text: text))
             }
+            lastCellIdentity = tableCellComponent?.identity
         }
         return parsed.isEmpty ? [Block(id: 0, kinds: [], text: AttributedString(source))] : parsed
     }
@@ -797,28 +1120,54 @@ private struct ChatMarkdown: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                switch block.kinds.first {
-                case .header(let level):
-                    Text(block.text).font(.system(size: level <= 2 ? 16 : 13, weight: .semibold))
-                case .codeBlock:
+                if block.kinds.contains(where: { if case .tableHeaderRow = $0 { return true }; return false }) {
+                    Text(block.text)
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(ApexTheme.accentBright)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 3)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ApexTheme.surface3.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
+                } else if block.kinds.contains(where: { if case .tableRow = $0 { return true }; return false }) {
                     Text(block.text)
                         .font(.system(size: 11.5, design: .monospaced))
-                        .padding(7)
+                        .foregroundColor(ApexTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 2)
+                        .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(ApexTheme.surface0, in: RoundedRectangle(cornerRadius: 5))
-                case .thematicBreak:
-                    Divider()
-                default:
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        if let item = block.kinds.first(where: { if case .listItem = $0 { return true }; return false }),
-                           case .listItem(let ordinal) = item {
-                            Text(block.kinds.contains(.orderedList) ? "\(ordinal)." : "•")
-                                .foregroundColor(ApexTheme.textSecondary)
-                        }
-                        if block.kinds.contains(.blockQuote) {
-                            Text(block.text).italic().foregroundColor(ApexTheme.textSecondary)
-                        } else {
-                            Text(block.text)
+                } else {
+                    switch block.kinds.first {
+                    case .header(let level):
+                        Text(block.text)
+                            .font(.system(size: level <= 2 ? 16 : 13, weight: .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                    case .codeBlock:
+                        Text(block.text)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(ApexTheme.surface0, in: RoundedRectangle(cornerRadius: 5))
+                    case .thematicBreak:
+                        Divider()
+                    default:
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            if let item = block.kinds.first(where: { if case .listItem = $0 { return true }; return false }),
+                               case .listItem(let ordinal) = item {
+                                Text(block.kinds.contains(.orderedList) ? "\(ordinal)." : "•")
+                                    .foregroundColor(ApexTheme.textSecondary)
+                            }
+                            if block.kinds.contains(.blockQuote) {
+                                Text(block.text)
+                                    .italic()
+                                    .foregroundColor(ApexTheme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text(block.text)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                 }

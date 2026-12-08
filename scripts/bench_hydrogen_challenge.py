@@ -706,7 +706,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--out-dir",
         "--out",
         dest="out_dir",
-        default="/Users/gomezvd/next-lm_v1.0/output/apex_swarm/hydrogen_challenge_v6",
+        default=str(Path(__file__).resolve().parents[1] / "output" / "apex_swarm" / "hydrogen_challenge_v6"),
         help="Output directory for artifacts, 1280x800 previews, and summary.json.",
     )
     parser.add_argument(

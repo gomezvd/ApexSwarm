@@ -13,6 +13,9 @@ dist/
 .swiftpm/
 macos/ApexSwarmControlApp/.build/
 macos/ApexSwarmControlApp/dist/
+macos/**/.build/
+macos/**/dist/
+macos/.tmp/
 node_modules/
 
 # Local settings and credentials
@@ -57,10 +60,12 @@ node_modules/
 *.tar.gz
 *.exe
 *.dll
+*.pdb
 
 # Versioned distributable installers
 !installers/
 !installers/*.dmg
+!installers/*.exe
 !installers/*.zip
 !installers/*.whl
 !installers/SHA256SUMS.txt

@@ -140,6 +140,8 @@ async def run_tool_swarm(
     is_clover = proxy.resolved_engine == "clover"
     temps = (0.4, 0.55, 0.65, 0.5, 0.6, 0.7) if is_clover else ((0.2, 0.35, 0.5, 0.25, 0.4, 0.55) if is_splash else (0.0, 0.2, 0.35, 0.15, 0.3, 0.45))
 
+    is_qwen_primary = "qwen" in str(proxy.backend_model or "").lower()
+
     async def _one_lane(idx: int):
         use_rescue = is_spiral and idx < (lanes - n_clean_rescue)
         sub = dict(rescue_body if use_rescue else base_body)
@@ -147,8 +149,16 @@ async def run_tool_swarm(
         sub["stream"] = False
         sub["max_tokens"] = min(max_tokens, 24576)
         sub["temperature"] = temps[idx % len(temps)]
-        sub["reasoning_effort"] = efforts[idx % len(efforts)]
-        sub["thinking_token_budget"] = budgets[idx % len(budgets)]
+        if is_qwen_primary:
+            ctk = dict(sub.get("chat_template_kwargs") or {})
+            ctk["enable_thinking"] = False
+            sub["chat_template_kwargs"] = ctk
+            sub.pop("reasoning_effort", None)
+            sub.pop("thinking_token_budget", None)
+            sub.pop("thinking_budget", None)
+        else:
+            sub["reasoning_effort"] = efforts[idx % len(efforts)]
+            sub["thinking_token_budget"] = budgets[idx % len(budgets)]
         try:
             return await proxy._backend_chat(sub)
         except Exception as exc:
@@ -164,7 +174,7 @@ async def run_tool_swarm(
                 return False, None
             msg = ch.get("message") or {}
             tcs = msg.get("tool_calls") or []
-            ok_s, _errs_s, _b = validate_tool_calls(tcs, tools)
+            ok_s, _errs_s, _b = validate_tool_calls(tcs, tools, messages=messages)
             if not ok_s or (not tcs and not (msg.get("content") or "").strip()):
                 return False, None
             return True, _candidate_signature(msg)
@@ -208,7 +218,7 @@ async def run_tool_swarm(
             proxy.stats.invalid_tool_calls_rejected += 1
             continue
         tcs = msg.get("tool_calls") or []
-        ok, errs, bonus = validate_tool_calls(tcs, tools)
+        ok, errs, bonus = validate_tool_calls(tcs, tools, messages=messages)
         if not ok:
             invalid_count += 1
             proxy.stats.invalid_tool_calls_rejected += 1
@@ -233,7 +243,7 @@ async def run_tool_swarm(
             swarm_total_tokens += int((spec_res.get("usage") or {}).get("total_tokens") or s_ctok)
             if s_fin != "length":
                 s_tcs = s_msg.get("tool_calls") or []
-                s_ok, _, s_bonus = validate_tool_calls(s_tcs, tools)
+                s_ok, _, s_bonus = validate_tool_calls(s_tcs, tools, messages=messages)
                 if s_ok and (s_tcs or (s_msg.get("content") or "").strip()):
                     valid_candidates.append((s_msg, s_fin, s_bonus + 0.35, _candidate_signature(s_msg), s_ctok))
         except Exception:

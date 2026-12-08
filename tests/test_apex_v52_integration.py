@@ -30,7 +30,7 @@ def test_structured_format_gate_rejects_out_of_range_and_repairs():
     )
     seen_ops: list[tuple[str, str]] = []
 
-    async def fake_ask(stage, operation, limit, budget=96, direct=False, effort=None, k_schedule=None):
+    async def fake_ask(stage, operation, limit, budget=96, direct=False, effort=None, k_schedule=None, **_kwargs):
         seen_ops.append((stage, operation))
         if stage == "program":
             # Deliberately returns out-of-range 1005 (outside [0, 999])
@@ -68,7 +68,7 @@ def test_code_inline_wave1_tir_rescues_failing_stdin_sample():
     )
     tir_calls = 0
 
-    async def fake_ask(stage, operation, limit, budget=96, direct=False, effort=None, k_schedule=None):
+    async def fake_ask(stage, operation, limit, budget=96, direct=False, effort=None, k_schedule=None, **_kwargs):
         nonlocal tir_calls
         if stage == "fast_solver":
             # Initial draft has an off-by-one bug (+1)
@@ -107,7 +107,7 @@ def test_code_stage35_sound_brute_fuzzer_catches_hidden_bug_and_repairs():
     )
     sol_idx = 0
 
-    async def fake_ask(stage, operation, limit, budget=96, direct=False, effort=None, k_schedule=None):
+    async def fake_ask(stage, operation, limit, budget=96, direct=False, effort=None, k_schedule=None, **_kwargs):
         nonlocal sol_idx
         if stage == "solver":
             sol_idx += 1

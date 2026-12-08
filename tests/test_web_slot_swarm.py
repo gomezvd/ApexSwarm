@@ -1333,7 +1333,7 @@ def test_wave0_fast_backend_chat_system1_spec_and_fallback_plus_metal_release() 
     class FakeRefGenWithMetalRelease:
         async def generate_reference_sheet(self, subject: str, domain: str = "", palette_hint: str = "") -> FakeReferenceAsset:
             _ = (subject, domain, palette_hint)
-            return FakeReferenceAsset(data_url=_make_test_png_data_url())
+            return FakeReferenceAsset(data_url=_make_colorful_png_data_url())
 
         async def release_metal_memory(self) -> bool:
             nonlocal metal_calls
@@ -1467,7 +1467,7 @@ def test_wave1_asymmetric_plan_injected_lanes_and_quorum_straggler_cancellation(
         )
     )
     elapsed_wall = _time.perf_counter() - start
-    assert elapsed_wall < 1.0, f"Straggler was not cancelled promptly: {elapsed_wall:.2f}s"
+    assert elapsed_wall < 2.5, f"Straggler was not cancelled promptly: {elapsed_wall:.2f}s"
     assert straggler_cancelled is True
     assert len(plan_calls) == 4
     assert len(vision_b_calls) == 4

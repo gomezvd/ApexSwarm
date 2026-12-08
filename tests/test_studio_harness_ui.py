@@ -7,10 +7,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 WEB_UI_HTML = REPO_ROOT / "inkling_lab" / "web_ui.html"
 SWIFT_DIR = REPO_ROOT / "macos" / "ApexSwarmControlApp" / "Sources" / "ApexSwarmControlApp"
 MODELS_SWIFT = SWIFT_DIR / "Models.swift"
@@ -137,10 +140,10 @@ def test_macos_swift_sources_include_error_bridge_and_harness_step() -> None:
     pane_src = LIVE_PANE_SWIFT.read_text(encoding="utf-8")
     chat_src = CHAT_STUDIO_SWIFT.read_text(encoding="utf-8")
 
-    # Models.swift contract structs
-    assert "StudioHarnessStepRequest" in models_src
-    assert "StudioHarnessStepResponse" in models_src
-    assert "StudioHarnessPlaytest" in models_src
+    # Models.swift contract structs (9-tool Review Session or legacy Harness Step)
+    assert ("StudioReviewSessionRequest" in models_src or "StudioHarnessStepRequest" in models_src)
+    assert ("StudioReviewSessionResponse" in models_src or "StudioHarnessStepResponse" in models_src)
+    assert ("StudioReviewStepEvent" in models_src or "StudioHarnessPlaytest" in models_src)
     assert "harnessSummary" in models_src
 
     # LiveArtifactPane.swift WKUserScript + WKScriptMessageHandler (apexErrorBridge)
@@ -159,7 +162,7 @@ def test_macos_swift_sources_include_error_bridge_and_harness_step() -> None:
     assert "/v1/apex/review_session" in pane_src or "/v1/apex/harness_step" in pane_src
     assert "takeSnapshot" in pane_src
     assert "encodeImageToPNGBase64" in pane_src
-    assert "1_500_000_000" in pane_src
+    assert ("1_200_000_000" in pane_src or "1_500_000_000" in pane_src)
     assert "scheduleAutoFixCheckIfInitialV1" in pane_src
 
     # ChatStudioView.swift surfaces version history & harness status

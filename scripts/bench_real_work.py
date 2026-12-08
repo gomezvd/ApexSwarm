@@ -9,10 +9,13 @@ Measures actual day-to-day harness & studio work alongside v3.1-extreme:
 """
 from __future__ import annotations
 
+import os
+
 import argparse
 import ast
 import json
 import re
+import subprocess
 import sys
 import time
 import urllib.request
@@ -63,6 +66,7 @@ class TTLCache:
 
 
 def call_chat(endpoint: str, payload: dict[str, Any], timeout: int = 420) -> tuple[dict[str, Any], float]:
+    timeout = max(timeout, int(os.environ.get("APEX_RW_MIN_TIMEOUT") or 0))
     url = endpoint.rstrip("/") + "/chat/completions"
     req = urllib.request.Request(
         url,
@@ -196,29 +200,47 @@ def eval_r2_tool_bugfix(endpoint: str, model: str) -> dict[str, Any]:
             patched = BUGGY_TTL_CACHE.replace(old_t, new_t, 1)
             try:
                 ast.parse(patched)
-                ns: dict[str, Any] = {}
-                exec(patched, ns)
-                cls = ns["TTLCache"]
-                now = [100.0]
-                c = cls(maxsize=2, ttl=10.0, clock=lambda: now[0])
-                c.set("a", 1, ttl=0.0)
-                ok1 = c.get("a") is None
-                c2 = cls(maxsize=2, ttl=5.0, clock=lambda: now[0])
-                c2.set("x", 10)
-                c2.set("y", 20, ttl=1.0)
-                now[0] = 102.0
-                _ = c2.get("y")
-                c2.set("z", 30)
-                ok2 = (c2.get("x") == 10 and c2.get("z") == 30)
-                c3 = cls(maxsize=2, ttl=50.0, clock=lambda: now[0])
-                c3.set("k1", 1)
-                c3.set("k2", 2)
-                c3.set("k1", 11)
-                c3.set("k3", 3)
-                ok3 = (c3.get("k1") == 11 and c3.get("k2") is None and c3.get("k3") == 3)
-                passed_n = sum([ok1, ok2, ok3])
-                pts += 5.0 * passed_n
-                notes.append(f"unit={passed_n}/3")
+                _harness = (
+                    "import json, sys\n"
+                    "code = sys.stdin.read()\n"
+                    "ns = {}\n"
+                    "exec(compile(code, '<ttl_cache>', 'exec'), ns)\n"
+                    "cls = ns['TTLCache']\n"
+                    "now = [100.0]\n"
+                    "c = cls(maxsize=2, ttl=10.0, clock=lambda: now[0])\n"
+                    "c.set('a', 1, ttl=0.0)\n"
+                    "ok1 = c.get('a') is None\n"
+                    "c2 = cls(maxsize=2, ttl=5.0, clock=lambda: now[0])\n"
+                    "c2.set('x', 10)\n"
+                    "c2.set('y', 20, ttl=1.0)\n"
+                    "now[0] = 102.0\n"
+                    "_ = c2.get('y')\n"
+                    "c2.set('z', 30)\n"
+                    "ok2 = (c2.get('x') == 10 and c2.get('z') == 30)\n"
+                    "c3 = cls(maxsize=2, ttl=50.0, clock=lambda: now[0])\n"
+                    "c3.set('k1', 1)\n"
+                    "c3.set('k2', 2)\n"
+                    "c3.set('k1', 11)\n"
+                    "c3.set('k3', 3)\n"
+                    "ok3 = (c3.get('k1') == 11 and c3.get('k2') is None and c3.get('k3') == 3)\n"
+                    "print(json.dumps({'passed': int(ok1) + int(ok2) + int(ok3)}))\n"
+                )
+                proc = subprocess.run(
+                    [sys.executable, "-I", "-c", _harness],
+                    input=patched,
+                    capture_output=True,
+                    text=True,
+                    timeout=10.0,
+                )
+                if proc.returncode != 0:
+                    notes.append(f"exec_err=Exit({proc.returncode})")
+                else:
+                    res_lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+                    passed_n = int(json.loads(res_lines[-1])["passed"]) if res_lines else 0
+                    pts += 5.0 * passed_n
+                    notes.append(f"unit={passed_n}/3")
+            except subprocess.TimeoutExpired:
+                notes.append("exec_err=TimeoutExpired")
             except Exception as exc:
                 notes.append(f"exec_err={type(exc).__name__}")
         else:
@@ -287,10 +309,10 @@ def eval_r4_fast_turn(endpoint: str, model: str) -> dict[str, Any]:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--endpoint", default="http://127.0.0.1:18965/v1")
+    ap.add_argument("--endpoint", default="http://127.0.0.1:18940/v1")
     ap.add_argument("--model", default="apex-swarm-auto")
     ap.add_argument("--label", required=True)
-    ap.add_argument("--out-dir", default="/Users/gomezvd/next-lm_v1.0/output/real_work_128gb_eval")
+    ap.add_argument("--out-dir", default=str(REPO_ROOT / "output" / "real_work_128gb_eval"))
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir)

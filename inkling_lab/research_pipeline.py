@@ -69,11 +69,30 @@ RESEARCH_ANGLES: tuple[str, ...] = (
 
 _URL_RE = re.compile(r"https?://[^\s<>()\[\]\"\'`]+", re.I)
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
-_SAFE_EXAMPLE_HOSTS = ("example.com", "example.org", "example.net", "localhost", "127.0.0.1")
+_HTML_ANCHOR_RE = re.compile(r"<a\b[^>]*\bhref=[\"'](https?://[^\"']+)[\"'][^>]*>([\s\S]*?)</a>", re.I)
+_SAFE_EXAMPLE_HOSTS = (
+    "example.com", "example.org", "example.net", "localhost", "127.0.0.1",
+    "w3.org", "fonts.googleapis.com", "fonts.gstatic.com",
+)
 
 
 def _normalize_url(url: str) -> str:
-    return url.rstrip(".,;:!?)]}\"'").strip().lower()
+    u = url.rstrip(".,;:!?)]}\"'").strip().lower()
+    if u.startswith("http://"):
+        u = "https://" + u[len("http://"):]
+    u = u.replace("://www.", "://", 1)
+    u = u.rstrip("/")
+    return u
+
+
+def _url_variants(url: str) -> set[str]:
+    norm = _normalize_url(url)
+    out = {norm}
+    # Normalize arXiv versioned URLs (http://arxiv.org/abs/2510.13161v1 <-> https://arxiv.org/abs/2510.13161)
+    m = re.match(r"^(https://arxiv\.org/(?:abs|pdf)/[0-9]{4}\.[0-9]{4,5})(?:v\d+)?(?:\.pdf)?$", norm)
+    if m:
+        out.add(m.group(1))
+    return out
 
 
 def extract_context_urls(messages: list[dict[str, Any]]) -> set[str]:
@@ -85,14 +104,18 @@ def extract_context_urls(messages: list[dict[str, Any]]) -> set[str]:
             continue
         txt = _text_of(msg.get("content"))
         for m in _URL_RE.findall(txt):
-            urls.add(_normalize_url(m))
+            urls.update(_url_variants(m))
     return urls
 
 
 def _is_allowed_url(url: str, allowed_urls: set[str]) -> bool:
-    norm = _normalize_url(url)
-    if norm in allowed_urls:
+    variants = _url_variants(url)
+    norm_allowed: set[str] = set()
+    for a in allowed_urls:
+        norm_allowed.update(_url_variants(a))
+    if variants & norm_allowed:
         return True
+    norm = _normalize_url(url)
     for host in _SAFE_EXAMPLE_HOSTS:
         if f"://{host}" in norm or f".{host}" in norm:
             return True
@@ -108,6 +131,15 @@ def audit_fabricated_citations(report_text: str, allowed_urls: set[str]) -> tupl
         return report_text, []
     removed: list[str] = []
 
+    def _replace_html_anchor(match: re.Match[str]) -> str:
+        url, label = match.group(1), match.group(2)
+        if _is_allowed_url(url, allowed_urls):
+            return match.group(0)
+        removed.append(url)
+        return label
+
+    cleaned = _HTML_ANCHOR_RE.sub(_replace_html_anchor, report_text)
+
     def _replace_md(match: re.Match[str]) -> str:
         label, url = match.group(1), match.group(2)
         if _is_allowed_url(url, allowed_urls):
@@ -115,7 +147,7 @@ def audit_fabricated_citations(report_text: str, allowed_urls: set[str]) -> tupl
         removed.append(url)
         return label
 
-    cleaned = _MD_LINK_RE.sub(_replace_md, report_text)
+    cleaned = _MD_LINK_RE.sub(_replace_md, cleaned)
 
     def _replace_bare(match: re.Match[str]) -> str:
         url = match.group(0)

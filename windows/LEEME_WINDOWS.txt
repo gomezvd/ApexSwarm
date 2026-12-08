@@ -1,0 +1,35 @@
+ApexSwarm Control v0.3.2 — Edición para Windows 10 / 11 (x64)
+=============================================================
+
+Requisitos:
+- Windows 10 o Windows 11 de 64 bits (arquitectura x64).
+- GPU NVIDIA CUDA (recomendado: Strata-Inkling 0.1.71 + DFlash 2) o GPU AMD / Intel / CPU (respaldo automático con llama.cpp Vulkan).
+- Python 3.10+ (si no está instalado, el instalador descarga e instala Python 3.12 automáticamente vía winget).
+- Microsoft Edge o Google Chrome (para la ventana de aplicación nativa --app).
+
+Opción A — Instalador Directo (.exe de 1 clic, recomendado)
+-----------------------------------------------------------
+1. Ejecuta `ApexSwarm-Windows-Setup-0.3.2.exe` (no requiere permisos de Administrador).
+2. El asistente extrae el runtime completo en `%LOCALAPPDATA%\ApexSwarm`, prepara el entorno virtual Python aislado, detecta automáticamente tu GPU y guarda la configuración en `%LOCALAPPDATA%\ApexSwarm\config.json`, descarga el motor GPU y pesos adaptados a tu VRAM, preconfigura OpenCode 2 / OMP / Pi, crea accesos directos en Escritorio y Menú Inicio y abre `ApexSwarm Control`.
+3. Al cerrar la ventana de `ApexSwarm Control`, los procesos del stack se detienen limpiamente de forma automática.
+
+Opción B — Instalación desde el paquete `.zip`
+----------------------------------------------
+1. Extrae `ApexSwarm-Windows-Installer-0.3.2.zip` en cualquier carpeta.
+2. Haz doble clic en `ApexSwarm-Windows-Setup-0.3.2.exe` o en `Instalar-ApexSwarm.bat`.
+
+Uso con clientes OpenAI / Harnesses de código (OpenCode 2, OMP, Pi, Cursor, Python)
+-----------------------------------------------------------------------------------
+Una vez iniciado `ApexSwarm Control`, el endpoint OpenAI local queda activo en:
+- `OPENAI_BASE_URL=http://127.0.0.1:18940/v1`
+- `OPENAI_API_KEY=local`
+- Modelos: `apex-swarm-auto` (adaptativo) · `apex-swarm-max` (profundo) · `apex-swarm-fast` (rápido)
+
+Accesos rápidos de terminal en Menú Inicio o `%LOCALAPPDATA%\ApexSwarm\app\windows\`:
+- `Abrir-OpenCode-ApexSwarm.bat` (OpenCode 2 con `providers.apex` y MCP `apexswarm`)
+- `Abrir-OMP-ApexSwarm.bat`      (Oh My Pi con roles `--model`, `--smol`, `--plan`, `--slow`)
+- `Abrir-Pi-ApexSwarm.bat`       (Pi Coding Agent compatible con `--concise`)
+- `Detener-ApexSwarm.bat`        (detención manual y limpieza de puertos 18940/18888/18938/18970)
+
+Diagnóstico y registros:
+- Los registros del lanzador, proxy y motor GPU se guardan en `%LOCALAPPDATA%\ApexSwarm\logs\` y también pueden verse en vivo dentro de la pestaña «Motor y Ajustes».

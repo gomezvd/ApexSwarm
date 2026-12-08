@@ -1,5 +1,15 @@
 import Foundation
 
+public struct HarnessModelLimits: Sendable, Equatable {
+    public var context: Int
+    public var output: Int
+
+    public init(context: Int = 262144, output: Int = 32768) {
+        self.context = max(16384, context)
+        self.output = max(4096, min(output, max(4096, context / 2)))
+    }
+}
+
 public struct HarnessLaunchConfiguration: Sendable {
     public var backend: HarnessBackendKind
     public var executableURL: URL
@@ -82,7 +92,12 @@ public enum HarnessRuntimeLocator {
 
     public static func locatePython(repoRoot: URL) -> URL {
         let fm = FileManager.default
-        let candidates: [URL] = [
+        let appSup = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        var candidates: [URL] = []
+        if let appSup {
+            candidates.append(appSup.appendingPathComponent("ApexSwarm/venv/bin/python"))
+        }
+        candidates.append(contentsOf: [
             repoRoot.appendingPathComponent(".venv/bin/python"),
             repoRoot.deletingLastPathComponent().appendingPathComponent(".venv/bin/python"),
             fm.homeDirectoryForCurrentUser.appendingPathComponent("next-lm_v1.0/.venv/bin/python"),
@@ -90,7 +105,7 @@ public enum HarnessRuntimeLocator {
             URL(fileURLWithPath: "/opt/homebrew/bin/python3"),
             URL(fileURLWithPath: "/usr/local/bin/python3"),
             URL(fileURLWithPath: "/usr/bin/python3"),
-        ]
+        ])
         for c in candidates where fm.isExecutableFile(atPath: c.path) {
             return c
         }
@@ -106,8 +121,8 @@ public enum HarnessRuntimeLocator {
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
             proc.arguments = ["init", "-q"]
             proc.currentDirectoryURL = workspaceURL
-            proc.standardOutput = Pipe()
-            proc.standardError = Pipe()
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
             try? proc.run()
             proc.waitUntilExit()
         }
@@ -132,10 +147,21 @@ public enum HarnessRuntimeLocator {
         - This directory is an isolated project workspace synced live to the Studio Preview pane.
         - Pure questions or explanations: answer concisely WITHOUT creating files or calling tools.
         - Creating a BRAND-NEW interactive HTML5/WebGL/3D/Canvas web app, game, or rich SVG:
-          call `apex_synthesize_artifact` (which runs ApexSwarm's multi-lane visual tournament and saves directly to `index.html` or `scene.svg`).
-        - Generating an IMAGE, photo, illustration, logo, icon, texture, or game sprite:
-          ALWAYS call `apex_generate_image` (local MFLUX / Z-Image-Turbo diffusion engine) and save it as `<name>.png` in this workspace — NEVER say you cannot generate images and NEVER substitute a crude SVG when a raster image is requested. Images saved in this workspace appear automatically in the chat UI.
-        - Modifying an EXISTING file in this workspace: NEVER regenerate the full file and NEVER call `apex_synthesize_artifact`; use surgical `edit` patches only.
+          1. Call `apex_synthesize_artifact` ONCE passing the user's COMPLETE, VERBATIM prompt (including every custom gameplay mechanic, probability, phase progression, control, and aesthetic detail — NEVER abridge or summarize the prompt).
+          2. If `apex_synthesize_artifact` returns `"verified": true` (already playtested in Chromium with 0 errors and verified motion), SKIP `apex_visual_audit` — STOP calling tools immediately and reply concisely to the user in their language!
+          3. Only if `"verified"` is false/absent, call `apex_visual_audit` ONCE with `apply_fix: true` (`{ file_path: "index.html", prompt: "<user prompt>", apply_fix: true }`), then STOP once `ok: true`! NEVER rewrite `index.html` CSS/JS from scratch after `apex_synthesize_artifact`, and NEVER launch headless Chrome/Chromium, CDP WebSocket scripts, or background HTTP servers via `shell`/`bash`.
+        - Deep Research requests (messages starting with `/research` or `/investiga`, or asking for a deep research report):
+          1. NEVER call built-in `websearch` (which has no external API key) and NEVER loop dozens of `webfetch` calls! ApexSwarm's proxy has a built-in zero-key 4-phase Deep Research engine with live web grounding + anti-hallucination URL audit.
+          2. Call `apex_synthesize_artifact` ONCE passing the COMPLETE, VERBATIM `/research <user prompt>` (preserving the `/research` prefix!), with `output_path: "index.html", kind: "html"` (or `report.md` if Markdown was requested).
+          3. If HTML was generated, run `apex_visual_audit` ONCE (`{ file_path: "index.html", prompt: "<user prompt>", apply_fix: true }`), then STOP calling tools and present a concise summary of the key findings in the user's language!
+        - Swarm / Multi-Lane Deep Synthesis requests (messages starting with `/swarm` or explicitly requesting `apex-swarm-max`):
+          1. Call `apex_synthesize_artifact` passing the COMPLETE, VERBATIM prompt AND `model: "apex-swarm-max"` so ApexSwarm runs its full multi-lane swarm pipeline.
+          2. Verify once with `apex_visual_audit` (`apply_fix: true`) and STOP once `ok: true`!
+        - Generating a standalone IMAGE, photo, illustration, logo, or portrait:
+          ALWAYS call `apex_generate_image` and save it as `<name>.png` in this workspace — NEVER say you cannot generate images and NEVER substitute a crude SVG when a raster image is requested.
+        - Modifying an EXISTING file in this workspace on a follow-up user turn:
+          * For targeted bugfixes or small parameter tweaks: apply focused `edit` patches and run ONE `apex_visual_audit` check.
+          * When the user asks to IMPROVE, ENRICH, or ADD MORE DETAIL/QUALITY to an existing 3D scene or web app: spend deliberate thinking time first (`read` `index.html` and run `apex_visual_audit` to diagnose visual gaps), then apply substantial multi-section `edit` upgrades (articulated 3D sub-parts, procedural PBR textures, architecture/props, lighting/atmosphere — never trivial 2-line edits!), and verify cleanly with `apex_visual_audit({ file_path: "index.html", prompt: "<user prompt>", apply_fix: true })`. NEVER launch raw headless Chrome/CDP loops or background HTTP servers via `shell`/`bash`.
         - Python/JS scripts: save inside this directory (never `/tmp`) and verify execution before finishing.
         \(mcpInvokeHint)
         """
@@ -179,6 +205,42 @@ public enum HarnessRuntimeLocator {
         )
     }
 
+    public static func buildSwarmMCPServerSpec(
+        repoRoot: URL,
+        proxyBaseURL: String,
+        swarmId: String,
+        memberName: String
+    ) -> HarnessMCPServerSpec? {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        var searchRoots: [URL] = [
+            repoRoot,
+            repoRoot.appendingPathComponent("engine", isDirectory: true),
+            home.appendingPathComponent("next-lm_v1.0/ApexSwarm", isDirectory: true),
+            home.appendingPathComponent("Documents/next-lm_v1.0/ApexSwarm", isDirectory: true),
+        ]
+        if let envDir = ProcessInfo.processInfo.environment["APEXSWARM_ENGINE_DIR"], !envDir.isEmpty {
+            searchRoots.insert(URL(fileURLWithPath: envDir, isDirectory: true), at: 0)
+        }
+        guard let pyRoot = searchRoots.first(where: {
+            fm.fileExists(atPath: $0.appendingPathComponent("inkling_lab/swarm_mcp_server.py").path)
+        }) else {
+            return nil
+        }
+        let py = locatePython(repoRoot: repoRoot)
+        return HarnessMCPServerSpec(
+            name: "apexswarm_swarm",
+            command: py.path,
+            args: ["-m", "inkling_lab.swarm_mcp_server"],
+            env: [
+                "PYTHONPATH": pyRoot.path,
+                "APEX_PROXY_URL": proxyBaseURL,
+                "APEX_SWARM_ID": swarmId,
+                "APEX_SWARM_MEMBER": memberName,
+            ]
+        )
+    }
+
     public static func prepareLaunchConfiguration(
         backend: HarnessBackendKind,
         repoRoot: URL,
@@ -186,12 +248,22 @@ public enum HarnessRuntimeLocator {
         workspaceURL: URL,
         proxyBaseURL: String,
         modelId: String = "apex-swarm-auto",
-        disableThinkingForTools: Bool = true
+        disableThinkingForTools: Bool = true,
+        contextWindow: Int = 262144,
+        maxOutputTokens: Int = 32768,
+        modelLimits: [String: HarnessModelLimits] = [:],
+        extraMCPServers: [HarnessMCPServerSpec] = [],
+        sessionTag: String? = nil,
+        writeAgentsMD: Bool = true
     ) throws -> HarnessLaunchConfiguration {
         guard let bin = locateBinary(for: backend, repoRoot: repoRoot, dataDir: dataDir) else {
             throw HarnessError.binaryNotFound(backend)
         }
-        try ensureIsolatedGitWorkspace(at: workspaceURL, backend: backend)
+        if writeAgentsMD {
+            try ensureIsolatedGitWorkspace(at: workspaceURL, backend: backend)
+        } else {
+            try FileManager.default.createDirectory(at: workspaceURL, withIntermediateDirectories: true)
+        }
 
         let fm = FileManager.default
         let stateBase = dataDir.appendingPathComponent("harness-state", isDirectory: true)
@@ -210,16 +282,25 @@ public enum HarnessRuntimeLocator {
         if let apexMCP = buildApexMCPServerSpec(repoRoot: repoRoot, proxyBaseURL: proxyBaseURL, workspaceURL: workspaceURL) {
             mcpList.append(apexMCP)
         }
+        mcpList.append(contentsOf: extraMCPServers)
+
+        let fallbackLimits = HarnessModelLimits(context: contextWindow, output: maxOutputTokens)
+        func limitsFor(_ mid: String) -> HarnessModelLimits {
+            modelLimits[mid] ?? fallbackLimits
+        }
 
         switch backend {
         case .opencode:
             let ocRoot = stateBase.appendingPathComponent("opencode2", isDirectory: true)
-            let cfgDir = ocRoot.appendingPathComponent("config/opencode", isDirectory: true)
+            let rawTag = sessionTag ?? "\(workspaceURL.lastPathComponent)_\(Self.stableHexHash(workspaceURL.path))"
+            let wsTag = rawTag.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
+            let cfgDir = ocRoot.appendingPathComponent("config/opencode/sessions/\(wsTag)", isDirectory: true)
             try fm.createDirectory(at: cfgDir, withIntermediateDirectories: true)
             let cfgFile = cfgDir.appendingPathComponent("opencode.json")
 
             var modelsDict: [String: Any] = [:]
             for mid in ["apex-swarm-auto", "apex-swarm-max", "apex-swarm-fast"] {
+                let lim = limitsFor(mid)
                 var entry: [String: Any] = [
                     "name": mid,
                     "modelID": mid,
@@ -229,8 +310,8 @@ public enum HarnessRuntimeLocator {
                         "output": ["text"],
                     ],
                     "limit": [
-                        "context": 65536,
-                        "output": 32768,
+                        "context": lim.context,
+                        "output": lim.output,
                     ],
                     "compatibility": [
                         "reasoningField": "reasoning_content",
@@ -297,9 +378,22 @@ public enum HarnessRuntimeLocator {
             )
 
         case .omp:
-            let ompDir = stateBase.appendingPathComponent("omp", isDirectory: true)
+            let ompBase = stateBase.appendingPathComponent("omp", isDirectory: true)
+            let ompDir: URL
+            if let st = sessionTag, !st.isEmpty {
+                let safeTag = st.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
+                ompDir = ompBase.appendingPathComponent("workers/\(safeTag)", isDirectory: true)
+            } else {
+                ompDir = ompBase
+            }
             try fm.createDirectory(at: ompDir, withIntermediateDirectories: true)
-            writeOMPModelsConfig(ompDir: ompDir, v1URL: v1URL, repoRoot: repoRoot)
+            writeOMPModelsConfig(
+                ompDir: ompDir,
+                v1URL: v1URL,
+                autoLimits: limitsFor("apex-swarm-auto"),
+                maxLimits: limitsFor("apex-swarm-max"),
+                fastLimits: limitsFor("apex-swarm-fast")
+            )
             let ompConfigYAML = """
             modelRoles:
               default: apex/\(modelId)
@@ -308,6 +402,20 @@ public enum HarnessRuntimeLocator {
               slow: apex/apex-swarm-max
             """
             try? ompConfigYAML.write(to: ompDir.appendingPathComponent("config.yml"), atomically: true, encoding: .utf8)
+
+            // Also write mcp.json in ompDir so OMP discovers local stdio MCP servers reliably alongside ACP session/new
+            var ompMcpServers: [String: Any] = [:]
+            for m in mcpList {
+                ompMcpServers[m.name] = [
+                    "type": "stdio",
+                    "command": m.command,
+                    "args": m.args,
+                    "env": m.env,
+                ]
+            }
+            if let mcpData = try? JSONSerialization.data(withJSONObject: ["mcpServers": ompMcpServers], options: [.prettyPrinted, .sortedKeys]) {
+                try? mcpData.write(to: ompDir.appendingPathComponent("mcp.json"), options: .atomic)
+            }
 
             env["PI_CODING_AGENT_DIR"] = ompDir.path
             env["OMP_CODING_AGENT_DIR"] = ompDir.path
@@ -332,55 +440,55 @@ public enum HarnessRuntimeLocator {
         }
     }
 
-    private static func writeOMPModelsConfig(ompDir: URL, v1URL: String, repoRoot: URL) {
-        let cfgScript = repoRoot.appendingPathComponent("scripts/ialocal_omp_config.py")
-        let py = locatePython(repoRoot: repoRoot)
-        if FileManager.default.fileExists(atPath: cfgScript.path) {
-            var allOK = true
-            for mid in ["apex-swarm-fast", "apex-swarm-max", "apex-swarm-auto"] {
-                let p = Process()
-                p.executableURL = py
-                p.arguments = [cfgScript.path, v1URL, mid, "local-apex-swarm", "apex", ompDir.path]
-                p.standardOutput = Pipe()
-                p.standardError = Pipe()
-                do {
-                    try p.run()
-                    p.waitUntilExit()
-                    if p.terminationStatus != 0 { allOK = false }
-                } catch {
-                    allOK = false
-                }
-            }
-            if allOK { return }
-        }
-
-        // Offline fallback models.yml so OMP ACP initializes cleanly even before stack warm-up
+    private static func writeOMPModelsConfig(
+        ompDir: URL,
+        v1URL: String,
+        autoLimits: HarnessModelLimits,
+        maxLimits: HarnessModelLimits,
+        fastLimits: HarnessModelLimits
+    ) {
         let yaml = """
         providers:
           apex:
             baseUrl: "\(v1URL)"
             apiKey: "local-apex-swarm"
             api: openai-completions
+            compat:
+              supportsDeveloperRole: false
+              supportsReasoningEffort: true
+              maxTokensField: max_tokens
             models:
               - id: apex-swarm-auto
                 name: apex-swarm-auto
                 reasoning: true
                 input: [text, image]
-                contextWindow: 65536
-                maxTokens: 32768
+                contextWindow: \(autoLimits.context)
+                maxTokens: \(autoLimits.output)
+                cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}
               - id: apex-swarm-max
                 name: apex-swarm-max
                 reasoning: true
                 input: [text, image]
-                contextWindow: 65536
-                maxTokens: 32768
+                contextWindow: \(maxLimits.context)
+                maxTokens: \(maxLimits.output)
+                cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}
               - id: apex-swarm-fast
                 name: apex-swarm-fast
                 reasoning: false
                 input: [text, image]
-                contextWindow: 65536
-                maxTokens: 32768
+                contextWindow: \(fastLimits.context)
+                maxTokens: \(fastLimits.output)
+                cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}
         """
         try? yaml.write(to: ompDir.appendingPathComponent("models.yml"), atomically: true, encoding: .utf8)
+    }
+
+    public static func stableHexHash(_ text: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return String(format: "%016llx", hash)
     }
 }

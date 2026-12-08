@@ -52,7 +52,8 @@ class Problem:
     def kind(self):
         if self.kind_override in ("python", "js", "json", "patch"):
             return self.kind_override
-        if "SEARCH" in self.contract:
+        c_low = self.contract.lower()
+        if "SEARCH" in self.contract or "unified diff" in c_low or ("--- a/" in self.contract and "+++ b/" in self.contract):
             return "patch"
         if "javascript" in self.contract.lower():
             return "js"

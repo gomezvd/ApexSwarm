@@ -1,0 +1,1467 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ApexSwarm — Guía Ejecutiva y Resultados Reales</title>
+  <style>
+    :root {
+      --bg: #faf9f6;
+      --surface: #ffffff;
+      --surface-soft: #f4f2ec;
+      --surface-tint: #eef7f4;
+      --ink: #17191c;
+      --ink-2: #3b4252;
+      --muted: #636b7b;
+      --border: #e5e1d8;
+      --border-strong: #d3cdc0;
+      --emerald: #0d7a5f;
+      --emerald-soft: #e3f4ee;
+      --emerald-dark: #095844;
+      --indigo: #4338ca;
+      --indigo-soft: #ebe9fe;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --slate: #8a94a6;
+      --slate-soft: #eef1f5;
+      --rose: #be123c;
+      --radius: 18px;
+      --radius-sm: 12px;
+      --shadow: 0 1px 2px rgba(23, 25, 28, 0.04), 0 10px 30px rgba(23, 25, 28, 0.05);
+      --shadow-sm: 0 1px 2px rgba(23, 25, 28, 0.05), 0 4px 12px rgba(23, 25, 28, 0.04);
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-serif: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      line-height: 1.62;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Nav */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      background: rgba(250, 249, 246, 0.88);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      text-decoration: none;
+    }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--emerald), #15a07d);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 800;
+      box-shadow: 0 4px 10px rgba(13, 122, 95, 0.28);
+    }
+    .nav-links {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .nav-links a {
+      color: var(--ink-2);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+      transition: color 0.15s ease;
+    }
+    .nav-links a:hover { color: var(--emerald); }
+
+    /* Container */
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 52px;
+      border-bottom: 1px solid var(--border);
+      background:
+        radial-gradient(900px 380px at 85% -10%, rgba(13, 122, 95, 0.08), transparent 65%),
+        radial-gradient(700px 340px at 10% 0%, rgba(67, 56, 202, 0.06), transparent 60%),
+        var(--bg);
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--emerald-soft);
+      color: var(--emerald-dark);
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      margin-bottom: 20px;
+    }
+    .eyebrow-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+    }
+    h1 {
+      font-size: clamp(34px, 4.8vw, 54px);
+      line-height: 1.09;
+      letter-spacing: -0.032em;
+      margin: 0 0 20px;
+      max-width: 880px;
+      font-weight: 800;
+      color: var(--ink);
+    }
+    h1 em {
+      font-family: var(--font-serif);
+      font-style: italic;
+      font-weight: 600;
+      color: var(--emerald);
+    }
+    .hero-sub {
+      font-size: clamp(17px, 2vw, 20px);
+      color: var(--ink-2);
+      max-width: 760px;
+      margin: 0 0 38px;
+      line-height: 1.6;
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 22px 20px;
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .kpi-card:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow);
+    }
+    .kpi-card.featured {
+      border-color: rgba(13, 122, 95, 0.35);
+      background: linear-gradient(180deg, #ffffff 0%, #f4fbf8 100%);
+    }
+    .kpi-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      margin-bottom: 8px;
+    }
+    .kpi-value {
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+      margin-bottom: 8px;
+    }
+    .kpi-card.featured .kpi-value { color: var(--emerald); }
+    .kpi-note {
+      font-size: 13.5px;
+      color: var(--ink-2);
+      line-height: 1.45;
+    }
+    .kpi-delta {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--emerald-soft);
+      color: var(--emerald-dark);
+    }
+
+    /* Sections */
+    section {
+      padding: 68px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    section:last-of-type { border-bottom: none; }
+    .section-tag {
+      font-size: 12.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--emerald);
+      margin-bottom: 10px;
+    }
+    h2 {
+      font-size: clamp(26px, 3.2vw, 36px);
+      letter-spacing: -0.028em;
+      line-height: 1.18;
+      margin: 0 0 14px;
+      font-weight: 800;
+    }
+    .section-lead {
+      font-size: 17px;
+      color: var(--ink-2);
+      max-width: 780px;
+      margin: 0 0 34px;
+    }
+
+    /* Analogy Compare */
+    .compare-two {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 22px;
+      margin-bottom: 30px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      box-shadow: var(--shadow-sm);
+    }
+    .card.highlight {
+      border: 1.5px solid rgba(13, 122, 95, 0.45);
+      background: linear-gradient(180deg, #ffffff 0%, #f5fbf9 100%);
+      box-shadow: var(--shadow);
+    }
+    .card-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 14px;
+    }
+    .badge-gray { background: var(--slate-soft); color: #475569; }
+    .badge-emerald { background: var(--emerald-soft); color: var(--emerald-dark); }
+    .badge-indigo { background: var(--indigo-soft); color: var(--indigo); }
+    .badge-amber { background: var(--amber-soft); color: var(--amber); }
+
+    .card h3 {
+      margin: 0 0 10px;
+      font-size: 21px;
+      letter-spacing: -0.02em;
+    }
+    .card p {
+      margin: 0 0 16px;
+      color: var(--ink-2);
+      font-size: 15.5px;
+    }
+    .check-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      gap: 10px;
+    }
+    .check-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 14.5px;
+      color: var(--ink-2);
+    }
+    .icon-circle {
+      flex: 0 0 22px;
+      height: 22px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      font-weight: 800;
+      margin-top: 2px;
+    }
+    .icon-x { background: #fee2e2; color: #b91c1c; }
+    .icon-ok { background: var(--emerald-soft); color: var(--emerald-dark); }
+
+    /* 4-Step Flow */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+      margin-top: 10px;
+    }
+    .step-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 20px;
+      position: relative;
+    }
+    .step-num {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--emerald);
+      color: #fff;
+      font-weight: 800;
+      font-size: 14px;
+      display: grid;
+      place-items: center;
+      margin-bottom: 12px;
+    }
+    .step-card h4 {
+      margin: 0 0 6px;
+      font-size: 16px;
+      letter-spacing: -0.015em;
+    }
+    .step-card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    /* Interactive Scenario Simulator */
+    .simulator {
+      margin-top: 30px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 26px;
+      box-shadow: var(--shadow-sm);
+    }
+    .sim-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .sim-header h3 {
+      margin: 0;
+      font-size: 19px;
+      letter-spacing: -0.015em;
+    }
+    .pill-group {
+      display: inline-flex;
+      background: var(--surface-soft);
+      padding: 4px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .pill-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-2);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .pill-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+    .sim-body {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    .sim-panel {
+      border-radius: var(--radius-sm);
+      padding: 20px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .sim-panel.apex {
+      background: var(--surface-tint);
+      border-color: rgba(13, 122, 95, 0.3);
+    }
+    .sim-panel-title {
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 8px;
+      color: var(--muted);
+    }
+    .sim-panel.apex .sim-panel-title { color: var(--emerald-dark); }
+    .sim-quote {
+      font-family: var(--font-serif);
+      font-size: 15.5px;
+      color: var(--ink);
+      margin: 0 0 12px;
+      padding: 10px 14px;
+      background: rgba(255,255,255,0.75);
+      border-left: 3px solid var(--border-strong);
+      border-radius: 6px;
+    }
+    .sim-panel.apex .sim-quote { border-left-color: var(--emerald); }
+    .sim-metric-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+    .sim-chip {
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 700;
+      background: #fff;
+      border: 1px solid var(--border);
+      color: var(--ink-2);
+    }
+    .sim-panel.apex .sim-chip {
+      border-color: rgba(13, 122, 95, 0.25);
+      color: var(--emerald-dark);
+    }
+
+    /* Bar Chart Component */
+    .chart-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 24px;
+    }
+    .chart-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+    .chart-top h3 {
+      margin: 0 0 4px;
+      font-size: 20px;
+      letter-spacing: -0.02em;
+    }
+    .chart-top p {
+      margin: 0;
+      font-size: 14.5px;
+      color: var(--muted);
+      max-width: 620px;
+    }
+    .legend {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+      font-size: 13px;
+      color: var(--ink-2);
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+    }
+    .swatch {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+    .bars {
+      display: grid;
+      gap: 12px;
+    }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 270px 1fr 78px;
+      align-items: center;
+      gap: 14px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      transition: background 0.15s ease;
+    }
+    .bar-row.is-apex-local {
+      background: var(--surface-tint);
+      border: 1px solid rgba(13, 122, 95, 0.25);
+    }
+    .bar-row.is-apex-cloud {
+      background: #f5f4ff;
+      border: 1px solid rgba(67, 56, 202, 0.25);
+    }
+    .bar-label {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+      line-height: 1.3;
+    }
+    .bar-sub {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .bar-track {
+      height: 14px;
+      background: var(--surface-soft);
+      border-radius: 999px;
+      overflow: hidden;
+      position: relative;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .fill-emerald { background: linear-gradient(90deg, #0d7a5f, #16a07e); }
+    .fill-indigo { background: linear-gradient(90deg, #4338ca, #6366f1); }
+    .fill-amber { background: linear-gradient(90deg, #d97706, #f59e0b); }
+    .fill-slate { background: #94a3b8; }
+    .fill-slate-accent { background: #64748b; }
+    .bar-val {
+      text-align: right;
+      font-size: 15px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+    }
+    .bar-row.is-apex-local .bar-val { color: var(--emerald-dark); }
+    .bar-row.is-apex-cloud .bar-val { color: var(--indigo); }
+
+    /* Pillar Grid */
+    .pillars-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-top: 18px;
+    }
+    .pillar-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 16px 18px;
+    }
+    .pillar-name {
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 10px;
+      color: var(--ink);
+    }
+    .mini-bar-group { display: grid; gap: 7px; }
+    .mini-bar-row {
+      display: grid;
+      grid-template-columns: 96px 1fr 48px;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+    .mini-track {
+      height: 8px;
+      background: #e8e5dc;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .mini-fill { height: 100%; border-radius: 999px; }
+    .mini-val {
+      text-align: right;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Public Benchmarks 3-col */
+    .three-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+    }
+    .pub-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .pub-card h3 {
+      margin: 0 0 6px;
+      font-size: 18.5px;
+      letter-spacing: -0.02em;
+    }
+    .pub-desc {
+      margin: 0 0 18px;
+      font-size: 13.8px;
+      color: var(--muted);
+    }
+    .pub-bars { display: grid; gap: 12px; margin-bottom: 16px; }
+    .pub-item-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13.5px;
+      font-weight: 600;
+      margin-bottom: 5px;
+    }
+    .pub-foot {
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--emerald-dark);
+      font-weight: 600;
+    }
+
+    /* Daily Impact Cards */
+    .impact-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+    }
+    .impact-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+    .impact-big {
+      font-size: 38px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: var(--emerald);
+      line-height: 1.05;
+      margin: 8px 0 10px;
+      font-variant-numeric: tabular-nums;
+    }
+    .impact-vs {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .impact-vs strong { color: var(--ink); }
+
+    /* Callout Banner */
+    .callout {
+      margin-top: 22px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--emerald);
+      border-radius: var(--radius-sm);
+      padding: 18px 22px;
+      font-size: 14.5px;
+      color: var(--ink-2);
+    }
+    .callout strong { color: var(--ink); }
+
+    /* Decision Table */
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14.5px;
+    }
+    th, td {
+      text-align: left;
+      padding: 15px 18px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    thead th {
+      background: var(--surface-soft);
+      font-size: 12.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      font-weight: 700;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tr.row-apex { background: #f4fbf8; }
+    tr.row-apex td:first-child { font-weight: 800; color: var(--emerald-dark); }
+    tr.row-cloud { background: #f6f5ff; }
+    tr.row-cloud td:first-child { font-weight: 800; color: var(--indigo); }
+
+    /* FAQ */
+    .faq-list {
+      display: grid;
+      gap: 12px;
+    }
+    details.faq-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 18px 22px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+    details.faq-item summary {
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 16px;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+    details.faq-item summary::-webkit-details-marker { display: none; }
+    details.faq-item summary::after {
+      content: "+";
+      font-size: 20px;
+      font-weight: 400;
+      color: var(--emerald);
+      transition: transform 0.2s ease;
+    }
+    details.faq-item[open] summary::after {
+      content: "−";
+    }
+    details.faq-item p {
+      margin: 12px 0 0;
+      color: var(--ink-2);
+      font-size: 15px;
+    }
+
+    /* Footer */
+    footer {
+      padding: 40px 0 56px;
+      color: var(--muted);
+      font-size: 13.5px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-soft);
+    }
+    .footer-inner {
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 18px;
+      align-items: flex-start;
+    }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .kpi-grid, .steps-grid { grid-template-columns: repeat(2, 1fr); }
+      .compare-two, .sim-body, .three-grid, .impact-grid, .pillars-grid { grid-template-columns: 1fr; }
+      .bar-row { grid-template-columns: 190px 1fr 66px; }
+    }
+    @media (max-width: 600px) {
+      .kpi-grid, .steps-grid { grid-template-columns: 1fr; }
+      .bar-row { grid-template-columns: 1fr; gap: 6px; }
+      .bar-val { text-align: left; }
+      .nav-links { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#inicio">
+        <span class="brand-mark">A</span>
+        <span>ApexSwarm</span>
+      </a>
+      <nav class="nav-links" aria-label="Secciones principales">
+        <a href="#como-funciona">Cómo funciona</a>
+        <a href="#locales">vs. Modelos Locales</a>
+        <a href="#internacionales">Pruebas Globales</a>
+        <a href="#nube">vs. Modelos en la Nube</a>
+        <a href="#dia-a-dia">Día a día</a>
+        <a href="#decision">Guía práctica</a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- HERO -->
+  <div class="hero" id="inicio">
+    <div class="container">
+      <div class="eyebrow"><span class="eyebrow-dot"></span> Guía Ejecutiva · Resultados de Producción</div>
+      <h1>De una IA que improvisa a un <em>equipo de especialistas</em> trabajando para ti.</h1>
+      <p class="hero-sub">
+        Un modelo de inteligencia artificial tradicional responde al primer intento, sin revisar ni comprobar su trabajo.
+        <strong>ApexSwarm</strong> cambia las reglas: coordina varios modelos y pruebas automáticas antes de darte una respuesta,
+        convirtiendo un ordenador privado en una estación de razonamiento de nivel frontera — y multiplicando también los resultados cuando se conecta a modelos en la nube.
+      </p>
+
+      <div class="kpi-grid">
+        <div class="kpi-card featured">
+          <div class="kpi-label">Examen Maestro (Local v5.4)</div>
+          <div class="kpi-value">96,4 / 100</div>
+          <div class="kpi-note">ApexSwarm v5.4 Default Triad en tu propio ordenador (98,5/100 en Trabajo Diario Real).</div>
+          <span class="kpi-delta">+20,4 pts frente al mismo modelo solo</span>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Retos de Programación</div>
+          <div class="kpi-value">92,5% · 100%</div>
+          <div class="kpi-note">37/40 (92,5%) en modo 100% local (100% en nivel medio) y 40/40 (100%) en ApexSwarm Nube.</div>
+          <span class="kpi-delta">Modelo local simple: 77,5% (31/40)</span>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Preguntas Cotidianas</div>
+          <div class="kpi-value">0,2 – 0,6 s</div>
+          <div class="kpi-note">Responde al instante cuando la tarea es directa, reservando el análisis profundo para lo difícil.</div>
+          <span class="kpi-delta">41× más rápido que el modelo solo</span>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Privacidad y Control</div>
+          <div class="kpi-value">100% Local</div>
+          <div class="kpi-note">En modo local ningún documento, dato ni código sale de tu equipo. Coste variable: 0 € por consulta.</div>
+          <span class="kpi-delta">Sin enviar datos a terceros</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 1: HOW IT WORKS -->
+  <section id="como-funciona">
+    <div class="container">
+      <div class="section-tag">1. Explicado en lenguaje llano</div>
+      <h2>¿Por qué ApexSwarm supera con tanta claridad a un modelo local simple?</h2>
+      <p class="section-lead">
+        Imagina la diferencia entre pedirle a una sola persona que resuelva un problema complejo de memoria en dos minutos,
+        frente a entregárselo a un equipo bien organizado que discute opciones, hace pruebas reales y pide una segunda opinión antes de firmar la entrega.
+      </p>
+
+      <div class="compare-two">
+        <div class="card">
+          <span class="card-badge badge-gray">IA Local Tradicional</span>
+          <h3>Un modelo local simple</h3>
+          <p>
+            Todo depende de una única generación de texto de principio a fin. Es rápido de montar, pero frágil cuando la tarea exige rigor.
+          </p>
+          <ul class="check-list">
+            <li><span class="icon-circle icon-x">✕</span><span><strong>Un solo intento a ciegas:</strong> si comete un despiste lógico en el paso 3, arrastra el error hasta el final.</span></li>
+            <li><span class="icon-circle icon-x">✕</span><span><strong>No comprueba lo que entrega:</strong> escribe código, fórmulas o propuestas sin verificar si realmente funcionan.</span></li>
+            <li><span class="icon-circle icon-x">✕</span><span><strong>Lento en lo sencillo:</strong> muchos modelos de razonamiento se quedan pensando 40–60 segundos incluso en preguntas triviales.</span></li>
+            <li><span class="icon-circle icon-x">✕</span><span><strong>Bloqueos y salidas incompletas:</strong> en problemas largos puede agotar su límite y devolverte una respuesta vacía o cortada.</span></li>
+          </ul>
+        </div>
+
+        <div class="card highlight">
+          <span class="card-badge badge-emerald">Nuestra Plataforma · Producción</span>
+          <h3>ApexSwarm: Inteligencia Coordinada</h3>
+          <p>
+            Utiliza los mismos modelos que caben en tu ordenador, pero los organiza con una metodología de trabajo y verificación automática.
+          </p>
+          <ul class="check-list">
+            <li><span class="icon-circle icon-ok">✓</span><span><strong>Sabe cuándo ir rápido y cuándo profundizar:</strong> atiende dudas rápidas en menos de 1 segundo y activa el equipo completo solo cuando hace falta.</span></li>
+            <li><span class="icon-circle icon-ok">✓</span><span><strong>Explora varios caminos a la vez:</strong> en lugar de jugárselo todo a una carta, genera propuestas independientes en paralelo.</span></li>
+            <li><span class="icon-circle icon-ok">✓</span><span><strong>Prueba antes de entregar:</strong> ejecuta automáticamente el código, los cálculos o la web generada para cazar fallos ocultos y corregirlos.</span></li>
+            <li><span class="icon-circle icon-ok">✓</span><span><strong>Segunda opinión de otro especialista:</strong> cruza respuestas con una familia distinta de IA para eliminar puntos ciegos compartidos.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="steps-grid">
+        <div class="step-card">
+          <div class="step-num">1</div>
+          <h4>Triaje en milisegundos</h4>
+          <p>Un clasificador ligero evalúa tu petición al instante: si es rápida, contesta en el acto; si es exigente, moviliza al equipo.</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">2</div>
+          <h4>Trabajo en paralelo</h4>
+          <p>Varias líneas de razonamiento atacan el problema desde ángulos distintos simultáneamente, igual que una mesa de expertos.</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">3</div>
+          <h4>Pruebas en laboratorio</h4>
+          <p>Cada solución candidata pasa por comprobaciones automáticas y casos extremos reales. Lo que no pasa la prueba se descarta o se repara.</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">4</div>
+          <h4>Doble filtro y entrega</h4>
+          <p>Un especialista distinto audita los casos sutiles y se entrega únicamente la respuesta más sólida, completa y verificada.</p>
+        </div>
+      </div>
+
+      <!-- Interactive Scenario Simulator -->
+      <div class="simulator">
+        <div class="sim-header">
+          <h3>Ve la diferencia en tres situaciones reales</h3>
+          <div class="pill-group" role="tablist" aria-label="Escenarios cotidianos">
+            <button class="pill-btn active" data-sim="daily" type="button">Consulta rápida</button>
+            <button class="pill-btn" data-sim="hard" type="button">Problema complejo</button>
+            <button class="pill-btn" data-sim="app" type="button">App visual / Herramientas</button>
+          </div>
+        </div>
+        <div class="sim-body" id="sim-content"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: VS LOCAL MODELS -->
+  <section id="locales">
+    <div class="container">
+      <div class="section-tag">2. Comparativa en el mismo ordenador (100% Local)</div>
+      <h2>ApexSwarm (Producción) frente a modelos locales simples</h2>
+      <p class="section-lead">
+        Todos los resultados siguientes corresponden a nuestra <strong>versión actual de producción</strong> comparada exclusivamente
+        contra modelos locales individuales funcionando sin ApexSwarm en el mismo ordenador (Apple Silicon de 128 GB),
+        evaluados con el mismo examen integral de <strong>24 pruebas objetivas en 6 áreas</strong> (puntuación de 0 a 100).
+      </p>
+
+      <div class="chart-box">
+        <div class="chart-top">
+          <div>
+            <h3>Examen Maestro Integral (24 pruebas · 6 áreas)</h3>
+            <p>Un solo fallo en una regla clave puntúa 0: mide fiabilidad real, no respuestas que «suenan bien».</p>
+          </div>
+          <div class="pill-group" id="local-filter">
+            <button class="pill-btn active" data-filter="all" type="button">Todos los locales (10)</button>
+            <button class="pill-btn" data-filter="same" type="button">Mismo cerebro base</button>
+            <button class="pill-btn" data-filter="top" type="button">Top 5 locales</button>
+          </div>
+        </div>
+
+        <div class="legend">
+          <span class="legend-item"><span class="swatch" style="background: var(--emerald);"></span> ApexSwarm Local (Producción)</span>
+          <span class="legend-item"><span class="swatch" style="background: #64748b;"></span> Mismo modelo base sin ApexSwarm</span>
+          <span class="legend-item"><span class="swatch" style="background: #94a3b8;"></span> Otros modelos locales simples (1 intento)</span>
+        </div>
+
+        <div class="bars" id="local-bars"></div>
+
+        <div class="callout">
+          <strong>Dato clave:</strong> con exactamente el mismo modelo base que corre dentro de ApexSwarm
+          (<em>Inkling-2-Mini</em>: <strong>76,0 / 100</strong> en solitario), nuestra arquitectura de producción sube hasta
+          <strong>96,4 / 100</strong> con <em>v5.4 Default Triad</em> (<strong>+20,4 puntos</strong>) y supera en <strong>+8,4 a +56,2 puntos</strong> a cualquier modelo local individual.
+          Incluso en un portátil más compacto de <strong>48 GB de memoria</strong>, ApexSwarm Local alcanza <strong>87,4 / 100</strong>.
+        </div>
+      </div>
+
+      <div class="chart-box">
+        <div class="chart-top">
+          <div>
+            <h3>¿Dónde se nota más la mejora? Desglose por las 6 áreas del examen</h3>
+            <p>Comparativa directa entre <strong>ApexSwarm Local (Producción)</strong> y el <strong>mismo modelo local simple</strong> sin coordinar.</p>
+          </div>
+        </div>
+        <div class="pillars-grid" id="pillars-grid"></div>
+        <div class="callout">
+          <strong>Prueba específica de Contexto Largo y Parches Quirúrgicos (11 retos · hasta 79.500 palabras/tokens en 32 módulos):</strong>
+          <strong>ApexSwarm Local (Producción)</strong> logra <strong>100,0% (11/11)</strong>, superando al modelo local principal en solitario
+          (<em>Inkling-2-Mini</em>: <strong>90,5% · 9/11</strong>, falla en parche diff estándar y se bloquea al superar su ventana de memoria en el repositorio gigante de 32 módulos)
+          y al especialista en solitario (<em>Qwen3.8 27B</em>: <strong>61,9% · 6/11</strong>). En el repositorio más grande (79.5K tokens), donde ambos modelos solos devuelven error (0%),
+          ApexSwarm selecciona automáticamente los módulos conectados y resuelve el <strong>100% en 32,6 segundos</strong>.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: INTERNATIONAL PUBLIC BENCHMARKS -->
+  <section id="internacionales">
+    <div class="container">
+      <div class="section-tag">3. Estándares Internacionales Independientes</div>
+      <h2>Resultados en pruebas públicas reconocidas mundialmente</h2>
+      <p class="section-lead">
+        Más allá de nuestro examen interno, evaluamos ApexSwarm en tres exámenes internacionales abiertos utilizados por toda la industria
+        para medir programación difícil, matemáticas de olimpiada y conocimiento científico-técnico.
+      </p>
+
+      <div class="three-grid" id="public-grid"></div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: VS CLOUD MODELS -->
+  <section id="nube">
+    <div class="container">
+      <div class="section-tag">4. Comparativa frente a la Nube</div>
+      <h2>¿Cómo se mide frente a los grandes modelos comerciales y abiertos en la nube?</h2>
+      <p class="section-lead">
+        También pusimos a prueba la misma tecnología de producción en su configuración conectada a la nube frente a los grandes modelos comerciales
+        (<em>Gemini Pro</em>, <em>Claude Sonnet 5.5</em>, <em>Gemini Flash</em>) y frente a modelos gigantes de la nube actuando solos, todos bajo las mismas reglas y sin acceso a internet ni herramientas externas.
+      </p>
+
+      <div class="chart-box">
+        <div class="chart-top">
+          <div>
+            <h3 id="cloud-chart-title">Retos de Arquitectura, Planificación y Decisión (18 pruebas avanzadas)</h3>
+            <p id="cloud-chart-sub">Problemas de ingeniería de alto nivel: detección de fallos ocultos, planificación ante imprevistos y diseño de sistemas complejos.</p>
+          </div>
+          <div class="pill-group" id="cloud-tabs">
+            <button class="pill-btn active" data-suite="frontier18" type="button">Ingeniería y Decisión (18 retos)</button>
+            <button class="pill-btn" data-suite="hardcore10" type="button">Simulador Oculto (10 retos)</button>
+          </div>
+        </div>
+
+        <div class="legend">
+          <span class="legend-item"><span class="swatch" style="background: var(--indigo);"></span> ApexSwarm Nube (Producción)</span>
+          <span class="legend-item"><span class="swatch" style="background: #d97706;"></span> Modelos comerciales en la nube</span>
+          <span class="legend-item"><span class="swatch" style="background: #94a3b8;"></span> Modelos abiertos en la nube / local (sin ApexSwarm)</span>
+        </div>
+
+        <div class="bars" id="cloud-bars"></div>
+        <div class="callout" id="cloud-callout"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5: REAL DAILY WORK -->
+  <section id="dia-a-dia">
+    <div class="container">
+      <div class="section-tag">5. Experiencia Real de Uso</div>
+      <h2>No solo acierta más: hace que el trabajo diario sea mucho más ágil</h2>
+      <p class="section-lead">
+        De poco sirve una IA brillante si te hace esperar un minuto por una pregunta sencilla o falla cuando tiene que usar herramientas reales.
+        Así se comporta ApexSwarm Local (Producción) frente al modelo local simple en el uso real diario.
+      </p>
+
+      <div class="impact-grid">
+        <div class="impact-card">
+          <span class="card-badge badge-emerald">Velocidad Cotidiana</span>
+          <div class="impact-big">41×</div>
+          <p style="margin:0;color:var(--ink-2);font-size:14.5px;">
+            Más rápido en consultas directas del día a día gracias al clasificador instantáneo que evita «pensar de más» cuando no hace falta.
+          </p>
+          <div class="impact-vs">
+            <span>ApexSwarm: <strong>0,2 – 0,6 s</strong></span>
+            <span>Modelo simple: <strong>52,9 s</strong></span>
+          </div>
+        </div>
+
+        <div class="impact-card">
+          <span class="card-badge badge-emerald">Jornada Mixta (12 tareas)</span>
+          <div class="impact-big">100%</div>
+          <p style="margin:0;color:var(--ink-2);font-size:14.5px;">
+            Completó las 12 tareas (diarias, ingeniería y retos difíciles) sin un solo fallo y en casi la mitad de tiempo total que el modelo simple.
+          </p>
+          <div class="impact-vs">
+            <span>ApexSwarm: <strong>12,6 min (12/12)</strong></span>
+            <span>Modelo simple: <strong>22,8 min (11/12)</strong></span>
+          </div>
+        </div>
+
+        <div class="impact-card">
+          <span class="card-badge badge-emerald">Uso de Herramientas</span>
+          <div class="impact-big">6 / 6</div>
+          <p style="margin:0;color:var(--ink-2);font-size:14.5px;">
+            100% de acierto en acciones encadenadas de varios pasos con <strong>0 errores de formato</strong>, siendo incluso más rápido por tarea.
+          </p>
+          <div class="impact-vs">
+            <span>ApexSwarm: <strong>100% (7,4 s)</strong></span>
+            <span>Modelo simple: <strong>83,3% (8,4 s)</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout" style="margin-top: 24px;">
+        <strong>Cero respuestas en blanco ni entregas rotas:</strong> en los exámenes más exigentes donde modelos individuales se bloquean y devuelven respuestas vacías
+        (entre 2 y 8 fallos vacíos en los modelos probados solos), ApexSwarm en producción entrega <strong>0 respuestas vacías</strong>. Además, cuando crea aplicaciones web o gráficos interactivos, los abre y valida automáticamente antes de mostrártelos (<strong>0 errores de ejecución</strong>).
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 6: DECISION MATRIX & FAQ -->
+  <section id="decision">
+    <div class="container">
+      <div class="section-tag">6. Resumen Práctico para Tomar Decisiones</div>
+      <h2>Qué ofrece cada enfoque de un vistazo</h2>
+      <p class="section-lead">
+        Una vista clara para elegir entre un modelo local simple, ApexSwarm en local, ApexSwarm en nube o un servicio comercial tradicional.
+      </p>
+
+      <div class="table-wrap" style="margin-bottom: 42px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Opción</th>
+              <th>Privacidad de datos</th>
+              <th>Fiabilidad en tareas difíciles</th>
+              <th>Agilidad en lo cotidiano</th>
+              <th>Coste por consulta</th>
+              <th>Ideal para</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Modelo local simple</strong></td>
+              <td>Total (100% en tu equipo)</td>
+              <td>Media (76/100 en examen maestro; sin verificación)</td>
+              <td>Irregular (puede tardar ~50 s en dudas fáciles)</td>
+              <td>0 € (hardware propio)</td>
+              <td>Borradores sencillos y pruebas personales rápidas</td>
+            </tr>
+            <tr class="row-apex">
+              <td>ApexSwarm Local (Producción)</td>
+              <td>Total (100% en tu equipo, funciona sin internet)</td>
+              <td>Muy alta (96,4/100 en v3.1 · 98,5/100 Real-Work · 92,5% LiveCodeBench)</td>
+              <td>Instantánea (0,2–0,6 s en dudas diarias)</td>
+              <td>0 € (hardware propio)</td>
+              <td>Empresas y profesionales que exigen máxima calidad con confidencialidad absoluta</td>
+            </tr>
+            <tr class="row-cloud">
+              <td>ApexSwarm Nube (Producción)</td>
+              <td>Según entorno de nube desplegado</td>
+              <td>Frontera (100/100 en v3.1 · 100% LiveCodeBench · 96,7% AIME · 72,5–79,5 Frontier-18; 88,7 con ApexSwarm_Acc)</td>
+              <td>Muy rápida con alta concurrencia</td>
+              <td>Consumo de infraestructura en nube</td>
+              <td>Equipos que buscan superar el techo de modelos comerciales líderes en retos complejos</td>
+            </tr>
+            <tr>
+              <td><strong>Modelos comerciales en la nube</strong></td>
+              <td>Los datos salen hacia servidores externos</td>
+              <td>Alta a Frontera (71–90/100 según examen y proveedor)</td>
+              <td>Rápida (requiere conexión constante)</td>
+              <td>Suscripción o pago por volumen de uso</td>
+              <td>Uso general cuando la privacidad estricta o el coste recurrente no son un freno</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="font-size:22px;letter-spacing:-0.02em;margin:0 0 18px;">Preguntas frecuentes</h3>
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary>¿Necesito conocimientos técnicos para usar ApexSwarm?</summary>
+          <p>
+            No. Aunque por dentro coordine varios modelos y ejecute verificaciones automáticas, de cara al usuario funciona igual que cualquier asistente de conversación o herramienta de escritorio: escribes lo que necesitas en lenguaje natural y el sistema decide automáticamente cómo resolverlo.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary>En modo local, ¿mis documentos o código salen de mi ordenador en algún momento?</summary>
+          <p>
+            No. En el modo local todo se procesa íntegramente en la memoria de tu Mac. Puedes incluso desconectar el Wi-Fi y seguir trabajando con la misma inteligencia, lo que lo hace idóneo para documentación legal, financiera, estratégica o código propietario.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary>¿Por qué obtiene 20 puntos más que el mismo modelo funcionando solo?</summary>
+          <p>
+            Porque la inteligencia artificial mejora drásticamente cuando no está obligada a acertar a la primera. Explorar varias vías en paralelo, ejecutar comprobaciones reales y contrastar con un segundo especialista elimina la mayoría de los despistes que comete un modelo individual.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary>¿Cómo se han medido los resultados de esta página? ¿Son fiables?</summary>
+          <p>
+            Todas las cifras provienen de ejecuciones reales de nuestra versión de producción sobre baterías de pruebas automáticas y deterministas (sin opiniones humanas subjetivas ni «una IA puntuando a otra»): si una solución falla una sola prueba o un solo caso límite, no obtiene la puntuación completa.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary>¿Y si solo tengo un portátil con menos memoria?</summary>
+          <p>
+            ApexSwarm se adapta automáticamente al equipo disponible. Aunque su techo local se mide en estaciones de 128 GB (96,4/100 con v5.4 Default Triad), en un portátil de 48 GB alcanza 87,4/100 en el mismo examen maestro, superando igualmente a prácticamente cualquier modelo local individual.
+          </p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>
+        <strong style="color:var(--ink);">ApexSwarm · Guía Ejecutiva de Producción</strong><br />
+        Comparativa transparente de nuestra versión en producción frente a modelos locales simples y modelos en la nube.
+      </div>
+      <div>
+        Evaluaciones deterministas verificadas · Diciembre 2026<br />
+        Documento autocontenido (funciona 100% sin conexión).
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* 1. Interactive Scenario Simulator */
+      var SCENARIOS = {
+        daily: {
+          prompt: "«¿Cómo deshago el último cambio guardado sin perder lo que acabo de editar?»",
+          simpleTitle: "Modelo Local Simple",
+          simpleText: "Arranca una cadena larga de razonamiento interno aunque la respuesta sea directa. Tarda casi un minuto en contestar algo de dos líneas.",
+          simpleChips: ["Tiempo medio: 52,9 s", "Sensación lenta en el día a día"],
+          apexTitle: "ApexSwarm (Producción)",
+          apexText: "El clasificador instantáneo detecta en milisegundos que es una consulta directa y responde por el carril rápido sin activar olas pesadas.",
+          apexChips: ["Tiempo real: 0,2 – 0,6 s", "41× más rápido", "100% precisión diaria"]
+        },
+        hard: {
+          prompt: "«Calcula el plan óptimo con restricciones cruzadas y corrige los 5 fallos ocultos de este sistema.»",
+          simpleTitle: "Modelo Local Simple",
+          simpleText: "Intenta resolverlo de un tirón. Si comete un error sutil en una regla o caso extremo, entrega una respuesta convincente pero incorrecta.",
+          simpleChips: ["Examen Maestro: 76,0 / 100", "Matemáticas: 38,8%", "Sin verificación previa"],
+          apexTitle: "ApexSwarm (Producción)",
+          apexText: "Lanza varias líneas de análisis en paralelo, ejecuta pruebas automáticas contra casos difíciles y consulta a un segundo especialista independiente antes de responder.",
+          apexChips: ["Examen Maestro: 96,4 / 100", "Real-Work: 98,5 / 100", "Matemáticas y Agéntico: 100%"]
+        },
+        app: {
+          prompt: "«Crea una aplicación interactiva en pantalla o corrige un error usando herramientas en varios pasos.»",
+          simpleTitle: "Modelo Local Simple",
+          simpleText: "Genera el archivo a ciegas. Con frecuencia deja etiquetas sin cerrar, botones que no responden o se equivoca al encadenar herramientas.",
+          simpleChips: ["Herramientas: 83,3% (5/6)", "Web sin comprobar", "Riesgo de código cortado"],
+          apexTitle: "ApexSwarm (Producción)",
+          apexText: "Construye la solución, la abre en un navegador interno automatizado, verifica que se dibuja bien sin errores en consola y valida cada llamada a herramienta.",
+          apexChips: ["Herramientas: 100% (6/6)", "0 errores de formato", "0 errores en consola"]
+        }
+      };
+
+      function renderSim(key) {
+        var s = SCENARIOS[key];
+        var host = document.getElementById("sim-content");
+        host.innerHTML =
+          '<div class="sim-panel">' +
+            '<div class="sim-panel-title">' + s.simpleTitle + '</div>' +
+            '<p class="sim-quote">' + s.prompt + '</p>' +
+            '<p style="margin:0;font-size:14.5px;color:var(--ink-2);">' + s.simpleText + '</p>' +
+            '<div class="sim-metric-row">' + s.simpleChips.map(function (c) { return '<span class="sim-chip">' + c + '</span>'; }).join('') + '</div>' +
+          '</div>' +
+          '<div class="sim-panel apex">' +
+            '<div class="sim-panel-title">' + s.apexTitle + '</div>' +
+            '<p class="sim-quote">' + s.prompt + '</p>' +
+            '<p style="margin:0;font-size:14.5px;color:var(--ink);">' + s.apexText + '</p>' +
+            '<div class="sim-metric-row">' + s.apexChips.map(function (c) { return '<span class="sim-chip">' + c + '</span>'; }).join('') + '</div>' +
+          '</div>';
+      }
+
+      document.querySelectorAll("[data-sim]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          document.querySelectorAll("[data-sim]").forEach(function (b) { b.classList.remove("active"); });
+          btn.classList.add("active");
+          renderSim(btn.getAttribute("data-sim"));
+        });
+      });
+      renderSim("daily");
+
+      /* 2. Local Models Comparison Data (Production ApexSwarm vs Simple Local Models ONLY) */
+      var LOCAL_DATA = [
+        { name: "ApexSwarm Local v5.4 Default Triad", sub: "Orquestación multi-especialista verificada (M5 Max 128 GB · 98,5 Real-Work)", score: 96.4, kind: "apex", same: true, top: true },
+        { name: "Inkling-2-Mini (alta precisión, solo)", sub: "Mejor modelo local individual sin ApexSwarm", score: 88.0, kind: "local", same: true, top: true },
+        { name: "Inkling-2-Mini (mismo modelo base, solo)", sub: "Exactamente el mismo cerebro usado por ApexSwarm, sin coordinar", score: 76.0, kind: "base", same: true, top: true },
+        { name: "Qwen3.8 Flash Next (solo)", sub: "Modelo local individual de gran tamaño (1 intento)", score: 75.0, kind: "local", same: false, top: true },
+        { name: "Qwen3.8 27B (solo)", sub: "Modelo especialista local actuando en solitario", score: 69.6, kind: "base", same: true, top: true },
+        { name: "GLM-5.3 Flash (solo)", sub: "Modelo local individual (1 intento)", score: 69.0, kind: "local", same: false, top: false },
+        { name: "DeepSeek V4.1 Flash local (solo)", sub: "Modelo local individual cuantizado (1 intento)", score: 68.0, kind: "local", same: false, top: false },
+        { name: "DaisyRose 27B (solo)", sub: "Modelo local individual (1 intento)", score: 57.2, kind: "local", same: false, top: false },
+        { name: "Qwen3.6 35B (solo)", sub: "Modelo local individual (1 intento)", score: 42.2, kind: "local", same: false, top: false },
+        { name: "Clover 35B (solo)", sub: "Modelo local ultrarrápido individual (1 intento)", score: 40.2, kind: "local", same: false, top: false }
+      ];
+
+      function renderLocalBars(filter) {
+        var rows = LOCAL_DATA.filter(function (d) {
+          if (filter === "same") return d.same;
+          if (filter === "top") return d.top;
+          return true;
+        });
+        var host = document.getElementById("local-bars");
+        host.innerHTML = rows.map(function (r) {
+          var rowCls = r.kind === "apex" ? "bar-row is-apex-local" : "bar-row";
+          var fillCls = r.kind === "apex" ? "fill-emerald" : (r.kind === "base" ? "fill-slate-accent" : "fill-slate");
+          return (
+            '<div class="' + rowCls + '">' +
+              '<div class="bar-label">' + r.name + '<span class="bar-sub">' + r.sub + '</span></div>' +
+              '<div class="bar-track"><div class="bar-fill ' + fillCls + '" style="width:' + r.score.toFixed(1) + '%;"></div></div>' +
+              '<div class="bar-val">' + r.score.toFixed(1).replace('.', ',') + '</div>' +
+            '</div>'
+          );
+        }).join("");
+      }
+
+      document.querySelectorAll("#local-filter [data-filter]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          document.querySelectorAll("#local-filter [data-filter]").forEach(function (b) { b.classList.remove("active"); });
+          btn.classList.add("active");
+          renderLocalBars(btn.getAttribute("data-filter"));
+        });
+      });
+      renderLocalBars("all");
+
+      /* 6 Pillars Breakdown */
+      var PILLARS = [
+        { name: "Lógica y deducción", apex: 100.0, simple: 73.5 },
+        { name: "Algoritmos complejos", apex: 100.0, simple: 69.8 },
+        { name: "Detección de fallos", apex: 100.0, simple: 100.0 },
+        { name: "Ingeniería de software", apex: 100.0, simple: 67.5 },
+        { name: "Matemáticas y geometría 3D", apex: 100.0, simple: 38.8 },
+        { name: "Contexto largo y parches (11 retos)", apex: 100.0, simple: 90.5 }
+      ];
+      document.getElementById("pillars-grid").innerHTML = PILLARS.map(function (p) {
+        return (
+          '<div class="pillar-card">' +
+            '<div class="pillar-name">' + p.name + '</div>' +
+            '<div class="mini-bar-group">' +
+              '<div class="mini-bar-row">' +
+                '<span style="color:var(--emerald-dark);font-weight:700;">ApexSwarm</span>' +
+                '<div class="mini-track"><div class="mini-fill fill-emerald" style="width:' + p.apex + '%;"></div></div>' +
+                '<span class="mini-val" style="color:var(--emerald-dark);">' + p.apex.toFixed(1).replace('.', ',') + '%</span>' +
+              '</div>' +
+              '<div class="mini-bar-row">' +
+                '<span style="color:var(--muted);">Modelo solo</span>' +
+                '<div class="mini-track"><div class="mini-fill fill-slate-accent" style="width:' + p.simple + '%;"></div></div>' +
+                '<span class="mini-val" style="color:var(--ink-2);">' + p.simple.toFixed(1).replace('.', ',') + '%</span>' +
+              '</div>' +
+            '</div>' +
+          '</div>'
+        );
+      }).join("");
+
+      /* 3. International Public Benchmarks */
+      var PUBLIC_SUITES = [
+        {
+          title: "Programación Competitiva",
+          badge: "LiveCodeBench · 40 retos",
+          desc: "Problemas recientes de programación de nivel medio y difícil comprobados con pruebas automáticas reales.",
+          items: [
+            { label: "ApexSwarm Cloud v3 Max-IQ / Turbo", val: 100.0, detail: "40 / 40", cls: "fill-indigo", col: "var(--indigo)" },
+            { label: "ApexSwarm Local (Producción)", val: 92.5, detail: "37 / 40", cls: "fill-emerald", col: "var(--emerald-dark)" },
+            { label: "Modelo local simple (solo)", val: 77.5, detail: "31 / 40", cls: "fill-slate-accent", col: "var(--ink-2)" }
+          ],
+          foot: "+15,0 puntos en local frente al mismo modelo solo (20/20 en nivel medio, 17/20 en difícil) y 40/40 perfecto en Cloud v3."
+        },
+        {
+          title: "Olimpiada de Matemáticas",
+          badge: "AIME 2025 · 30 problemas",
+          desc: "Problemas de competición matemática con respuesta numérica exacta (sin opciones múltiples para adivinar).",
+          items: [
+            { label: "ApexSwarm Cloud v3 Max-IQ", val: 96.7, detail: "29 / 30", cls: "fill-indigo", col: "var(--indigo)" },
+            { label: "ApexSwarm Local (Producción)", val: 86.7, detail: "26 / 30", cls: "fill-emerald", col: "var(--emerald-dark)" },
+            { label: "Modelo local simple (solo)", val: 76.7, detail: "23 / 30", cls: "fill-slate-accent", col: "var(--ink-2)" }
+          ],
+          foot: "+10,0 puntos en local (26/30) y 29/30 (96,7%) en ApexSwarm Cloud v3 Max-IQ (30/30 en la variante ApexSwarm_Acc v4)."
+        },
+        {
+          title: "Ciencia e Ingeniería",
+          badge: "MMLU-Pro STEM · 100 preguntas",
+          desc: "Preguntas universitarias y profesionales de Física, Matemáticas, Química, Informática e Ingeniería.",
+          items: [
+            { label: "ApexSwarm Cloud v3 Max-IQ", val: 93.0, detail: "93 / 100", cls: "fill-indigo", col: "var(--indigo)" },
+            { label: "ApexSwarm Local (Producción)", val: 90.0, detail: "90 / 100", cls: "fill-emerald", col: "var(--emerald-dark)" },
+            { label: "Modelo local simple (solo)", val: 87.0, detail: "87 / 100", cls: "fill-slate-accent", col: "var(--ink-2)" }
+          ],
+          foot: "100% en Física y 95% en Matemáticas en local, con respuestas casi 2× más ágiles que en modo bruto."
+        }
+      ];
+
+      document.getElementById("public-grid").innerHTML = PUBLIC_SUITES.map(function (s) {
+        return (
+          '<div class="pub-card">' +
+            '<div>' +
+              '<span class="card-badge badge-emerald">' + s.badge + '</span>' +
+              '<h3>' + s.title + '</h3>' +
+              '<p class="pub-desc">' + s.desc + '</p>' +
+              '<div class="pub-bars">' +
+                s.items.map(function (it) {
+                  return (
+                    '<div>' +
+                      '<div class="pub-item-head">' +
+                        '<span>' + it.label + '</span>' +
+                        '<span style="color:' + it.col + ';font-variant-numeric:tabular-nums;">' + it.val.toFixed(1).replace('.', ',') + '% <span style="font-weight:500;color:var(--muted);">(' + it.detail + ')</span></span>' +
+                      '</div>' +
+                      '<div class="bar-track" style="height:11px;"><div class="bar-fill ' + it.cls + '" style="width:' + it.val + '%;"></div></div>' +
+                    '</div>'
+                  );
+                }).join("") +
+              '</div>' +
+            '</div>' +
+            '<div class="pub-foot">' + s.foot + '</div>' +
+          '</div>'
+        );
+      }).join("");
+
+      /* 4. Cloud Comparison Data (Production ApexSwarm vs Cloud & Local Single Models ONLY) */
+      var CLOUD_SUITES = {
+        frontier18: {
+          title: "Retos de Arquitectura, Planificación y Decisión (18 pruebas avanzadas · v4.0-Frontier)",
+          sub: "Problemas de ingeniería de alto nivel evaluados en igualdad de condiciones (distinguiendo ApexSwarm Cloud v2/v3 y la edición acelerada ApexSwarm_Acc).",
+          callout: "<strong>Transparencia de ediciones:</strong> en <em>Benchs.md</em>, <strong>ApexSwarm Cloud v3 Max-IQ</strong> registra <strong>72,5</strong> (y <strong>Cloud v2 Muse-816B</strong> alcanza <strong>79,5</strong>, +13,5 pts sobre <em>Muse-816B</em> solo, con 0 vacías), mientras que la edición especializada en nube <strong>ApexSwarm_Acc</strong> escala hasta <strong>88,7</strong> (+22,7 pts sobre Muse-816B, a 0,5 pts de <em>Gemini Pro</em>).",
+          rows: [
+            { name: "Gemini Pro (Nube comercial)", sub: "Modelo comercial de primera línea · 0 vacías", score: 89.2, kind: "commercial" },
+            { name: "ApexSwarm_Acc (Edición Nube Acelerada)", sub: "Orquestación especializada Model-IQ · 0 vacías", score: 88.7, kind: "apex-cloud" },
+            { name: "ApexSwarm Cloud v2 · Muse-816B", sub: "Registro canónico Benchs.md · 0 vacías", score: 79.5, kind: "apex-cloud" },
+            { name: "Gemini Flash (Nube comercial)", sub: "Modelo comercial rápido · 0 vacías", score: 72.7, kind: "commercial" },
+            { name: "ApexSwarm Cloud v3 Max-IQ", sub: "Registro canónico Benchs.md (Muse + DS4.1) · 0 vacías", score: 72.5, kind: "apex-cloud" },
+            { name: "Claude Sonnet 5.5 (Nube comercial)", sub: "Modelo comercial de referencia · 0 vacías", score: 70.9, kind: "commercial" },
+            { name: "Muse-816B solo (Nube abierta)", sub: "Sin ApexSwarm · 5 respuestas vacías", score: 66.0, kind: "raw" },
+            { name: "DeepSeek V4.1 Flash solo (Nube abierta)", sub: "Sin ApexSwarm · 8 respuestas vacías", score: 46.1, kind: "raw" }
+          ]
+        },
+        hardcore10: {
+          title: "Simulador Oculto Extremo (10 pruebas anti-trampas · v5.1-Hardcore)",
+          sub: "Retos de decisión ante escenarios desconocidos en tiempo real (cambios bruscos de mercado, consenso distribuido y control bajo incertidumbre).",
+          callout: "<strong>Transparencia total:</strong> <em>Claude Sonnet 5.5</em> lidera con 90,4 puntos; en <em>Benchs.md</em>, <strong>ApexSwarm Cloud v2 Muse-816B</strong> logra <strong>82,5</strong> (2.º global), la edición <strong>ApexSwarm_Acc</strong> marca <strong>75,9</strong> y <strong>ApexSwarm Cloud v3 Max-IQ</strong> obtiene <strong>71,5</strong> con <strong>0/10 respuestas vacías</strong>.",
+          rows: [
+            { name: "Claude Sonnet 5.5 (Nube comercial)", sub: "Modelo comercial de referencia · 0 vacías", score: 90.4, kind: "commercial" },
+            { name: "ApexSwarm Cloud v2 · Muse-816B", sub: "Registro canónico Benchs.md · 0 vacías", score: 82.5, kind: "apex-cloud" },
+            { name: "Gemini Pro (Nube comercial)", sub: "Modelo comercial de primera línea · 0 vacías", score: 81.1, kind: "commercial" },
+            { name: "Gemini Flash (Nube comercial)", sub: "Modelo comercial rápido · 0 vacías", score: 79.8, kind: "commercial" },
+            { name: "ApexSwarm_Acc (Edición Nube Acelerada)", sub: "Orquestación especializada Model-IQ · 0 vacías", score: 75.9, kind: "apex-cloud" },
+            { name: "Muse-816B solo (Nube abierta)", sub: "Sin ApexSwarm · 0 vacías", score: 72.4, kind: "raw" },
+            { name: "ApexSwarm Cloud v3 Max-IQ", sub: "Registro canónico Benchs.md (Muse + DS4.1) · 0 vacías", score: 71.5, kind: "apex-cloud" },
+            { name: "Kimi K3 solo (Nube abierta)", sub: "Sin ApexSwarm · 3 respuestas vacías", score: 58.4, kind: "raw" },
+            { name: "DeepSeek V4.1 Flash solo (Nube abierta)", sub: "Sin ApexSwarm · 2 respuestas vacías", score: 53.5, kind: "raw" },
+            { name: "Modelo local simple (Inkling-2-Mini solo)", sub: "Local 30B sin ApexSwarm · 4 respuestas vacías", score: 43.5, kind: "raw" }
+          ]
+        }
+      };
+
+      function renderCloud(suiteKey) {
+        var s = CLOUD_SUITES[suiteKey];
+        document.getElementById("cloud-chart-title").textContent = s.title;
+        document.getElementById("cloud-chart-sub").textContent = s.sub;
+        document.getElementById("cloud-callout").innerHTML = s.callout;
+        document.getElementById("cloud-bars").innerHTML = s.rows.map(function (r) {
+          var rowCls = r.kind === "apex-cloud" ? "bar-row is-apex-cloud" : "bar-row";
+          var fillCls = r.kind === "apex-cloud" ? "fill-indigo" : (r.kind === "commercial" ? "fill-amber" : "fill-slate");
+          return (
+            '<div class="' + rowCls + '">' +
+              '<div class="bar-label">' + r.name + '<span class="bar-sub">' + r.sub + '</span></div>' +
+              '<div class="bar-track"><div class="bar-fill ' + fillCls + '" style="width:' + r.score.toFixed(1) + '%;"></div></div>' +
+              '<div class="bar-val">' + r.score.toFixed(1).replace('.', ',') + '</div>' +
+            '</div>'
+          );
+        }).join("");
+      }
+
+      document.querySelectorAll("#cloud-tabs [data-suite]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          document.querySelectorAll("#cloud-tabs [data-suite]").forEach(function (b) { b.classList.remove("active"); });
+          btn.classList.add("active");
+          renderCloud(btn.getAttribute("data-suite"));
+        });
+      });
+      renderCloud("frontier18");
+    })();
+  </script>
+</body>
+</html>

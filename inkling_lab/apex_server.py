@@ -234,6 +234,7 @@ class ApexSwarmProxy:
             else None
         )
         self.eco_mode = bool(eco_mode)
+        self.auto_visual_qa = os.environ.get("APEX_AUTO_VISUAL_QA", "1").strip().lower() not in ("0", "false", "no", "off")
         self.default_deep_lanes = min(default_deep_lanes, 6) if self.eco_mode else default_deep_lanes
         self.default_tool_lanes = min(default_tool_lanes, 4) if self.eco_mode else default_tool_lanes
         eng = (backend_engine or "auto").strip().lower()
@@ -812,6 +813,13 @@ class ApexSwarmProxy:
             for _mk in _mlx_only_keys:
                 if _mk != "k_schedule":
                     p.pop(_mk, None)
+        if p.get("tools") and ("qwen" in tm_low):
+            ctk = dict(p.get("chat_template_kwargs") or {})
+            ctk["enable_thinking"] = False
+            p["chat_template_kwargs"] = ctk
+            p.pop("reasoning_effort", None)
+            p.pop("thinking_token_budget", None)
+            p.pop("thinking_budget", None)
         if is_text_only_target:
             # Strip multimodal image blocks gracefully if any (text-only MoE fast backends like Clover)
             msgs = p.get("messages")
@@ -929,12 +937,17 @@ class ApexSwarmProxy:
                     await asyncio.sleep(0.5 * (attempt + 1))
             raise RuntimeError("Specialist backend chat failed")
 
-        _par_spec = os.environ.get("APEX_PARALLEL_SPECIALIST", "").strip().lower() in ("1", "true", "yes")
+        _is_cloud_spec = any(
+            h in str(self.specialist_backend_model or "").lower()
+            for h in ("beam-", "muse", "deepseek", "kimi")
+        )
+        _par_spec = _is_cloud_spec or (
+            os.environ.get("APEX_PARALLEL_SPECIALIST", "").strip().lower() in ("1", "true", "yes")
+        )
         if _par_spec:
             return await _do_specialist_post()
         async with self._specialist_lock:
             return await _do_specialist_post()
-        raise RuntimeError("Specialist backend chat failed")
 
     async def vision_backend_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Route multimodal image_url calls to the Vision-capable lane (preferring multimodal fast lane when primary is text-only)."""
@@ -1832,10 +1845,11 @@ class ApexSwarmProxy:
         # Executable / structured problem (python / js / json / patch) -> full ApexSwarm with sandbox!
         prob = apex_swarm.Problem(contract, prompt, kind_override=decision.problem_kind)
         _allow_fast_env = os.environ.get("APEX_FAST_SWARM_ALLOW", "").strip().lower()
+        _force_fast_wave1a = _allow_fast_env in ("1", "true", "yes", "force")
         allow_fast_swarm = bool(
             self.is_hybrid
             and _allow_fast_env not in ("0", "false", "no")
-            and (decision.use_fast_wave1a is not False)
+            and (_force_fast_wave1a or (decision.use_fast_wave1a is not False))
             and not jev_router.is_small_fast_model(self.fast_backend_model)
         )
         swarm_lanes = (
@@ -1869,7 +1883,7 @@ class ApexSwarmProxy:
             ),
             fast_transcribe_endpoint=self.fast_backend_url if self.is_hybrid else None,
             fast_transcribe_model=self.fast_backend_model if self.is_hybrid else None,
-            skip_stage_a=(decision.route_mode == "strong_direct"),
+            skip_stage_a=(decision.route_mode == "strong_direct" and not (_force_fast_wave1a and allow_fast_swarm)),
             specialist_endpoint=self.specialist_backend_url,
             specialist_model=self.specialist_backend_model,
             accent_endpoint=self.accent_backend_url,
@@ -1994,7 +2008,270 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 "policy": proxy.jev_policy,
                 "photon_dir": getattr(proxy.jev_router, "photon_dir", None) if proxy.jev_router else None,
             },
+            "runtime_config": {
+                "fast_backend_url": proxy.fast_backend_url,
+                "fast_backend_model": proxy.fast_backend_model,
+                "specialist_backend_url": proxy.specialist_backend_url,
+                "specialist_backend_model": proxy.specialist_backend_model,
+                "accent_backend_url": proxy.accent_backend_url,
+                "accent_backend_model": proxy.accent_backend_model,
+                "deep_lanes": proxy.default_deep_lanes,
+                "tool_lanes": proxy.default_tool_lanes,
+                "eco_mode": proxy.eco_mode,
+                "auto_visual_qa": proxy.auto_visual_qa,
+                "qwen4_fast": os.environ.get("APEX_ACTIVE_QWEN4_FAST", os.environ.get("APEX_QWEN4_FAST", "auto")),
+                "mode_128": os.environ.get("APEX_ACTIVE_128GB_MODE", os.environ.get("APEX_128GB_MODE", "")),
+            },
         }
+
+    def _apex_config_path() -> Path:
+        env_p = os.environ.get("APEX_CONFIG_PATH", "").strip()
+        if env_p:
+            return Path(env_p).expanduser()
+        if sys.platform == "win32":
+            local_app = os.environ.get("LOCALAPPDATA", "").strip()
+            base = Path(local_app) if local_app else (Path.home() / "AppData" / "Local")
+            return base / "ApexSwarm" / "config.json"
+        return Path.home() / ".config" / "apexswarm" / "config.json"
+
+    def _read_apex_config_disk() -> dict[str, Any]:
+        cfg_path = _apex_config_path()
+        if not cfg_path.is_file():
+            return {}
+        try:
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
+
+    def _write_apex_config_disk(cfg: dict[str, Any]) -> Path:
+        cfg_path = _apex_config_path()
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cfg_path.with_name(f"{cfg_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, cfg_path)
+        return cfg_path
+
+    def _find_apex_log_files() -> list[Path]:
+        dirs: list[Path] = []
+        env_log_dir = os.environ.get("APEX_LOG_DIR", "").strip()
+        if env_log_dir:
+            dirs.append(Path(env_log_dir).expanduser())
+        if sys.platform == "win32":
+            local_app = os.environ.get("LOCALAPPDATA", "").strip()
+            base = Path(local_app) if local_app else (Path.home() / "AppData" / "Local")
+            dirs.append(base / "ApexSwarm" / "logs")
+        else:
+            dirs.extend([
+                Path.home() / "Library" / "Application Support" / "ApexSwarm" / "logs",
+                Path.home() / ".local" / "state" / "apexswarm" / "logs",
+            ])
+        dirs.extend([
+            _REPO_ROOT / "output" / "logs",
+            _REPO_ROOT.parent / "output" / "logs",
+        ])
+        found: list[Path] = []
+        seen: set[Path] = set()
+        preferred_names = ("apex-proxy.log", "proxy.log", "launcher.log", "backend.log")
+        for d in dirs:
+            if not d.is_dir():
+                continue
+            for name in preferred_names:
+                cand = d / name
+                if cand.is_file() and cand not in seen:
+                    seen.add(cand)
+                    found.append(cand)
+            try:
+                others = sorted(
+                    (p_f for p_f in d.glob("*.log") if p_f.is_file() and p_f not in seen),
+                    key=lambda p_f: p_f.stat().st_mtime,
+                    reverse=True,
+                )
+                for cand in others:
+                    seen.add(cand)
+                    found.append(cand)
+            except Exception:
+                pass
+        return found
+
+    @app.get("/v1/apex/logs")
+    async def apex_logs(lines: int = 120, file: str = ""):
+        n_lines = max(1, min(2000, int(lines or 120)))
+        found = _find_apex_log_files()
+        chosen: Path | None = None
+        if file:
+            want = Path(file).name
+            chosen = next((p_f for p_f in found if p_f.name == want), None)
+        if chosen is None and found:
+            chosen = found[0]
+        if chosen is None:
+            return {"ok": True, "log_file": "", "lines": [], "available_logs": []}
+        try:
+            raw_text = chosen.read_text(encoding="utf-8", errors="replace")
+            tail = raw_text.splitlines()[-n_lines:]
+            return {
+                "ok": True,
+                "log_file": str(chosen),
+                "lines": tail,
+                "available_logs": [p_f.name for p_f in found[:12]],
+            }
+        except Exception as exc:
+            return JSONResponse({"ok": False, "log_file": str(chosen), "lines": [], "error": str(exc)}, status_code=500)
+
+    @app.get("/v1/apex/config")
+    async def apex_get_config():
+        disk = _read_apex_config_disk()
+        cfg = {
+            **disk,
+            "eco_mode": bool(proxy.eco_mode),
+            "auto_visual_qa": bool(proxy.auto_visual_qa),
+            "deep_lanes": int(proxy.default_deep_lanes),
+            "tool_lanes": int(proxy.default_tool_lanes),
+            "engine": str(disk.get("engine") or proxy.resolved_engine),
+        }
+        return {
+            "ok": True,
+            "config": cfg,
+            "config_path": str(_apex_config_path()),
+            "active_engine": proxy.resolved_engine,
+        }
+
+    @app.post("/v1/apex/config")
+    async def apex_update_config(request: Request):
+        try:
+            body = await request.json()
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"Invalid JSON body: {exc}"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "error": "JSON object required"}, status_code=400)
+        disk = _read_apex_config_disk()
+        cfg: dict[str, Any] = {
+            **disk,
+            "eco_mode": bool(proxy.eco_mode),
+            "auto_visual_qa": bool(proxy.auto_visual_qa),
+            "deep_lanes": int(proxy.default_deep_lanes),
+            "tool_lanes": int(proxy.default_tool_lanes),
+            "engine": str(disk.get("engine") or proxy.resolved_engine),
+        }
+        restart_required = False
+        if "eco_mode" in body:
+            proxy.eco_mode = bool(body["eco_mode"])
+            cfg["eco_mode"] = proxy.eco_mode
+        if "auto_visual_qa" in body:
+            proxy.auto_visual_qa = bool(body["auto_visual_qa"])
+            os.environ["APEX_AUTO_VISUAL_QA"] = "1" if proxy.auto_visual_qa else "0"
+            cfg["auto_visual_qa"] = proxy.auto_visual_qa
+        if "deep_lanes" in body and body["deep_lanes"] is not None:
+            try:
+                dl = max(2, min(32, int(body["deep_lanes"])))
+                proxy.default_deep_lanes = dl
+                cfg["deep_lanes"] = dl
+            except (TypeError, ValueError):
+                return JSONResponse({"ok": False, "error": "deep_lanes must be an integer"}, status_code=400)
+        if "tool_lanes" in body and body["tool_lanes"] is not None:
+            try:
+                tl = max(1, min(16, int(body["tool_lanes"])))
+                proxy.default_tool_lanes = tl
+                cfg["tool_lanes"] = tl
+            except (TypeError, ValueError):
+                return JSONResponse({"ok": False, "error": "tool_lanes must be an integer"}, status_code=400)
+        if "engine" in body and body["engine"] is not None:
+            new_eng = str(body["engine"]).strip().lower()
+            if new_eng:
+                if new_eng != str(proxy.resolved_engine).lower():
+                    restart_required = True
+                cfg["engine"] = new_eng
+        for extra_k in ("max_context", "profile", "jev_mode"):
+            if extra_k in body and body[extra_k] is not None:
+                cfg[extra_k] = body[extra_k]
+                if extra_k == "max_context":
+                    os.environ["APEX_MAX_CONTEXT"] = str(body[extra_k])
+        try:
+            cfg_path = _write_apex_config_disk(cfg)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"Failed to persist config: {exc}"}, status_code=500)
+        return {
+            "ok": True,
+            "config": cfg,
+            "config_path": str(cfg_path),
+            "restart_required": restart_required,
+        }
+
+    @app.post("/v1/apex/stack/action")
+    async def apex_stack_action(request: Request):
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                body = {}
+        except Exception:
+            body = {}
+        action = str(body.get("action") or request.query_params.get("action") or "").strip().lower()
+        if action not in ("restart", "stop", "health", "start"):
+            return JSONResponse(
+                {"ok": False, "error": f"Unsupported action '{action}'; expected restart, stop, start, or health"},
+                status_code=400,
+            )
+        if action == "health":
+            ok_be = await proxy._probe_splash_ready()
+            return {
+                "ok": True,
+                "action": "health",
+                "status": "ok" if ok_be else "degraded",
+                "backend_ok": ok_be,
+                "backend_engine": proxy.resolved_engine,
+                "backend_url": proxy.backend_url,
+                "backend_model": proxy.backend_model,
+            }
+        # Locate platform start/stop script
+        cmd: list[str] | None = None
+        if sys.platform == "win32":
+            local_app = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "ApexSwarm"
+            ps_name = "stop_apexswarm_windows.ps1" if action == "stop" else "start_apexswarm_windows.ps1"
+            candidates = [
+                _REPO_ROOT / "windows" / ps_name,
+                _REPO_ROOT / ps_name,
+                local_app / ps_name,
+            ]
+            script = next((c for c in candidates if c.is_file()), None)
+            if script is not None:
+                ps_exe = "powershell.exe"
+                if action == "restart":
+                    stop_s = next((c for c in (_REPO_ROOT / "windows" / "stop_apexswarm_windows.ps1", _REPO_ROOT / "stop_apexswarm_windows.ps1", local_app / "stop_apexswarm_windows.ps1") if c.is_file()), None)
+                    stop_cmd = f"& '{stop_s}'; " if stop_s else ""
+                    cmd = [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", f"Start-Sleep -Milliseconds 350; {stop_cmd}& '{script}'"]
+                else:
+                    cmd = [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", f"Start-Sleep -Milliseconds 350; & '{script}'"]
+        else:
+            candidates = [
+                _REPO_ROOT / "scripts" / "start_apexswarm_stack.sh",
+                _REPO_ROOT.parent / "ApexSwarm" / "scripts" / "start_apexswarm_stack.sh",
+            ]
+            script = next((c for c in candidates if c.is_file()), None)
+            if script is not None:
+                flag = "--stop" if action == "stop" else ("--restart" if action == "restart" else "")
+                shell_cmd = f'sleep 0.35; exec /bin/zsh "{script}" {flag}'.strip()
+                cmd = ["/bin/sh", "-c", shell_cmd]
+        if cmd is None:
+            return JSONResponse(
+                {"ok": False, "action": action, "error": "Platform stack control script not found"},
+                status_code=404,
+            )
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return {"ok": True, "action": action, "scheduled": True, "dry_run": True, "command": cmd}
+        try:
+            popen_kwargs: dict[str, Any] = {
+                "stdin": subprocess.DEVNULL,
+                "stdout": subprocess.DEVNULL,
+                "stderr": subprocess.DEVNULL,
+            }
+            if sys.platform == "win32":
+                popen_kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            else:
+                popen_kwargs["start_new_session"] = True
+            proc = subprocess.Popen(cmd, **popen_kwargs)
+            return {"ok": True, "action": action, "scheduled": True, "pid": proc.pid}
+        except Exception as exc:
+            return JSONResponse({"ok": False, "action": action, "error": str(exc)}, status_code=500)
 
     @app.get("/v1/apex/stats")
     async def apex_stats():
@@ -2847,6 +3124,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             msg_out, fin, usage = await _exec_tier12(_collect_prog)
             msg_copy = dict(msg_out)
             ref_assets = msg_copy.pop("x_reference_assets", None)
+            playtest_verified = bool(msg_copy.pop("x_playtest_verified", False))
             existing_r = msg_copy.get("reasoning_content") or ""
             msg_copy["reasoning_content"] = "".join(reasoning_log) + ("\n" + existing_r if existing_r else "")
             return JSONResponse(
@@ -2864,6 +3142,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                         "problem_kind": decision.problem_kind,
                         **({"route_mode": decision.route_mode} if decision.route_mode else {}),
                         **({"reference_assets": ref_assets} if ref_assets else {}),
+                        **({"playtest_verified": True} if playtest_verified else {}),
                         "seconds": round(time.perf_counter() - t0, 2),
                     },
                 }
@@ -2924,9 +3203,10 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                         del proxy.stats.recent_runs[:-25]
                     _msg_sse = dict(msg_out)
                     _ref_sse = _msg_sse.pop("x_reference_assets", None)
+                    _playtest_sse = bool(_msg_sse.pop("x_playtest_verified", False))
                     if _ref_sse:
                         await q.put(("event", {"type": "reference_assets", "reference_assets": _ref_sse}))
-                    await q.put(("done", (_msg_sse, fin, usage, elapsed)))
+                    await q.put(("done", (_msg_sse, fin, usage, elapsed, _playtest_sse)))
                 except Exception as exc:
                     await q.put(("err", f"{type(exc).__name__}: {exc}"))
                 finally:
@@ -3030,7 +3310,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                         yield "data: [DONE]\n\n"
                         break
                     elif kind == "done":
-                        msg_out, fin, usage, elapsed = payload
+                        msg_out, fin, usage, elapsed, playtest_verified = payload
                         content = msg_out.get("content") or ""
                         if content:
                             step = 256
@@ -3077,6 +3357,9 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                                 "tier": decision.tier,
                                 "lanes": decision.lanes,
                                 "reason": decision.reason,
+                                "problem_kind": decision.problem_kind,
+                                **({"route_mode": decision.route_mode} if decision.route_mode else {}),
+                                **({"playtest_verified": True} if playtest_verified else {}),
                                 "seconds": round(elapsed, 2),
                             },
                         }

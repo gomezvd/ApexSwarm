@@ -304,8 +304,8 @@ def test_visual_pairwise_judge_symmetric_vision_and_tie():
         async def _prefer_beta_backend(payload: dict[str, Any]) -> dict[str, Any]:
             seen_payloads.append(payload)
             assert payload["model"] == "qwen-vl-test"
-            assert payload["reasoning_effort"] == "minimal"
-            assert payload["max_tokens"] == 160
+            assert payload["reasoning_effort"] == "low"
+            assert payload["max_tokens"] == 1024
             assert payload["temperature"] == 0.0
 
             user_parts = payload["messages"][1]["content"]

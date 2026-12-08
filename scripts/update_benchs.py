@@ -761,8 +761,152 @@ def render_tables(reg: dict[str, Any]) -> str:
                 )
             lines.append("")
 
+    # J. Surgical Patch & Long-Context Anti-Contamination 4-Arm A/B Proof
+    lcp_runs = [r for r in runs if r.get("suite", {}).get("id") == "longctx-patch-ab-v1"]
+    lcp_runs.sort(key=lambda r: (-float(r["metrics"].get("score", 0)), float(r["metrics"].get("wall_sec", 1e9))))
+    if lcp_runs:
+        lines.append("### J. A/B Anti-Contaminación: Parches Quirúrgicos & Auditoría Long-Context (`24K–79.5K tok`, 11 Tareas · `21 pts`)\n")
+        lines.append("| # | Fecha | Máquina / RAM | Versión | Configuración | Score Total | Tareas PASS | Pilar F (`T1–T4`, 14) | Parches Held-Out (`P1–P3`, 3) | Long-Ctx (`LC1–LC4 24K–79.5K`, 4) | Tiempo |")
+        lines.append("|---:|---|---|---|---|---:|---:|---:|---:|---:|---:|")
+        for idx, r in enumerate(lcp_runs, 1):
+            m = r["machine"]
+            sw = r["software"]
+            mt = r["metrics"]
+            hw_tag = f"{m.get('chip', '')} · {m.get('ram_gb', '')}GB"
+            lines.append(
+                f"| {idx} | {r.get('date', '')} | {hw_tag} | `{sw.get('apexswarm_version', '')}` (`{sw.get('git_commit', '')}`) | **{r['stack']['label']}** | "
+                f"**{mt['score']:.1f}%** (`{mt.get('earned_pts', 0):.1f}/{mt.get('raw_max_pts', 21):.1f}`) | `{mt.get('passed', 0)}/{mt.get('total', 11)}` | "
+                f"{mt.get('pillar_f_pts', 0):.1f}/{mt.get('pillar_f_max', 14):.1f} | "
+                f"{mt.get('patch_pts', 0):.1f}/{mt.get('patch_max', 3):.1f} | "
+                f"{mt.get('longctx_pts', 0):.1f}/{mt.get('longctx_max', 4):.1f} | {mt.get('wall_sec', 0):.1f}s |"
+            )
+        lines.append("")
+
+    # K. Held-Out Surgical Patches & Long-Context Suite (`longctx-patches-heldout`)
+    heldout_runs = [r for r in runs if r.get("suite", {}).get("id") == "longctx-patches-heldout"]
+    heldout_runs.sort(key=lambda r: (-float(r["metrics"].get("score", 0)), float(r["metrics"].get("wall_sec", 1e9))))
+    if heldout_runs:
+        lines.append("### K. Validación Held-Out: Parches Quirúrgicos & Long-Context (`longctx-patches-heldout` · 6 Tareas)\n")
+        lines.append("| # | Fecha | Máquina / RAM | Versión | Configuración | Score (%) | PASS | Parches | Long-Ctx | Tiempo |")
+        lines.append("|---:|---|---|---|---|---:|---:|---:|---:|---:|")
+        for idx, r in enumerate(heldout_runs, 1):
+            m = r["machine"]
+            sw = r["software"]
+            mt = r["metrics"]
+            hw_tag = f"{m.get('chip', '')} · {m.get('ram_gb', '')}GB"
+            lines.append(
+                f"| {idx} | {r.get('date', '')} | {hw_tag} | `{sw.get('apexswarm_version', '')}` (`{sw.get('git_commit', '')}`) | **{r['stack']['label']}** | "
+                f"**{mt['score']:.1f}%** | `{mt.get('passed', 0)}/{mt.get('total', 6)}` | "
+                f"{_fmt_pct(mt.get('patch_pct'))} | {_fmt_pct(mt.get('longctx_pct'))} | {mt.get('wall_sec', 0):.1f}s |"
+            )
+        lines.append("")
+
+    # L. Real Multi-Turn Tool-Calling Suite (`tools-real-v1`)
+    tools_runs = [r for r in runs if r.get("suite", {}).get("id") == "tools-real-v1"]
+    tools_runs.sort(key=lambda r: (-float(r["metrics"].get("score", 0)), float(r["metrics"].get("wall_sec", 1e9))))
+    if tools_runs:
+        lines.append("### L. Tool-Calling Multi-Turno Real (`tools-real-v1` · 6 Escenarios)\n")
+        lines.append("| # | Fecha | Máquina / RAM | Versión | Configuración | Score (%) | PASS | Err. Esquema | Media/Tarea | Tiempo Total |")
+        lines.append("|---:|---|---|---|---|---:|---:|---:|---:|---:|")
+        for idx, r in enumerate(tools_runs, 1):
+            m = r["machine"]
+            sw = r["software"]
+            mt = r["metrics"]
+            hw_tag = f"{m.get('chip', '')} · {m.get('ram_gb', '')}GB"
+            lines.append(
+                f"| {idx} | {r.get('date', '')} | {hw_tag} | `{sw.get('apexswarm_version', '')}` (`{sw.get('git_commit', '')}`) | **{r['stack']['label']}** | "
+                f"**{mt['score']:.1f}%** | `{mt.get('passed', 0)}/{mt.get('total', 6)}` | {mt.get('schema_errors', 0)} | "
+                f"{mt.get('avg_sec', 0):.2f}s | {mt.get('wall_sec', 0):.2f}s |"
+            )
+        lines.append("")
+
     lines.append(END_MARKER)
     return "\n".join(lines)
+
+
+
+
+def ingest_longctx_patch_ab(
+    reg: dict[str, Any],
+    bundle_path: Path,
+    machine_info: dict[str, Any],
+    git_commit: str,
+) -> int:
+    """Ingest a consolidated 4-arm Surgical Patch & Long-Context A/B JSON bundle."""
+    bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+    arms = bundle.get("arms") or []
+    suite_id = str(bundle.get("suite_id") or "longctx-patch-ab-v1")
+    date_s = str(bundle.get("date") or datetime.now().strftime("%Y-%m-%d"))
+    ts_s = str(bundle.get("timestamp") or datetime.now().isoformat(timespec="seconds"))
+    changed = 0
+    for arm in arms:
+        results = arm.get("results") or []
+        tot_pts = round(sum(float(r.get("points", 0.0)) for r in results), 3)
+        max_pts = round(sum(float(r.get("weight", 1.0)) for r in results), 3)
+        pct = round((tot_pts / max_pts * 100.0) if max_pts > 0 else 0.0, 2)
+        wall = round(sum(float(r.get("wall_sec", 0.0)) for r in results), 2)
+        passed = sum(1 for r in results if r.get("status") == "PASS")
+        pf_rows = [r for r in results if r.get("category") == "pillar_f"]
+        pt_rows = [r for r in results if r.get("category") == "patch"]
+        lc_rows = [r for r in results if r.get("category") == "longctx"]
+        rec_id = f"lcpatch_{machine_info['id']}_{_slugify(arm.get('arm_id') or arm.get('label', 'arm'))}"
+        record = {
+            "record_id": rec_id,
+            "date": date_s,
+            "timestamp": ts_s,
+            "machine_id": machine_info["id"],
+            "machine": {
+                "id": machine_info["id"],
+                "chip": machine_info["chip"],
+                "ram_gb": machine_info["ram_gb"],
+                "hostname": machine_info["hostname"],
+            },
+            "software": {
+                "apexswarm_version": str(arm.get("version") or "v5.3.3"),
+                "git_commit": git_commit,
+                "engine": str(arm.get("engine") or "Dual-Splash"),
+            },
+            "stack": {
+                "topology": str(arm.get("topology") or "swarm"),
+                "label": str(arm.get("label") or arm.get("arm_id")),
+                "model_id": str(arm.get("model_id") or "apex-swarm-auto"),
+            },
+            "suite": {
+                "id": suite_id,
+                "profile": "pillar_f+heldout+ultra72k",
+                "scope": "11-tasks-21pts",
+                "tasks_count": len(results),
+                "thinking_mode": "auto",
+            },
+            "metrics": {
+                "score": pct,
+                "max_score": 100.0,
+                "earned_pts": tot_pts,
+                "raw_max_pts": max_pts,
+                "passed": passed,
+                "total": len(results),
+                "wall_sec": wall,
+                "pillar_f_pts": round(sum(float(r.get("points", 0.0)) for r in pf_rows), 2),
+                "pillar_f_max": round(sum(float(r.get("weight", 0.0)) for r in pf_rows), 2),
+                "patch_pts": round(sum(float(r.get("points", 0.0)) for r in pt_rows), 2),
+                "patch_max": round(sum(float(r.get("weight", 0.0)) for r in pt_rows), 2),
+                "longctx_pts": round(sum(float(r.get("points", 0.0)) for r in lc_rows), 2),
+                "longctx_max": round(sum(float(r.get("weight", 0.0)) for r in lc_rows), 2),
+                "subtasks": {
+                    r["task_id"]: {
+                        "status": r.get("status"),
+                        "pts": r.get("points", 0.0),
+                        "max": r.get("weight", 1.0),
+                        "sec": r.get("wall_sec", 0.0),
+                        "detail": str(r.get("detail", ""))[:120],
+                    }
+                    for r in results
+                },
+            },
+        }
+        upsert_run(reg, record)
+        changed += 1
+    return changed
 
 
 def update_markdown(md_path: Path, rendered_block: str) -> None:
@@ -785,6 +929,7 @@ def main() -> None:
     ap.add_argument("--ingest-real-work", default="", help="Ingest a bench_real_work real_work_catalog.json file")
     ap.add_argument("--ingest-lanes", default="", help="Ingest a multi-lane scaling JSON array")
     ap.add_argument("--ingest-modeliq", default="", help="Ingest consolidated Model-IQ & Frontier benchmark bundle JSON")
+    ap.add_argument("--ingest-longctx-patch", default="", help="Ingest consolidated 4-arm Surgical Patch & Long-Context A/B JSON bundle")
     ap.add_argument("--lanes-label", default="Engine Multi-Lane Scaling")
     ap.add_argument("--lanes-model", default="inkling-2-mini-exl3")
     ap.add_argument("--lanes-engine", default="TensorFold PR5610")
@@ -828,6 +973,9 @@ def main() -> None:
         )
     if args.ingest_modeliq:
         changed += ingest_modeliq_bundle(reg, Path(args.ingest_modeliq), commit)
+    if args.ingest_longctx_patch:
+        upsert_machine(reg, m_info)
+        changed += ingest_longctx_patch_ab(reg, Path(args.ingest_longctx_patch), m_info, commit)
 
     if changed > 0:
         reg["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")

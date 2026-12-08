@@ -299,7 +299,47 @@ extension StackController {
         return dst
     }
 
-    // MARK: - ACP Harness Execution (OpenCode v2 & OMP v18)
+    // MARK: - ACP Harness Execution (OpenCode v2 & OMP v19.4)
+
+    func fetchLiveProxyModelLimits() async -> (defaultContext: Int, defaultOutput: Int, perModel: [String: HarnessModelLimits]) {
+        let fallbackCtx = activeContextLength >= 16384 ? activeContextLength : 65536
+        let fallbackOut = min(32768, max(4096, fallbackCtx / 2))
+        guard let url = URL(string: "\(proxyBaseURL)/v1/models") else {
+            return (fallbackCtx, fallbackOut, [:])
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 2.0
+        req.setValue("Bearer local-apex-swarm", forHTTPHeaderField: "Authorization")
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = obj["data"] as? [[String: Any]] else {
+                return (fallbackCtx, fallbackOut, [:])
+            }
+            var map: [String: HarnessModelLimits] = [:]
+            var autoCtx = fallbackCtx
+            var autoOut = fallbackOut
+            for row in rows {
+                guard let mid = row["id"] as? String else { continue }
+                let ctx = (row["context_length"] as? Int) ?? (row["max_input_tokens"] as? Int) ?? fallbackCtx
+                let out = (row["max_output_tokens"] as? Int) ?? min(32768, max(4096, ctx / 2))
+                if ctx >= 16384 {
+                    map[mid] = HarnessModelLimits(context: ctx, output: out)
+                    if mid == "apex-swarm-auto" {
+                        autoCtx = ctx
+                        autoOut = out
+                    }
+                }
+            }
+            if activeContextLength != autoCtx {
+                activeContextLength = autoCtx
+            }
+            return (autoCtx, autoOut, map)
+        } catch {
+            return (fallbackCtx, fallbackOut, [:])
+        }
+    }
 
     func sendPromptViaHarness(
         backend: HarnessBackendKind,
@@ -312,6 +352,10 @@ extension StackController {
         isResearchRequest: Bool
     ) {
         let wsURL = sessionWorkspaceURL(for: sessionId)
+        let computeDepth = selectedComputeDepth
+        let tierFileURL = wsURL.appendingPathComponent(".apex_compute_tier")
+        try? (mode == .fast ? "balanced" : computeDepth.apexComputeLevel)
+            .write(to: tierFileURL, atomically: true, encoding: .utf8)
         let activeFileURL = ensureActiveArtifactOnWorkspaceDisk(sessionId: sessionId, artifact: activeArtifact)
         activateWorkspaceWatcher(for: sessionId)
 
@@ -330,18 +374,73 @@ extension StackController {
         }
 
         let promptImages = attachedImages.compactMap { HarnessPromptImage.fromDataURL($0) }
-        let sessionKey = "\(sessionId.uuidString):\(backend.rawValue)"
+        let baseSessionPrefix = "\(sessionId.uuidString):\(backend.rawValue):"
 
         chatTask = Task { [weak self] in
             guard let self else { return }
             let t0 = Date()
-            var accContent = ""
-            var accReasoning = ""
-            var totalTok: Int? = nil
-            var badge = "\(backend.shortBadge) · ACP"
-            var stopReason: String? = nil
+            final class HarnessTurnAccumulator: @unchecked Sendable {
+                private let lock = NSLock()
+                private var content = ""
+                private var reasoning = ""
+                private var totalTokens: Int? = nil
+                private var badge: String
+                private var stopReason: String? = nil
+
+                init(initialBadge: String) {
+                    self.badge = initialBadge
+                }
+
+                func setBadge(_ value: String) {
+                    lock.lock(); defer { lock.unlock() }
+                    badge = value
+                }
+
+                func appendReasoning(_ delta: String) {
+                    lock.lock(); defer { lock.unlock() }
+                    reasoning += delta
+                }
+
+                func appendContent(_ delta: String) {
+                    lock.lock(); defer { lock.unlock() }
+                    content += delta
+                }
+
+                func setUsage(_ used: Int) {
+                    lock.lock(); defer { lock.unlock() }
+                    totalTokens = used
+                }
+
+                func recordCompleted(reason: String, total: Int?, cached: Int?, backendBadge: String) {
+                    lock.lock(); defer { lock.unlock() }
+                    stopReason = reason
+                    if let total { totalTokens = total }
+                    if let cached, cached > 0 {
+                        badge = "\(backendBadge) · KV \(cached / 1000)k"
+                    }
+                }
+
+                func snapshot() -> (content: String, reasoning: String, totalTokens: Int?, badge: String, stopReason: String?) {
+                    lock.lock(); defer { lock.unlock() }
+                    return (content, reasoning, totalTokens, badge, stopReason)
+                }
+            }
+            let initialBadge = mode == .fast ? "\(backend.shortBadge) · Rápido" : "\(backend.shortBadge) · \(computeDepth.title)"
+            let acc = HarnessTurnAccumulator(initialBadge: initialBadge)
 
             do {
+                let liveLimits = await self.fetchLiveProxyModelLimits()
+                let sessionKey = "\(baseSessionPrefix)\(liveLimits.defaultContext)"
+                let ctxLabel = Self.formatContextTokens(liveLimits.defaultContext)
+
+                // Shut down stale ACP processes for this session/backend if the context limit changed
+                let staleKeys = self.harnessSessions.keys.filter { $0.hasPrefix(baseSessionPrefix) && $0 != sessionKey }
+                for oldKey in staleKeys {
+                    if let oldSess = self.harnessSessions.removeValue(forKey: oldKey) {
+                        await oldSess.shutdown()
+                    }
+                }
+
                 let sessionActor: ACPHarnessSession
                 if let cached = self.harnessSessions[sessionKey], await cached.isRunning {
                     sessionActor = cached
@@ -353,7 +452,10 @@ extension StackController {
                         workspaceURL: wsURL,
                         proxyBaseURL: self.proxyBaseURL,
                         modelId: mode.rawValue,
-                        disableThinkingForTools: (mode == .fast)
+                        disableThinkingForTools: (mode == .fast),
+                        contextWindow: liveLimits.defaultContext,
+                        maxOutputTokens: liveLimits.defaultOutput,
+                        modelLimits: liveLimits.perModel
                     )
                     let created = ACPHarnessSession(configuration: cfg)
                     self.harnessSessions[sessionKey] = created
@@ -365,85 +467,95 @@ extension StackController {
                     images: promptImages,
                     modelId: mode.rawValue
                 ) { [weak self] event in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.generationMessageId == msgId else { return }
-                        let elapsed = Date().timeIntervalSince(t0)
-                        switch event {
-                        case .sessionReady(_, let agentName, let ver):
-                            badge = ver.isEmpty ? "\(agentName) · ACP" : "\(agentName) \(ver)"
+                    let elapsed = Date().timeIntervalSince(t0)
+                    switch event {
+                    case .sessionReady(_, let agentName, let ver):
+                        let newBadge = ver.isEmpty ? "\(agentName) · ACP" : "\(agentName) \(ver)"
+                        acc.setBadge(newBadge)
+                        Task { @MainActor [weak self] in
+                            guard let self, self.generationMessageId == msgId else { return }
                             self.appendDeliberation(
                                 sessionId: sessionId,
                                 msgId: msgId,
-                                step: DeliberationStep(timestamp: elapsed, label: "Harness \(badge) conectado (+ MCP apexswarm)", kind: "route")
+                                step: DeliberationStep(timestamp: elapsed, label: "Harness \(newBadge) conectado (ctx \(ctxLabel) · + MCP apexswarm)", kind: "route")
                             )
+                        }
 
-                        case .thoughtDelta(let delta):
-                            accReasoning += delta
+                    case .thoughtDelta(let delta):
+                        acc.appendReasoning(delta)
+                        let snap = acc.snapshot()
+                        Task { @MainActor [weak self] in
+                            guard let self, self.generationMessageId == msgId else { return }
                             self.updateAssistantMessage(
-                                sessionId: sessionId, msgId: msgId, content: accContent, reasoning: accReasoning,
-                                wallSec: elapsed, tokens: totalTok, badge: badge
+                                sessionId: sessionId, msgId: msgId, content: snap.content, reasoning: snap.reasoning,
+                                wallSec: elapsed, tokens: snap.totalTokens, badge: snap.badge
                             )
+                        }
 
-                        case .messageDelta(let delta):
-                            accContent += delta
+                    case .messageDelta(let delta):
+                        acc.appendContent(delta)
+                        let snap = acc.snapshot()
+                        Task { @MainActor [weak self] in
+                            guard let self, self.generationMessageId == msgId else { return }
                             self.updateAssistantMessage(
-                                sessionId: sessionId, msgId: msgId, content: accContent, reasoning: accReasoning,
-                                wallSec: elapsed, tokens: totalTok, badge: badge
+                                sessionId: sessionId, msgId: msgId, content: snap.content, reasoning: snap.reasoning,
+                                wallSec: elapsed, tokens: snap.totalTokens, badge: snap.badge
                             )
+                        }
 
-                        case .toolCall(_, let name, let title, _, let status, let paths):
-                            let shortPath = paths.first.map { URL(fileURLWithPath: $0).lastPathComponent }
-                            let targetSuffix = shortPath.map { " → \($0)" } ?? ""
-                            let label: String
+                    case .toolCall(_, let name, let title, _, let status, let paths):
+                        let shortPath = paths.first.map { URL(fileURLWithPath: $0).lastPathComponent }
+                        let targetSuffix = shortPath.map { " → \($0)" } ?? ""
+                        let label: String
+                        if status == "completed" {
+                            label = "✓ \(name): \(title)\(targetSuffix)"
+                        } else if status == "failed" {
+                            label = "✗ \(name): \(title)\(targetSuffix)"
+                        } else {
+                            label = "⚙︎ \(name): \(title)\(targetSuffix)"
+                        }
+                        Task { @MainActor [weak self] in
+                            guard let self, self.generationMessageId == msgId else { return }
                             if status == "completed" {
-                                label = "✓ \(name): \(title)\(targetSuffix)"
                                 self.workspaceWatcher?.scanNow()
-                            } else if status == "failed" {
-                                label = "✗ \(name): \(title)\(targetSuffix)"
-                            } else {
-                                label = "⚙︎ \(name): \(title)\(targetSuffix)"
                             }
                             self.appendDeliberation(
                                 sessionId: sessionId,
                                 msgId: msgId,
                                 step: DeliberationStep(timestamp: elapsed, label: label, kind: "progress")
                             )
-
-                        case .usage(let used, _):
-                            totalTok = used
-
-                        case .completed(let reason, let tot, _, _, let cached):
-                            stopReason = reason
-                            if let tot { totalTok = tot }
-                            if let cached, cached > 0 {
-                                badge = "\(backend.shortBadge) · KV \(cached / 1000)k"
-                            }
                         }
+
+                    case .usage(let used, _):
+                        acc.setUsage(used)
+
+                    case .completed(let reason, let tot, _, _, let cached):
+                        acc.recordCompleted(reason: reason, total: tot, cached: cached, backendBadge: backend.shortBadge)
                     }
                 }
 
                 try Task.checkCancellation()
                 self.workspaceWatcher?.scanNow()
-                try? await Task.sleep(nanoseconds: 250_000_000)
 
+                let finalSnap = acc.snapshot()
                 let finalElapsed = Date().timeIntervalSince(t0)
-                let (cleanedText, generatedImgs) = Self.extractInlineDataImages(from: accContent)
+                let (cleanedText, generatedImgs) = Self.extractInlineDataImages(from: finalSnap.content)
                 self.updateAssistantMessage(
                     sessionId: sessionId,
                     msgId: msgId,
-                    content: generatedImgs.isEmpty ? accContent : cleanedText,
-                    reasoning: accReasoning,
+                    content: generatedImgs.isEmpty ? finalSnap.content : cleanedText,
+                    reasoning: finalSnap.reasoning,
                     wallSec: finalElapsed,
-                    tokens: totalTok,
-                    badge: badge,
-                    finishReason: stopReason,
+                    tokens: finalSnap.totalTokens,
+                    badge: finalSnap.badge,
+                    finishReason: finalSnap.stopReason,
                     images: generatedImgs.isEmpty ? nil : generatedImgs
                 )
 
                 if let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }),
                    let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }),
                    self.sessions[sIdx].messages[mIdx].artifactId == nil,
-                   let extracted = Self.extractArtifact(from: accContent, prompt: prompt) {
+                   let extracted = Self.extractArtifact(from: finalSnap.content, prompt: prompt) {
                     if let reg = self.registerArtifact(extracted, sessionId: sessionId, forMessage: msgId),
                        let aIdx = self.sessions[sIdx].artifacts.firstIndex(where: { $0.id == reg.id }) {
                         let dst = self.ensureActiveArtifactOnWorkspaceDisk(sessionId: sessionId, artifact: reg)
@@ -453,13 +565,14 @@ extension StackController {
                 }
             } catch {
                 if !Task.isCancelled {
+                    let errSnap = acc.snapshot()
                     self.updateAssistantMessage(
                         sessionId: sessionId,
                         msgId: msgId,
                         content: "Error en el harness \(backend.title): \(error.localizedDescription)\n\nVerifica que el motor ApexSwarm (`\(self.proxyBaseURL)`) esté activo.",
-                        reasoning: accReasoning,
+                        reasoning: errSnap.reasoning,
                         wallSec: Date().timeIntervalSince(t0),
-                        tokens: totalTok,
+                        tokens: errSnap.totalTokens,
                         badge: "error"
                     )
                 }

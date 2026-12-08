@@ -209,7 +209,10 @@ struct TelemetryDashboardView: View {
     // MARK: - Level 2 Technical Drill-Down (Tonal Blues/Slates)
 
     private var gpuLaneHeatmapCard: some View {
-        let lanesBySlot = Dictionary(uniqueKeysWithValues: (telemetry.snapshot?.detail.lanes ?? []).map { ($0.slot, $0) })
+        let lanesBySlot = Dictionary(
+            (telemetry.snapshot?.detail.lanes ?? []).map { ($0.slot, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         let maxSlots = max(0, telemetry.snapshot?.unified.max_lanes ?? 0)
         let cols = Array(repeating: GridItem(.flexible(), spacing: 4), count: max(1, min(16, maxSlots)))
         return ApexCard {

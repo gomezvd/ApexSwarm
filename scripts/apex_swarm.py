@@ -1042,8 +1042,18 @@ class Swarm:
             if eff_budget > 0 and (is_qwen_target or "exl3" in tm_low or caps.get("thinking_budget")):
                 req["thinking_budget"] = eff_budget
             if is_qwen_target:
-                req["top_p"] = 0.95
-                req["top_k"] = 20
+                if "qwen4" in tm_low and (eff == "none" or stage in {"fast_solver", "fast_program", "fast_tir_repair"}):
+                    req["top_p"] = 0.80
+                    req["top_k"] = 20
+                    req.setdefault("presence_penalty", 1.5)
+                    req["chat_template_kwargs"] = {"enable_thinking": False}
+                    req.pop("reasoning_effort", None)
+                    req["thinking_token_budget"] = 0
+                    if stage in {"fast_solver", "fast_program"}:
+                        req["max_tokens"] = min(int(req["max_tokens"]), 3072)
+                else:
+                    req["top_p"] = 0.95
+                    req["top_k"] = 20
             elif ks is not None:
                 req["k_schedule"] = ks
         ep_key = str(target_endpoint or "").rstrip("/")
@@ -1218,7 +1228,7 @@ class Swarm:
                     target_endpoint = self.endpoint
                     target_model = self.model
                     req["model"] = target_model
-                    req["max_tokens"] = min(max_tokens, self.max_tokens_cap)
+                    req["max_tokens"] = min(eff_max_tok, self.max_tokens_cap)
                     req.pop("chat_template_kwargs", None)
                     req["reasoning_effort"] = eff
                     row["specialist"] = False
@@ -2270,6 +2280,7 @@ class Swarm:
             )
 
         prim_family = apex_verify_guards.model_family_key(str(self.model or ""))
+        fast_family = apex_verify_guards.model_family_key(str(self.fast_model or "")) if self.fast_model else prim_family
         spec_family = apex_verify_guards.model_family_key(str(self.specialist_model or "")) if self.specialist_model else prim_family
         cand_family: dict[str, str] = {}
         cand_surprisal: dict[str, float] = {}
@@ -3020,7 +3031,8 @@ class Swarm:
                 _spec_perfect_idx = [i for i in perfect_idx if candidates[i] in specialist_cands]
                 _prim_perfect_idx = [i for i in perfect_idx if candidates[i] not in specialist_cands]
                 _prefer_prim_sa = os.environ.get("APEX_CROSS_FAMILY_PREFER", "specialist").strip().lower() == "primary"
-                if (not _stage_a_high_trunc) and _spec_perfect_idx and _prim_perfect_idx and (len(fast_useful) + len(stdio_public_ex)) >= 3:
+                _true_cross_family_sa = (not is_hybrid_code) or (fast_family != spec_family) or (not self.strict_fast_hit)
+                if (not _stage_a_high_trunc) and _true_cross_family_sa and _spec_perfect_idx and _prim_perfect_idx and (len(fast_useful) + len(stdio_public_ex)) >= 3:
                     _pick_pool_sa = _prim_perfect_idx if _prefer_prim_sa else _spec_perfect_idx
                     best_s = max(_pick_pool_sa, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
                     self.matrix.append(
@@ -3056,7 +3068,8 @@ class Swarm:
                     )
                     return candidates[best_s]
                 _strict_ok = (not self.strict_fast_hit) or any(candidates[i] in cand_non_minimal for i in perfect_idx)
-                if (not _stage_a_high_trunc) and len(fast_useful) >= _min_tests_hit and len(perfect_idx) >= _min_solvers_hit and _strict_ok:
+                _allow_same_fam_fast_close = (not is_hybrid_code) or (not self.strict_fast_hit) or (len(fast_useful) >= 4 and len(perfect_idx) >= 4)
+                if (not _stage_a_high_trunc) and _allow_same_fam_fast_close and len(fast_useful) >= _min_tests_hit and len(perfect_idx) >= _min_solvers_hit and _strict_ok:
                     best_f = max(perfect_idx, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
                     self.matrix.append(
                         dict(
@@ -3198,7 +3211,8 @@ class Swarm:
                     else:
                         cand_trunc[spec_code] = cand_trunc[spec_code] and spec_trunc
                         cand_budget[spec_code] = max(cand_budget[spec_code], 1280)
-                    if s_all_ok and prior_agree:
+                    _true_cross_s1 = (not is_hybrid_code) or (fast_family != spec_family) or (not self.strict_fast_hit)
+                    if s_all_ok and prior_agree and _true_cross_s1:
                         _s1_vec = tuple(bool(ok) for ok, _ in s_checks)
                         self.matrix.append(
                             dict(

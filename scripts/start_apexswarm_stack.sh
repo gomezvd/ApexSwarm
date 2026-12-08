@@ -281,7 +281,7 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
 
   # Free MLX / TensorFold (and Clover if pure splash) backends so GPU RAM stays clean
   if [[ "${APEX_KEEP_OTHER_BACKENDS:-0}" != "1" ]]; then
-    OTHER_PORTS=(18936 18960)
+    OTHER_PORTS=(18936 18960 18970 18962 18964 18895 18939)
     [[ "$ENGINE" == "splash" ]] && OTHER_PORTS+=(18938)
     for p_other in "${OTHER_PORTS[@]}"; do
       stop_worker "$p_other"
@@ -415,12 +415,14 @@ if [[ "$ENGINE" == "clover" || "$ENGINE" == "hybrid" ]]; then
     fi
   fi
 
-  # Free MLX (and Splash if pure clover) backends so GPU RAM stays clean
-  OTHER_CLOVER_PORTS=(18936)
-  [[ "$ENGINE" == "clover" ]] && OTHER_CLOVER_PORTS+=(18888)
-  for p_other in "${OTHER_CLOVER_PORTS[@]}"; do
-    stop_worker "$p_other"
-  done
+  # Free MLX / v5.2 multi-model (and Splash if pure clover) backends so GPU RAM stays clean
+  if [[ "${APEX_KEEP_OTHER_BACKENDS:-0}" != "1" ]]; then
+    OTHER_CLOVER_PORTS=(18936 18960 18970 18962 18964 18895 18939)
+    [[ "$ENGINE" == "clover" ]] && OTHER_CLOVER_PORTS+=(18888)
+    for p_other in "${OTHER_CLOVER_PORTS[@]}"; do
+      stop_worker "$p_other"
+    done
+  fi
 
   if curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" 2>/dev/null | grep -q "$CLOVER_MODEL"; then
     print -r -- "[stack] Backend Kapitsa Fast ($CLOVER_MODEL) already healthy on :$CLOVER_PORT"
@@ -468,9 +470,9 @@ if [[ "$ENGINE" == "mlx" ]]; then
     BACKEND_PY="$PROXY_PY"
   fi
 
-  # Free Splash / Clover / TensorFold backends if running so GPU RAM stays clean
+  # Free Splash / Clover / TensorFold / v5.2 multi-model backends if running so GPU RAM stays clean
   if [[ "${APEX_KEEP_OTHER_BACKENDS:-0}" != "1" ]]; then
-    for p_other in 18888 18938 18960; do
+    for p_other in 18888 18938 18939 18960 18970 18962 18964 18895; do
       stop_worker "$p_other"
     done
   fi
@@ -579,9 +581,9 @@ if [[ "$ENGINE" == "llamacpp" ]]; then
     LLAMA_MMPROJ_ARGS=(--mmproj "$LLAMA_MMPROJ")
   fi
 
-  # Free MLX / Clover / TensorFold backends so unified RAM stays clean
+  # Free MLX / Clover / TensorFold / v5.2 multi-model backends so unified RAM stays clean
   if [[ "${APEX_KEEP_OTHER_BACKENDS:-0}" != "1" ]]; then
-    for p_other in 18936 18938 18960; do
+    for p_other in 18936 18938 18939 18960 18970 18962 18964 18895; do
       stop_worker "$p_other"
     done
   fi
@@ -684,9 +686,9 @@ if [[ "$ENGINE" == "tensorfold" ]]; then
     TF_MEM_PRESSURE="1"
   fi
 
-  # Free Splash / MLX / Clover backends so unified RAM stays clean
+  # Free Splash / MLX / Clover / v5.2 multi-model backends so unified RAM stays clean
   if [[ "${APEX_KEEP_OTHER_BACKENDS:-0}" != "1" ]]; then
-    for p_other in 18888 18936 18938; do
+    for p_other in 18888 18936 18938 18939 18970 18962 18964 18895; do
       stop_worker "$p_other"
     done
   fi
@@ -992,7 +994,66 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     done
   fi
 
-  if ! curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" >/dev/null 2>&1; then
+  # Default-auto Qwen4-35B-A3B UD-Q4_K_XL + RadixArk/DFlash2 via Splash 1.7.7 (APEX_QWEN4_FAST=auto|1|0).
+  # In auto mode, activates automatically whenever Splash 1.7.7 and UD-Q4_K_XL are installed locally
+  # (902 tok/s 8L on 128 GB; ~26 GB PLE-SSD on 48 GB). Set APEX_QWEN4_FAST=0 for instant fallback.
+  QWEN4_FAST_READY="0"
+  QWEN4_PORT="${APEX_QWEN4_PORT:-18970}"
+  QWEN4_MODEL="${APEX_QWEN4_MODEL:-unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL}"
+  QWEN4_MODE="${APEX_QWEN4_FAST:-auto}"
+  if [[ "$QWEN4_MODE" != "0" && "$QWEN4_MODE" != "false" && "$QWEN4_MODE" != "no" ]]; then
+    SPLASH_Q4_RT=""
+    for sq_cand in \
+      "$NEXTLM_CAND/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+      "$DATA_DIR/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+      "$RUNTIME_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26"; do
+      if [[ -x "$sq_cand/engine/splash" && -x "$sq_cand/python/bin/python3" ]]; then
+        SPLASH_Q4_RT="$sq_cand"
+        break
+      fi
+    done
+    if [[ -n "$SPLASH_Q4_RT" ]]; then
+      QWEN4_INSTALLED="0"
+      Q4_LINK="$(cd "$SPLASH_Q4_RT" && "$SPLASH_Q4_RT/python/bin/python3" -m install.models --model "$QWEN4_MODEL" --language-only link 2>/dev/null || true)"
+      [[ -n "$Q4_LINK" && -e "$Q4_LINK" ]] && QWEN4_INSTALLED="1"
+      if curl -fsS -m 2 "http://127.0.0.1:$QWEN4_PORT/v1/models" 2>/dev/null | grep -qi "Qwen4"; then
+        print -r -- "[stack] Qwen4-35B-A3B Fast Backend already healthy on :$QWEN4_PORT"
+        QWEN4_FAST_READY="1"
+      elif [[ "$QWEN4_INSTALLED" == "1" ]]; then
+        prepare_port "$QWEN4_PORT"
+        Q4_CONC="${APEX_QWEN4_LANES:-$(( RAM_GB >= 96 ? 8 : 4 ))}"
+        Q4_CTX="${APEX_QWEN4_CONTEXT:-32768}"
+        if (( RAM_GB >= 96 )); then
+          Q4_HW_ARGS=(--ple-memory off --expert-memory off --activations auto --verify-rows auto --idle-release off)
+        else
+          Q4_HW_ARGS=(--ple-memory 2G --expert-memory off --activations bf16 --verify-rows all --idle-release 12s)
+        fi
+        print -r -- "[stack] Starting Qwen4-35B-A3B Fast Backend via Splash 1.7.7 (${Q4_CONC}L · ctx=${Q4_CTX} · DFlash2 · thinking=off) on :$QWEN4_PORT..."
+        (
+          cd "$SPLASH_Q4_RT" && exec nohup "$SPLASH_Q4_RT/python/bin/python3" -u -m install.launcher serve \
+            --model "$QWEN4_MODEL" --language-only --offline \
+            --host 127.0.0.1 --port "$QWEN4_PORT" \
+            --max-context "$Q4_CTX" --max-concurrent-requests "$Q4_CONC" \
+            --kv-format int8 --state-format bf16 --reasoning-effort none \
+            --max-cache-disk 0 --no-webui "${Q4_HW_ARGS[@]}"
+        ) < /dev/null > "$LOG_DIR/splash-qwen4-$QWEN4_PORT.log" 2>&1 &
+        record_worker "$QWEN4_PORT" "$!"
+        for _ in {1..90}; do
+          if curl -fsS -m 2 "http://127.0.0.1:$QWEN4_PORT/v1/models" 2>/dev/null | grep -qi "Qwen4"; then
+            QWEN4_FAST_READY="1"
+            break
+          fi
+          sleep 1
+        done
+      elif [[ "$QWEN4_MODE" == "1" || "$QWEN4_MODE" == "true" ]]; then
+        print -u2 "[stack] Warning: APEX_QWEN4_FAST=1 requested but ${QWEN4_MODEL} is not installed locally in Splash 1.7.7; falling back to ${CLOVER_MODEL}."
+      fi
+    elif [[ "$QWEN4_MODE" == "1" || "$QWEN4_MODE" == "true" ]]; then
+      print -u2 "[stack] Warning: APEX_QWEN4_FAST=1 requested but Splash 1.7.7 runtime not found; falling back to ${CLOVER_MODEL}."
+    fi
+  fi
+
+  if [[ "$QWEN4_FAST_READY" != "1" ]] && ! curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" >/dev/null 2>&1; then
     KAP_BIN=""
     for kb in "$NEXTLM_CAND/.runtime/kapitsa-0.2.40/bin/kapitsa" "$NEXTLM_CAND/.runtime/kapitsa-0.2.39/bin/kapitsa"; do
       [[ -x "$kb" ]] && KAP_BIN="$kb" && break
@@ -1019,7 +1080,8 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
   fi
 
   # Optional Qwen3.8-Flash-Next 125B-A6B (4bpw Sushi) for 128 GB Max-IQ (specialist) or Council (accent)
-  if [[ "$MODE_128" == "maxiq" || "$MODE_128" == "council" ]] && [[ -x "$SUSHI_BIN" && -d "$FLASH125_MODEL_DIR" ]]; then
+  # Skip auto-launching 64 GB Flash-125B when Qwen4 Triad (80 GB) is active unless APEX_128GB_MODE was set explicitly.
+  if [[ ("$MODE_128" == "maxiq" || "$MODE_128" == "council") && ("$QWEN4_FAST_READY" != "1" || -n "${APEX_128GB_MODE:-}") ]] && [[ -x "$SUSHI_BIN" && -d "$FLASH125_MODEL_DIR" ]]; then
     if ! curl -fsS -m 2 "http://127.0.0.1:$FLASH125_PORT/v1/models" >/dev/null 2>&1; then
       prepare_port "$FLASH125_PORT"
       print -r -- "[stack] Starting Qwen3.8-Flash-Next 125B 4bpw (Sushi MTP) on :$FLASH125_PORT..."
@@ -1037,14 +1099,23 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
   export APEX_MAX_CONTEXT="$TF_CTX"
   export APEX_SPECIALIST_MAX_CONTEXT="$SPEC_CTX"
   export APEX_V4_ENABLED="${APEX_V4_ENABLED:-1}"
-  export APEX_FAST_SWARM_ALLOW="${APEX_FAST_SWARM_ALLOW:-0}"
+  if [[ "$QWEN4_FAST_READY" == "1" ]]; then
+    export APEX_FAST_SWARM_ALLOW="${APEX_FAST_SWARM_ALLOW:-1}"
+    export APEX_AGGRESSIVE_CASCADE_EXIT="${APEX_AGGRESSIVE_CASCADE_EXIT:-0}"
+    FAST_BACKEND_ARGS=(--fast-backend-url "http://127.0.0.1:$QWEN4_PORT" --fast-backend-model "$QWEN4_MODEL")
+  else
+    export APEX_FAST_SWARM_ALLOW="${APEX_FAST_SWARM_ALLOW:-0}"
+    FAST_BACKEND_ARGS=(--fast-backend-url "http://127.0.0.1:$CLOVER_PORT" --fast-backend-model "$CLOVER_MODEL")
+  fi
   export APEX_TURBO_DIRECT_PRIMARY="${APEX_TURBO_DIRECT_PRIMARY:-1}"
-  if (( RAM_GB >= 96 )); then
+  if [[ "$QWEN4_FAST_READY" == "1" ]]; then
+    # Zero-GPU-Contention sequential waves: avoids 4x Metal bandwidth thrashing across 3 co-resident models
+    export APEX_PARALLEL_SPECIALIST="${APEX_PARALLEL_SPECIALIST:-0}"
+  elif (( RAM_GB >= 96 )); then
     export APEX_PARALLEL_SPECIALIST="${APEX_PARALLEL_SPECIALIST:-1}"
   else
     export APEX_PARALLEL_SPECIALIST="${APEX_PARALLEL_SPECIALIST:-0}"
   fi
-  FAST_BACKEND_ARGS=(--fast-backend-url "http://127.0.0.1:$CLOVER_PORT" --fast-backend-model "$CLOVER_MODEL")
   if [[ "$MODE_128" == "maxiq" ]] && curl -fsS -m 2 "http://127.0.0.1:$FLASH125_PORT/v1/models" >/dev/null 2>&1; then
     export APEX_SPECIALIST_MAX_CONTEXT="65536"
     SPECIALIST_BACKEND_ARGS=(--specialist-backend-url "http://127.0.0.1:$FLASH125_PORT" --specialist-backend-model "$FLASH125_MODEL")
@@ -1073,8 +1144,54 @@ fi
 [[ -n "${APEX_JEV_POLICY:-}" ]] && JEV_ROUTER_ARGS+=(--jev-policy "$APEX_JEV_POLICY")
 [[ -n "${APEX_JEV_MODE:-}" ]] && JEV_ROUTER_ARGS+=(--jev-mode "$APEX_JEV_MODE")
 
-# Always ensure proxy points to the chosen backend engine/port
-if curl -fsS -m 2 "http://127.0.0.1:$PROXY_PORT/health" 2>/dev/null | grep -q "\"backend_engine\":\"$PROXY_ENGINE_ARG\""; then
+# Extract expected auxiliary backend URLs & runtime profile for strict proxy reuse check
+EXPECTED_FAST_URL=""
+EXPECTED_SPEC_URL=""
+EXPECTED_ACCENT_URL=""
+(( ${#FAST_BACKEND_ARGS[@]} >= 2 )) && EXPECTED_FAST_URL="${FAST_BACKEND_ARGS[2]}"
+(( ${#SPECIALIST_BACKEND_ARGS[@]} >= 2 )) && EXPECTED_SPEC_URL="${SPECIALIST_BACKEND_ARGS[2]}"
+(( ${#ACCENT_BACKEND_ARGS[@]} >= 2 )) && EXPECTED_ACCENT_URL="${ACCENT_BACKEND_ARGS[2]}"
+export APEX_ACTIVE_QWEN4_FAST="${QWEN4_MODE:-${APEX_QWEN4_FAST:-auto}}"
+export APEX_ACTIVE_128GB_MODE="${MODE_128:-${APEX_128GB_MODE:-}}"
+
+proxy_matches_config() {
+  local health_json
+  health_json="$(curl -fsS -m 2 "http://127.0.0.1:$PROXY_PORT/health" 2>/dev/null || true)"
+  [[ -n "$health_json" ]] || return 1
+  "$PROXY_PY" - "$health_json"     "$PROXY_ENGINE_ARG" "http://127.0.0.1:$BACKEND_PORT" "$BACKEND_MODEL"     "$EXPECTED_FAST_URL" "$EXPECTED_SPEC_URL" "$EXPECTED_ACCENT_URL"     "$DEEP_LANES" "$TOOL_LANES" "${ECO_MODE:-0}"     "$APEX_ACTIVE_QWEN4_FAST" "$APEX_ACTIVE_128GB_MODE" <<'CHK_PY'
+import json, sys
+try:
+    h = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(1)
+(
+    exp_eng, exp_url, exp_model,
+    exp_fast, exp_spec, exp_acc,
+    exp_deep, exp_tool, exp_eco,
+    exp_qwen4, exp_mode128,
+) = sys.argv[2:13]
+rc = h.get("runtime_config") or {}
+def norm_url(v):
+    return str(v or "").rstrip("/")
+ok = (
+    str(h.get("backend_engine") or "") == exp_eng
+    and norm_url(h.get("backend_url")) == norm_url(exp_url)
+    and str(h.get("backend_model") or "") == exp_model
+    and norm_url(rc.get("fast_backend_url")) == norm_url(exp_fast)
+    and norm_url(rc.get("specialist_backend_url")) == norm_url(exp_spec)
+    and norm_url(rc.get("accent_backend_url")) == norm_url(exp_acc)
+    and int(rc.get("deep_lanes") or -1) == int(exp_deep)
+    and int(rc.get("tool_lanes") or -1) == int(exp_tool)
+    and bool(rc.get("eco_mode")) == (exp_eco in ("1", "true", "yes"))
+    and str(rc.get("qwen4_fast") or "") == exp_qwen4
+    and str(rc.get("mode_128") or "") == exp_mode128
+)
+sys.exit(0 if ok else 1)
+CHK_PY
+}
+
+# Always ensure proxy points to the exact chosen engine, URLs, lanes, eco mode & v5.2 profile
+if proxy_matches_config; then
   print -r -- "[stack] ApexSwarm proxy already healthy on :$PROXY_PORT -> :$BACKEND_PORT ($ENGINE)"
 else
   prepare_port "$PROXY_PORT"

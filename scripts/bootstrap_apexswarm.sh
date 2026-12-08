@@ -174,7 +174,7 @@ case "${REQUESTED_PROFILE:l}" in
     fi
     ;;
   *)
-    print -u2 "Error: perfil desconocido '$REQUESTED_PROFILE' (usa auto, exl3, nvfp4, gguf_gsq_iq3s o gguf_gsq_q2)"
+    print -u2 "Error: perfil desconocido '$REQUESTED_PROFILE' (usa auto, 48gb_v52, 128gb_maxiq, 128gb_turbo, 128gb_council, exl3, nvfp4, gguf_gsq_iq3s o gguf_gsq_q2)"
     exit 2
     ;;
 esac
@@ -274,14 +274,47 @@ find_proxy_py() {
   return 1
 }
 
+is_exl3_profile() {
+  [[ "$MODEL_PROFILE" == "exl3" || "$MODEL_PROFILE" == "128gb_turbo" || "$ENGINE_PROFILE" == "tensorfold" ]]
+}
+
+is_nvfp4_profile() {
+  [[ "$MODEL_PROFILE" == "nvfp4" || "$MODEL_PROFILE" == "48gb_v52" || "$MODEL_PROFILE" == "128gb_maxiq" || "$MODEL_PROFILE" == "128gb_council" ]]
+}
+
+find_qwen27_dir() {
+  local cands=(
+    "$DATA_DIR/models/qwen38-27b-4bit"
+    "$RUNTIME_ROOT/models/Qwen3.8-27B-4bit"
+    "$HOME/next-lm_v1.0/models/Qwen3.8-27B-4bit"
+    "$HOME/next-lm_v1.0/output/mtplx/models/Qwen3.8-27B-Q4G64-NextLM"
+    "$HOME/Library/Application Support/Splash/models/mlx-community/Qwen3.8-27B-4bit"
+  )
+  for d in "${cands[@]}"; do
+    if [[ -d "$d" && -f "$d/config.json" ]]; then
+      print -r -- "$d"
+      return 0
+    fi
+  done
+  local hf_snap
+  hf_snap="$(ls -d "$HOME"/.cache/huggingface/hub/models--mlx-community--Qwen3.8-27B-4bit/snapshots/* 2>/dev/null | tail -n 1 || true)"
+  if [[ -n "$hf_snap" && -f "$hf_snap/config.json" ]]; then
+    print -r -- "$hf_snap"
+    return 0
+  fi
+  return 1
+}
+
 find_model_dir() {
-  if [[ "$MODEL_PROFILE" == "exl3" ]]; then
+  if is_exl3_profile; then
     find_exl3_model_dir
     return $?
-  elif [[ "$MODEL_PROFILE" == "nvfp4" ]]; then
+  elif is_nvfp4_profile; then
     local cands=(
       "$DATA_DIR/models/inkling-2-mini-nvfp4"
       "$HOME/.cache/kapitsa/models/inkling-2-mini-nvfp4"
+      "$RUNTIME_ROOT/models/Inkling-2-Mini"
+      "$HOME/next-lm_v1.0/models/Inkling-2-Mini"
     )
     for d in "${cands[@]}"; do
       if [[ -f "$d/config.json" ]] && (ls "$d"/*.safetensors >/dev/null 2>&1); then
@@ -297,6 +330,7 @@ find_model_dir() {
     fi
     return 1
   else
+    [[ -n "$GGUF_FILE" ]] || return 1
     local gdir="$DATA_DIR/models/inkling-2-mini-${MODEL_PROFILE}"
     if [[ -f "$gdir/$GGUF_FILE" && -f "$gdir/$GGUF_MMPROJ" ]]; then
       print -r -- "$gdir/$GGUF_FILE"
@@ -307,7 +341,7 @@ find_model_dir() {
 }
 
 find_draft_dir() {
-  if [[ "$MODEL_PROFILE" == "exl3" ]]; then
+  if is_exl3_profile; then
     local exl_dir
     exl_dir="$(find_exl3_model_dir || true)"
     if [[ -n "$exl_dir" && -f "$exl_dir/dflash2/model.safetensors" ]]; then
@@ -350,6 +384,7 @@ if [[ "$MODE" == "--check" ]]; then
   PROXY_PY="$(find_proxy_py || true)"
   MODEL_DIR="$(find_model_dir || true)"
   DRAFT_DIR="$(find_draft_dir || true)"
+  SPEC_DIR="$(find_qwen27_dir || true)"
   FREE_GB="$(free_disk_gb)"
 
   SPLASH_OK=false;     [[ -n "$SPLASH_DIR" ]] && SPLASH_OK=true
@@ -358,6 +393,7 @@ if [[ "$MODE" == "--check" ]]; then
   VENV_OK=false;       [[ -n "$PROXY_PY" ]] && VENV_OK=true
   MODEL_OK=false;      [[ -n "$MODEL_DIR" ]] && MODEL_OK=true
   DRAFT_OK=false;      [[ -n "$DRAFT_DIR" ]] && DRAFT_OK=true
+  SPEC_OK=false;       [[ -n "$SPEC_DIR" ]] && SPEC_OK=true
   if [[ "$ENGINE_PROFILE" == "tensorfold" ]]; then
     ENGINE_OK="$TENSORFOLD_OK"
   else
@@ -365,15 +401,17 @@ if [[ "$MODE" == "--check" ]]; then
   fi
   READY=false
   if [[ "$ENGINE_OK" == true && "$VENV_OK" == true && "$MODEL_OK" == true && "$DRAFT_OK" == true ]]; then
-    READY=true
+    if [[ "$INSTALL_QWEN27_SPEC" != "1" || "$SPEC_OK" == true ]]; then
+      READY=true
+    fi
   fi
 
-  printf '{"ready":%s,"splash_ok":%s,"engine_ok":%s,"tensorfold_ok":%s,"exl3_model_ok":%s,"venv_ok":%s,"model_ok":%s,"draft_ok":%s,"free_gb":%s,"ram_gb":%s,"required_disk_gb":%s,"recommended_eco":%s,"engine_profile":"%s","model_profile":"%s","model_label":"%s","model_source":"%s","splash_dir":"%s","tensorfold_bin":"%s","exl3_model_dir":"%s","proxy_py":"%s","model_dir":"%s","draft_dir":"%s","data_dir":"%s"}\n' \
-    "$READY" "$SPLASH_OK" "$ENGINE_OK" "$TENSORFOLD_OK" "$EXL3_MODEL_OK" "$VENV_OK" "$MODEL_OK" "$DRAFT_OK" "$FREE_GB" \
+  printf '{"ready":%s,"splash_ok":%s,"engine_ok":%s,"tensorfold_ok":%s,"exl3_model_ok":%s,"venv_ok":%s,"model_ok":%s,"draft_ok":%s,"specialist_ok":%s,"free_gb":%s,"ram_gb":%s,"required_disk_gb":%s,"recommended_eco":%s,"engine_profile":"%s","model_profile":"%s","model_label":"%s","model_source":"%s","splash_dir":"%s","tensorfold_bin":"%s","exl3_model_dir":"%s","proxy_py":"%s","model_dir":"%s","draft_dir":"%s","specialist_dir":"%s","data_dir":"%s"}\n' \
+    "$READY" "$SPLASH_OK" "$ENGINE_OK" "$TENSORFOLD_OK" "$EXL3_MODEL_OK" "$VENV_OK" "$MODEL_OK" "$DRAFT_OK" "$SPEC_OK" "$FREE_GB" \
     "$RAM_GB" "$REQUIRED_DISK_GB" "$RECOMMENDED_ECO" \
     "$(json_escape "$ENGINE_PROFILE")" "$(json_escape "$MODEL_PROFILE")" "$(json_escape "$MODEL_LABEL")" "$(json_escape "$MODEL_SOURCE")" \
     "$(json_escape "$SPLASH_DIR")" "$(json_escape "$TENSORFOLD_BIN")" "$(json_escape "$EXL3_MODEL_DIR")" "$(json_escape "$PROXY_PY")" \
-    "$(json_escape "$MODEL_DIR")" "$(json_escape "$DRAFT_DIR")" \
+    "$(json_escape "$MODEL_DIR")" "$(json_escape "$DRAFT_DIR")" "$(json_escape "$SPEC_DIR")" \
     "$(json_escape "$DATA_DIR")"
   exit 0
 fi
@@ -384,7 +422,7 @@ emit_progress() {
 
 emit_progress 2 "Detectado Mac con ${RAM_GB} GB RAM · perfil ${MODEL_PROFILE} (${ENGINE_PROFILE})..."
 
-if [[ "$MODEL_PROFILE" == "exl3" ]]; then
+if is_exl3_profile; then
   # 1. TensorFold PR5610 (inkling2-exl3 native Metal 4 NAX / Metal 3 engine)
   TENSORFOLD_BIN="$(find_tensorfold_bin || true)"
   TARGET_TF_DIR="$DATA_DIR/runtime/tensorfold-inkling2-exl3"
@@ -496,7 +534,24 @@ EXL3_PY
     print -u2 "Error: falta dflash2/model.safetensors dentro de $MODEL_DIR"
     exit 1
   fi
-  emit_progress 100 "Instalación EXL3 completada (${RAM_GB} GB RAM · TensorFold PR5610 · 8L rápido)."
+
+  # 4. Optional Cross-Family Specialist (Qwen3.8-27B Q4/G64 + DFlash2) for 128gb_turbo
+  if [[ "$INSTALL_QWEN27_SPEC" == "1" ]]; then
+    if [[ -n "$(find_qwen27_dir || true)" ]]; then
+      emit_progress 98 "Especialista Qwen3.8-27B Q4/G64 ya disponible."
+    else
+      emit_progress 94 "Descargando especialista inter-familia Qwen3.8-27B-4bit + DFlash2..."
+      "$DL_PY" -u - "$QWEN27_REPO" "$QWEN27_DRAFT_REPO" <<'SPEC_PY'
+import sys
+from huggingface_hub import snapshot_download
+for repo in sys.argv[1:]:
+    print(f"[download] Fetching {repo} -> Hugging Face cache", flush=True)
+    snapshot_download(repo_id=repo, max_workers=4)
+print("[download] Specialist Qwen3.8-27B + DFlash2 ready", flush=True)
+SPEC_PY
+    fi
+  fi
+  emit_progress 100 "Instalación EXL3 completada (${RAM_GB} GB RAM · perfil ${MODEL_PROFILE} · TensorFold PR5610)."
   exit 0
 fi
 
@@ -541,7 +596,7 @@ fi
 # 3. Model selected automatically for this Mac's unified memory
 MODEL_DIR="$(find_model_dir || true)"
 if [[ -z "$MODEL_DIR" ]]; then
-  if [[ "$MODEL_PROFILE" == "nvfp4" ]]; then
+  if is_nvfp4_profile; then
     emit_progress 35 "Descargando Inkling-2-Mini NVFP4 + Visión (~20.0 GB, resumible)..."
     TARGET_MODEL="$DATA_DIR/models/inkling-2-mini-nvfp4"
     mkdir -p "$TARGET_MODEL"
@@ -555,6 +610,10 @@ print(f"[download] Completed {repo}", flush=True)
 PY
     MODEL_DIR="$TARGET_MODEL"
   else
+    if [[ -z "$GGUF_FILE" ]]; then
+      print -u2 "Error: perfil ${MODEL_PROFILE} no define GGUF_FILE válido para descarga GGUF."
+      exit 1
+    fi
     emit_progress 35 "Descargando ${MODEL_LABEL} (resumible)..."
     TARGET_MODEL="$DATA_DIR/models/inkling-2-mini-${MODEL_PROFILE}"
     mkdir -p "$TARGET_MODEL"
@@ -594,7 +653,7 @@ fi
 
 # 5. Optional Cross-Family Specialist (Qwen3.8-27B Q4/G64 + DFlash2) for v5.2 multi-model profiles
 if [[ "$INSTALL_QWEN27_SPEC" == "1" ]]; then
-  if ls -d "$HOME"/.cache/huggingface/hub/models--mlx-community--Qwen3.8-27B-4bit/snapshots/* >/dev/null 2>&1 || [[ -d "$DATA_DIR/models/qwen38-27b-4bit" ]]; then
+  if [[ -n "$(find_qwen27_dir || true)" ]]; then
     emit_progress 98 "Especialista Qwen3.8-27B Q4/G64 ya disponible."
   else
     emit_progress 96 "Descargando especialista inter-familia Qwen3.8-27B-4bit + DFlash2..."

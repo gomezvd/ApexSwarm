@@ -15,10 +15,13 @@ from __future__ import annotations
 import sys
 
 import asyncio
+import atexit
 import base64
+import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import io
+import os
 from pathlib import Path
 import re
 import time
@@ -47,10 +50,10 @@ _MAX_CAPTURED_ERRORS = 12
 _MAX_ERROR_CHARS = 1200
 
 _DEFAULT_THREE_JS_PATHS = (
+    Path(__file__).resolve().parents[1] / "assets" / "webgl" / "three-r160" / "three.min.js",
     Path(__file__).resolve().parents[2] / "assets" / "webgl" / "three-r160" / "three.min.js",
     Path.home() / "Documents" / "next-lm_v1.0" / "assets" / "webgl" / "three-r160" / "three.min.js",
     Path.home() / "next-lm_v1.0" / "assets" / "webgl" / "three-r160" / "three.min.js",
-    Path("/Users/gomezvd/next-lm_v1.0/assets/webgl/three-r160/three.min.js"),
 )
 _CACHED_THREE_JS_BYTES: bytes | None = None
 _THREE_JS_PROBED: bool = False
@@ -72,6 +75,8 @@ class PlaytestReport:
     frame_t1_b64: str = ""
     elapsed_ms: float = 0.0
     error: str = ""
+    canvas_non_zero_px: int = 0
+    canvas_moved: bool = False
 
 
 def playtest_to_compact_dict(report: PlaytestReport) -> dict[str, Any]:
@@ -87,6 +92,8 @@ def playtest_to_compact_dict(report: PlaytestReport) -> dict[str, Any]:
         "dom_summary": str(report.dom_summary),
         "elapsed_ms": float(report.elapsed_ms),
         "error": str(report.error),
+        "canvas_non_zero_px": int(report.canvas_non_zero_px),
+        "canvas_moved": bool(report.canvas_moved),
     }
 
 
@@ -391,6 +398,138 @@ _POST_PLAYTEST_TELEMETRY_JS = """
 """
 
 
+
+_WARM_PW_BY_LOOP: dict[int, tuple[Any, Any]] = {}
+_WARM_PW_LOOPS: dict[int, weakref.ReferenceType[asyncio.AbstractEventLoop]] = {}
+_WARM_PW_LOCKS: dict[int, asyncio.Lock] = {}
+
+
+def _prune_closed_warm_loops() -> None:
+    """Drop cached entries whose event loop has already been closed or garbage-collected."""
+    for lid in list(_WARM_PW_BY_LOOP.keys()):
+        ref = _WARM_PW_LOOPS.get(lid)
+        lp = ref() if ref is not None else None
+        if lp is None or lp.is_closed():
+            _WARM_PW_BY_LOOP.pop(lid, None)
+            _WARM_PW_LOOPS.pop(lid, None)
+            _WARM_PW_LOCKS.pop(lid, None)
+
+
+async def close_warm_browsers(loop_id: int | None = None) -> None:
+    """Cleanly close cached warm Chromium browser(s) and stop Playwright driver(s)."""
+    targets = [loop_id] if loop_id is not None else list(_WARM_PW_BY_LOOP.keys())
+    for lid in targets:
+        entry = _WARM_PW_BY_LOOP.pop(lid, None)
+        _WARM_PW_LOOPS.pop(lid, None)
+        _WARM_PW_LOCKS.pop(lid, None)
+        if entry is None:
+            continue
+        pw, br = entry
+        try:
+            await asyncio.wait_for(br.close(), timeout=2.0)
+        except Exception:
+            pass
+        try:
+            await asyncio.wait_for(pw.stop(), timeout=2.0)
+        except Exception:
+            pass
+
+
+def _shutdown_warm_browsers_atexit() -> None:
+    """Best-effort interpreter-exit cleanup so warm Chromium processes never leak."""
+    entries = list(_WARM_PW_BY_LOOP.items())
+    _WARM_PW_BY_LOOP.clear()
+    _WARM_PW_LOOPS.clear()
+    _WARM_PW_LOCKS.clear()
+    for _lid, (pw, br) in entries:
+        try:
+            loop = asyncio.new_event_loop()
+            try:
+                loop.run_until_complete(asyncio.wait_for(br.close(), timeout=1.5))
+            except Exception:
+                pass
+            try:
+                loop.run_until_complete(asyncio.wait_for(pw.stop(), timeout=1.5))
+            except Exception:
+                pass
+            finally:
+                loop.close()
+        except Exception:
+            pass
+
+
+atexit.register(_shutdown_warm_browsers_atexit)
+
+_CANVAS_SNAP_JS = """
+() => {
+    const all = Array.from(document.querySelectorAll('canvas'));
+    let c = null, bestA = -1;
+    for (const el of all) {
+        const a = (el.width || 0) * (el.height || 0);
+        if (a > bestA) { bestA = a; c = el; }
+    }
+    if (!c) return { has: false, nz: 0, sig: '' };
+    try {
+        const ctx = c.getContext('2d');
+        if (ctx && c.width > 0 && c.height > 0) {
+            const w = Math.min(c.width, 320);
+            const h = Math.min(c.height, 320);
+            const d = ctx.getImageData(0, 0, w, h).data;
+            let nz = 0, sum = 0;
+            for (let i = 0; i < d.length; i += 16) {
+                const v = d[i] + d[i + 1] + d[i + 2];
+                if (v > 20) nz++;
+                sum += v;
+            }
+            return { has: true, nz, sum, sig: c.toDataURL().slice(0, 1800) };
+        }
+        return { has: true, nz: c.width * c.height > 0 ? 1 : 0, sum: 0, sig: c.toDataURL().slice(0, 1800) };
+    } catch (_e) {
+        return { has: true, nz: 0, sum: 0, sig: '' };
+    }
+}
+"""
+
+
+async def _acquire_warm_browser(async_playwright: Any) -> Any | None:
+    """Return a cached warm Chromium browser for the current event loop (cuts ~2.5s cold-start)."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    if os.environ.get("APEX_PLAYTEST_WARM_BROWSER", "1").strip().lower() in ("0", "false", "no"):
+        return None
+    _prune_closed_warm_loops()
+    running_loop = asyncio.get_running_loop()
+    if running_loop.is_closed():
+        return None
+    loop_id = id(running_loop)
+    lock = _WARM_PW_LOCKS.setdefault(loop_id, asyncio.Lock())
+    async with lock:
+        cached = _WARM_PW_BY_LOOP.get(loop_id)
+        if cached is not None:
+            _pw, _br = cached
+            try:
+                if _br.is_connected():
+                    return _br
+            except Exception:
+                pass
+            _WARM_PW_BY_LOOP.pop(loop_id, None)
+            _WARM_PW_LOOPS.pop(loop_id, None)
+            try:
+                await asyncio.wait_for(_pw.stop(), timeout=1.5)
+            except Exception:
+                pass
+        launch_args = (
+            ["--use-gl=angle", "--use-angle=metal", "--enable-webgl", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"]
+            if sys.platform == "darwin"
+            else ["--enable-webgl", "--ignore-gpu-blocklist"]
+        )
+        pw = await async_playwright().start()
+        br = await pw.chromium.launch(headless=True, args=launch_args)
+        _WARM_PW_BY_LOOP[loop_id] = (pw, br)
+        _WARM_PW_LOOPS[loop_id] = weakref.ref(running_loop)
+        return br
+
+
 async def interactive_playtest(
     artifact: str,
     kind: str = "web_app",
@@ -440,10 +579,12 @@ async def interactive_playtest(
     }
 
     async def _run() -> PlaytestReport:
-        pw = await async_playwright().start()
-        resources["pw"] = pw
-        browser = await pw.chromium.launch(headless=True, args=(["--use-gl=angle", "--use-angle=metal", "--enable-webgl", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"] if sys.platform == "darwin" else ["--enable-webgl", "--ignore-gpu-blocklist"]))
-        resources["browser"] = browser
+        browser = await _acquire_warm_browser(async_playwright)
+        if browser is None:
+            pw = await async_playwright().start()
+            resources["pw"] = pw
+            browser = await pw.chromium.launch(headless=True, args=(["--use-gl=angle", "--use-angle=metal", "--enable-webgl", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"] if sys.platform == "darwin" else ["--enable-webgl", "--ignore-gpu-blocklist"]))
+            resources["browser"] = browser
         context = await browser.new_context(
             viewport={"width": width, "height": height},
             device_scale_factor=1,
@@ -500,12 +641,23 @@ async def interactive_playtest(
 
         rem = max(0.5, deadline - time.perf_counter())
         content_timeout_ms = int(min(rem * 0.45, 4.5) * 1000)
-        try:
-            await page.set_content(html, wait_until="domcontentloaded", timeout=max(500, content_timeout_ms))
-        except Exception as exc:
-            exc_name = type(exc).__name__
-            if "Timeout" not in exc_name and "timeout" not in str(exc).lower():
-                raise
+        _loaded_via_origin = False
+        if not os.environ.get("PYTEST_CURRENT_TEST") and hasattr(page, "goto"):
+            try:
+                async def _serve_apex_doc(route: Any) -> None:
+                    await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
+                await page.route("http://apex.local/index.html", _serve_apex_doc)
+                await page.goto("http://apex.local/index.html", wait_until="domcontentloaded", timeout=max(500, content_timeout_ms))
+                _loaded_via_origin = True
+            except Exception:
+                _loaded_via_origin = False
+        if not _loaded_via_origin:
+            try:
+                await page.set_content(html, wait_until="domcontentloaded", timeout=max(500, content_timeout_ms))
+            except Exception as exc:
+                exc_name = type(exc).__name__
+                if "Timeout" not in exc_name and "timeout" not in str(exc).lower():
+                    raise
 
         # Phase 1: Wait 500ms + 2 requestAnimationFrame ticks, then capture frame_t0
         wait_t0_ms = int(min(500.0, max(100.0, (deadline - time.perf_counter()) * 350.0)))
@@ -518,6 +670,13 @@ async def interactive_playtest(
 
         shot_timeout_ms = int(max(600.0, min(2500.0, (deadline - time.perf_counter()) * 1000.0)))
         t0_bytes: bytes = await page.screenshot(type="jpeg", quality=80, timeout=shot_timeout_ms)
+        canvas_snap0: dict[str, Any] = {}
+        try:
+            _cs0 = await page.evaluate(_CANVAS_SNAP_JS)
+            if isinstance(_cs0, dict):
+                canvas_snap0 = _cs0
+        except Exception:
+            pass
 
         # Phase 2: Simulate real player / user interaction
         try:
@@ -608,11 +767,26 @@ async def interactive_playtest(
 
         shot1_timeout_ms = int(max(600.0, min(2500.0, (deadline - time.perf_counter() + 0.5) * 1000.0)))
         t1_bytes: bytes = await page.screenshot(type="jpeg", quality=80, timeout=shot1_timeout_ms)
+        canvas_snap1: dict[str, Any] = {}
+        try:
+            _cs1 = await page.evaluate(_CANVAS_SNAP_JS)
+            if isinstance(_cs1, dict):
+                canvas_snap1 = _cs1
+        except Exception:
+            pass
 
         is_blank, frame_delta, color_std = _compute_frames_metrics(t0_bytes, t1_bytes)
         t0_b64 = base64.b64encode(t0_bytes).decode("ascii") if t0_bytes else ""
         t1_b64 = base64.b64encode(t1_bytes).decode("ascii") if t1_bytes else ""
         ok = (not is_blank) and (len(console_errors) == 0) and (len(page_errors) == 0)
+        canvas_nz = int(canvas_snap1.get("nz") or canvas_snap0.get("nz") or 0)
+        canvas_moved = bool(
+            canvas_snap1.get("has")
+            and (
+                (canvas_snap0.get("sig") and canvas_snap1.get("sig") and canvas_snap0.get("sig") != canvas_snap1.get("sig"))
+                or (canvas_snap0.get("sum") is not None and canvas_snap1.get("sum") is not None and canvas_snap0.get("sum") != canvas_snap1.get("sum"))
+            )
+        )
 
         return PlaytestReport(
             ok=ok,
@@ -627,6 +801,8 @@ async def interactive_playtest(
             frame_t1_b64=t1_b64,
             elapsed_ms=_elapsed_ms(),
             error="",
+            canvas_non_zero_px=canvas_nz,
+            canvas_moved=canvas_moved,
         )
 
     try:

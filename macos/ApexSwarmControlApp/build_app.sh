@@ -12,13 +12,28 @@ MODULE_CACHE_DIR="$ROOT_DIR/.build/module-cache"
 mkdir -p "$BUILD_DIR" "$MODULE_CACHE_DIR"
 
 if [[ -z "${SDKROOT:-}" ]]; then
-  if [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
-    export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
-  elif [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk" ]]; then
-    export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk"
-  else
-    export SDKROOT="$(xcrun --show-sdk-path)"
-  fi
+  _pick_working_sdk() {
+    local probe_file="$BUILD_DIR/sdk_probe.swift"
+    printf 'import SwiftUI\nstruct _P: View { @State var x = 0; var body: some View { EmptyView() } }\n' > "$probe_file"
+    local cand chosen=""
+    for cand in \
+      $(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX[0-9]*.sdk 2>/dev/null | sort -Vr) \
+      $(ls -d /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX[0-9]*.sdk 2>/dev/null | sort -Vr) \
+      "$(xcrun --show-sdk-path 2>/dev/null || true)"; do
+      [[ -n "$cand" && -d "$cand" ]] || continue
+      if swiftc -typecheck -sdk "$cand" -target arm64-apple-macosx14.0 "$probe_file" >/dev/null 2>&1; then
+        chosen="$cand"
+        break
+      fi
+    done
+    rm -f "$probe_file"
+    if [[ -n "$chosen" ]]; then
+      echo "$chosen"
+    else
+      xcrun --show-sdk-path
+    fi
+  }
+  export SDKROOT="$(_pick_working_sdk)"
 fi
 
 export CLANG_MODULE_CACHE_PATH="$MODULE_CACHE_DIR"
@@ -26,7 +41,7 @@ export SWIFT_MODULECACHE_PATH="$MODULE_CACHE_DIR"
 
 echo "[build] Compiling ApexSwarmControlApp with swiftc (SDK=$SDKROOT)..."
 swiftc -sdk "$SDKROOT" -target arm64-apple-macosx14.0 -O -parse-as-library \
-  -framework SwiftUI -framework AppKit -framework WebKit \
+  -framework SwiftUI -framework AppKit -framework Foundation -framework WebKit -framework ImageIO -framework UniformTypeIdentifiers \
   "$REPO_ROOT"/macos/Packages/LocalHarnessKit/Sources/LocalHarnessKit/*.swift \
   "$ROOT_DIR"/Sources/ApexSwarmControlApp/*.swift \
   -o "$BUILD_DIR/ApexSwarmControlApp"
@@ -60,12 +75,20 @@ fi
 for f in apex_swarm.py apex_review.py apex_sandbox.py apex_utils.py bootstrap_apexswarm.sh start_apexswarm_stack.sh; do
   cp "$REPO_ROOT/scripts/$f" "$RUNTIME_DST/scripts/$f"
 done
-for lf in swarm_code_utils.py apex_component_swarm.py apex_brute_fuzzer.py apex_verify_guards.py launch_opencode_apexswarm.sh launch_pi_apexswarm.sh launch_omp_apexswarm.sh ialocal_client_runtime.zsh ialocal_client_metadata.py ialocal_omp_config.py; do
+for lf in swarm_code_utils.py apex_component_swarm.py apex_brute_fuzzer.py apex_verify_guards.py apex_patch_swarm.py apex_longctx_swarm.py mflux_server.py launch_opencode_apexswarm.sh launch_pi_apexswarm.sh launch_omp_apexswarm.sh ialocal_client_runtime.zsh ialocal_client_metadata.py ialocal_omp_config.py; do
   if [[ -f "$REPO_ROOT/scripts/$lf" ]]; then
     cp "$REPO_ROOT/scripts/$lf" "$RUNTIME_DST/scripts/$lf"
   fi
 done
-chmod +x "$RUNTIME_DST"/scripts/*.sh "$REPO_ROOT/scripts/bootstrap_apexswarm.sh" "$REPO_ROOT/scripts/start_apexswarm_stack.sh" "$REPO_ROOT/scripts/build_installer_dmg.sh" 2>/dev/null || true
+if [[ -d "$REPO_ROOT/assets/photon_jev" ]]; then
+  mkdir -p "$RUNTIME_DST/assets"
+  rsync -a --exclude='.DS_Store' "$REPO_ROOT/assets/photon_jev" "$RUNTIME_DST/assets/"
+fi
+if [[ -d "$REPO_ROOT/assets/webgl" ]]; then
+  mkdir -p "$RUNTIME_DST/assets"
+  rsync -a --exclude='.DS_Store' "$REPO_ROOT/assets/webgl" "$RUNTIME_DST/assets/"
+fi
+chmod +x "$RUNTIME_DST"/scripts/*.sh 2>/dev/null || true
 chmod +x "$APP_DIR/Contents/MacOS/ApexSwarmControlApp"
 
 # Ad-hoc sign cleanly so macOS launches it without gatekeeper friction

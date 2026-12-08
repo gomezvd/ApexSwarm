@@ -159,9 +159,9 @@ class TestBuildWebCraftGuidance:
         assert "shrine_traditional" in text
         assert "THREE.PMREMGenerator" in text
         assert "scene.environment" in text
-        assert "createRadialGradient" in text
-        assert "55-70%" in text
-        assert 900 <= len(text) <= 2100
+        assert "radial-gradient" in text and "alphaMap" in text
+        assert "ACESFilmicToneMapping" in text
+        assert 900 <= len(text) <= 5500
 
     def test_editorial_and_dashboard_guidance_content(self):
         dash = design_craft.build_web_craft_guidance("Financial analytics dashboard", domain="interactive_app")

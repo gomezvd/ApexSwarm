@@ -43,7 +43,8 @@ def test_is_small_fast_model_distinguishes_profiles():
     assert jev_router.is_small_fast_model("nemotron-labs-dory1.0-4b") is True
     assert jev_router.is_small_fast_model("qwen3.6-35b-a3b") is False
     assert jev_router.is_small_fast_model("clover-35b-a3b") is False
-    assert jev_router.is_small_fast_model("qwen35-9b") is False
+    assert jev_router.is_small_fast_model("qwen35-9b") is True
+    assert jev_router.is_small_fast_model("qwen4-35b-a3b") is False
 
 
 def test_decide_jev_route_three_way_and_policies():
@@ -695,7 +696,8 @@ def test_hybrid_cascade_keeps_strict_gate_by_default():
     sw = _pl.Path(__file__).resolve().parents[1] / "scripts" / "apex_swarm.py"
     srv_src = srv.read_text(encoding="utf-8")
     sw_src = sw.read_text(encoding="utf-8")
-    assert 'strict_fast_hit=(decision.route_mode in ("strong_direct", "hybrid_cascade"))' in srv_src
+    assert "strict_fast_hit=(" in srv_src
+    assert 'else (decision.route_mode in ("strong_direct", "hybrid_cascade"))' in srv_src
     assert "APEX_AGGRESSIVE_CASCADE_EXIT" in srv_src
     assert "APEX_AGGRESSIVE_CASCADE_EXIT" in sw_src
 

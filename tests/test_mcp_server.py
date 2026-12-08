@@ -186,3 +186,38 @@ def test_extract_artifact_code_rejects_image_markdown_when_html_expected(workspa
     assert res["ok"] is False
     assert not out_file.exists()
 
+
+def test_synthesize_artifact_reads_live_workspace_compute_tier(monkeypatch):
+    import shutil
+    from inkling_lab import mcp_server
+
+    ws = Path(__file__).resolve().parents[1] / "output" / "_pytest_mcp_tier_ws"
+    ws.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("APEX_WORKSPACE_DIR", str(ws))
+    monkeypatch.delenv("APEX_COMPUTE_TIER", raising=False)
+    captured = []
+
+    def fake_post(url, payload, timeout=600.0):
+        captured.append(dict(payload))
+        return {
+            "choices": [{"message": {"content": "```html\n<!DOCTYPE html><html><body>ok</body></html>\n```"}}],
+            "x_apex": {"playtest_verified": True},
+        }
+
+    monkeypatch.setattr(mcp_server, "_http_post_json", fake_post)
+    try:
+        for tier, exp_model, exp_eff in (
+            ("balanced", "apex-swarm-auto", "medium"),
+            ("deep", "apex-swarm-max", "high"),
+            ("ultra", "apex-swarm-max", "xhigh"),
+        ):
+            (ws / ".apex_compute_tier").write_text(tier, encoding="utf-8")
+            res = mcp_server.tool_synthesize_artifact({"prompt": "Build dashboard", "output_path": "index.html"})
+            assert res["ok"] is True
+            assert res["verified"] is True
+            pl = captured[-1]
+            assert pl["apex_compute"] == tier
+            assert pl["model"] == exp_model
+            assert pl["reasoning_effort"] == exp_eff
+    finally:
+        shutil.rmtree(ws, ignore_errors=True)

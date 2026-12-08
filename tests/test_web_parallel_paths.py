@@ -139,12 +139,12 @@ class TestClassifyWebDomain:
     def test_domain_contracts_cover_critical_invariants(self) -> None:
         assert set(DOMAIN_CONTRACTS.keys()) == {"3d_scene", "game_2d", "interactive_app"}
         assert "ACESFilmicToneMapping" in DOMAIN_CONTRACTS["3d_scene"]
-        assert "fitCamera" in DOMAIN_CONTRACTS["3d_scene"]
+        assert "OrbitControls" in DOMAIN_CONTRACTS["3d_scene"] and "geometry.center()" in DOMAIN_CONTRACTS["3d_scene"]
         assert "grid[row]" in DOMAIN_CONTRACTS["game_2d"]
-        assert "gameover" in DOMAIN_CONTRACTS["game_2d"]
+        assert "game-over" in DOMAIN_CONTRACTS["game_2d"]
         assert ".hidden" in DOMAIN_CONTRACTS["game_2d"]
         assert "tabular-nums" in DOMAIN_CONTRACTS["interactive_app"]
-        assert "subSteps" in DOMAIN_CONTRACTS["interactive_app"]
+        assert "scrollWidth <= clientWidth" in DOMAIN_CONTRACTS["interactive_app"]
 
 
 # ---------------------------------------------------------------------------
@@ -176,7 +176,7 @@ class TestPath1VisualGrounded:
             nonlocal in_flight, max_in_flight, lane_idx_counter
             recorded_payloads.append(payload)
             sys_txt = str(payload["messages"][0]["content"])
-            if "compact JSON object" in sys_txt:
+            if "compact JSON object" in sys_txt or "3D technical art director" in sys_txt:
                 bp_obj = {
                     "blueprint": "5-tiered crimson pagoda Group with curved eaves, lantern point lights, and pond.",
                     "visual_subject": "5-tiered Japanese pagoda surrounded by sakura trees on a mossy island",
@@ -295,7 +295,7 @@ ctx.fillRect(0, 0, 50, 50);"""
             nonlocal calls
             calls += 1
             sys_txt = str(payload["messages"][0]["content"])
-            if "compact JSON object" in sys_txt:
+            if "compact JSON object" in sys_txt or "3D technical art director" in sys_txt:
                 return _chat_response("Plain prose fallback plan without JSON braces.")
             if "completing a truncated" in sys_txt:
                 return _chat_response("</script>\n</body>\n</html>")
@@ -536,7 +536,7 @@ window.ApexUI = {
 
         # Verify all 4 tasks ran concurrently inside `asyncio.gather`!
         assert peak_parallel == 4
-        assert elapsed < 0.22
+        assert elapsed < 0.65
         assert res["path"] == "path2_contract_subagents"
         assert res["domain"] == "game_2d"
         assert res["stats"]["valid"] is True

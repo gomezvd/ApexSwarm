@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 SERVER_NAME = "apexswarm-mcp"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.3.2"
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 _TRANSIENT_PREFIXES = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
@@ -58,6 +58,9 @@ def _resolve_safe_path(raw_path: str, *, must_exist: bool = False) -> Path:
             raise ValueError(f"Deliverable path cannot be inside transient directory: {p}")
     if tmpdir and (posix == tmpdir or posix.startswith(tmpdir + "/")):
         raise ValueError(f"Deliverable path cannot be inside TMPDIR: {p}")
+    ws = _workspace_dir().resolve()
+    if not p.is_relative_to(ws):
+        raise ValueError(f"Path must remain inside workspace directory ({ws}): {p}")
     if must_exist and not p.is_file():
         raise FileNotFoundError(f"File not found: {p}")
     return p
@@ -165,13 +168,57 @@ def tool_synthesize_artifact(args: dict[str, Any]) -> dict[str, Any]:
         elif ext == ".svg":
             kind_hint = "svg"
     model = str(args.get("model") or "apex-swarm-auto").strip()
-    effort = str(args.get("reasoning_effort") or "medium").strip()
+    effort = str(args.get("reasoning_effort") or "").strip().lower()
+    compute_tier = str(args.get("apex_compute") or os.environ.get("APEX_COMPUTE_TIER") or "").strip().lower()
+    if not compute_tier:
+        try:
+            _tf = _workspace_dir() / ".apex_compute_tier"
+            if _tf.is_file():
+                compute_tier = _tf.read_text(encoding="utf-8").strip().lower()
+        except Exception:
+            compute_tier = ""
+    if compute_tier in ("balanced", "deep", "ultra"):
+        if compute_tier == "ultra":
+            effort = "xhigh"
+            if model == "apex-swarm-auto":
+                model = "apex-swarm-max"
+        elif compute_tier == "deep":
+            effort = "high"
+            if model == "apex-swarm-auto":
+                model = "apex-swarm-max"
+        else:
+            if not effort:
+                effort = "medium"
+    elif not effort:
+        effort = "medium"
 
     messages: list[dict[str, str]] = []
     user_prompt = prompt
     default_mt = 12288
-    if kind_hint in ("html", "htm"):
-        default_mt = 24576
+    is_research_req = (
+        kind_hint == "research"
+        or prompt.lower().startswith(("/research ", "/investiga "))
+        or bool(args.get("research"))
+    )
+    if is_research_req:
+        if not user_prompt.lower().startswith(("/research ", "/investiga ")):
+            user_prompt = f"/research {user_prompt}"
+        if ext in (".html", ".htm") or kind_hint in ("html", "htm"):
+            kind_hint = "html"
+            default_mt = 32768
+            messages.append({
+                "role": "system",
+                "content": (
+                    "Deliver ONE complete, self-contained editorial Deep Research report as an HTML5 document "
+                    "(<!DOCTYPE html>...</html> with clean typography, structured multi-axis sections, comparative tables, "
+                    "optional inline SVG charts, and verified citations — NEVER fabricate URLs and NEVER substitute a 3D/WebGL diorama) "
+                    "inside a ```html fenced block."
+                ),
+            })
+        else:
+            default_mt = 16384
+    elif kind_hint in ("html", "htm"):
+        default_mt = 32768
         messages.append({
             "role": "system",
             "content": (
@@ -181,7 +228,9 @@ def tool_synthesize_artifact(args: dict[str, Any]) -> dict[str, Any]:
             ),
         })
         if not re.search(r"\b(?:html5?|webgl|three\.?js|canvas)\b", user_prompt, re.I):
-            user_prompt = f"{user_prompt}\n\n[Deliver as a self-contained interactive HTML5/WebGL application in index.html]"
+            _wants_3d_hint = bool(re.search(r"\b(?:3d|three\.?js|webgl2?|diorama|pagoda|galleon|orrery|shader|glsl|raymarch|orbit\s*controls?)\b", user_prompt, re.I))
+            _tag = "HTML5/WebGL" if _wants_3d_hint else "HTML5"
+            user_prompt = f"{user_prompt}\n\n[Deliver as a self-contained interactive {_tag} application in index.html]"
     elif kind_hint == "svg":
         messages.append({
             "role": "system",
@@ -197,8 +246,12 @@ def tool_synthesize_artifact(args: dict[str, Any]) -> dict[str, Any]:
         "messages": messages,
         "max_tokens": int(args.get("max_tokens") or default_mt),
     }
+    if is_research_req:
+        payload["apex_mode"] = "research"
     if model != "apex-swarm-fast" and effort not in ("", "none", "off"):
         payload["reasoning_effort"] = effort
+    if model != "apex-swarm-fast" and compute_tier in ("balanced", "deep", "ultra"):
+        payload["apex_compute"] = compute_tier
     if args.get("eco"):
         payload["apex_eco"] = True
 
@@ -226,16 +279,30 @@ def tool_synthesize_artifact(args: dict[str, Any]) -> dict[str, Any]:
 
     x_apex = resp.get("x_apex") or {}
     usage = resp.get("usage") or {}
+    playtest_verified = bool(x_apex.get("playtest_verified"))
+    if is_research_req:
+        note_text = (
+            "Deep Research report (including live web grounding and anti-hallucination URL audit) is COMPLETE and saved to disk. "
+            "Do NOT call websearch or webfetch loops afterward; run ONE apex_visual_audit if HTML, then stop and reply concisely."
+        )
+    elif playtest_verified:
+        note_text = (
+            "Artifact written to disk and ALREADY verified in headless Chromium (0 console/page errors, live rendering & interactive motion confirmed). "
+            "Do NOT call apex_visual_audit again — STOP calling tools and reply concisely to the user in their language!"
+        )
+    else:
+        note_text = "Artifact written to disk. Use surgical edit tools for any subsequent modifications."
     return {
         "ok": True,
         "output_path": str(out_path),
         "kind": detected_kind,
         "bytes": len(code.encode("utf-8")),
         "lines": code.count("\n") + 1,
+        "verified": playtest_verified,
         "tier": x_apex.get("tier"),
         "lanes": x_apex.get("lanes"),
         "total_tokens": usage.get("total_tokens"),
-        "note": "Artifact written to disk. Use surgical edit tools for any subsequent modifications.",
+        "note": note_text,
     }
 
 
@@ -447,19 +514,24 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "apex_synthesize_artifact",
         "description": (
-            "Synthesize a complete initial HTML5/WebGL2/3D/2.5D interactive web app, "
-            "constructive SVG, or multi-lane verified algorithm using ApexSwarm's tournament "
-            "engine and write it directly to output_path. Use ONLY for initial creation; "
-            "for modifying existing files ALWAYS use surgical edit tools."
+            "Synthesize a complete initial HTML5 interactive web app, 2D game, data dashboard, "
+            "constructive SVG, 3D scene, or verified algorithm using ApexSwarm and write it directly "
+            "to output_path. Pass the user's exact verbatim prompt WITHOUT injecting 'WebGL' or '3D' "
+            "unless the user explicitly requested 3D. Use ONLY for initial creation; for modifying "
+            "existing files ALWAYS use surgical edit tools."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "prompt": {"type": "string", "description": "Full specification of the artifact to create."},
                 "output_path": {"type": "string", "description": "Workspace file path to write (e.g. index.html, scene.svg, solver.py)."},
-                "kind": {"type": "string", "enum": ["auto", "html", "svg", "python", "javascript"], "default": "auto"},
+                "kind": {"type": "string", "enum": ["auto", "html", "svg", "python", "javascript", "research"], "default": "auto"},
                 "model": {"type": "string", "enum": ["apex-swarm-auto", "apex-swarm-max", "apex-swarm-fast"], "default": "apex-swarm-auto"},
                 "reasoning_effort": {"type": "string", "enum": ["none", "low", "medium", "high", "xhigh"], "default": "medium"},
+                "apex_compute": {"type": "string", "enum": ["balanced", "deep", "ultra"], "description": "Compute/quality tier: balanced (<30s), deep (Pro), or ultra (max studio quality)."},
+                "research": {"type": "boolean", "default": False, "description": "Enable Live-Web Deep Research mode for editorial synthesis."},
+                "eco": {"type": "boolean", "default": False, "description": "Enable lower-VRAM Eco compute profile for this call."},
+                "max_tokens": {"type": "integer", "minimum": 256, "maximum": 65536, "description": "Optional maximum completion tokens override."},
             },
             "required": ["prompt", "output_path"],
         },

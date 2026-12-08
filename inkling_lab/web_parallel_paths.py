@@ -48,27 +48,29 @@ THREE_CLASSIC_SCRIPT_TAG = f'<script src="{THREE_CLASSIC_CDN_URL}"></script>'
 DOMAIN_CONTRACTS: dict[str, str] = {
     "3d_scene": (
         "[DOMAIN CONTRACT · 3D SCENE]\n"
-        "- Framing Camera: compute scene bounding sphere (`fitCamera`) so the hero subject fills ~65-75% of the viewport on load, paired with smooth damped `OrbitControls` / spherical pointer+wheel orbit controls and sensible polar/zoom limits.\n"
-        "- Studio 3-Point Lighting & Tone Mapping: configure `THREE.ACESFilmicToneMapping` (`toneMappingExposure` ~1.05-1.25), warm directional key light with shadows, cool hemisphere sky/ground fill, and rim/accent point lights.\n"
-        "- Composite Multi-Part Meshes: construct subjects as hierarchical `THREE.Group` assemblies of multiple articulated sub-meshes (`LatheGeometry`, `ExtrudeGeometry`, `CylinderGeometry`, `BoxGeometry`, `ConeGeometry`, `TorusGeometry`) + procedural canvas textures — NEVER represent complex objects as a single bare primitive.\n"
-        "- Atmosphere & Presets: include depth fog (`FogExp2` or sky gradient dome), ambient particles, and interactive time-of-day / camera-angle / animation controls in a compact non-overlapping HUD.\n"
-        "- Responsive Viewport: attach a `window` resize handler updating `camera.aspect`, `camera.updateProjectionMatrix()`, and `renderer.setSize(window.innerWidth, window.innerHeight)`."
+        "- Clean Three.js r160 ES Module Loading: load Three.js via `<script type=\"importmap\">{\"imports\":{\"three\":\"https://unpkg.com/three@0.160.0/build/three.module.js\",\"three/addons/\":\"https://unpkg.com/three@0.160.0/examples/jsm/\"}}</script>` and `<script type=\"module\">import * as THREE from 'three'; import { OrbitControls } from 'three/addons/controls/OrbitControls.js'; ...` — NEVER reference removed legacy `examples/js/controls/OrbitControls.js` or `new THREE.OrbitControls` on r160.\n"
+        "- Unobstructed Scenic 3/4 Camera Framing: position the initial hero camera at an elevated 3/4 diorama angle (e.g. `[13, 8.5, 15]` looking at `[0, 1.2, 0]`) that frames BOTH the hero subject AND its surrounding architectural/terrain diorama cleanly in view (`dist ~ 1.25x` core diorama radius), keeping a STRICTLY CLEAR line-of-sight cone between camera and target (NEVER place poles, trees, walls, or roofs between the camera lens and the hero subject!). Pair with damped `OrbitControls` (`enableDamping = true`, `maxPolarAngle = Math.PI * 0.47`).\n"
+        "- Minimalist Single-Corner Translucent HUD (>=88% Unobstructed Canvas): keep the 3D viewport open and cinematic — render ONLY a subtle, frameless title/subtitle caption at top-left (`pointer-events: none; max-width: 360px`) and ONE compact, collapsible dark-glass control card at top-right (`width <= 215px`, `background: rgba(14,18,24,0.66); backdrop-filter: blur(12px)`). NEVER surround the viewport with full-width top banners, bottom bars, or dual left+right opaque sidebars!\n"
+        "- Zero-Collision Spatial Zones & Centered Roofs/Extrusions: enforce disjoint `(x, z)` bounding boxes so buildings/roofs NEVER overlap roads or vehicles (e.g. road corridor `x in [-3.5, +3.5]` strictly clear; buildings placed at `|x| >= 7.5`), and ALWAYS call `geometry.center()` (then set explicit `mesh.position.y`) on any `ExtrudeGeometry` or pitched roof so roofs NEVER shift sideways off their walls!\n"
+        "- Studio 3-Point Lighting, IBL & Tone Mapping: configure `THREE.ACESFilmicToneMapping`, `PMREMGenerator` environment IBL, directional key light with crisp `PCFSoftShadowMap` (`2048x2048`), cool sky/warm ground hemisphere fill, rim/warm window accent lights, depth fog, and responsive `window` resize handling."
     ),
     "game_2d": (
         "[DOMAIN CONTRACT · 2D GAME]\n"
-        "- Explicit Finite State Machine: enforce clean transitions across `'menu'` -> `'playing'` -> `'paused'` -> `'gameover'` with instant restart and `.hidden { display: none !important; }` so clicking Start immediately hides any overlay.\n"
+        "- Immediate Playability & State Machine: either boot directly into `'playing'` with the first active piece/entity already spawned and moving on frame 1, OR if showing a sleek translucent start overlay, wire `#start-btn` click, canvas click, `Enter`, AND `Space` to immediately transition `'menu'` -> `'playing'`, hide the overlay via `.hidden { display: none !important; }`, spawn the active piece/player immediately, and start gravity/simulation.\n"
+        "- Explicit Canvas Pixel Dimensions: always set explicit positive integer `canvas.width` and `canvas.height` in JS before the first `requestAnimationFrame` (never rely on CSS size alone) so the playfield and pieces render crisply from frame 1.\n"
+        "- Custom Mechanics Fidelity: implement 100% of user-requested custom rules, piece/entity types, probabilities, phase/level progressions, and background animations in real code, and surface any custom progression/probability metrics live in the HUD.\n"
         "- Strict 2D Grid & Array Bounds Checking: ALWAYS guard every 2D array lookup with `row >= 0 && row < ROWS && col >= 0 && col < COLS && grid[row] && grid[row][col] !== undefined` (prevents `TypeError: Cannot read properties of undefined`!).\n"
-        "- Fixed/Clamped Timestep: clamp frame delta `const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000))` so collisions and movement remain rock-solid across frame-rate spikes or tab switches.\n"
-        "- Responsive Dual Controls: wire keyboard (`Arrow*`, `WASD`, `Space`, `P`/`Escape` with `e.preventDefault()` on game keys) AND pointer/click/touch controls.\n"
-        "- Non-Overlapping Crisp HUD: render score, level/wave, lives, and secondary previews (`font-variant-numeric: tabular-nums`) in dedicated header/side panels outside the active playfield.\n"
-        "- Procedural WebAudio SFX: synthesize crisp movement, action, score, level-up, and game-over sounds via `AudioContext` (resumed safely on user gesture inside `try/catch`)."
+        "- Fixed/Clamped Timestep & Embedded Preview Liveness: clamp frame delta `const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000))` (and for Verlet/spring meshes, ALWAYS set tear threshold relative to `stick.restLength * 5.5`, NEVER a fixed pixel constant, so gravity never self-tears the mesh!). NEVER auto-pause on `window` `blur` or `!document.hasFocus()` because the app runs inside a split-pane Studio preview alongside the chat box.\n"
+        "- Responsive Dual Controls: wire keyboard (`Arrow*`, `WASD`, `Space`, `C`/`Shift` hold, `P`/`Escape` pause with `e.preventDefault()` on game keys) AND pointer/click/touch buttons.\n"
+        "- Non-Overlapping Crisp HUD: render score, level/phase, lines, custom rule indicators, and next/hold previews (`font-variant-numeric: tabular-nums`) in dedicated side/header panels outside the active playfield.\n"
+        "- Procedural WebAudio SFX & Safe Storage: synthesize crisp movement, rotation, drop, line-clear/score, phase-up, and game-over sounds via `AudioContext` (resumed safely on user gesture inside `try/catch`), and wrap ALL `localStorage`/`sessionStorage` access inside `try/catch` so sandboxed previews never throw SecurityError."
     ),
     "interactive_app": (
         "[DOMAIN CONTRACT · INTERACTIVE WEB APP / DASHBOARD / TOOL]\n"
         "- Self-Contained Offline-Safe Architecture: inline all HTML, CSS, and JS with zero mandatory external CDN scripts/fonts so the app works identically offline and under strict CSP.\n"
         "- Responsive Layout & Zero Overflow: adapt cleanly across desktop (1280px) and mobile (390px) with `box-sizing: border-box`, zero horizontal overflow (`scrollWidth <= clientWidth`), and zero overlapping panels or clipped controls.\n"
         "- Real Interactive Controls & State: wire every button, tab, filter, form, slider, and modal with semantic HTML (`<button>`, `<input>`, `aria-label`, `data-testid`), immediate visual state feedback, and live `font-variant-numeric: tabular-nums` metrics.\n"
-        "- Immediate Populated State: boot directly into a richly populated, interactive workspace on frame 1 (if the user explicitly requested a physics/canvas simulation, clamp `dt = Math.min(0.033, ...)` with stable `subSteps` and dock controls cleanly without obstructing the canvas)."
+        "- Immediate Populated State & Split-Pane Liveness: boot directly into a richly populated, live-animating workspace on frame 1 (clamp `dt = Math.min(0.033, ...)`, set any Verlet/cloth tear threshold `>= 5.5 * restLength` rather than fixed pixels, and NEVER auto-pause on `window.blur` / `!document.hasFocus()`)."
     ),
 }
 
@@ -82,6 +84,16 @@ _STRONG_3D_RE = re.compile(
     r"(?:\bthree\.?js\b|\bwebgl2?\b|\b3d\b|\bdiorama\b|\bpagoda\b|\bgalleon\b"
     r"|\bpbr\b|\borbit\s*controls?\b|\bisometric\s+3d\b|\borrery\b"
     r"|\bglsl\b|\braymarch(?:ing)?\b|\b(?:vertex|fragment)\s+shader\b)",
+    re.IGNORECASE,
+)
+_STRICT_3D_NO_BARE_WEBGL_RE = re.compile(
+    r"(?:\bthree\.?js\b|\b3d\b|\bdiorama\b|\bpagoda\b|\bgalleon\b"
+    r"|\bpbr\b|\borbit\s*controls?\b|\bisometric\s+3d\b|\borrery\b"
+    r"|\bglsl\b|\braymarch(?:ing)?\b|\b(?:vertex|fragment)\s+shader\b)",
+    re.IGNORECASE,
+)
+_OPTIONAL_WEBGL_BG_RE = re.compile(
+    r"(?:canvas\s+webgl2?\s+(?:o|or|/)\s+canvas\s*2d|canvas\s*2d\s+(?:o|or|/)\s+(?:canvas\s+)?webgl2?|html5\s*/\s*webgl2?)",
     re.IGNORECASE,
 )
 _SHADER_RE = re.compile(r"\bshaders?\b", re.IGNORECASE)
@@ -101,18 +113,21 @@ _GAME_PROGRESSION_RE = re.compile(r"\b(?:lives|levels?|waves?|enemies|combos?)\b
 
 def classify_web_domain(prompt: str) -> str:
     """Classify a web synthesis prompt into `'3d_scene'`, `'game_2d'`, or `'interactive_app'`."""
-    text = (prompt or "").strip()
+    text = re.sub(r"\n*\[Deliver as [^\]]+\]\s*$", "", (prompt or "").strip(), flags=re.IGNORECASE).strip()
     if not text:
         return "interactive_app"
 
-    if _STRONG_3D_RE.search(text):
-        return "3d_scene"
-
-    if _SHADER_RE.search(text) and not _GAME_2D_RE.search(text):
-        return "3d_scene"
-
+    text_no_opt_webgl = _OPTIONAL_WEBGL_BG_RE.sub("canvas 2d", text)
     if _GAME_2D_RE.search(text):
+        if _STRICT_3D_NO_BARE_WEBGL_RE.search(text_no_opt_webgl):
+            return "3d_scene"
         return "game_2d"
+
+    if _STRONG_3D_RE.search(text_no_opt_webgl):
+        return "3d_scene"
+
+    if _SHADER_RE.search(text_no_opt_webgl):
+        return "3d_scene"
 
     if _GENERIC_GAME_RE.search(text) and not _NOT_A_GAME_RE.search(text):
         return "game_2d"
@@ -576,11 +591,22 @@ def _build_path1_system_contract(contract: str, domain: str, level: str, prompt:
     base = (contract or "You are a principal creative technologist, graphics programmer, and UI/UX engineer.").strip()
     checklist = DOMAIN_CONTRACTS.get(domain, DOMAIN_CONTRACTS["interactive_app"])
     craft_guidance = _load_web_craft_guidance(prompt, domain)
-    scope_note = (
-        "Write clean, modular CSS and JS (~350-650 lines) that completes cleanly through </html> without truncating."
-        if str(level).lower() in ("fast", "balanced")
-        else "Build with rich architectural, geometric, lighting, physics, and interactive polish, ensuring the ENTIRE file completes cleanly through </html> without truncating."
-    )
+    if domain == "3d_scene":
+        scope_note = (
+            "Take deliberate thinking time to plan exact 3D coordinates (`+Z` forward, `+Y` up, `y=0` ground), "
+            "part proportions, and axis alignments before writing code. Build a rich, museum-grade ~850-1,450 line "
+            "Three.js implementation organized into clean modular functions (`createProceduralTextures`, `setupEnvironmentAndIBL`, "
+            "`buildTerrainAndRoads`, `buildHeroArticulatedAssembly`, `buildArchitectureAndVegetation`, `buildWeatherAndPostFX`), "
+            "ensuring the ENTIRE document closes cleanly through `</script></body></html>` without truncating."
+        )
+    elif str(level).lower() == "fast":
+        scope_note = "Write clean, modular CSS and JS (~400-700 lines) that completes cleanly through </html> without truncating."
+    else:
+        scope_note = (
+            "Think carefully through architecture, state invariants, physics, and visual hierarchy before coding. "
+            "Build with full geometric, visual, physics, and interactive polish — do NOT artificially compress detail — "
+            "while ensuring the ENTIRE file completes cleanly through </html> without truncating."
+        )
     return (
         f"{base}\n\n"
         f"{checklist}\n\n"
@@ -606,7 +632,7 @@ def _parse_path1_blueprint(raw_text: str, prompt: str, domain: str) -> dict[str,
             palette_str = str(palette or "").strip()
         raw_elems = parsed.get("key_elements")
         key_elements = (
-            [str(x).strip() for x in raw_elems if str(x).strip()][:8]
+            [str(x).strip() for x in raw_elems if str(x).strip()][:10]
             if isinstance(raw_elems, list)
             else []
         )
@@ -618,7 +644,7 @@ def _parse_path1_blueprint(raw_text: str, prompt: str, domain: str) -> dict[str,
                 "key_elements": key_elements,
             }
 
-    fallback_bp = strip_thinking_tags(raw_text or "").strip()[:2400]
+    fallback_bp = strip_thinking_tags(raw_text or "").strip()[:3600]
     if not fallback_bp:
         fallback_bp = (
             f"Domain: {domain}. Build a complete, responsive, self-contained HTML5 implementation fulfilling: "
@@ -642,8 +668,10 @@ def _merge_html_continuation(best_partial: str, cont_raw: str) -> str:
     cont_clean = re.sub(r"^```(?:html|javascript|js)?\s*\n", "", cont, flags=re.IGNORECASE)
     cont_clean = re.sub(r"\n```\s*$", "", cont_clean).strip()
     low = cont_clean.lower()
+    # If the model ignored continuation instructions and returned a full self-contained HTML doc, use it directly!
     if ("<!doctype html" in low or low.startswith("<html")) and "</html>" in low:
         return cont_clean
+    # Deduplicate overlapping boundary lines when the model repeats the last 1..12 lines of `best_partial`
     p_lines = partial.splitlines()
     c_lines = cont_clean.splitlines()
     max_ov = min(12, len(p_lines), len(c_lines))
@@ -670,34 +698,47 @@ async def run_path1_visual_grounded(
     backend_url: str | None = None,
     fast_backend_chat: Any = None,
     specialist_backend_chat: Any = None,
+    fast_backend_model: str | None = None,
 ) -> dict[str, Any]:
-    """Path 1: Fast Blueprint + FLUX Concept Sheet + Vision-Grounded Shared-KV Parallel Builders."""
+    """Path 1: Deliberate Spatial/System Blueprint + Optional FLUX Concept Sheet + Heterogeneous Parallel Builders."""
     t0 = time.perf_counter()
     agg_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     norm_level = str(level or "deep").strip().lower()
     domain = classify_web_domain(prompt)
     craft_guidance = _load_web_craft_guidance(prompt, domain)
+    _is_cloud_v4 = any(h in str(backend_model or "").lower() for h in ("muse", "beam-", "deepseek", "kimi"))
 
-    # Step 1: Fast Blueprint + Art Spec (~2-3s)
+    # Step 1: Deliberate Spatial / Architectural Blueprint
     t_bp0 = time.perf_counter()
     await _emit_progress(
         on_progress,
-        f"[ApexSwarm · Path 1 Visual-Grounded] Planning {domain} blueprint & art spec...\n",
+        f"[ApexSwarm · Path 1 Deliberate] Reasoning over {domain} spatial architecture & material blueprint...\n",
     )
+    if domain == "3d_scene":
+        bp_sys_prompt = (
+            "You are a master 3D technical art director & CAD/Three.js spatial architect. "
+            "Think carefully about exact 3D coordinate axes, proportions, sub-part articulation, surrounding architecture, "
+            "procedural PBR textures, and atmospheric lighting. Produce ONLY a JSON object with exact keys:\n"
+            '{"blueprint": "<350-550 word spatial 3D scene graph specification: (1) Coordinate frame (+Z=forward, +Y=up, y=0 ground) ensuring hull/tracks/turret/roofs/masts align parallel without 90-degree cross errors; (2) Hero assembly breakdown (>=20 named sub-meshes with dimensions & relative x,y,z offsets); (3) Surrounding architecture & props (>=5 multi-part structures: actual houses/roofs/chimneys, stone walls, multi-branch clustered trees/bocage — zero sphere-bushes, sunken roads/puddles with polygonOffset); (4) Procedural CanvasTexture PBR maps (albedo+bump+roughness) + PMREMGenerator sky IBL + slanted LineSegments weather streaks + hero 60-70% camera framing>", '
+            '"visual_subject": "<vivid 2-sentence art direction describing the hero subject, surrounding buildings/landscape, weather, and material richness>", '
+            '"palette": "<authentic multi-material hex colors for sky, terrain, stone, timber, metal/lacquer, foliage, accent, HUD>", '
+            '"key_elements": ["<articulated hero assembly>", "<architectural building/structure>", "<terrain/road/water>", "<multi-part vegetation>", "<weather/lighting/postfx>"]}'
+        )
+    else:
+        bp_sys_prompt = (
+            "You are a principal graphics & interactive systems director. "
+            "Think carefully through all user mechanics, state invariants, physics, and UI layout. "
+            "Produce ONLY a JSON object with exact keys:\n"
+            '{"blueprint": "<220-380 word concrete architecture: modules, state & custom mechanics, physics/rendering, HUD layout, and edge-case guards>", '
+            '"visual_subject": "<vivid 1-2 sentence visual art direction prompt describing the hero subject, proportions, silhouette, and materials>", '
+            '"palette": "<hex color palette for background, surface, primary accent, secondary accent, text>", '
+            '"key_elements": ["<element 1>", "<element 2>", "<element 3>", "<element 4>"]}'
+        )
+
     bp_payload: dict[str, Any] = {
         "model": backend_model,
         "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "You are a principal graphics & interactive systems director. "
-                    "Produce ONLY a compact JSON object with exact keys:\n"
-                    '{"blueprint": "<140-260 word concrete architecture: composite geometry/modules, state & physics, lighting/camera, HUD layout, and edge-case guards>", '
-                    '"visual_subject": "<vivid 1-2 sentence visual art direction prompt describing the hero subject, proportions, silhouette, and materials>", '
-                    '"palette": "<hex color palette for background, surface, primary accent, secondary accent, text>", '
-                    '"key_elements": ["<element 1>", "<element 2>", "<element 3>", "<element 4>"]}'
-                ),
-            },
+            {"role": "system", "content": bp_sys_prompt},
             {
                 "role": "user",
                 "content": (
@@ -706,12 +747,14 @@ async def run_path1_visual_grounded(
                 ),
             },
         ],
-        "max_tokens": 1200,
-        "temperature": 0.2,
-        "reasoning_effort": "low",
+        "max_tokens": 4096 if _is_cloud_v4 else 1600,
+        "temperature": 0.25,
+        "reasoning_effort": "medium" if _is_cloud_v4 else "low",
+        "x_apex_think": bool(_is_cloud_v4),
+        "x_apex_3d": bool(domain == "3d_scene"),
     }
     bp_resp: dict[str, Any] = {}
-    if fast_backend_chat is not None:
+    if not _is_cloud_v4 and fast_backend_chat is not None:
         try:
             fast_pl = dict(bp_payload)
             fast_pl["enable_thinking"] = False
@@ -734,9 +777,15 @@ async def run_path1_visual_grounded(
     ref_asset: Any = None
     ref_data_url = ""
     want_ref_sheet = ref_generator is not None and (
-        domain != "interactive_app"
-        or os.environ.get("APEX_INTERACTIVE_REF_SHEET", "0").strip().lower() in ("1", "true", "yes")
-        or bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        or (
+            not _is_cloud_v4
+            and (
+                domain != "interactive_app"
+                or os.environ.get("APEX_INTERACTIVE_REF_SHEET", "0").strip().lower() in ("1", "true", "yes")
+            )
+        )
+        or os.environ.get("APEX_WEB_REF_SHEET", "0").strip().lower() in ("1", "true", "yes")
     )
     if want_ref_sheet:
         await _emit_progress(
@@ -759,9 +808,9 @@ async def run_path1_visual_grounded(
                 pass
     ref_sec = round(time.perf_counter() - t_ref0, 3)
 
-    # Step 3: Parallel Vision-Grounded Builders sharing an exact Zero-Copy KV prefix
+    # Step 3: Parallel Cohesive Builders with Deliberate Reasoning & Heterogeneous V4 Diversity
     t_build0 = time.perf_counter()
-    n_lanes = 3 if norm_level == "ultra" else 2
+    n_lanes = 3 if (norm_level == "ultra" or (_is_cloud_v4 and domain == "3d_scene" and specialist_backend_chat is not None)) else 2
     shared_sys = _build_path1_system_contract(contract, domain, norm_level, prompt=prompt)
 
     bp_lines = [bp_spec["blueprint"], f"Palette: {bp_spec['palette']}"]
@@ -775,13 +824,21 @@ async def run_path1_visual_grounded(
         "color harmony, material richness, and key architectural/game elements faithfully."
     )
 
-    max_tok_lane = 20480 if norm_level in ("deep", "ultra") else 16384
-    lane_efforts = ("low", "low", "low") if norm_level in ("deep", "ultra") else ("minimal", "low", "low")
-    lane_temps = (0.35, 0.50, 0.62)
+    max_tok_lane = 32768 if _is_cloud_v4 else (20480 if norm_level in ("deep", "ultra") else 16384)
+    if _is_cloud_v4:
+        lane_efforts = ("high", "medium", "medium") if norm_level == "ultra" else ("medium", "medium", "medium")
+    else:
+        lane_efforts = ("low", "low", "low") if norm_level in ("deep", "ultra") else ("minimal", "low", "low")
+    lane_temps = (0.35, 0.48, 0.58)
+    _can_hetero_fast = bool(
+        fast_backend_chat is not None
+        and _is_cloud_v4
+        and not re.search(r"(?:-[0-4]b\b|qwen3\.?5-4b)", str(fast_backend_model or ""), re.I)
+    )
 
     await _emit_progress(
         on_progress,
-        f"[ApexSwarm · Path 1 Visual-Grounded] Launching {n_lanes} parallel builders (vision_ref={bool(ref_data_url)})...\n",
+        f"[ApexSwarm · Path 1 Deliberate V4] Launching {n_lanes} parallel thinking builders (effort={lane_efforts[0]}, hetero_v4={_can_hetero_fast})...\n",
     )
 
     from inkling_lab import fast_completions
@@ -800,7 +857,7 @@ async def run_path1_visual_grounded(
             shared_blueprint_text,
             directive,
         )
-        # Asymmetric fast plan-injected /v1/completions for non-vision lanes (and Lane 0 even with ref_data_url)
+        # Asymmetric fast plan-injected /v1/completions for non-vision local Inkling lanes only
         if use_fast_lane and (not ref_data_url or lane_idx == 0):
             injected_plan = (
                 f"Execute self-contained HTML5/CSS3/SVG/JS implementation ({directive}).\n"
@@ -815,11 +872,11 @@ async def run_path1_visual_grounded(
                 user=str(text_messages[1]["content"]),
                 injected_plan=injected_plan,
                 code_fence_lang="html",
-                max_tokens=14336,
+                max_tokens=11264,
                 temperature=lane_temps[lane_idx % len(lane_temps)],
-                timeout_sec=150.0,
+                timeout_sec=135.0,
             )
-        if ref_data_url:
+        if ref_data_url and not (lane_idx == 2 and specialist_backend_chat is not None):
             base_msgs = build_shared_prefix_web_messages(
                 shared_sys,
                 prompt,
@@ -840,15 +897,20 @@ async def run_path1_visual_grounded(
             ]
         else:
             messages = text_messages
-        return backend_chat(
-            {
-                "model": backend_model,
-                "messages": messages,
-                "max_tokens": max_tok_lane,
-                "temperature": lane_temps[lane_idx % len(lane_temps)],
-                "reasoning_effort": lane_efforts[lane_idx % len(lane_efforts)],
-            }
-        )
+        lane_payload: dict[str, Any] = {
+            "model": (fast_backend_model or backend_model) if (lane_idx == 1 and _can_hetero_fast) else backend_model,
+            "messages": messages,
+            "max_tokens": max_tok_lane,
+            "temperature": lane_temps[lane_idx % len(lane_temps)],
+            "reasoning_effort": lane_efforts[lane_idx % len(lane_efforts)],
+            "x_apex_think": bool(_is_cloud_v4),
+            "x_apex_3d": bool(domain == "3d_scene"),
+        }
+        if lane_idx == 1 and _can_hetero_fast and fast_backend_chat is not None:
+            return fast_backend_chat(lane_payload)
+        if lane_idx == 2 and specialist_backend_chat is not None:
+            return specialist_backend_chat(lane_payload)
+        return backend_chat(lane_payload)
 
     if use_fast_lane:
         def _is_valid_html_resp(_sid: str, _vidx: int, resp_obj: Any) -> bool:
@@ -868,7 +930,11 @@ async def run_path1_visual_grounded(
         )
         raw_lane_outs = [r for _sid, _vidx, r in q_items]
     else:
-        raw_lane_outs = await asyncio.gather(*(_make_lane_coro(i) for i in range(n_lanes)), return_exceptions=True)
+        _lane_timeout = 170.0 if str(level or "balanced").strip().lower() == "ultra" else 115.0
+        raw_lane_outs = await asyncio.gather(
+            *(asyncio.wait_for(_make_lane_coro(i), timeout=_lane_timeout) for i in range(n_lanes)),
+            return_exceptions=True,
+        )
     build_sec = round(time.perf_counter() - t_build0, 3)
 
     # Step 4: Validate candidates, auto-complete if truncated, and select winner via `visual_judge`
@@ -933,6 +999,7 @@ async def run_path1_visual_grounded(
                 cont_payload["reasoning_effort"] = "none"
                 cont_payload["chat_template_kwargs"] = {"enable_thinking": False}
             else:
+                # Never pass reasoning_effort="none" to Splash Inkling (ignored -> unbounded thinking burn)
                 cont_payload["reasoning_effort"] = "minimal"
                 cont_payload["thinking_token_budget"] = 128
             try:
@@ -949,6 +1016,7 @@ async def run_path1_visual_grounded(
                 valid_pool.append((True, True, bonus_m, len(merged_html), merged_html))
             else:
                 scored.insert(0, (ok_m, "</html>" in merged_html.lower(), bonus_m, len(merged_html), merged_html))
+                # Clean-room specialist rescue if continuation still failed to close/validate
                 if specialist_backend_chat is not None:
                     try:
                         rescue_msgs = build_shared_prefix_web_messages(
@@ -1001,27 +1069,59 @@ async def run_path1_visual_grounded(
 
     best_html = candidates_ordered[0] if candidates_ordered else ""
     vis_enabled = os.environ.get("APEX_VISUAL_JUDGE", "1").strip().lower() not in ("0", "false", "no")
+    has_clean_visual_winner = False
 
-    if len(candidates_ordered) >= 2 and vis_enabled:
+    if len(candidates_ordered) >= 1 and vis_enabled:
         try:
-            r0, r1 = await asyncio.gather(
-                visual_judge.render_artifact_preview(candidates_ordered[0], kind="web_app", timeout_sec=6.0),
-                visual_judge.render_artifact_preview(candidates_ordered[1], kind="web_app", timeout_sec=6.0),
-            )
-            if r0.ok and r1.ok:
-                vj = await visual_judge.visual_pairwise_judge(
-                    backend_chat,
-                    backend_model,
-                    prompt,
-                    {"code": candidates_ordered[0], "render": r0, "kind": "web_app"},
-                    {"code": candidates_ordered[1], "render": r1, "kind": "web_app"},
+            top_cands = candidates_ordered[:3]
+            preview_timeout = 11.0 if domain == "3d_scene" else 6.0
+            renders = await asyncio.gather(
+                *(
+                    visual_judge.render_artifact_preview(c, kind="web_app", timeout_sec=preview_timeout)
+                    for c in top_cands
                 )
-                if isinstance(vj.get("usage"), dict):
-                    _add_swarm_usage(agg_usage, vj["usage"])
-                winner = vj.get("winner")
-                if winner in ("A", "B"):
-                    best_html = candidates_ordered[0 if winner == "A" else 1]
-                    judge_method = str(vj.get("method") or "visual_judge")
+            )
+            valid_renders = [(c, r) for c, r in zip(top_cands, renders) if r.ok]
+            def _is_real_render_err(msg: Any) -> bool:
+                s = str(msg or "")
+                return "audiocontext encountered an error" not in s.lower() and "webaudio renderer" not in s.lower()
+
+            clean_renders = [
+                (c, r)
+                for c, r in valid_renders
+                if (
+                    not r.is_blank
+                    and not any(_is_real_render_err(e) for e in (r.page_errors or []))
+                    and not any(_is_real_render_err(e) for e in (r.console_errors or []))
+                )
+            ]
+            has_clean_visual_winner = bool(clean_renders)
+            # If at least one candidate rendered cleanly with zero runtime errors and non-blank canvas, discard broken/blank ones immediately!
+            active_pool = clean_renders if clean_renders else [
+                (c, r) for c, r in valid_renders if not r.is_blank
+            ] or valid_renders
+
+            if len(active_pool) == 1:
+                best_html = active_pool[0][0]
+                judge_method = "deterministic_visual_gate"
+            elif len(active_pool) >= 2:
+                champ_code, champ_render = active_pool[0]
+                for chall_code, chall_render in active_pool[1:]:
+                    vj = await visual_judge.visual_pairwise_judge(
+                        backend_chat,
+                        backend_model,
+                        prompt,
+                        {"code": champ_code, "render": champ_render, "kind": "web_app"},
+                        {"code": chall_code, "render": chall_render, "kind": "web_app"},
+                    )
+                    if isinstance(vj.get("usage"), dict):
+                        _add_swarm_usage(agg_usage, vj["usage"])
+                    winner = vj.get("winner")
+                    if winner == "B":
+                        champ_code, champ_render = chall_code, chall_render
+                    if winner in ("A", "B", "TIE"):
+                        judge_method = str(vj.get("method") or "visual_judge")
+                best_html = champ_code
         except Exception:
             judge_method = "structural_bonus"
 
@@ -1043,6 +1143,8 @@ async def run_path1_visual_grounded(
             "n_valid": len(valid_pool),
             "auto_completed": auto_completed,
             "judge_method": judge_method,
+            "clean_visual_winner": has_clean_visual_winner,
+            "playtest_verified": has_clean_visual_winner,
             "has_ref_image": bool(ref_data_url),
         },
     }

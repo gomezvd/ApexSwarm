@@ -208,24 +208,48 @@ async def render_artifact_preview(
         page.on("pageerror", _on_pageerror)
         page.on("dialog", _on_dialog)
 
+        _is_3d_html = bool(
+            re.search(r"three(?:\.module)?(?:\.min)?\.js|from\s+['\"]three['\"]|webglrenderer", html, re.I)
+        )
         rem = max(0.4, deadline - time.perf_counter())
-        content_timeout_ms = int(min(rem * 0.55, 4.5) * 1000)
+        content_timeout_ms = int(min(rem * (0.72 if _is_3d_html else 0.55), 7.5 if _is_3d_html else 4.5) * 1000)
         try:
-            await page.set_content(html, wait_until="domcontentloaded", timeout=max(500, content_timeout_ms))
+            if not _is_3d_html:
+                async def _serve_local_preview(route: Any) -> None:
+                    req_url = str(getattr(route.request, "url", "") or "")
+                    if req_url.startswith("http://apex.local"):
+                        await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
+                    else:
+                        await route.abort()
+
+                await page.route("**/*", _serve_local_preview)
+                await page.goto(
+                    "http://apex.local/index.html",
+                    wait_until="domcontentloaded",
+                    timeout=max(600, content_timeout_ms),
+                )
+            else:
+                await page.set_content(
+                    html,
+                    wait_until="load",
+                    timeout=max(600, content_timeout_ms),
+                )
         except Exception as exc:
             # Allow slow/blocked external CDNs to abort cleanly while still capturing inline output.
             exc_name = type(exc).__name__
             if "Timeout" not in exc_name and "timeout" not in str(exc).lower():
                 raise
-            try:
-                await page.route("**/*", lambda route: route.abort())
-            except Exception:
-                pass
+            if not _is_3d_html:
+                try:
+                    await page.route("**/*", lambda route: route.abort())
+                except Exception:
+                    pass
 
-        # Wait ~800ms (bounded by remaining budget) for WebGL/Canvas/animation frames to paint.
+        # Wait ~800ms (~1600ms for 3D ES-module WebGL scenes) bounded by remaining budget for frames to paint.
         rem_paint = deadline - time.perf_counter()
         if rem_paint > 0.25:
-            paint_ms = int(min(800.0, max(120.0, (rem_paint - 0.2) * 500.0)))
+            max_paint = 1600.0 if _is_3d_html else 800.0
+            paint_ms = int(min(max_paint, max(150.0, (rem_paint - 0.25) * 650.0)))
             await page.wait_for_timeout(paint_ms)
             try:
                 await page.evaluate(
@@ -762,9 +786,9 @@ async def visual_pairwise_judge(
                     ],
                 },
             ],
-            "max_tokens": 160,
+            "max_tokens": 1024,
             "temperature": 0.0,
-            "reasoning_effort": "minimal",
+            "reasoning_effort": "low",
         }
         resp = await backend_chat(payload)
         choices = resp.get("choices") or [{}]

@@ -94,8 +94,10 @@ HUD_LAYOUTS: tuple[str, ...] = (
 _HEX_COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}\b")
 
 _THREE_JS_LOCAL_CANDIDATES: tuple[Path, ...] = (
-    Path("/Users/gomezvd/next-lm_v1.0/assets/webgl/three-r160/three.min.js"),
+    Path(__file__).resolve().parents[1] / "assets" / "webgl" / "three-r160" / "three.min.js",
     Path(__file__).resolve().parents[2] / "assets" / "webgl" / "three-r160" / "three.min.js",
+    Path.home() / "Documents" / "next-lm_v1.0" / "assets" / "webgl" / "three-r160" / "three.min.js",
+    Path.home() / "next-lm_v1.0" / "assets" / "webgl" / "three-r160" / "three.min.js",
 )
 
 _SLOT_FUNCTIONS_2D: dict[str, tuple[str, str]] = {
@@ -3570,7 +3572,18 @@ async def run_path4_slot_tournament(
     if domain == "interactive_app":
         try:
             from inkling_lab import design_craft as _dc  # noqa: PLC0415
-            art_dir = await _dc.choose_art_direction(prompt, proxy, domain=domain)
+
+            class _ArtDirProxyAdapter:
+                def __init__(self) -> None:
+                    self.backend_model = backend_model
+                    self.is_hybrid = fast_backend_chat is not None
+
+                async def _backend_chat(self, payload: dict[str, Any], *, use_fast: bool = False) -> dict[str, Any]:
+                    if use_fast and fast_backend_chat is not None:
+                        return await fast_backend_chat(payload)
+                    return await backend_chat(payload)
+
+            art_dir = await _dc.choose_art_direction(prompt, _ArtDirProxyAdapter(), domain=domain)
         except Exception:
             art_dir = None
     craft_guidance = _get_web_craft_guidance(prompt, domain, art_direction=art_dir)

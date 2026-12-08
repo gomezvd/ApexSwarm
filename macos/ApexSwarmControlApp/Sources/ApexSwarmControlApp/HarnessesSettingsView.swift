@@ -64,7 +64,7 @@ struct HarnessesView: View {
                                 dotColor: controller.isHarnessBackendAvailable(.opencode) ? ApexTheme.ok : ApexTheme.warn
                             )
                             StatusPill(
-                                text: controller.isHarnessBackendAvailable(.omp) ? "OMP v18 Swarm listo" : "OMP v18 no instalado",
+                                text: controller.isHarnessBackendAvailable(.omp) ? "OMP v19.4 Swarm listo" : "OMP v19.4 no instalado",
                                 dotColor: controller.isHarnessBackendAvailable(.omp) ? ApexTheme.ok : ApexTheme.warn
                             )
                             StatusPill(
@@ -92,8 +92,8 @@ struct HarnessesView: View {
                         script: "launch_pi_apexswarm.sh"
                     )
                     harnessCard(
-                        name: "Oh My Pi",
-                        desc: "Entorno multi-tarea conectado directamente a ApexSwarm en local.",
+                        name: "Oh My Pi (OMP v19.4)",
+                        desc: "Entorno multi-agente conectado directamente a ApexSwarm en local.",
                         script: "launch_omp_apexswarm.sh"
                     )
                 }
@@ -210,29 +210,33 @@ struct SettingsView: View {
                             .frame(width: 245)
                         }
 
-                        if controller.isOnline && controller.selectedEngine != controller.activeEngineKind {
+                        if controller.hasPendingRestartSettings {
                             HStack(spacing: 10) {
                                 Image(systemName: "arrow.triangle.2.circlepath")
-                                    .foregroundColor(ApexTheme.accent)
-                                Text("Has seleccionado \(controller.selectedEngine.shortTitle). Reinicia el motor para aplicar el cambio.")
-                                    .font(.system(size: 11.5))
-                                    .foregroundColor(ApexTheme.textSecondary)
+                                    .foregroundColor(ApexTheme.warn)
+                                Text("Has modificado ajustes del motor (backend, modo Eco o carriles). Reinicia para aplicar los cambios.")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundColor(ApexTheme.textPrimary)
                                 Spacer()
-                                Button("Aplicar y reiniciar") { controller.restartStack() }
+                                Button("Reiniciar para aplicar") { controller.restartStack() }
                                     .buttonStyle(.borderedProminent)
                                     .tint(ApexTheme.accent)
                                     .disabled(controller.stackBusy)
                             }
                             .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(ApexTheme.accentSoft))
+                            .background(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(ApexTheme.warn.opacity(0.14))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(ApexTheme.warn.opacity(0.45), lineWidth: 1))
+                            )
                         }
 
                         HStack(spacing: 10) {
-                            Text("¿Quieres instalar o descargar el pack EXL3 2.50bpw (baja VRAM / rápido) u otros modelos?")
-                                .font(.system(size: 11))
-                                .foregroundColor(ApexTheme.textMuted)
+                            Text("Instalar o gestionar componentes locales, motores (Splash / TensorFold EXL3) y modelos:")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(ApexTheme.textSecondary)
                             Spacer()
-                            Button("Gestor de descargas / EXL3") {
+                            Button("Asistente de instalación y modelos") {
                                 if controller.selectedEngine == .tensorfold {
                                     controller.selectedInstallProfile = .exl3
                                 }
@@ -297,18 +301,6 @@ struct SettingsView: View {
                             Spacer()
                             Stepper("\(controller.toolLanesSetting) carriles", value: $controller.toolLanesSetting, in: 4...12, step: 2)
                                 .frame(width: 150)
-                        }
-
-                        HStack {
-                            Text("Componentes locales (Splash 1.7.3 + modelos):")
-                                .font(.system(size: 12.5))
-                                .foregroundColor(ApexTheme.textSecondary)
-                            Spacer()
-                            Button("Asistente de instalación") {
-                                controller.checkSetupStatus(openWizardIfMissing: false)
-                                controller.showSetupWizard = true
-                            }
-                            .buttonStyle(.bordered)
                         }
 
                         VStack(alignment: .leading, spacing: 6) {

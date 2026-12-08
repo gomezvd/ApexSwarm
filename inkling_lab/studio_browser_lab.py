@@ -37,13 +37,13 @@ _VIEWPORTS: dict[str, tuple[int, int]] = {
 _STRICT_STUDIO_CSP = "; ".join(
     [
         "default-src 'none'",
-        "connect-src 'none'",
-        "script-src 'unsafe-inline' blob: https://unpkg.com",
-        "style-src 'unsafe-inline'",
+        "connect-src https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://esm.sh data: blob:",
+        "script-src 'unsafe-inline' 'unsafe-eval' blob: data: https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://esm.sh",
+        "style-src 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com",
         "img-src data: blob:",
         "media-src data: blob:",
-        "font-src data:",
-        "worker-src blob:",
+        "font-src data: https://fonts.gstatic.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com",
+        "worker-src blob: data:",
         "frame-src 'none'",
         "object-src 'none'",
         "base-uri 'none'",
@@ -52,10 +52,10 @@ _STRICT_STUDIO_CSP = "; ".join(
 )
 
 _THREE_JS_CANDIDATES: tuple[Path, ...] = (
+    Path(__file__).resolve().parents[1] / "assets" / "webgl" / "three-r160" / "three.min.js",
     Path(__file__).resolve().parents[2] / "assets" / "webgl" / "three-r160" / "three.min.js",
     Path.home() / "Documents" / "next-lm_v1.0" / "assets" / "webgl" / "three-r160" / "three.min.js",
     Path.home() / "next-lm_v1.0" / "assets" / "webgl" / "three-r160" / "three.min.js",
-    Path("/Users/gomezvd/next-lm_v1.0/assets/webgl/three-r160/three.min.js"),
 )
 _CACHED_THREE_BYTES: bytes | None = None
 _THREE_PROBED = False
@@ -777,9 +777,17 @@ class StudioBrowserLab:
                 )
                 return
             if csp_mode == "studio_strict" and req_url.startswith(("http://", "https://")):
-                if "three" in req_url.lower() and "unpkg.com" in req_url.lower():
+                _trusted_cdns = (
+                    "https://unpkg.com/",
+                    "https://cdn.jsdelivr.net/",
+                    "https://cdnjs.cloudflare.com/",
+                    "https://esm.sh/",
+                    "https://fonts.googleapis.com/",
+                    "https://fonts.gstatic.com/",
+                )
+                if any(req_url.lower().startswith(p) for p in _trusted_cdns):
                     try:
-                        resp = await route.fetch(timeout=3500)
+                        resp = await route.fetch(timeout=4500)
                         await route.fulfill(response=resp)
                         return
                     except Exception:

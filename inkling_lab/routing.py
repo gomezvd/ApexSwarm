@@ -10,6 +10,7 @@ import ast
 import base64
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -71,7 +72,8 @@ _WEB_APP_RE = re.compile(
     r"\b3d\s+(?:[\w-]+\s+){0,2}(?:scene|world|diorama|environment|viewer|simulation|game|landscape|bridge|island)\b|"
     r"\b(?:create|build|make|design|generate)\s+(?:a|an|the)\s+(?:[\w-]+\s+){0,5}(?:game|clone|app|application|dashboard|webpage|website|widget|simulator|visualizer|calculator|editor|ui|3d\s+scene|diorama)\b|"
     r"\b(?:clon|clone|juego|game)\b[^\n]{0,40}\b(?:pac-?man|tetris|snake|pong|breakout|arkanoid|space\s+invaders|flappy|asteroids|minesweeper|2048|sudoku|chess|ajedrez)\b|"
-    r"\b(?:genera(?:me|nos)?|construy[eé](?:me|nos)?|cr[eé]a(?:me|nos)?|haz(?:me|nos)?|diseñ[aá](?:me)?)\b[^\n]{0,55}\b(?:clon|juego|p[aá]gina|web|html|aplicaci[oó]n|simulador|escena\s+3d|diorama|pac-?man|tetris|snake|pong)\b)",
+    r"\b(?:genera(?:me|nos)?|construy[eé](?:me|nos)?|cr[eé]a(?:me|nos)?|haz(?:me|nos)?|diseñ[aá](?:me)?)\b[^\n]{0,70}\b(?:clon|juego|p[aá]gina|web|html|aplicaci[oó]n|dashboard|panel|simulador|sintetizador|synthesizer|secuenciador|sequencer|editor|herramienta|visualizador|escena\s+3d|diorama|pac-?man|tetris|snake|pong)\b|"
+    r"\b(?:en\s+el\s+navegador|in\s+the\s+browser)\b)",
     re.I,
 )
 _IMAGE_GEN_RE = re.compile(
@@ -901,16 +903,23 @@ def _maybe_inject_antiloop_nudge(body: dict[str, Any]) -> dict[str, Any]:
             return body
     sigs = [f"{nm}:{re.sub(r'\\s+', ' ', args).strip()[:160]}" for nm, args in window]
     has_dup = len(set(sigs)) < len(sigs)
-    # In deep research or read-only audit sessions, exploring many DISTINCT sources/files is normal progress;
-    # only nudge when the agent is actually repeating identical calls!
-    if (research_mode or not has_write_tools) and not has_dup:
+    web_thrash = sum(1 for nm, _ in recent_calls if nm in ("webfetch", "websearch", "web_search", "fetch_url")) >= 6
+    # In deep research or read-only audit sessions, exploring distinct sources is normal up to a cap,
+    # but runaway webfetch/websearch loops (>=6 calls) or repeated identical calls must be nudged to conclude!
+    if (research_mode or not has_write_tools) and not has_dup and not web_thrash:
         return body
-    if not has_dup and len(recent_calls) < 10:
+    if not has_dup and not web_thrash and len(recent_calls) < 10:
         return body
     new_body = dict(body)
     new_msgs = [dict(m) for m in messages]
     last_m = dict(new_msgs[-1])
-    if research_mode or not has_write_tools:
+    if web_thrash:
+        nudge = (
+            "\n\n[Efficiency note: You have already executed 6+ websearch/webfetch calls in this turn. "
+            "STOP calling websearch/webfetch immediately. If `apex_synthesize_artifact` already saved your report, "
+            "finish and deliver a concise summary to the user now; otherwise synthesize directly from the grounded evidence you have.]"
+        )
+    elif research_mode or not has_write_tools:
         nudge = (
             "\n\n[Efficiency note: You have repeated identical read/search calls. "
             "Do NOT repeat the same query again — either explore a new source/angle or synthesize your verified findings now.]"
@@ -994,7 +1003,26 @@ def classify_turn(
     # Detect problem kind for Tier 2 ApexSwarm
     combined_contract = sys_text + "\n" + last_user
     has_images = _messages_have_images(messages)
-    if "<<<<<<< SEARCH" in combined_contract or "SEARCH/REPLACE" in combined_contract:
+    _patch_sw_on = os.environ.get("APEX_PATCH_SWARM", "1").strip().lower() not in ("0", "false", "no")
+    _is_patch_turn = "<<<<<<< SEARCH" in combined_contract or "SEARCH/REPLACE" in combined_contract
+    if not _is_patch_turn and _patch_sw_on:
+        _is_patch_turn = bool(
+            re.search(
+                r"(?:output|return|produce|emit|provide|generate)\s+(?:only\s+)?(?:a\s+)?(?:valid\s+|strict\s+|standard\s+)?unified\s+diff\b",
+                combined_contract,
+                re.I,
+            )
+        ) or ("--- a/" in combined_contract and "+++ b/" in combined_contract and "@@" in combined_contract)
+        if not _is_patch_turn:
+            try:
+                _sc_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+                if _sc_dir not in sys.path:
+                    sys.path.insert(0, _sc_dir)
+                import apex_patch_swarm as _aps
+                _is_patch_turn = bool(_aps.detect_patch_request(last_user, sys_text).is_patch)
+            except Exception:
+                pass
+    if _is_patch_turn:
         p_kind = "patch"
     elif is_research_prompt(last_user, body) and "[Active Studio Artifact" not in last_user:
         p_kind = "research"
@@ -1060,8 +1088,15 @@ def classify_turn(
     # Tool-using agentic turns (OpenCode 2, Pi, omp)
     if tools:
         last_role = messages[-1].get("role") if messages else ""
-        if last_role == "tool":
-            tool_out = _text_of(messages[-1].get("content"))
+        is_oc_reminder_after_tool = (
+            last_role == "user"
+            and len(messages) >= 2
+            and messages[-2].get("role") == "tool"
+            and "<system-reminder>" in _text_of(messages[-1].get("content"))
+        )
+        if last_role == "tool" or is_oc_reminder_after_tool:
+            tool_msg = messages[-2] if is_oc_reminder_after_tool else messages[-1]
+            tool_out = _text_of(tool_msg.get("content"))
             tool_name = _last_tool_name(messages).lower()
             is_spiral, err_streak, _ = detect_death_spiral(messages)
             if is_spiral:
@@ -1072,9 +1107,37 @@ def classify_turn(
                     f"death_spiral_rescue:{tool_name or 'tool'}:x{err_streak}",
                     p_kind,
                 )
-            has_err = bool(_ERROR_RE.search(tool_out))
+            _read_only_tools = ("read", "view", "cat", "grep", "rg", "glob", "ls", "list", "find")
+            if any(rt == tool_name or tool_name.endswith(f"_{rt}") for rt in _read_only_tools):
+                has_err = bool(re.match(r"^\s*(?:error\b|enoent\b|permission denied|no such file)", tool_out, re.I))
+            else:
+                has_err = bool(_ERROR_RE.search(tool_out))
             if has_err:
                 return RouteDecision("tool_swarm", default_tool_lanes, f"tool_error_recovery:{tool_name}", p_kind)
+            _has_edit_tools = any(
+                any(
+                    w in str(((t.get("function") if isinstance(t, dict) and isinstance(t.get("function"), dict) else t) or {}).get("name", "")).lower()
+                    for w in ("edit", "patch", "write", "replace")
+                )
+                for t in tools
+                if isinstance(t, dict)
+            )
+            if (
+                _has_edit_tools
+                and any(rt == tool_name or tool_name.startswith(f"{rt}_") or tool_name.endswith(f"_{rt}") for rt in _read_only_tools)
+                and len(tool_out) >= 120
+                and re.search(
+                    r"\b(pytest|unittest|failing\s+tests?|tests?\s+fail(?:ed|ing)?|traceback|assertionerror|test\s+suite|regression)\b",
+                    last_user,
+                    re.I,
+                )
+            ):
+                return RouteDecision(
+                    "tool_swarm",
+                    max(3, min(default_tool_lanes, 4)),
+                    f"bugfix_read_continuation:{tool_name or 'tool'}",
+                    p_kind,
+                )
             # Clean non-error tool continuations fly at Tier 0 fast (1L) so long multi-turn harness sessions stay
             # crisp (~2-5s/turn instead of 30-80s/turn). Reserve Tier 1 Tool-Swarm for initial task planning,
             # error/traceback recovery, and explicit `apex-swarm-max`!
@@ -1102,9 +1165,50 @@ def classify_turn(
     return RouteDecision("fast", 1, "simple_conversational_turn", p_kind)
 
 
+def _collect_read_files_from_messages(messages: list[dict[str, Any]] | None) -> dict[str, str]:
+    """Extract file path -> content pairs from prior read_file/view tool responses in messages."""
+    if not messages:
+        return {}
+    id_to_path: dict[str, str] = {}
+    files: dict[str, str] = {}
+    for m in messages:
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        if role == "assistant":
+            for tc in m.get("tool_calls") or []:
+                if not isinstance(tc, dict):
+                    continue
+                fn = tc.get("function") or {}
+                fname = str(fn.get("name") or "").lower()
+                if not any(rt in fname for rt in ("read", "view", "cat", "open")):
+                    continue
+                tc_id = str(tc.get("id") or "")
+                raw_a = fn.get("arguments", "{}")
+                try:
+                    aobj = json.loads(raw_a) if isinstance(raw_a, str) else (raw_a if isinstance(raw_a, dict) else {})
+                except Exception:
+                    aobj = {}
+                fpath = str(aobj.get("path") or aobj.get("file_path") or aobj.get("filePath") or aobj.get("target_file") or aobj.get("filename") or "").strip()
+                if tc_id and fpath:
+                    id_to_path[tc_id] = fpath
+        elif role == "tool":
+            tc_id = str(m.get("tool_call_id") or "")
+            fpath = id_to_path.get(tc_id, "")
+            content = _text_of(m.get("content"))
+            if fpath and content:
+                files[fpath] = content
+                bname = Path(fpath).name
+                if bname:
+                    files.setdefault(bname, content)
+    return files
+
+
 def validate_tool_calls(
     tool_calls: list[dict[str, Any]],
     tools_spec: list[dict[str, Any]],
+    *,
+    messages: list[dict[str, Any]] | None = None,
 ) -> tuple[bool, list[str], float]:
     """Deterministic schema + syntax gate for candidate tool_calls from parallel swarm lanes.
 
@@ -1175,6 +1279,29 @@ def validate_tool_calls(
             or any(k in args for k in ("old_str", "old_string", "old_text", "search", "edits", "diff", "patch"))
         )
         path_val = str(args.get("path") or args.get("file_path") or args.get("filePath") or args.get("target_file") or args.get("filename") or "")
+        if is_partial_edit and messages:
+            read_map = _collect_read_files_from_messages(messages)
+            orig_src = read_map.get(path_val) or (read_map.get(Path(path_val).name) if path_val else None)
+            old_txt = next(
+                (args[k] for k in ("old_text", "old_str", "old_string", "search") if isinstance(args.get(k), str) and args.get(k)),
+                None,
+            )
+            new_txt = next(
+                (args[k] for k in ("new_text", "new_str", "new_string", "replace") if isinstance(args.get(k), str)),
+                None,
+            )
+            if orig_src is not None and old_txt is not None:
+                if old_txt not in orig_src:
+                    errors.append(f"tc[{idx}] ({name}): old_text not found verbatim in '{path_val}'")
+                elif new_txt is not None and path_val.endswith(".py"):
+                    patched_src = orig_src.replace(old_txt, new_txt, 1)
+                    try:
+                        ast.parse(patched_src)
+                        bonus += 0.6
+                    except SyntaxError as exc:
+                        errors.append(
+                            f"tc[{idx}] ({name}): Python syntax error after edit in '{path_val}' line {exc.lineno}: {exc.msg}"
+                        )
         content_val = None if is_partial_edit else args.get("content")
         if not is_partial_edit and content_val is None:
             for _ck in ("code", "text", "new_content"):

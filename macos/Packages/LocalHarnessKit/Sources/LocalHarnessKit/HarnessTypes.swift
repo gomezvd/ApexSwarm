@@ -10,7 +10,7 @@ public enum HarnessBackendKind: String, CaseIterable, Codable, Identifiable, Sen
     public var title: String {
         switch self {
         case .opencode: return "OpenCode v2 (Studio)"
-        case .omp: return "OMP v18 (Swarm)"
+        case .omp: return "OMP v19.4 (Swarm)"
         case .directApex: return "Directo (Sin Harness)"
         }
     }
@@ -95,6 +95,8 @@ public enum HarnessError: LocalizedError {
     case processExited(Int32, String)
     case rpcError(Int, String)
     case invalidResponse(String)
+    case timedOut(String)
+    case cancelled
 
     public var errorDescription: String? {
         switch self {
@@ -109,6 +111,10 @@ public enum HarnessError: LocalizedError {
             return "Error ACP (\(code)): \(msg)"
         case .invalidResponse(let detail):
             return "Respuesta inválida del harness: \(detail)"
+        case .timedOut(let detail):
+            return "Tiempo de espera agotado en harness ACP: \(detail)"
+        case .cancelled:
+            return "Turno del harness cancelado."
         }
     }
 }
