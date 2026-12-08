@@ -706,12 +706,12 @@ def build_concept_sheet_prompt(
     if dom in {"3d_scene", "3d", "threejs", "webgl", "diorama"}:
         return _join_prompt_clauses(
             [
-                f"2x2 orthographic & isometric architectural/3D diorama concept sheet of {subj}",
-                "panel 1 full ensemble & requested artistic style",
-                "panel 2 primary focal centerpiece close-up",
-                "panel 3 key secondary structures & environment props",
-                "panel 4 lighting & surface palette study",
-                "crisp proportions",
+                f"2x2 technical 3D turnaround & architectural diorama reference sheet of {subj}",
+                "top-left panel full 3/4 hero isometric diorama view with complete closed silhouette",
+                "top-right panel crisp side elevation profile showing exact lengthwise proportions and clean non-overlapping vertical spacing",
+                "bottom-left panel front 3/4 bow/facade close-up showing closed seamless front geometry and symmetry",
+                "bottom-right panel rear/upper detail, craftsmanship props, and lighting material palette study",
+                "crisp architectural proportions, coherent 3D geometry across all four panels",
                 pal,
                 "no text watermark",
             ]

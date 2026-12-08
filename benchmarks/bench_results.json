@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-08T00:54:02+01:00",
+  "updated_at": "2026-12-08T07:35:00+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -6679,6 +6679,166 @@
         "schema_errors": 0,
         "baseline_splash_1L_sec": 75.62,
         "baseline_schema_errors": 1
+      }
+    },
+    {
+      "record_id": "v54-default-triad-v40-frontier-2026-12-08",
+      "date": "2026-12-08",
+      "timestamp": "2026-12-08T04:36:55+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "hostname": "MacBook-Pro-de-Victor.local",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "gpu_features": "Gen 17 NAX Tensor Units"
+      },
+      "software": {
+        "apex_version": "v5.4-default-triad",
+        "git_commit": "f73b9af"
+      },
+      "stack": {
+        "label": "ApexSwarm v5.4 Default Triad (M5 Max 128GB)",
+        "primary_model": "thinkingmachines/Inkling-2-Mini (NVFP4 8L Splash 1.7.3)",
+        "specialist_model": "Qwen3.8-27B Q4/G64 (1L TensorFold 1.3.10)",
+        "fast_model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL (8L Splash 1.7.7 + DFlash2)",
+        "engine": "Splash 1.7.3 + TensorFold 1.3.10 + Splash 1.7.7 + PHOTON-JEV"
+      },
+      "suite": {
+        "id": "apexbench-v40-frontier",
+        "name": "ApexBench v4.0-Frontier",
+        "profile": "full",
+        "tasks": 18
+      },
+      "metrics": {
+        "score_pct": 61.85,
+        "full_pass": 10,
+        "total": 18,
+        "wall_s": 10476.8,
+        "pillars": {
+          "analysis": 100.0,
+          "foresight": 100.0,
+          "planning": 62.5,
+          "architecture": 28.0,
+          "adv_math": 76.6,
+          "evolution": 0.0
+        }
+      }
+    },
+    {
+      "record_id": "v54-default-triad-v50-foresight-2026-12-08",
+      "date": "2026-12-08",
+      "timestamp": "2026-12-08T06:13:38+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "hostname": "MacBook-Pro-de-Victor.local",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "gpu_features": "Gen 17 NAX Tensor Units"
+      },
+      "software": {
+        "apex_version": "v5.4-default-triad",
+        "git_commit": "f73b9af"
+      },
+      "stack": {
+        "label": "ApexSwarm v5.4 Default Triad (M5 Max 128GB)",
+        "primary_model": "thinkingmachines/Inkling-2-Mini (NVFP4 8L Splash 1.7.3)",
+        "specialist_model": "Qwen3.8-27B Q4/G64 (1L TensorFold 1.3.10)",
+        "fast_model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL (8L Splash 1.7.7 + DFlash2)",
+        "engine": "Splash 1.7.3 + TensorFold 1.3.10 + Splash 1.7.7 + PHOTON-JEV"
+      },
+      "suite": {
+        "id": "apexbench-v50-foresight",
+        "name": "ApexBench v5.0-Foresight",
+        "profile": "full",
+        "tasks": 13
+      },
+      "metrics": {
+        "score_pct": 61.51,
+        "empty": 3,
+        "total": 13,
+        "avg_s": 445.6,
+        "pillars": {
+          "dynamics": 87.2,
+          "causality": 100.0,
+          "strategy": 35.0,
+          "architecture": 25.4,
+          "frontier_math": 50.0
+        }
+      }
+    },
+    {
+      "record_id": "v54-default-triad-v51-hardcore-2026-12-08",
+      "date": "2026-12-08",
+      "timestamp": "2026-12-08T07:32:28+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "hostname": "MacBook-Pro-de-Victor.local",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "gpu_features": "Gen 17 NAX Tensor Units"
+      },
+      "software": {
+        "apex_version": "v5.4-default-triad",
+        "git_commit": "f73b9af"
+      },
+      "stack": {
+        "label": "ApexSwarm v5.4 Default Triad (M5 Max 128GB)",
+        "primary_model": "thinkingmachines/Inkling-2-Mini (NVFP4 8L Splash 1.7.3)",
+        "specialist_model": "Qwen3.8-27B Q4/G64 (1L TensorFold 1.3.10)",
+        "fast_model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL (8L Splash 1.7.7 + DFlash2)",
+        "engine": "Splash 1.7.3 + TensorFold 1.3.10 + Splash 1.7.7 + PHOTON-JEV"
+      },
+      "suite": {
+        "id": "apexbench-v51-hardcore",
+        "name": "ApexBench v5.1-Hardcore",
+        "profile": "full",
+        "tasks": 10
+      },
+      "metrics": {
+        "score_pct": 34.97,
+        "empty": 1,
+        "total": 10,
+        "highlights": {
+          "HC8_double_auction": 9.97,
+          "HC9_dro_minimax": 10.0,
+          "HC10_sirs_particle": 10.0,
+          "HC2_hmm_break": 4.31
+        }
+      }
+    },
+    {
+      "record_id": "v54-default-triad-7demos-iconic-2026-12-08",
+      "date": "2026-12-08",
+      "timestamp": "2026-12-08T01:42:06+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "hostname": "MacBook-Pro-de-Victor.local",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "gpu_features": "Gen 17 NAX Tensor Units"
+      },
+      "software": {
+        "apex_version": "v5.4-default-triad",
+        "git_commit": "f73b9af"
+      },
+      "stack": {
+        "label": "ApexSwarm v5.4 Default Triad (M5 Max 128GB)",
+        "primary_model": "thinkingmachines/Inkling-2-Mini (NVFP4 8L Splash 1.7.3)",
+        "specialist_model": "Qwen3.8-27B Q4/G64 (1L TensorFold 1.3.10)",
+        "fast_model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL (8L Splash 1.7.7 + DFlash2)",
+        "engine": "Splash 1.7.3 + TensorFold 1.3.10 + Splash 1.7.7 + PHOTON-JEV"
+      },
+      "suite": {
+        "id": "iconic-7-demos-v54",
+        "name": "7 Classic Interactive Demos (HTML/3D/SVG)",
+        "profile": "full",
+        "tasks": 7
+      },
+      "metrics": {
+        "score_pct": 100.0,
+        "valid": 7,
+        "total": 7,
+        "zero_manual_edits": true
       }
     }
   ],

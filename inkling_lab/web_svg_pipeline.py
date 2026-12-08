@@ -651,7 +651,12 @@ async def run_web_app_pipeline(
         if domain_guess == "interactive_app" and re.search(r"\b(?:verlet|cloth|pendulum|boids|fluid|navier|particle\s+sim|wind\s+tunnel|physics\s+sim)\b", prompt, re.I):
             domain_guess = "game_2d"
         prefer_path4 = raw_strat in ("slot_tournament", "path4") or (
-            raw_strat == "auto" and domain_guess in ("3d_scene", "shader_sdf")
+            raw_strat == "auto"
+            and domain_guess in ("3d_scene", "shader_sdf")
+            and not (
+                domain_guess == "3d_scene"
+                and os.environ.get("APEX_3D_PREFER_PATH1", "1").strip().lower() not in ("0", "false", "no")
+            )
         )
         fast_chat_fn = (
             (lambda pl: proxy._backend_chat(pl, use_fast=True))
@@ -757,6 +762,10 @@ async def run_web_app_pipeline(
                 p1_kwargs["specialist_backend_chat"] = spec_chat_fn
             if "fast_backend_model" in p1_params:
                 p1_kwargs["fast_backend_model"] = getattr(proxy, "fast_backend_model", None)
+            if "specialist_backend_model" in p1_params:
+                p1_kwargs["specialist_backend_model"] = getattr(proxy, "specialist_backend_model", None)
+            if "vision_backend_chat" in p1_params and hasattr(proxy, "vision_backend_chat"):
+                p1_kwargs["vision_backend_chat"] = proxy.vision_backend_chat
             p1_res = await web_parallel_paths.run_path1_visual_grounded(
                 lambda pl: proxy._backend_chat(pl, use_fast=False),
                 proxy.backend_model,

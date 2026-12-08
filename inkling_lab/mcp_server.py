@@ -314,6 +314,22 @@ def tool_visual_audit(args: dict[str, Any]) -> dict[str, Any]:
     mode = str(args.get("mode") or ("auto_fix" if apply_fix else "auto_verify"))
     profile = "svg" if target.suffix.lower() == ".svg" else "auto"
     client_errors = [str(x) for x in (args.get("client_errors") or [])]
+    multiview_3d_issues: list[str] = []
+    if target.suffix.lower() in (".html", ".htm") and (
+        "webglrenderer" in code.lower() or "three" in code.lower()
+    ):
+        try:
+            import asyncio as _asyncio
+            from inkling_lab import visual_judge as _vj
+            if hasattr(_vj, "audit_3d_scene_multiview"):
+                _mv = _asyncio.run(_vj.audit_3d_scene_multiview(code, timeout_sec=14.0))
+                if isinstance(_mv, dict) and _mv.get("ok"):
+                    multiview_3d_issues = list(_mv.get("geometry_issues") or [])
+                    for _gi in multiview_3d_issues:
+                        if _gi not in client_errors:
+                            client_errors.append(_gi)
+        except Exception:
+            pass
 
     body = {
         "code": code,
@@ -395,7 +411,8 @@ def tool_visual_audit(args: dict[str, Any]) -> dict[str, Any]:
         "action": res.get("action"),
         "score": res.get("score"),
         "summary": res.get("summary"),
-        "defects": res.get("defects") or [],
+        "defects": list(res.get("defects") or []) + [x for x in multiview_3d_issues if x not in (res.get("defects") or [])],
+        "multiview_3d_issues": multiview_3d_issues,
     }
 
 

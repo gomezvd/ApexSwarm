@@ -52,7 +52,8 @@ DOMAIN_CONTRACTS: dict[str, str] = {
         "- Unobstructed Scenic 3/4 Camera Framing: position the initial hero camera at an elevated 3/4 diorama angle (e.g. `[13, 8.5, 15]` looking at `[0, 1.2, 0]`) that frames BOTH the hero subject AND its surrounding architectural/terrain diorama cleanly in view (`dist ~ 1.25x` core diorama radius), keeping a STRICTLY CLEAR line-of-sight cone between camera and target (NEVER place poles, trees, walls, or roofs between the camera lens and the hero subject!). Pair with damped `OrbitControls` (`enableDamping = true`, `maxPolarAngle = Math.PI * 0.47`).\n"
         "- Minimalist Single-Corner Translucent HUD (>=88% Unobstructed Canvas): keep the 3D viewport open and cinematic — render ONLY a subtle, frameless title/subtitle caption at top-left (`pointer-events: none; max-width: 360px`) and ONE compact, collapsible dark-glass control card at top-right (`width <= 215px`, `background: rgba(14,18,24,0.66); backdrop-filter: blur(12px)`). NEVER surround the viewport with full-width top banners, bottom bars, or dual left+right opaque sidebars!\n"
         "- Zero-Collision Spatial Zones & Centered Roofs/Extrusions: enforce disjoint `(x, z)` bounding boxes so buildings/roofs NEVER overlap roads or vehicles (e.g. road corridor `x in [-3.5, +3.5]` strictly clear; buildings placed at `|x| >= 7.5`), and ALWAYS call `geometry.center()` (then set explicit `mesh.position.y`) on any `ExtrudeGeometry` or pitched roof so roofs NEVER shift sideways off their walls!\n"
-        "- Studio 3-Point Lighting, IBL & Tone Mapping: configure `THREE.ACESFilmicToneMapping`, `PMREMGenerator` environment IBL, directional key light with crisp `PCFSoftShadowMap` (`2048x2048`), cool sky/warm ground hemisphere fill, rim/warm window accent lights, depth fog, and responsive `window` resize handling."
+        "- Studio 3-Point Lighting, IBL & Tone Mapping: configure `THREE.ACESFilmicToneMapping`, `PMREMGenerator` environment IBL, directional key light with crisp `PCFSoftShadowMap` (`2048x2048`), cool sky/warm ground hemisphere fill, rim/warm window accent lights, depth fog, and responsive `window` resize handling.\n"
+        "- Proportional Fidelity & Living Motion: respect unmistakable real-world relative proportions (e.g., in solar systems: Sun >> Jupiter > Saturn > Ice Giants > Earth/Venus > Mars/Mercury on well-spaced concentric orbits, never oversized marbles touching each other; use `PointLight(..., decay=0)` + balanced hemisphere fill so outer planets stay brightly lit) and drive continuous visible `requestAnimationFrame` motion (planets orbiting at distinct Keplerian speeds, sails/ocean waves swelling, falling sakura petals & cascading waterfall, flickering lanterns)."
     ),
     "game_2d": (
         "[DOMAIN CONTRACT · 2D GAME]\n"
@@ -415,6 +416,10 @@ def _apply_search_replace_blocks(original_code: str, patch_text: str) -> tuple[s
     for search_chunk, replace_chunk in blocks:
         if not search_chunk:
             continue
+        if re.search(r"(?m)^={5,9}[ \t]*$", replace_chunk):
+            replace_chunk = re.split(r"(?m)^={5,9}[ \t]*\r?\n?", replace_chunk)[-1]
+        if re.search(r"(?m)^(?:<{5,9}\s*SEARCH|>{5,9}\s*REPLACE)[ \t]*$", replace_chunk):
+            continue
         if search_chunk in updated:
             updated = updated.replace(search_chunk, replace_chunk, 1)
             applied += 1
@@ -561,6 +566,224 @@ async def default_playtest_and_fix(
     }
 
 
+async def multiview_3d_audit_and_fix(
+    html_code: str,
+    prompt: str,
+    backend_chat: Any,
+    backend_model: str,
+    *,
+    ref_data_url: str = "",
+    max_rounds: int = 2,
+    allow_full_museum_upgrade: bool = True,
+    upgrade_score_threshold: int = 6,
+    target_score: int = 9,
+    only_fix_hard_defects: bool = False,
+    on_progress: Any = None,
+) -> dict[str, Any]:
+    """Multi-angle (4-view) Vision + Deterministic Geometry Auditor & monotonic surgical repair loop for 3D scenes."""
+    agg_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    cur_html = html_code
+    best_html = html_code
+    best_rank: tuple[int, int, int] = (-1, -1, -1)
+    history: list[dict[str, Any]] = []
+    is_cloud = any(h in str(backend_model or "").lower() for h in ("muse", "beam-", "deepseek", "kimi", "claude", "gemini", "gpt-"))
+
+    for rnd in range(1, max(1, int(max_rounds)) + 1):
+        audit = await visual_judge.audit_3d_scene_multiview(cur_html, timeout_sec=18.0)
+        if not audit.get("ok"):
+            history.append({"round": rnd, "ok": False, "error": audit.get("error", "")})
+            break
+
+        geo_issues = list(audit.get("geometry_issues") or [])
+        runtime_errs = [
+            *(f"PageError: {e}" for e in (audit.get("page_errors") or [])),
+            *(f"ConsoleError: {e}" for e in (audit.get("console_errors") or [])),
+        ]
+        sheet_b64 = str(audit.get("contact_sheet_b64") or "")
+        mesh_stats = audit.get("mesh_stats") or {}
+
+        vision_score = 10
+        vision_flaws = ""
+        # In balanced/fast mode (`only_fix_hard_defects=True`), skip VLM critic unless needed and only repair hard errors
+        if sheet_b64 and not only_fix_hard_defects:
+            geo_block = "\n".join(f"- {g}" for g in geo_issues) if geo_issues else "- None"
+            critic_text = (
+                "You are a ruthless senior 3D technical artist & geometry QA inspector.\n"
+                "Inspect this 2x2 multi-angle render (1: Hero 3/4, 2: Front/Bow +Z, 3: Side Profile +X, 4: Rear/Upper 3/4) "
+                f"of the requested 3D scene:\n{prompt[:1200]}\n\n"
+                f"Deterministic Geometry Auditor findings ({len(geo_issues)}):\n{geo_block}\n\n"
+                "Check ALL 4 angles for:\n"
+                "1. Open/hollow hulls, missing end-caps, or backface-culled geometry (especially Panel 2 Front/Bow).\n"
+                "2. Intersecting/clipping meshes (e.g. sails slicing through masts/other sails, deck poking through hull, misaligned +Z orientation).\n"
+                "3. Floating or detached parts, broken proportions, or clipped silhouettes.\n"
+                'Return ONLY compact JSON: {"score": 1-10, "critical_defects": ["<concrete defect + angle>"]}'
+            )
+            critic_content: list[dict[str, Any]] = [
+                {"type": "text", "text": critic_text},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{sheet_b64}"}},
+            ]
+            if ref_data_url:
+                critic_content.append({"type": "text", "text": "Target 2x2 architectural reference sheet:"})
+                critic_content.append({"type": "image_url", "image_url": {"url": ref_data_url}})
+            try:
+                c_pl: dict[str, Any] = {
+                    "model": backend_model,
+                    "messages": [
+                        {"role": "system", "content": "You are a strict 3D geometry & visual QA critic. Output ONLY valid JSON."},
+                        {"role": "user", "content": critic_content},
+                    ],
+                    "max_tokens": 1024,
+                    "temperature": 0.1,
+                }
+                if not is_cloud:
+                    c_pl["reasoning_effort"] = "minimal"
+                    c_pl["thinking_token_budget"] = 128
+                c_resp = await backend_chat(c_pl)
+                if isinstance(c_resp, dict) and isinstance(c_resp.get("usage"), dict):
+                    _add_swarm_usage(agg_usage, c_resp["usage"])
+                c_txt, _ = _extract_choice_text_and_finish(c_resp)
+                m = re.search(r"\{[\s\S]*\}", c_txt)
+                if m:
+                    parsed = json.loads(m.group(0))
+                    vision_score = int(parsed.get("score") or 8)
+                    defects = parsed.get("critical_defects") or []
+                    if isinstance(defects, list):
+                        vision_flaws = "; ".join(str(d).strip() for d in defects if str(d).strip())
+            except Exception:
+                vision_score = 7 if geo_issues else 8
+
+        all_issues = [*runtime_errs, *geo_issues]
+        if vision_flaws and (vision_score < 9 or geo_issues):
+            all_issues.append(f"4-Angle Vision QA (score={vision_score}/10): {vision_flaws}")
+
+        cand_rank = (
+            1 if not runtime_errs else 0,
+            -len(geo_issues),
+            vision_score,
+        )
+        if cand_rank >= best_rank:
+            best_rank = cand_rank
+            best_html = cur_html
+        else:
+            # Roll back immediately if previous round's patch degraded visual or geometric quality!
+            cur_html = best_html
+
+        history.append(
+            {
+                "round": rnd,
+                "ok": True,
+                "vision_score": vision_score,
+                "geo_issues": geo_issues,
+                "runtime_errors": runtime_errs,
+                "vision_flaws": vision_flaws,
+                "mesh_stats": mesh_stats,
+                "kept_as_best": cand_rank >= best_rank,
+            }
+        )
+
+        if not all_issues or (not runtime_errs and not geo_issues and (only_fix_hard_defects or vision_score >= target_score)):
+            break
+
+        use_full_museum_upgrade = bool(allow_full_museum_upgrade and rnd == 1 and vision_score <= upgrade_score_threshold)
+        mode_tag = "32K Vision Museum Upgrade" if use_full_museum_upgrade else "Surgical 4-Angle Patch"
+        await _emit_progress(
+            on_progress,
+            f"[ApexSwarm · 3D 4-Angle QA R{rnd} · {mode_tag}] Fixing {len(all_issues)} issue(s) (score={vision_score}/10)...\n",
+        )
+
+        issues_bullet = "\n".join(f"- {iss}" for iss in all_issues[:10])
+        if use_full_museum_upgrade:
+            fix_text = (
+                "You are a master 3D technical artist & principal Three.js r160 PBR graphics engineer.\n"
+                "The initial 3D build scored poorly on our 4-angle visual & geometry QA audit (see attached 2x2 render).\n"
+                "Perform a **COMPLETE MUSEUM-GRADE ARCHITECTURAL UPGRADE** (~1,000-1,400 cleanly formatted lines) "
+                "that fixes EVERY framing, proportion, silhouette, material, and geometric defect while preserving all working interactivity!\n\n"
+                f"User request:\n{prompt[:1800]}\n\n"
+                f"Defects detected across the 4 camera angles:\n{issues_bullet}\n\n"
+                "MANDATORY MUSEUM-GRADE STANDARDS:\n"
+                "- **Perfect Hero Framing:** frame the ENTIRE hero + diorama cleanly with ~15% sky margin above the tallest mast/spire (NEVER clip tops or edges in Panel 1!).\n"
+                "- **Watertight Closed Geometry:** every hull, roof, island, and frame must meet cleanly at exact joints (NO chopsticks/bars poking past corners, NO hollow open bows, NO backface culling, NO overhanging floating boxes).\n"
+                "- **Zero Intersections:** verify Three.js rotation signs (`-Math.PI/2` vs `+Math.PI/2`) so sails/jibs/wings/props sit cleanly with visible air gaps and zero clipping.\n"
+                "- **Sculpted Detail & Rich PBR:** curved multi-station hull/roofs, procedural CanvasTexture PBR maps (albedo + bump), warm emissive lanterns/windows, living animated water/particles, and dramatic Day/Sunset/Storm-or-Night presets.\n\n"
+                "Output ONLY the complete, self-contained HTML5 document (`<!DOCTYPE html>...</html>`) with ZERO syntax errors.\n\n"
+                f"Previous build to dramatically elevate:\n```html\n{cur_html}\n```"
+            )
+            fix_sys = "You are a master 3D Three.js architectural artist. Output ONLY a single complete, valid self-contained HTML5 document from <!DOCTYPE html> to </html>."
+            fix_max_tok = 28672
+        else:
+            fix_text = (
+                "You are repairing concrete 3D geometry & orientation defects detected by a 4-angle camera audit "
+                "and deterministic Three.js mesh inspector.\n\n"
+                f"User request:\n{prompt[:1600]}\n\n"
+                f"Detected defects to fix NOW:\n{issues_bullet}\n\n"
+                "CRITICAL 3D RULES:\n"
+                "- Close every hull/shell completely (taper prow smoothly to width=0 at bow/stern OR use outward-facing caps; NEVER leave an open hollow bow!).\n"
+                "- Check Three.js Y-rotation signs carefully: rotating +X by +Math.PI/2 points toward -Z (backward!), whereas -Math.PI/2 points toward +Z (forward!). Never let sails/jibs clip into masts or other sails.\n"
+                "- Preserve ALL existing detail, presets, shaders, and animation — apply ONLY targeted SEARCH/REPLACE blocks.\n\n"
+                "Return ONLY `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` blocks:\n\n"
+                f"Current HTML:\n```html\n{cur_html}\n```"
+            )
+            fix_sys = "You are a principal Three.js geometry engineer. Return ONLY exact SEARCH/REPLACE blocks."
+            fix_max_tok = 8192
+
+        fix_content: list[dict[str, Any]] = [{"type": "text", "text": fix_text}]
+        if sheet_b64:
+            fix_content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{sheet_b64}"}})
+        if ref_data_url and use_full_museum_upgrade:
+            fix_content.append({"type": "text", "text": "Target 2x2 architectural turnaround reference sheet:"})
+            fix_content.append({"type": "image_url", "image_url": {"url": ref_data_url}})
+        try:
+            f_pl: dict[str, Any] = {
+                "model": backend_model,
+                "messages": [
+                    {"role": "system", "content": fix_sys},
+                    {"role": "user", "content": fix_content},
+                ],
+                "max_tokens": fix_max_tok,
+                "temperature": 0.25 if use_full_museum_upgrade else 0.15,
+                "x_apex_3d": True,
+            }
+            if not is_cloud:
+                f_pl["reasoning_effort"] = "low"
+                f_pl["thinking_token_budget"] = 3072 if use_full_museum_upgrade else 1024
+            else:
+                f_pl["reasoning_effort"] = "medium" if use_full_museum_upgrade else "low"
+            f_resp = await backend_chat(f_pl)
+            if isinstance(f_resp, dict) and isinstance(f_resp.get("usage"), dict):
+                _add_swarm_usage(agg_usage, f_resp["usage"])
+            patch_txt, _ = _extract_choice_text_and_finish(f_resp)
+            if use_full_museum_upgrade:
+                cand_full = _extract_html_artifact(patch_txt)
+                if cand_full and "</html>" in cand_full.lower():
+                    patched_html, n_app = cand_full, 1
+                else:
+                    patched_html, n_app = _apply_search_replace_blocks(cur_html, patch_txt)
+            else:
+                patched_html, n_app = _apply_search_replace_blocks(cur_html, patch_txt)
+            if n_app > 0 and patched_html != cur_html:
+                ok_p, _, _ = await asyncio.to_thread(validate_web_artifact, patched_html, "index.html")
+                if not ok_p:
+                    break
+                # Monotonic runtime gate: never accept a patch that introduces new JS page/console errors or blank canvas
+                verify_r = await visual_judge.render_artifact_preview(patched_html, kind="web_app", timeout_sec=10.0)
+                if verify_r.ok and not verify_r.is_blank and len(verify_r.page_errors or []) <= len(audit.get("page_errors") or []):
+                    cur_html = patched_html
+                else:
+                    history[-1]["patch_rejected_monotonic"] = list(verify_r.page_errors or [])
+                    break
+            else:
+                break
+        except Exception:
+            break
+
+    return {
+        "html": best_html,
+        "repaired": best_html != html_code,
+        "rounds": history,
+        "usage": agg_usage,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Path 1: Visual-Grounded Shared-Prefix Parallel Builders
 # ---------------------------------------------------------------------------
@@ -593,11 +816,12 @@ def _build_path1_system_contract(contract: str, domain: str, level: str, prompt:
     craft_guidance = _load_web_craft_guidance(prompt, domain)
     if domain == "3d_scene":
         scope_note = (
-            "Take deliberate thinking time to plan exact 3D coordinates (`+Z` forward, `+Y` up, `y=0` ground), "
-            "part proportions, and axis alignments before writing code. Build a rich, museum-grade ~850-1,450 line "
-            "Three.js implementation organized into clean modular functions (`createProceduralTextures`, `setupEnvironmentAndIBL`, "
-            "`buildTerrainAndRoads`, `buildHeroArticulatedAssembly`, `buildArchitectureAndVegetation`, `buildWeatherAndPostFX`), "
-            "ensuring the ENTIRE document closes cleanly through `</script></body></html>` without truncating."
+            "Plan exact 3D coordinates (`+Z` forward, `+Y` up, `y=0` ground/waterline), right-side-up geometry orientations "
+            "(never invert hulls or roofs), and full-height camera framing (leave ~15% sky margin above the tallest spire/mast so nothing clips at the top edge). "
+            "Build an ultra-detailed, museum-grade ~1,000-1,600 line Three.js PBR diorama organized into clean modular functions "
+            "(`createProceduralTextures` with rich wood-grain/stone/water/tile CanvasTextures, `setupEnvironmentAndIBL`, "
+            "`buildTerrainAndWater`, `buildHeroSculptedAssembly` using curved ribs/planks/eaves/sails/rigging instead of plain boxes, "
+            "`buildSurroundingPropsAndVegetation`, `buildLightingPresetsAndFX`), ensuring the ENTIRE document closes cleanly through `</script></body></html>`."
         )
     elif str(level).lower() == "fast":
         scope_note = "Write clean, modular CSS and JS (~400-700 lines) that completes cleanly through </html> without truncating."
@@ -699,6 +923,8 @@ async def run_path1_visual_grounded(
     fast_backend_chat: Any = None,
     specialist_backend_chat: Any = None,
     fast_backend_model: str | None = None,
+    specialist_backend_model: str | None = None,
+    vision_backend_chat: Any = None,
 ) -> dict[str, Any]:
     """Path 1: Deliberate Spatial/System Blueprint + Optional FLUX Concept Sheet + Heterogeneous Parallel Builders."""
     t0 = time.perf_counter()
@@ -751,7 +977,7 @@ async def run_path1_visual_grounded(
         "temperature": 0.25,
         "reasoning_effort": "medium" if _is_cloud_v4 else "low",
         "x_apex_think": bool(_is_cloud_v4),
-        "x_apex_3d": bool(domain == "3d_scene"),
+        "x_apex_3d": bool(domain == "3d_scene" and (not _is_cloud_v4 or norm_level != "balanced")),
     }
     bp_resp: dict[str, Any] = {}
     if not _is_cloud_v4 and fast_backend_chat is not None:
@@ -776,8 +1002,11 @@ async def run_path1_visual_grounded(
     t_ref0 = time.perf_counter()
     ref_asset: Any = None
     ref_data_url = ""
+    # P0-1 / P1-3: On cloud stacks, skip mflux in balanced (<30s) tier so cold-starts never blow the fast budget;
+    # enable 2x2 technical turnaround sheet automatically in Pro (deep) & Ultra for 3d_scene.
     want_ref_sheet = ref_generator is not None and (
         bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        or (domain == "3d_scene" and (not _is_cloud_v4 or norm_level in ("deep", "ultra")))
         or (
             not _is_cloud_v4
             and (
@@ -810,7 +1039,7 @@ async def run_path1_visual_grounded(
 
     # Step 3: Parallel Cohesive Builders with Deliberate Reasoning & Heterogeneous V4 Diversity
     t_build0 = time.perf_counter()
-    n_lanes = 3 if (norm_level == "ultra" or (_is_cloud_v4 and domain == "3d_scene" and specialist_backend_chat is not None)) else 2
+    n_lanes = 3 if (norm_level == "ultra" or (domain == "3d_scene" and norm_level == "deep" and specialist_backend_chat is not None)) else 2
     shared_sys = _build_path1_system_contract(contract, domain, norm_level, prompt=prompt)
 
     bp_lines = [bp_spec["blueprint"], f"Palette: {bp_spec['palette']}"]
@@ -824,16 +1053,33 @@ async def run_path1_visual_grounded(
         "color harmony, material richness, and key architectural/game elements faithfully."
     )
 
-    max_tok_lane = 32768 if _is_cloud_v4 else (20480 if norm_level in ("deep", "ultra") else 16384)
+    max_tok_lane = 32768 if (_is_cloud_v4 or domain == "3d_scene") else (20480 if norm_level in ("deep", "ultra") else 16384)
     if _is_cloud_v4:
-        lane_efforts = ("high", "medium", "medium") if norm_level == "ultra" else ("medium", "medium", "medium")
+        if norm_level == "ultra":
+            lane_efforts = ("high", "medium", "high")
+        elif norm_level == "deep":
+            lane_efforts = ("medium", "medium", "medium")
+        else:
+            lane_efforts = ("low", "low", "low")
+    elif domain == "3d_scene":
+        # Low reasoning effort + 4K think cap leaves 28K+ pure tokens for 1,000-1,600 lines of sculpted PBR code (no 15K thinking starvation!)
+        lane_efforts = ("low", "none", "low")
     else:
         lane_efforts = ("low", "low", "low") if norm_level in ("deep", "ultra") else ("minimal", "low", "low")
     lane_temps = (0.35, 0.48, 0.58)
+    _fm_str = str(fast_backend_model or "")
+    _is_qwen4_fast = "qwen4" in _fm_str.lower()
+    _text_only_hints = ("beam-", "kimi-k3", "deepseek-v4-pro", "ornith-", "qwen3-8-27b", "clover", "codestral")
+    _primary_is_text_only = any(h in str(backend_model or "").lower() for h in _text_only_hints)
+    _spec_supports_vision = bool(
+        specialist_backend_chat is not None
+        and specialist_backend_model
+        and not any(h in str(specialist_backend_model or "").lower() for h in _text_only_hints)
+    )
     _can_hetero_fast = bool(
         fast_backend_chat is not None
-        and _is_cloud_v4
-        and not re.search(r"(?:-[0-4]b\b|qwen3\.?5-4b)", str(fast_backend_model or ""), re.I)
+        and (_is_cloud_v4 or (domain == "3d_scene" and _is_qwen4_fast))
+        and not re.search(r"(?:-[0-4]b\b|qwen3\.?5-4b)", _fm_str, re.I)
     )
 
     await _emit_progress(
@@ -843,9 +1089,11 @@ async def run_path1_visual_grounded(
 
     from inkling_lab import fast_completions
 
+    # For 3d_scene, skip the ~320-450 line fast-lane truncation so Inkling+Vision & Qwen4 build rich 850-1450 line PBR scenes
     use_fast_lane = (
         bool(backend_url and str(backend_url).strip())
         and fast_completions.is_inkling_model(backend_model)
+        and domain != "3d_scene"
         and not os.environ.get("PYTEST_CURRENT_TEST")
     )
 
@@ -876,7 +1124,15 @@ async def run_path1_visual_grounded(
                 temperature=lane_temps[lane_idx % len(lane_temps)],
                 timeout_sec=135.0,
             )
-        if ref_data_url and not (lane_idx == 2 and specialist_backend_chat is not None):
+        _lane_gets_vision = bool(
+            ref_data_url
+            and (
+                (lane_idx == 0 and not _primary_is_text_only)
+                or (lane_idx == 1 and _can_hetero_fast)
+                or (lane_idx == 2 and _spec_supports_vision)
+            )
+        )
+        if _lane_gets_vision:
             base_msgs = build_shared_prefix_web_messages(
                 shared_sys,
                 prompt,
@@ -904,11 +1160,29 @@ async def run_path1_visual_grounded(
             "temperature": lane_temps[lane_idx % len(lane_temps)],
             "reasoning_effort": lane_efforts[lane_idx % len(lane_efforts)],
             "x_apex_think": bool(_is_cloud_v4),
-            "x_apex_3d": bool(domain == "3d_scene"),
+            "x_apex_3d": bool(domain == "3d_scene" and (not _is_cloud_v4 or norm_level != "balanced")),
         }
         if lane_idx == 1 and _can_hetero_fast and fast_backend_chat is not None:
+            if _is_qwen4_fast:
+                # Official Qwen4 non-thinking sampling + language-only text messages (no image_url)
+                lane_payload["messages"] = text_messages
+                lane_payload["reasoning_effort"] = "none"
+                lane_payload["enable_thinking"] = False
+                lane_payload["chat_template_kwargs"] = {"enable_thinking": False}
+                lane_payload["top_p"] = 0.80
+                lane_payload["top_k"] = 20
+                lane_payload["presence_penalty"] = 1.5
+                lane_payload["temperature"] = 0.7
             return fast_backend_chat(lane_payload)
+        if domain == "3d_scene" and not _is_cloud_v4 and lane_idx == 0:
+            lane_payload["thinking_token_budget"] = 4096
         if lane_idx == 2 and specialist_backend_chat is not None:
+            if domain == "3d_scene":
+                lane_payload["messages"] = text_messages
+                lane_payload["max_tokens"] = 20480
+                lane_payload["reasoning_effort"] = "none"
+                lane_payload["enable_thinking"] = False
+                lane_payload["chat_template_kwargs"] = {"enable_thinking": False}
             return specialist_backend_chat(lane_payload)
         return backend_chat(lane_payload)
 
@@ -930,11 +1204,22 @@ async def run_path1_visual_grounded(
         )
         raw_lane_outs = [r for _sid, _vidx, r in q_items]
     else:
-        _lane_timeout = 170.0 if str(level or "balanced").strip().lower() == "ultra" else 115.0
-        raw_lane_outs = await asyncio.gather(
-            *(asyncio.wait_for(_make_lane_coro(i), timeout=_lane_timeout) for i in range(n_lanes)),
-            return_exceptions=True,
-        )
+        _lane_timeout = (260.0 if norm_level == "ultra" else (240.0 if norm_level == "deep" else 95.0)) if (_is_cloud_v4 and domain == "3d_scene") else (320.0 if domain == "3d_scene" else (170.0 if norm_level == "ultra" else 115.0))
+        # Zero-GPU-Contention on local Apple Silicon: heterogeneous multi-engine 3d_scene lanes run sequentially
+        # so each engine (Inkling / Qwen4 / Qwen3.8-27B) gets 100% of the Metal bandwidth instead of 6x thrashing.
+        if (not _is_cloud_v4) and domain == "3d_scene" and (_can_hetero_fast or specialist_backend_chat is not None):
+            raw_lane_outs = []
+            for i in range(n_lanes):
+                try:
+                    res_i = await asyncio.wait_for(_make_lane_coro(i), timeout=_lane_timeout)
+                except Exception as exc_i:
+                    res_i = exc_i
+                raw_lane_outs.append(res_i)
+        else:
+            raw_lane_outs = await asyncio.gather(
+                *(asyncio.wait_for(_make_lane_coro(i), timeout=_lane_timeout) for i in range(n_lanes)),
+                return_exceptions=True,
+            )
     build_sec = round(time.perf_counter() - t_build0, 3)
 
     # Step 4: Validate candidates, auto-complete if truncated, and select winner via `visual_judge`
@@ -1125,6 +1410,78 @@ async def run_path1_visual_grounded(
         except Exception:
             judge_method = "structural_bonus"
 
+    # Step 5: 4-Angle Multi-View + Deterministic Geometry QA for 3D scenes
+    multiview_qa_stats: dict[str, Any] = {}
+    mv_enabled = (
+        domain == "3d_scene"
+        and bool(best_html)
+        and vis_enabled
+        and not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        and os.environ.get("APEX_3D_MULTIVIEW_QA", "1").strip().lower() not in ("0", "false", "no")
+    )
+    if mv_enabled:
+        try:
+            # P0-2: Pick the strongest Vision-capable model for 4-angle QA (prefer Muse-816B specialist in v4_turbo!)
+            if _primary_is_text_only and _spec_supports_vision and specialist_backend_chat is not None:
+                _qa_chat = specialist_backend_chat
+                _qa_model = str(specialist_backend_model or backend_model)
+            elif _primary_is_text_only and vision_backend_chat is not None:
+                _qa_chat = vision_backend_chat
+                _qa_model = str(fast_backend_model or backend_model)
+            elif _primary_is_text_only and fast_backend_chat is not None:
+                _qa_chat = fast_backend_chat
+                _qa_model = str(fast_backend_model or backend_model)
+            else:
+                _qa_chat = backend_chat
+                _qa_model = backend_model
+
+            # P0-1 & P1-4: Tier-scaled 3D QA budgets (balanced=fast 0-token gate, deep=Pro 2R, ultra=3R)
+            _env_rounds = os.environ.get("APEX_3D_MULTIVIEW_ROUNDS", "").strip()
+            if norm_level == "ultra":
+                _mv_rounds = int(_env_rounds) if _env_rounds else 3
+                _mv_allow_up = True
+                _mv_up_thr = 7
+                _mv_hard_only = False
+            elif norm_level == "deep":
+                _mv_rounds = int(_env_rounds) if _env_rounds else 2
+                _mv_allow_up = True
+                _mv_up_thr = 6
+                _mv_hard_only = False
+            else:
+                _mv_rounds = int(_env_rounds) if _env_rounds else 1
+                _mv_allow_up = False
+                _mv_up_thr = 0
+                _mv_hard_only = True
+
+            mv_res = await multiview_3d_audit_and_fix(
+                best_html,
+                prompt,
+                _qa_chat,
+                _qa_model,
+                ref_data_url=ref_data_url,
+                max_rounds=_mv_rounds,
+                allow_full_museum_upgrade=_mv_allow_up,
+                upgrade_score_threshold=_mv_up_thr,
+                target_score=9,
+                only_fix_hard_defects=_mv_hard_only,
+                on_progress=on_progress,
+            )
+            if isinstance(mv_res.get("usage"), dict):
+                _add_swarm_usage(agg_usage, mv_res["usage"])
+            if mv_res.get("html"):
+                best_html = str(mv_res["html"])
+            _mv_rounds_list = mv_res.get("rounds") or []
+            if _mv_rounds_list and not (_mv_rounds_list[-1].get("runtime_errors") or []):
+                has_clean_visual_winner = True
+            multiview_qa_stats = {
+                "repaired": bool(mv_res.get("repaired")),
+                "rounds": len(_mv_rounds_list),
+                "qa_model": _qa_model,
+                "tier": norm_level,
+            }
+        except Exception:
+            pass
+
     judge_sec = round(time.perf_counter() - t_judge0, 3)
 
     return {
@@ -1146,6 +1503,7 @@ async def run_path1_visual_grounded(
             "clean_visual_winner": has_clean_visual_winner,
             "playtest_verified": has_clean_visual_winner,
             "has_ref_image": bool(ref_data_url),
+            "multiview_qa": multiview_qa_stats,
         },
     }
 

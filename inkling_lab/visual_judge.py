@@ -846,3 +846,412 @@ async def visual_pairwise_judge(
         "votes": votes,
         "usage": agg_usage,
     }
+
+
+# ---------------------------------------------------------------------------
+# 3D Multi-Angle Capture & Deterministic Geometry Auditor (0-token checks)
+# ---------------------------------------------------------------------------
+
+_THREE_RENDER_HOOK_RE = re.compile(
+    r"\b([A-Za-z_$][\w$]*)\.render\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\)"
+)
+
+_GEO_AUDIT_JS = """
+() => {
+  const ctx = window.__APEX_3D__;
+  if (!ctx || !ctx.scene || !ctx.camera || !ctx.renderer) {
+    return { ok: false, error: "three_hook_not_captured" };
+  }
+  const { scene, camera, renderer } = ctx;
+  scene.updateMatrixWorld(true);
+
+  const issues = [];
+  const meshInfos = [];
+  let totalMeshes = 0;
+  let totalCustomGeo = 0;
+
+  const heroMeshes = [];
+  scene.traverse((obj) => {
+    if (!obj || !obj.isMesh || !obj.geometry || !obj.visible) return;
+    totalMeshes++;
+    const geo = obj.geometry;
+    geo.computeBoundingBox();
+    if (!geo.boundingBox) return;
+    const wb = geo.boundingBox.clone().applyMatrix4(obj.matrixWorld);
+    const sz = {
+      x: wb.max.x - wb.min.x,
+      y: wb.max.y - wb.min.y,
+      z: wb.max.z - wb.min.z,
+    };
+    const maxDim = Math.max(sz.x, sz.y, sz.z);
+    const cx = (wb.min.x + wb.max.x) * 0.5;
+    const cy = (wb.min.y + wb.max.y) * 0.5;
+    const cz = (wb.min.z + wb.max.z) * 0.5;
+    if (maxDim < 55 && maxDim > 0.02) {
+      heroMeshes.push({ obj, wb, sz, maxDim, center: [cx, cy, cz] });
+    }
+
+    const gtype = geo.type || "BufferGeometry";
+    const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+    const matSide = mat && typeof mat.side === "number" ? mat.side : 0;
+
+    if (gtype === "BufferGeometry" && geo.attributes && geo.attributes.position) {
+      totalCustomGeo++;
+      const pos = geo.attributes.position;
+      const idx = geo.index;
+      const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+      if (triCount >= 4 && triCount <= 40000) {
+        let lx = 0, ly = 0, lz = 0;
+        for (let i = 0; i < pos.count; i++) {
+          lx += pos.getX(i); ly += pos.getY(i); lz += pos.getZ(i);
+        }
+        lx /= pos.count; ly /= pos.count; lz /= pos.count;
+
+        let inwardCount = 0;
+        let frontCapInward = 0;
+        let frontCapTotal = 0;
+        const maxZ = geo.boundingBox.max.z;
+        const minZ = geo.boundingBox.min.z;
+        const zSpan = Math.max(1e-4, maxZ - minZ);
+        const edgeMap = new Map();
+
+        const addEdge = (u, v) => {
+          const k = u + "_" + v;
+          edgeMap.set(k, (edgeMap.get(k) || 0) + 1);
+        };
+
+        for (let t = 0; t < triCount; t++) {
+          const i0 = idx ? idx.getX(t * 3) : t * 3;
+          const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+          const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+          if (idx) {
+            addEdge(i0, i1); addEdge(i1, i2); addEdge(i2, i0);
+          }
+          const x0 = pos.getX(i0), y0 = pos.getY(i0), z0 = pos.getZ(i0);
+          const x1 = pos.getX(i1), y1 = pos.getY(i1), z1 = pos.getZ(i1);
+          const x2 = pos.getX(i2), y2 = pos.getY(i2), z2 = pos.getZ(i2);
+          const e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
+          const e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
+          const nx = e1y * e2z - e1z * e2y;
+          const ny = e1z * e2x - e1x * e2z;
+          const nz = e1x * e2y - e1y * e2x;
+          const fcx = (x0 + x1 + x2) / 3 - lx;
+          const fcy = (y0 + y1 + y2) / 3 - ly;
+          const fcz = (z0 + z1 + z2) / 3 - lz;
+          const dot = nx * fcx + ny * fcy + nz * fcz;
+          if (dot < -1e-5) inwardCount++;
+          const avgZ = (z0 + z1 + z2) / 3;
+          if (avgZ > maxZ - zSpan * 0.08) {
+            frontCapTotal++;
+            if (nz < -1e-5) frontCapInward++;
+          }
+        }
+
+        let openEdges = 0;
+        if (idx) {
+          for (const [k, cnt] of edgeMap.entries()) {
+            const parts = k.split("_");
+            const rev = parts[1] + "_" + parts[0];
+            if (!edgeMap.has(rev)) openEdges += cnt;
+          }
+        }
+
+        const inwardRatio = inwardCount / triCount;
+        if (matSide === 0 && (inwardRatio > 0.22 || (frontCapTotal >= 3 && frontCapInward / frontCapTotal > 0.45))) {
+          issues.push(
+            "BACKFACE_CULLED_HULL: custom BufferGeometry (tris=" + triCount + ", size=" + sz.x.toFixed(1) + "x" + sz.y.toFixed(1) + "x" + sz.z.toFixed(1) + ", FrontSide) has " + (inwardRatio*100).toFixed(0) + "% inward triangles and " + frontCapInward + "/" + frontCapTotal + " inverted +Z front-cap triangles -> front/shell looks HOLLOW/OPEN!"
+          );
+        }
+        // P0-4: Only flag OPEN_BOUNDARY_MESH on thick volumetric FrontSide shells (hulls/bodies),
+        // never on thin DoubleSide sails or flared upturned pagoda roof eaves.
+        if (idx && openEdges > 0 && matSide === 0 && triCount >= 20 && maxDim > 3.0 && sz.y > 1.8) {
+          issues.push(
+            "OPEN_BOUNDARY_MESH: custom volumetric FrontSide BufferGeometry (tris=" + triCount + ", size=" + sz.x.toFixed(1) + "x" + sz.y.toFixed(1) + "x" + sz.z.toFixed(1) + ") has " + openEdges + " unclosed boundary half-edges (check bow/stern/deck closure)."
+          );
+        }
+      }
+    }
+
+    meshInfos.push({
+      type: gtype,
+      side: matSide,
+      transparent: !!(mat && mat.transparent),
+      min: [wb.min.x, wb.min.y, wb.min.z],
+      max: [wb.max.x, wb.max.y, wb.max.z],
+      sz: [sz.x, sz.y, sz.z],
+      center: [cx, cy, cz],
+      maxDim,
+    });
+  });
+
+  const sheets = meshInfos.filter(
+    (m) => (m.type === "ShapeGeometry" || m.type === "PlaneGeometry") && !m.transparent && m.maxDim > 0.8 && m.maxDim < 18 && m.sz[1] > 0.6
+  );
+  const overlap3D = (a, b, pad = 0.08) => {
+    const ox = Math.min(a.max[0], b.max[0]) - Math.max(a.min[0], b.min[0]);
+    const oy = Math.min(a.max[1], b.max[1]) - Math.max(a.min[1], b.min[1]);
+    const oz = Math.min(a.max[2], b.max[2]) - Math.max(a.min[2], b.min[2]);
+    if (ox > pad && oy > pad && oz > pad) return { ox, oy, oz, vol: ox * oy * oz };
+    return null;
+  };
+  for (let i = 0; i < sheets.length; i++) {
+    for (let j = i + 1; j < sheets.length; j++) {
+      const a = sheets[i], b = sheets[j];
+      const ov = overlap3D(a, b, 0.15);
+      if (ov && (a.type === "ShapeGeometry" || b.type === "ShapeGeometry" || ov.vol > 0.35)) {
+        issues.push(
+          "SHEET_CLIPPING: " + a.type + " (center=[" + a.center.map(v=>v.toFixed(1)).join(",") + "], size=[" + a.sz.map(v=>v.toFixed(1)).join(",") + "]) intersects " + b.type + " (center=[" + b.center.map(v=>v.toFixed(1)).join(",") + "], size=[" + b.sz.map(v=>v.toFixed(1)).join(",") + "]) by overlap=[" + ov.ox.toFixed(2) + "," + ov.oy.toFixed(2) + "," + ov.oz.toFixed(2) + "] -> check sail/fin rotation & placement!"
+        );
+      }
+    }
+  }
+
+  // Exclude huge flat ground/ocean/base plates (> 18u wide with thin Y) so close-up views frame the actual hero assembly!
+  const coreMeshes = heroMeshes.filter((h) => {
+    const mat = Array.isArray(h.obj.material) ? h.obj.material[0] : h.obj.material;
+    if (mat && mat.transparent) return false;
+    if (h.maxDim > 18 && h.sz.y < 3.0) return false;
+    return h.maxDim < 20 && h.center[1] > -3.5;
+  });
+  const targetList = coreMeshes.length >= 3 ? coreMeshes : heroMeshes;
+  let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
+  for (const h of targetList) {
+    minX = Math.min(minX, h.wb.min.x); minY = Math.min(minY, h.wb.min.y); minZ = Math.min(minZ, h.wb.min.z);
+    maxX = Math.max(maxX, h.wb.max.x); maxY = Math.max(maxY, h.wb.max.y); maxZ = Math.max(maxZ, h.wb.max.z);
+  }
+  if (!isFinite(minX)) { minX = -5; minY = -2; minZ = -5; maxX = 5; maxY = 5; maxZ = 5; }
+  const hCenter = [(minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5];
+  const hSpan = [maxX - minX, maxY - minY, maxZ - minZ];
+  const hRadius = Math.max(3.5, Math.hypot(hSpan[0], hSpan[1], hSpan[2]) * 0.52);
+
+  // P0-3: Deterministic camera frustum clipping audit (project 8 heroBox corners into NDC)
+  try {
+    camera.updateMatrixWorld(true);
+    if (camera.projectionMatrix) {
+      const mvp = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse);
+      let maxAbsX = 0, maxNdcY = -9, minNdcY = 9;
+      const xs = [minX, maxX], ys = [minY, maxY], zs = [minZ, maxZ];
+      for (const px of xs) for (const py of ys) for (const pz of zs) {
+        const vx = px, vy = py, vz = pz;
+        const e = mvp.elements;
+        const w = e[3]*vx + e[7]*vy + e[11]*vz + e[15];
+        if (w > 1e-4) {
+          const nx = (e[0]*vx + e[4]*vy + e[8]*vz + e[12]) / w;
+          const ny = (e[1]*vx + e[5]*vy + e[9]*vz + e[13]) / w;
+          if (Math.abs(nx) > maxAbsX) maxAbsX = Math.abs(nx);
+          if (ny > maxNdcY) maxNdcY = ny;
+          if (ny < minNdcY) minNdcY = ny;
+        }
+      }
+      if (maxNdcY > 0.92 || minNdcY < -0.95 || maxAbsX > 0.96) {
+        const pull = Math.max(1.25, Math.min(1.85, Math.max(maxNdcY / 0.80, maxAbsX / 0.85, 1.25)));
+        issues.push(
+          "HERO_FRUSTUM_CLIPPED: initial camera clips hero silhouette (maxNdcY=" + maxNdcY.toFixed(2) + ", minNdcY=" + minNdcY.toFixed(2) + ", maxAbsX=" + maxAbsX.toFixed(2) + ") -> pull initial camera distance back ~" + pull.toFixed(2) + "x and aim controls.target at hero center so ~15% sky margin stays visible above the tallest mast/spire!"
+        );
+      }
+    }
+  } catch (_e) {}
+
+  window.__APEX_3D_ORIG_CAM__ = {
+    pos: camera.position.toArray(),
+    quat: camera.quaternion.toArray(),
+  };
+
+  return {
+    ok: true,
+    total_meshes: totalMeshes,
+    custom_geometries: totalCustomGeo,
+    sheet_meshes: sheets.length,
+    hero_center: hCenter,
+    hero_span: hSpan,
+    hero_radius: hRadius,
+    issues: issues.slice(0, 12),
+  };
+}
+"""
+
+
+def _inject_three_capture_hook(html: str) -> str:
+    """Non-invasively expose `(scene, camera, renderer)` on `window.__APEX_3D__` inside the preview copy."""
+    if "__APEX_3D__" in html:
+        return html
+    return _THREE_RENDER_HOOK_RE.sub(
+        r"((window.__APEX_3D__={renderer:\1,scene:\2,camera:\3}),\1.render(\2,\3))",
+        html,
+        count=3,
+    )
+
+
+def _stitch_2x2_contact_sheet(labeled_jpegs: list[tuple[str, bytes]]) -> bytes:
+    """Stitch up to 4 labeled view JPEGs into a crisp 2x2 contact sheet using Pillow."""
+    from PIL import Image, ImageDraw  # noqa: PLC0415
+
+    imgs: list[tuple[str, Any]] = []
+    for label, raw in labeled_jpegs[:4]:
+        im = Image.open(io.BytesIO(raw)).convert("RGB")
+        imgs.append((label, im))
+    if not imgs:
+        return b""
+    tw, th = imgs[0][1].size
+    bar_h = 28
+    cell_h = th + bar_h
+    sheet = Image.new("RGB", (tw * 2, cell_h * 2), (14, 18, 26))
+    draw = ImageDraw.Draw(sheet)
+    positions = [(0, 0), (tw, 0), (0, cell_h), (tw, cell_h)]
+    for idx, (label, im) in enumerate(imgs):
+        px, py = positions[idx]
+        if im.size != (tw, th):
+            im = im.resize((tw, th), Image.Resampling.LANCZOS)
+        draw.rectangle([px, py, px + tw, py + bar_h], fill=(20, 26, 38))
+        draw.text((px + 10, py + 7), label, fill=(242, 232, 200))
+        sheet.paste(im, (px, py + bar_h))
+    draw.line([(tw, 0), (tw, cell_h * 2)], fill=(70, 82, 104), width=2)
+    draw.line([(0, cell_h), (tw * 2, cell_h)], fill=(70, 82, 104), width=2)
+    out = io.BytesIO()
+    sheet.save(out, format="JPEG", quality=86)
+    return out.getvalue()
+
+
+async def audit_3d_scene_multiview(
+    html_code: str,
+    *,
+    width: int = 640,
+    height: int = 400,
+    timeout_sec: float = 18.0,
+) -> dict[str, Any]:
+    """Render a 3D Three.js scene from 4 canonical angles AND run deterministic geometry checks."""
+    t0 = time.perf_counter()
+    pw_mod = _load_async_playwright()
+    if pw_mod is None:
+        return {"ok": False, "error": "playwright_unavailable", "geometry_issues": [], "views_b64": {}}
+
+    hooked_html = _inject_three_capture_hook(_prepare_html_document(html_code, "web_app"))
+    page_errors: list[str] = []
+    console_errors: list[str] = []
+    resources: dict[str, Any] = {"pw": None, "browser": None, "context": None, "page": None}
+
+    async def _run() -> dict[str, Any]:
+        pw = await pw_mod().start()
+        resources["pw"] = pw
+        browser = await pw.chromium.launch(
+            headless=True,
+            args=(
+                ["--use-gl=angle", "--use-angle=metal", "--enable-webgl", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"]
+                if sys.platform == "darwin"
+                else ["--enable-webgl", "--ignore-gpu-blocklist"]
+            ),
+        )
+        resources["browser"] = browser
+        context = await browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
+        resources["context"] = context
+        page = await context.new_page()
+        resources["page"] = page
+        page.on("pageerror", lambda e: page_errors.append(str(e)[:_MAX_ERROR_CHARS]) if len(page_errors) < _MAX_CAPTURED_ERRORS else None)
+        page.on("console", lambda m: console_errors.append(str(m.text)[:_MAX_ERROR_CHARS]) if getattr(m, "type", "") == "error" and len(console_errors) < _MAX_CAPTURED_ERRORS else None)
+        page.on("dialog", lambda d: asyncio.create_task(d.dismiss()))
+
+        await page.set_content(hooked_html, wait_until="load", timeout=int(min(9.0, timeout_sec * 0.5) * 1000))
+        await page.wait_for_timeout(1400)
+        try:
+            await page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        except Exception:
+            pass
+
+        hero_bytes = await page.screenshot(type="jpeg", quality=84)
+        views_raw: list[tuple[str, bytes]] = [("1. HERO 3/4 (DEFAULT)", hero_bytes)]
+        views_b64: dict[str, str] = {"hero_34": base64.b64encode(hero_bytes).decode("ascii")}
+
+        audit = await page.evaluate(_GEO_AUDIT_JS)
+        if not isinstance(audit, dict) or not audit.get("ok"):
+            return {
+                "ok": True,
+                "hook_captured": False,
+                "geometry_issues": [],
+                "mesh_stats": {},
+                "contact_sheet_b64": views_b64["hero_34"],
+                "views_b64": views_b64,
+                "page_errors": page_errors,
+                "console_errors": console_errors,
+                "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            }
+
+        cx, cy, cz = audit["hero_center"]
+        rad = float(audit["hero_radius"])
+        dist = max(9.5, rad * 1.65)
+        angles = [
+            ("front_bow", "2. FRONT / BOW (+Z CLOSE-UP)", [cx + dist * 0.26, cy + rad * 0.30, cz + dist * 0.96]),
+            ("side_profile", "3. SIDE PROFILE (+X ELEVATION)", [cx + dist * 1.15, cy + rad * 0.18, cz]),
+            ("rear_top", "4. REAR / UPPER 3/4 (-Z STERN)", [cx - dist * 0.52, cy + rad * 0.72, cz - dist * 0.88]),
+        ]
+
+        # Hide HUD overlays during diagnostic close-ups (Panels 2-4) & pause rAF camera overwrite
+        await page.evaluate("""() => {
+            window.__APEX_ORIG_RAF__ = window.requestAnimationFrame;
+            window.requestAnimationFrame = () => 0;
+            for (const el of document.querySelectorAll('body > *:not(canvas)')) {
+                el.dataset.apexOrigDisplay = el.style.display || '';
+                el.style.display = 'none';
+            }
+        }""")
+
+        for key, label, pos in angles:
+            try:
+                await page.evaluate(
+                    """([p, t]) => {
+                        const ctx = window.__APEX_3D__;
+                        if (!ctx) return;
+                        ctx.camera.position.set(p[0], p[1], p[2]);
+                        ctx.camera.lookAt(t[0], t[1], t[2]);
+                        ctx.camera.updateMatrixWorld(true);
+                        ctx.renderer.render(ctx.scene, ctx.camera);
+                    }""",
+                    [pos, [cx, cy, cz]],
+                )
+                await page.wait_for_timeout(80)
+                shot = await page.screenshot(type="jpeg", quality=86)
+                views_raw.append((label, shot))
+                views_b64[key] = base64.b64encode(shot).decode("ascii")
+            except Exception:
+                pass
+
+        sheet_bytes = await asyncio.to_thread(_stitch_2x2_contact_sheet, views_raw)
+        return {
+            "ok": True,
+            "hook_captured": True,
+            "geometry_issues": list(audit.get("issues") or []),
+            "mesh_stats": {
+                "total_meshes": int(audit.get("total_meshes") or 0),
+                "custom_geometries": int(audit.get("custom_geometries") or 0),
+                "sheet_meshes": int(audit.get("sheet_meshes") or 0),
+                "hero_span": [round(float(v), 2) for v in (audit.get("hero_span") or [])],
+            },
+            "contact_sheet_b64": base64.b64encode(sheet_bytes).decode("ascii") if sheet_bytes else views_b64["hero_34"],
+            "views_b64": views_b64,
+            "page_errors": page_errors,
+            "console_errors": console_errors,
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        }
+
+    try:
+        return await asyncio.wait_for(_run(), timeout=max(4.0, float(timeout_sec)))
+    except Exception as exc:
+        return {
+            "ok": False,
+            "error": f"{type(exc).__name__}: {str(exc)[:180]}",
+            "geometry_issues": [],
+            "views_b64": {},
+            "page_errors": page_errors,
+            "console_errors": console_errors,
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        }
+    finally:
+        for res_key in ("page", "context", "browser", "pw"):
+            obj = resources.get(res_key)
+            if obj is not None:
+                try:
+                    if res_key == "pw":
+                        await obj.stop()
+                    else:
+                        await obj.close()
+                except Exception:
+                    pass
