@@ -16,7 +16,7 @@ import urllib.request
 from typing import Any
 
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
-SERVER_INFO = {"name": "apexswarm-swarm", "version": "0.1.0"}
+SERVER_INFO = {"name": "apexswarm-swarm", "version": "0.3.2"}
 
 
 def _proxy_base_url() -> str:

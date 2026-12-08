@@ -939,7 +939,7 @@ def main() -> None:
     ap.add_argument("--chip", default="Apple Silicon")
     ap.add_argument("--ram-gb", type=int, default=48)
     ap.add_argument("--gpu-features", default="Metal Unified Memory")
-    ap.add_argument("--apex-version", default="v0.3.0 / v5.2")
+    ap.add_argument("--apex-version", default="v0.3.2 / v5.2")
     ap.add_argument("--git-commit", default="")
     ap.add_argument("--render", action="store_true", help="Re-render Benchs.md tables from registry")
     args = ap.parse_args()

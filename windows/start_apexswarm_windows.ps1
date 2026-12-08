@@ -289,7 +289,7 @@ if ($Engine -eq "llamacpp" -or $Engine -eq "clover" -or $Engine -eq "hybrid") {
         if ($Engine -eq "llamacpp" -and -not [string]::IsNullOrWhiteSpace($LoraPath)) {
             if (Test-Path $LoraPath) {
                 $lArgs += @("--lora", $LoraPath)
-                Write-Host "[stack] LoRA adapter habilitado (--lora $LoraPath)." -ForegroundColor Cyan
+                Write-Host "[stack] LoRA adapter habilitado (--lora $LoraPath) - ideal para flujos pi / reasoning_effort=none (p. ej. harness-hub/Inkling-2-Mini-pi-adapted-preview-GGUF)." -ForegroundColor Cyan
             } else {
                 Write-Host "[stack] WARNING: LoRA no encontrado en '$LoraPath'; continuando sin --lora." -ForegroundColor Yellow
             }
