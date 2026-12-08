@@ -218,26 +218,44 @@
   .delib summary { cursor: pointer; font-weight: 600; color: var(--accent-bright); }
   .delib pre { margin: 6px 0 0; white-space: pre-wrap; font-family: var(--mono); font-size: 11px; color: var(--t2); max-height: 220px; overflow-y: auto; }
 
-  /* Blandiblu Wait Stage */
+  /* Blandiblu Wait Stage (1:1 port of macOS BlandibluWaitStageView.swift) */
   .blandiblu-overlay {
-    position: absolute; inset: 0; z-index: 25; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 10px;
-    background: radial-gradient(circle at 50% 42%, rgba(24,34,54,0.92), rgba(11,13,17,0.95));
-    backdrop-filter: blur(8px); padding: 20px; transition: opacity .2s ease;
+    position: absolute; inset: 0; z-index: 25; overflow: hidden;
+    background: rgba(11,13,17,0.91);
+    backdrop-filter: blur(8px); transition: opacity .22s ease;
   }
   .blandiblu-overlay.hidden { display: none; }
-  .blandiblu-canvas { width: 260px; height: 220px; cursor: pointer; display: block; }
-  .blandiblu-phase {
-    font-size: 13px; font-weight: 700; color: var(--accent-bright);
-    padding: 4px 12px; border-radius: 999px; background: var(--accent-soft); border: 1px solid var(--accent-border);
+  .blandiblu-canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    cursor: pointer; display: block;
   }
-  .blandiblu-timer { font-family: var(--mono); font-size: 20px; font-weight: 700; color: var(--t1); letter-spacing: .04em; }
-  .blandiblu-hint { font-size: 11px; color: var(--t3); }
+  .blandiblu-phase {
+    position: absolute; top: 10px; left: 14px; z-index: 2; pointer-events: none;
+    display: inline-flex; align-items: center; gap: 7px; max-width: calc(100% - 28px);
+    height: 22px; padding: 0 11px 0 9px; border-radius: 999px;
+    background: rgba(17,20,27,0.84); border: 1px solid var(--line);
+    font-size: 11px; font-weight: 500; color: var(--t2);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .blandiblu-phase::before {
+    content: ""; width: 5.5px; height: 5.5px; border-radius: 50%;
+    background: var(--accent); box-shadow: 0 0 6px rgba(90,169,255,0.65); flex-shrink: 0;
+  }
+  .blandiblu-timer {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+  .blandiblu-hint {
+    position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+    z-index: 2; pointer-events: none; white-space: nowrap;
+    font-size: 10.5px; color: var(--t3); opacity: 0.65;
+  }
+  #blandibluChatOverlay .blandiblu-hint { bottom: 108px; }
 
   /* Composer */
   .composer {
     border-top: 1px solid var(--line); background: var(--s1); padding: 9px 14px 11px;
-    display: flex; flex-direction: column; gap: 7px; position: relative;
+    display: flex; flex-direction: column; gap: 7px; position: relative; z-index: 30;
   }
   .composer-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--t2); }
   .depth-pills { display: inline-flex; background: var(--s0); border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
@@ -597,7 +615,7 @@
 
           <!-- Docked Blandiblu overlay when preview pane is hidden -->
           <div class="blandiblu-overlay hidden" id="blandibluChatOverlay">
-            <canvas class="blandiblu-canvas" id="blandibluChatCanvas" width="260" height="220"></canvas>
+            <canvas class="blandiblu-canvas" id="blandibluChatCanvas"></canvas>
             <div class="blandiblu-phase" id="blandibluChatPhase">Analizando solicitud…</div>
             <div class="blandiblu-timer" id="blandibluChatTimer">00:00.0</div>
             <div class="blandiblu-hint">Haz clic sobre Blandiblu para interactuar · Generación en curso</div>
@@ -676,7 +694,7 @@
             <iframe class="art-frame" id="artFrame" sandbox="allow-scripts allow-modals allow-pointer-lock" title="Vista previa en vivo"></iframe>
             <!-- Primary Blandiblu Wait Stage over Preview Pane -->
             <div class="blandiblu-overlay hidden" id="blandibluStage">
-              <canvas class="blandiblu-canvas" id="blandibluCanvas" width="260" height="220"></canvas>
+              <canvas class="blandiblu-canvas" id="blandibluCanvas"></canvas>
               <div class="blandiblu-phase" id="blandibluPhase">Sintetizando artefacto…</div>
               <div class="blandiblu-timer" id="blandibluTimer">00:00.0</div>
               <div class="blandiblu-hint">Haz clic o mueve el cursor cerca de Blandiblu</div>
@@ -1473,6 +1491,17 @@
     'Motor listo': 'Engine ready',
     'Desconectado': 'Offline',
     'Motor detenido o desconectado': 'Engine stopped or offline',
+    'Respuesta rápida': 'Fast response',
+    'Pensando…': 'Thinking…',
+    'Procesando…': 'Processing…',
+    'Iniciando inferencia…': 'Starting inference…',
+    'Sintetizando respuesta…': 'Synthesizing response…',
+    'Generando respuesta en ApexSwarm…': 'Generating response in ApexSwarm…',
+    'Investigación profunda multi-eje…': 'Multi-axis deep research…',
+    'Razonando y planificando…': 'Reasoning & planning…',
+    'Escribiendo respuesta…': 'Writing response…',
+    'Reconectando…': 'Reconnecting…',
+    'Abrir Vista Previa': 'Open Preview',
     'Generando…': 'Generating…',
     'Razonando…': 'Reasoning…',
     'Verificando…': 'Verifying…',
@@ -2092,38 +2121,990 @@
     return html;
   }
 
-  // ---- BLANDIBLU INTERACTIVE PHYSICS WAIT STAGE ----
+  // ---- BLANDIBLU MINIMALIST ORGANIC WAIT STAGE (1:1 Port of BlandibluWaitStageView.swift) ----
+  const BB_SHAPES = {
+    blob:     { w: 1.10, h: 0.94 },
+    droplet:  { w: 0.93, h: 1.12 },
+    squircle: { w: 1.02, h: 0.98 },
+    cloud:    { w: 1.22, h: 0.85 },
+    star:     { w: 1.05, h: 1.05 },
+    ghost:    { w: 1.00, h: 1.06 },
+    ears:     { w: 1.05, h: 1.00 },
+    capsule:  { w: 1.26, h: 0.78 },
+  };
+  const BB_SHAPE_KEYS = Object.keys(BB_SHAPES);
+
+  const BB_STYLES = {
+    matteCobalt: { rgb: [0.353, 0.663, 1.000], mode: 'matte', darkEyes: true },
+    matteSnow:   { rgb: [0.910, 0.933, 0.973], mode: 'matte', darkEyes: true },
+    matteMint:   { rgb: [0.282, 0.839, 0.659], mode: 'matte', darkEyes: true },
+    matteCoral:  { rgb: [0.957, 0.447, 0.573], mode: 'matte', darkEyes: true },
+    outline:     { rgb: [0.620, 0.816, 1.000], mode: 'line',  darkEyes: false },
+    frosted:     { rgb: [0.745, 0.863, 1.000], mode: 'glass', darkEyes: false },
+    dotMatrix:   { rgb: [0.471, 0.765, 1.000], mode: 'dots',  darkEyes: true },
+    pixelMin:    { rgb: [0.886, 0.925, 0.973], mode: 'pixel', darkEyes: true },
+    echoRing:    { rgb: [0.655, 0.545, 0.980], mode: 'echo',  darkEyes: false },
+  };
+  const BB_STYLE_KEYS = Object.keys(BB_STYLES);
+  const BB_ACCENTS = ['none', 'shades', 'halo', 'orbit'];
+  const BB_SEVEN_SEG = [0b0111111, 0b0000110, 0b1011011, 0b1001111, 0b1100110, 0b1101101, 0b1111101, 0b0000111, 0b1111111, 0b1101111];
+
+  function bbClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function bbRand(lo, hi) { return lo + Math.random() * (hi - lo); }
+  function bbPick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+  function bbSmoothstep(t) { const x = bbClamp(t, 0, 1); return x * x * (3 - 2 * x); }
+  function bbNormAngle(a) {
+    let v = a % (Math.PI * 2);
+    if (v > Math.PI) v -= Math.PI * 2;
+    if (v < -Math.PI) v += Math.PI * 2;
+    return v;
+  }
+  function bbMixRgb(a, b, t) {
+    const k = bbClamp(t, 0, 1);
+    return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+  }
+  function bbRgba(rgb, a) {
+    return `rgba(${Math.round(rgb[0] * 255)},${Math.round(rgb[1] * 255)},${Math.round(rgb[2] * 255)},${a == null ? 1 : a})`;
+  }
+  function bbShapeRadius(kind, a, t) {
+    switch (kind) {
+      case 'blob': {
+        const w = 0.036 * Math.sin(3 * a + t * 2.2) + 0.024 * Math.cos(2 * a - t * 1.7);
+        const base = Math.sin(a) > 0 ? 0.08 * Math.sin(a) * Math.cos(2 * a) : 0;
+        return 0.98 + w - base;
+      }
+      case 'droplet': {
+        const d = Math.abs(bbNormAngle(a + Math.PI * 0.5 - 0.10 * Math.sin(t * 2.0)));
+        return 0.89 + 0.38 * Math.exp(-d * d * 4.5) + 0.06 * Math.max(0, Math.sin(a));
+      }
+      case 'squircle': {
+        const c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+        return Math.min(1.14, Math.pow(Math.pow(c, 4.2) + Math.pow(s, 4.2), -1 / 4.2) * 0.90) + 0.024 * Math.sin(2 * a + t * 2.4);
+      }
+      case 'cloud':
+        return 0.91 + 0.11 * Math.abs(Math.sin(3.5 * a + 0.15 * Math.sin(t * 1.2)));
+      case 'star':
+        return 0.90 + 0.21 * Math.cos(5 * (a + t * 0.32));
+      case 'ghost': {
+        const mask = Math.pow(Math.max(0, Math.sin(a)), 1.7);
+        return 0.93 + mask * (0.17 * Math.sin(6 * a + t * 3.6) + 0.06);
+      }
+      case 'ears': {
+        const le = Math.abs(bbNormAngle(a + Math.PI * 0.5 + 0.56));
+        const re = Math.abs(bbNormAngle(a + Math.PI * 0.5 - 0.56));
+        return 0.91 + 0.30 * Math.exp(-le * le * 12) + 0.30 * Math.exp(-re * re * 12) + 0.02 * Math.sin(3 * a + t * 1.8);
+      }
+      case 'capsule':
+        return 0.96 + 0.03 * Math.cos(2 * a - t * 2.0);
+      default:
+        return 1.0;
+    }
+  }
+  function bbUnpredictableInterval(lo, hi) {
+    if (Math.random() < 0.12) return bbRand(Math.max(2.2, lo * 0.35), Math.max(4.5, lo * 0.65));
+    return lo + Math.pow(Math.random(), 0.72) * (hi - lo);
+  }
+  function bbInsetRect(rect, dx, dy) {
+    const ix = Math.min(dx, rect.w * 0.38);
+    const iy = Math.min(dy, rect.h * 0.38);
+    return { x: rect.x + ix, y: rect.y + iy, w: Math.max(0, rect.w - ix * 2), h: Math.max(0, rect.h - iy * 2) };
+  }
+  function bbClampPt(pt, rect, pad) {
+    const b = bbInsetRect(rect, pad, pad);
+    return { x: bbClamp(pt.x, b.x, b.x + b.w), y: bbClamp(pt.y, b.y, b.y + b.h) };
+  }
+  function bbRandomPt(rect, pad) {
+    const b = bbInsetRect(rect, pad, pad);
+    return { x: bbRand(b.x, b.x + b.w), y: bbRand(b.y, b.y + b.h) };
+  }
+
+  function createBlandibluSim() {
+    const sim = {
+      lastTs: null,
+      elapsed: 0,
+      hasPlacedInitialPos: false,
+      pos: { x: 200, y: 180 },
+      vel: { x: 0, y: 0 },
+      targetPos: { x: 200, y: 180 },
+      faceLag: { x: 0, y: 0 },
+      currentRadius: 44,
+      hopHeight: 0,
+      hopVel: 0,
+      squash: 0,
+      squashVel: 0,
+      rippleAmp: 0,
+      ripplePhase: 0,
+      currentShape: 'blob',
+      targetShape: 'blob',
+      morphProgress: 1,
+      morphSpeed: 0.9,
+      currentStyle: 'matteCobalt',
+      targetStyle: 'matteCobalt',
+      styleProgress: 1,
+      styleSpeed: 0.7,
+      accent: 'none',
+      eyeMood: 'pill',
+      gazeOffset: { x: 0, y: 0 },
+      hoverPoint: null,
+      blinkProgress: 0,
+      nextBlinkTime: 2.6,
+      doubleBlinkPending: false,
+      glanceTarget: null,
+      glanceUntil: 0,
+      behavior: { type: 'rest' },
+      nextBehaviorTime: 2.8,
+      nextMorphTime: 10.5,
+      nextStyleTime: 14.0,
+      nextMoodTime: 7.5,
+      nextSplitTime: 26.0,
+      nextSpontaneousHopTime: 8.5,
+      splitPhase: 0,
+      splitTimer: 0,
+      gatherPoint: { x: 200, y: 180 },
+      miniBlobs: [],
+      sparks: [],
+      lastRect: { x: 0, y: 0, w: 520, h: 360 },
+
+      resetForNewTask() {
+        this.lastTs = null;
+        this.hasPlacedInitialPos = false;
+        this.splitPhase = 0;
+        this.miniBlobs = [];
+        this.sparks = [];
+        this.behavior = { type: 'rest' };
+        this.vel = { x: 0, y: 0 };
+        this.hopHeight = 0;
+        this.hopVel = 0;
+        this.squash = 0;
+        this.squashVel = 0;
+        this.rippleAmp = 0;
+        this.currentShape = bbPick(BB_SHAPE_KEYS);
+        this.targetShape = this.currentShape;
+        this.morphProgress = 1;
+        this.currentStyle = bbPick(BB_STYLE_KEYS);
+        this.targetStyle = this.currentStyle;
+        this.styleProgress = 1;
+        this.accent = Math.random() < 0.22 ? bbPick(BB_ACCENTS) : 'none';
+        this.eyeMood = 'pill';
+        this.nextBehaviorTime = this.elapsed + bbRand(1.8, 5.5);
+        this.nextMorphTime = this.elapsed + bbUnpredictableInterval(8.0, 25.0);
+        this.nextStyleTime = this.elapsed + bbUnpredictableInterval(11.0, 32.0);
+        this.nextMoodTime = this.elapsed + bbUnpredictableInterval(5.0, 16.0);
+        this.nextSplitTime = this.elapsed + bbUnpredictableInterval(22.0, 52.0);
+        this.nextSpontaneousHopTime = this.elapsed + bbUnpredictableInterval(6.0, 16.0);
+      },
+
+      activeStyle() {
+        const k = bbSmoothstep(this.styleProgress);
+        const cur = BB_STYLES[this.currentStyle] || BB_STYLES.matteCobalt;
+        const tgt = BB_STYLES[this.targetStyle] || cur;
+        const act = this.styleProgress > 0.5 ? tgt : cur;
+        return { rgb: bbMixRgb(cur.rgb, tgt.rgb, k), mode: act.mode, darkEyes: act.darkEyes };
+      },
+
+      computeRadius(rect) {
+        if (rect.h < 205) return bbClamp(Math.min(rect.w * 0.09, rect.h * 0.24), 24, 44);
+        return bbClamp(Math.min(rect.w * 0.105, rect.h * 0.19), 34, 64);
+      },
+
+      spawnSparks(count) {
+        const st = this.activeStyle();
+        const ox = this.pos.x, oy = this.pos.y - this.hopHeight;
+        for (let i = 0; i < count; i++) {
+          const ang = bbRand(0, Math.PI * 2);
+          const spd = bbRand(35, 95);
+          const life = bbRand(0.32, 0.72);
+          this.sparks.push({ x: ox, y: oy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, r: bbRand(1.5, 3.2), life, maxLife: life, rgb: st.rgb });
+        }
+        if (this.sparks.length > 36) this.sparks.splice(0, this.sparks.length - 36);
+      },
+
+      startShapeMorph() {
+        const cur = this.morphProgress > 0.5 ? this.targetShape : this.currentShape;
+        const others = BB_SHAPE_KEYS.filter((k) => k !== cur);
+        this.currentShape = cur;
+        this.targetShape = bbPick(others);
+        this.morphProgress = 0;
+        this.morphSpeed = bbRand(0.45, 1.65);
+        this.rippleAmp = Math.max(this.rippleAmp, 0.12);
+        this.squashVel += bbRand(2.2, 3.8);
+        if (Math.random() < 0.36) this.accent = bbPick(['none', 'none', 'none', 'shades', 'halo', 'orbit']);
+        this.spawnSparks(5);
+      },
+
+      startStyleTransition() {
+        const cur = this.styleProgress > 0.5 ? this.targetStyle : this.currentStyle;
+        const others = BB_STYLE_KEYS.filter((k) => k !== cur);
+        this.currentStyle = cur;
+        this.targetStyle = bbPick(others);
+        this.styleProgress = 0;
+        this.styleSpeed = bbRand(0.40, 1.40);
+      },
+
+      pickRandomMood() {
+        this.eyeMood = bbPick(['pill', 'pill', 'pill', 'happy', 'calm', 'quirky', 'spark', 'led']);
+      },
+
+      triggerMitosisSplit(rect, pad) {
+        if (this.splitPhase !== 0) return;
+        const st = this.activeStyle();
+        const r = this.currentRadius;
+        const cx = this.pos.x, cy = this.pos.y - this.hopHeight;
+        const count = 4 + Math.floor(Math.random() * 3);
+        this.miniBlobs = [];
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2 + bbRand(-0.3, 0.3);
+          const spd = bbRand(115, 215);
+          const pickKey = i === 0 ? this.targetStyle : bbPick(BB_STYLE_KEYS);
+          const pick = BB_STYLES[pickKey];
+          this.miniBlobs.push({
+            x: cx, y: cy,
+            vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 55,
+            r: r * bbRand(0.28, 0.40),
+            rgb: i === 0 ? st.rgb : pick.rgb,
+            mode: pick.mode,
+            darkEyes: pick.darkEyes,
+            phase: bbRand(0, Math.PI * 2),
+          });
+        }
+        this.gatherPoint = bbRandomPt(rect, pad);
+        this.splitPhase = 1;
+        this.splitTimer = 0;
+        this.spawnSparks(8);
+      },
+
+      poke(point) {
+        if (this.splitPhase !== 0) return;
+        const rect = this.lastRect;
+        const pad = Math.max(this.currentRadius * 1.05, 30);
+        const dest = point ? bbClampPt(point, rect, pad) : bbRandomPt(rect, pad);
+        this.behavior = { type: 'quickDash', target: dest };
+        this.nextBehaviorTime = this.elapsed + bbRand(4.5, 10.0);
+        this.hopVel = Math.max(this.hopVel, 205);
+        this.squashVel = 6.2;
+        this.rippleAmp = 0.16;
+        this.startShapeMorph();
+        this.startStyleTransition();
+        this.eyeMood = Math.random() < 0.5 ? 'happy' : 'spark';
+        this.nextMoodTime = this.elapsed + bbRand(2.2, 4.5);
+        this.spawnSparks(7);
+      },
+
+      chooseNextBehavior(clockLayout, rect, pad) {
+        const roll = Math.random();
+        const r = this.currentRadius;
+        if (roll < 0.24) {
+          this.behavior = { type: 'rest' };
+          this.targetPos = { ...this.pos };
+          this.nextBehaviorTime = this.elapsed + bbRand(4.0, 12.5);
+          if (Math.random() < 0.6) {
+            this.glanceTarget = {
+              x: clockLayout.centerX + bbRand(-clockLayout.digitW * 2, clockLayout.digitW * 2),
+              y: clockLayout.centerY + bbRand(-clockLayout.digitH * 0.5, clockLayout.digitH * 0.5),
+            };
+            this.glanceUntil = this.elapsed + bbRand(1.8, 4.5);
+          }
+        } else if (roll < 0.46) {
+          const dest = bbRandomPt(rect, pad);
+          const midX = (this.pos.x + dest.x) * 0.5, midY = (this.pos.y + dest.y) * 0.5;
+          const perpX = -(dest.y - this.pos.y), perpY = dest.x - this.pos.x;
+          const len = Math.max(1, Math.hypot(perpX, perpY));
+          const mag = bbRand(-0.45, 0.45) * Math.min(len, 240);
+          const ctrl = bbClampPt({ x: midX + (perpX / len) * mag, y: midY + (perpY / len) * mag }, rect, pad * 0.7);
+          const dur = bbRand(2.0, 4.8);
+          this.behavior = { type: 'curvedGlide', start: { ...this.pos }, control: ctrl, end: dest, duration: dur, elapsed: 0 };
+          this.nextBehaviorTime = this.elapsed + dur + bbRand(1.5, 5.5);
+        } else if (roll < 0.68 && clockLayout.digitRects.length) {
+          const hopCount = 1 + Math.floor(Math.random() * 3);
+          const targets = [];
+          for (let i = 0; i < hopCount; i++) {
+            const d = bbPick(clockLayout.digitRects);
+            targets.push(bbClampPt({ x: d.x + d.w * 0.5, y: d.y - r * 0.44 }, rect, pad * 0.65));
+          }
+          this.behavior = { type: 'digitHopChain', targets, index: 0 };
+          this.targetPos = targets[0];
+          this.hopVel = Math.max(this.hopVel, bbRand(185, 250));
+          this.squashVel = 5.0;
+          this.nextBehaviorTime = this.elapsed + hopCount * 2.2 + bbRand(2.5, 7.5);
+        } else if (roll < 0.85) {
+          const center = { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 };
+          const rx = Math.max(30, Math.min(rect.w * 0.34, 210));
+          const ry = Math.max(20, Math.min(rect.h * 0.24, 95));
+          const dur = bbRand(5.5, 12.0);
+          this.behavior = {
+            type: 'orbitDrift', center, rx, ry,
+            freqX: bbRand(0.42, 0.85), freqY: bbRand(0.65, 1.25),
+            phase: bbRand(0, Math.PI * 2), until: this.elapsed + dur,
+          };
+          this.nextBehaviorTime = this.elapsed + dur + bbRand(1.5, 4.5);
+        } else {
+          const dest = bbRandomPt(rect, pad);
+          this.behavior = { type: 'quickDash', target: dest };
+          this.targetPos = dest;
+          this.hopVel = Math.max(this.hopVel, 165);
+          this.squashVel = 5.5;
+          this.nextBehaviorTime = this.elapsed + bbRand(3.5, 9.5);
+        }
+      },
+
+      stepTrajectory(dt, rect, pad) {
+        const b = this.behavior;
+        if (b.type === 'rest') {
+          const damp = Math.max(0, 1 - dt * 5);
+          this.vel.x *= damp; this.vel.y *= damp;
+          this.pos.x += this.vel.x * dt; this.pos.y += this.vel.y * dt;
+        } else if (b.type === 'curvedGlide') {
+          b.elapsed += dt;
+          const rawU = Math.min(1, b.elapsed / Math.max(0.2, b.duration));
+          const u = bbSmoothstep(rawU), omt = 1 - u;
+          const desired = {
+            x: omt * omt * b.start.x + 2 * omt * u * b.control.x + u * u * b.end.x,
+            y: omt * omt * b.start.y + 2 * omt * u * b.control.y + u * u * b.end.y,
+          };
+          this.vel.x = (desired.x - this.pos.x) / Math.max(0.004, dt);
+          this.vel.y = (desired.y - this.pos.y) / Math.max(0.004, dt);
+          this.pos = bbClampPt(desired, rect, pad);
+          if (rawU >= 1) { this.behavior = { type: 'rest' }; this.squashVel = -3.6; }
+        } else if (b.type === 'digitHopChain') {
+          const dest = b.targets[Math.min(b.index, b.targets.length - 1)];
+          const dx = dest.x - this.pos.x, dy = dest.y - this.pos.y;
+          this.vel.x += (dx * 4.2 - this.vel.x * 3.8) * dt;
+          this.vel.y += (dy * 4.2 - this.vel.y * 3.8) * dt;
+          this.pos = bbClampPt({ x: this.pos.x + this.vel.x * dt, y: this.pos.y + this.vel.y * dt }, rect, pad * 0.65);
+          if (Math.hypot(dx, dy) < 16 && this.hopHeight <= 1) {
+            if (b.index + 1 < b.targets.length) {
+              b.index += 1;
+              this.hopVel = bbRand(195, 260);
+              this.squashVel = 5.4;
+              this.spawnSparks(4);
+            } else {
+              this.behavior = { type: 'rest' };
+              this.squashVel = -5.2;
+            }
+          }
+        } else if (b.type === 'orbitDrift') {
+          const ox = b.center.x + Math.sin(this.elapsed * b.freqX + b.phase) * b.rx;
+          const oy = b.center.y + Math.sin(this.elapsed * b.freqY + b.phase * 1.4) * b.ry;
+          const dest = bbClampPt({ x: ox, y: oy }, rect, pad);
+          this.vel.x += ((dest.x - this.pos.x) * 2.4 - this.vel.x * 3.0) * dt;
+          this.vel.y += ((dest.y - this.pos.y) * 2.4 - this.vel.y * 3.0) * dt;
+          this.pos = bbClampPt({ x: this.pos.x + this.vel.x * dt, y: this.pos.y + this.vel.y * dt }, rect, pad);
+          if (this.elapsed >= b.until) this.behavior = { type: 'rest' };
+        } else if (b.type === 'quickDash') {
+          const dx = b.target.x - this.pos.x, dy = b.target.y - this.pos.y;
+          this.vel.x += (dx * 7.8 - this.vel.x * 4.2) * dt;
+          this.vel.y += (dy * 7.8 - this.vel.y * 4.2) * dt;
+          this.pos = bbClampPt({ x: this.pos.x + this.vel.x * dt, y: this.pos.y + this.vel.y * dt }, rect, pad);
+          if (Math.hypot(dx, dy) < 12 && Math.hypot(this.vel.x, this.vel.y) < 35) {
+            this.behavior = { type: 'rest' };
+            this.squashVel = -5.8;
+            this.rippleAmp = Math.max(this.rippleAmp, 0.13);
+          }
+        }
+      },
+
+      step(nowSec, clockLayout, rect) {
+        this.lastRect = rect;
+        const dt = this.lastTs == null ? (1 / 60) : bbClamp(nowSec - this.lastTs, 1 / 240, 0.05);
+        this.lastTs = nowSec;
+        this.elapsed += dt;
+
+        const r = this.computeRadius(rect);
+        this.currentRadius = r;
+        const pad = Math.max(r * 1.12, 32);
+
+        if (!this.hasPlacedInitialPos) {
+          this.hasPlacedInitialPos = true;
+          const home = bbInsetRect(rect, pad, pad);
+          this.pos = {
+            x: home.x + home.w * 0.5 + bbRand(-home.w * 0.25, home.w * 0.25),
+            y: Math.max(home.y, home.y + home.h - 8),
+          };
+          this.targetPos = { ...this.pos };
+        } else {
+          this.pos = bbClampPt(this.pos, rect, pad);
+        }
+
+        if (this.splitPhase !== 0) {
+          this.splitTimer += dt;
+          if (this.splitTimer >= 1.75) this.splitPhase = 2;
+          const b = bbInsetRect(rect, r * 0.5, r * 0.5);
+          for (const mb of this.miniBlobs) {
+            if (this.splitPhase === 1) {
+              mb.vy += 310 * dt;
+              mb.x += mb.vx * dt;
+              mb.y += mb.vy * dt;
+              if (mb.x < b.x) { mb.x = b.x; mb.vx = Math.abs(mb.vx) * 0.8; }
+              if (mb.x > b.x + b.w) { mb.x = b.x + b.w; mb.vx = -Math.abs(mb.vx) * 0.8; }
+              if (mb.y > b.y + b.h) { mb.y = b.y + b.h; mb.vy = -Math.abs(mb.vy) * 0.78 - 35; }
+              if (mb.y < b.y) { mb.y = b.y; mb.vy = Math.abs(mb.vy) * 0.7; }
+            } else {
+              const pull = Math.min(1, dt * 6.5);
+              mb.x += (this.gatherPoint.x - mb.x) * pull;
+              mb.y += (this.gatherPoint.y - mb.y) * pull;
+            }
+          }
+          if (this.splitTimer >= 2.75) {
+            this.splitPhase = 0;
+            this.pos = bbClampPt(this.gatherPoint, rect, pad);
+            this.targetPos = { ...this.pos };
+            this.vel = { x: 0, y: 0 };
+            this.squashVel = -6.4;
+            this.rippleAmp = 0.16;
+            this.startShapeMorph();
+            if (Math.random() < 0.5) this.startStyleTransition();
+            this.spawnSparks(7);
+          }
+        } else {
+          if (this.elapsed >= this.nextBehaviorTime) this.chooseNextBehavior(clockLayout, rect, pad);
+          if (this.elapsed >= this.nextMorphTime) {
+            this.startShapeMorph();
+            this.nextMorphTime = this.elapsed + bbUnpredictableInterval(8.5, 26.0);
+          }
+          if (this.elapsed >= this.nextStyleTime) {
+            this.startStyleTransition();
+            this.nextStyleTime = this.elapsed + bbUnpredictableInterval(11.0, 34.0);
+          }
+          if (this.elapsed >= this.nextMoodTime) {
+            this.pickRandomMood();
+            this.nextMoodTime = this.elapsed + bbUnpredictableInterval(5.0, 18.0);
+          }
+          if (this.elapsed >= this.nextSplitTime) {
+            this.triggerMitosisSplit(rect, pad);
+            this.nextSplitTime = this.elapsed + bbUnpredictableInterval(24.0, 56.0);
+          }
+          if (this.elapsed >= this.nextSpontaneousHopTime && this.hopHeight <= 0.5) {
+            if (Math.random() < 0.65) {
+              this.hopVel = bbRand(2.1, 3.8) * Math.max(55, r * 2);
+              this.squashVel = bbRand(4.0, 5.8);
+              this.rippleAmp = Math.max(this.rippleAmp, 0.08);
+              if (Math.random() < 0.45) {
+                this.eyeMood = 'happy';
+                this.nextMoodTime = this.elapsed + bbRand(1.4, 2.8);
+              }
+            }
+            this.nextSpontaneousHopTime = this.elapsed + bbUnpredictableInterval(6.5, 17.5);
+          }
+
+          if (this.morphProgress < 1) {
+            this.morphProgress = Math.min(1, this.morphProgress + dt * this.morphSpeed);
+            if (this.morphProgress >= 1) this.currentShape = this.targetShape;
+          }
+          if (this.styleProgress < 1) {
+            this.styleProgress = Math.min(1, this.styleProgress + dt * this.styleSpeed);
+            if (this.styleProgress >= 1) this.currentStyle = this.targetStyle;
+          }
+
+          this.stepTrajectory(dt, rect, pad);
+
+          if (this.hopHeight > 0 || this.hopVel > 0) {
+            this.hopHeight += this.hopVel * dt;
+            this.hopVel -= 530 * dt;
+            if (this.hopHeight <= 0) {
+              this.hopHeight = 0;
+              if (this.hopVel < -60) {
+                this.squashVel = -6.0;
+                this.rippleAmp = Math.max(this.rippleAmp, 0.12);
+                this.spawnSparks(4);
+              }
+              this.hopVel = 0;
+            }
+          }
+          this.squashVel += (-this.squash * 52 - this.squashVel * 6.4) * dt;
+          this.squash = bbClamp(this.squash + this.squashVel * dt, -0.32, 0.32);
+          this.ripplePhase += dt * 11;
+          this.rippleAmp = Math.max(0, this.rippleAmp - dt * 0.24);
+        }
+
+        const dlx = bbClamp(this.vel.x * 0.032, -7, 7);
+        const dly = bbClamp(this.vel.y * 0.032 - this.hopVel * 0.014, -6, 6);
+        const fPull = Math.min(1, dt * 8);
+        this.faceLag.x += (dlx - this.faceLag.x) * fPull;
+        this.faceLag.y += (dly - this.faceLag.y) * fPull;
+
+        let desiredGaze;
+        if (this.hoverPoint) {
+          const dx = this.hoverPoint.x - this.pos.x;
+          const dy = this.hoverPoint.y - (this.pos.y - this.hopHeight);
+          const len = Math.max(1, Math.hypot(dx, dy));
+          desiredGaze = { x: (dx / len) * 4.5, y: (dy / len) * 3.8 };
+        } else if (this.glanceTarget && this.elapsed < this.glanceUntil) {
+          const dx = this.glanceTarget.x - this.pos.x;
+          const dy = this.glanceTarget.y - (this.pos.y - this.hopHeight);
+          const len = Math.max(1, Math.hypot(dx, dy));
+          desiredGaze = { x: (dx / len) * 3.8, y: (dy / len) * 3.2 };
+        } else if (Math.hypot(this.vel.x, this.vel.y) > 12) {
+          const spd = Math.hypot(this.vel.x, this.vel.y);
+          desiredGaze = { x: (this.vel.x / spd) * 3.6, y: (this.vel.y / spd) * 2.6 };
+        } else {
+          desiredGaze = { x: Math.sin(this.elapsed * 0.65) * 2.2, y: Math.cos(this.elapsed * 0.45) * 1.3 };
+        }
+        const gPull = Math.min(1, dt * 6.8);
+        this.gazeOffset.x += (desiredGaze.x - this.gazeOffset.x) * gPull;
+        this.gazeOffset.y += (desiredGaze.y - this.gazeOffset.y) * gPull;
+
+        if (this.elapsed >= this.nextBlinkTime) {
+          this.blinkProgress += dt * 7.6;
+          if (this.blinkProgress >= 2) {
+            this.blinkProgress = 0;
+            if (this.doubleBlinkPending) {
+              this.doubleBlinkPending = false;
+              this.nextBlinkTime = this.elapsed + 0.14;
+            } else {
+              this.doubleBlinkPending = Math.random() < 0.24;
+              this.nextBlinkTime = this.elapsed + bbRand(2.4, 6.5);
+            }
+          }
+        }
+
+        for (let i = this.sparks.length - 1; i >= 0; i--) {
+          const sp = this.sparks[i];
+          sp.x += sp.vx * dt;
+          sp.y += sp.vy * dt;
+          sp.life -= dt;
+          if (sp.life <= 0) this.sparks.splice(i, 1);
+        }
+      },
+    };
+    sim.resetForNewTask();
+    return sim;
+  }
+
+  function bbComputeStopwatchLayout(container, elapsedSec) {
+    const totalSec = Math.floor(elapsedSec);
+    const isSix = totalSec >= 3600;
+    const digitAspect = 0.56, pairGap = 0.14, colonW = 0.22, colonPad = 0.09;
+    const totalUnits = isSix
+      ? (6 * digitAspect + 3 * pairGap + 2 * colonW + 4 * colonPad)
+      : (4 * digitAspect + 2 * pairGap + 1 * colonW + 2 * colonPad);
+    const availW = container.w * 0.46;
+    const availH = container.h * (container.h < 210 ? 0.36 : 0.30);
+    const digitH = bbClamp(Math.min(availW / totalUnits, availH), 26, 108);
+    const digitW = digitH * digitAspect;
+    const totalW = totalUnits * digitH;
+    const cx = container.x + container.w * 0.5;
+    const cy = container.y + container.h * 0.5 + (container.h >= 180 ? 4 : 0);
+    const startX = cx - totalW * 0.5;
+    const topY = cy - digitH * 0.5;
+    const rects = [];
+    let x = startX;
+    const count = isSix ? 6 : 4;
+    for (let i = 0; i < count; i++) {
+      rects.push({ x, y: topY, w: digitW, h: digitH });
+      x += digitW;
+      if (i < count - 1) x += (i % 2 === 1) ? (colonW + 2 * colonPad) * digitH : pairGap * digitH;
+    }
+    return { container, digitRects: rects, digitH, digitW, centerX: cx, centerY: cy, isSix };
+  }
+
+  function bbTraceHexH(ctx, x1, x2, y, t) {
+    const ht = t * 0.5, bv = Math.min(ht, Math.max(1, (x2 - x1) * 0.24));
+    ctx.beginPath();
+    ctx.moveTo(x1, y);
+    ctx.lineTo(x1 + bv, y - ht);
+    ctx.lineTo(x2 - bv, y - ht);
+    ctx.lineTo(x2, y);
+    ctx.lineTo(x2 - bv, y + ht);
+    ctx.lineTo(x1 + bv, y + ht);
+    ctx.closePath();
+  }
+
+  function bbTraceHexV(ctx, x, y1, y2, t) {
+    const ht = t * 0.5, bv = Math.min(ht, Math.max(1, (y2 - y1) * 0.24));
+    ctx.beginPath();
+    ctx.moveTo(x, y1);
+    ctx.lineTo(x + ht, y1 + bv);
+    ctx.lineTo(x + ht, y2 - bv);
+    ctx.lineTo(x, y2);
+    ctx.lineTo(x - ht, y2 - bv);
+    ctx.lineTo(x - ht, y1 + bv);
+    ctx.closePath();
+  }
+
+  function bbRoundRectPath(ctx, x, y, w, h, r) {
+    const cr = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + cr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, cr);
+    ctx.arcTo(x + w, y + h, x, y + h, cr);
+    ctx.arcTo(x, y + h, x, y, cr);
+    ctx.arcTo(x, y, x + w, y, cr);
+    ctx.closePath();
+  }
+
+  function bbDrawSevenSegDigit(ctx, digit, rect, t, rgb) {
+    const mask = BB_SEVEN_SEG[bbClamp(digit, 0, 9)];
+    const gap = Math.max(1.4, t * 0.22);
+    const ht = t * 0.5;
+    const x0 = rect.x, x1 = rect.x + rect.w, y0 = rect.y, y1 = rect.y + rect.h, my = y0 + rect.h * 0.5;
+    const drawSeg = (idx) => {
+      switch (idx) {
+        case 0: bbTraceHexH(ctx, x0 + ht + gap, x1 - ht - gap, y0 + ht, t); break;
+        case 1: bbTraceHexV(ctx, x1 - ht, y0 + ht + gap, my - gap, t); break;
+        case 2: bbTraceHexV(ctx, x1 - ht, my + gap, y1 - ht - gap, t); break;
+        case 3: bbTraceHexH(ctx, x0 + ht + gap, x1 - ht - gap, y1 - ht, t); break;
+        case 4: bbTraceHexV(ctx, x0 + ht, my + gap, y1 - ht - gap, t); break;
+        case 5: bbTraceHexV(ctx, x0 + ht, y0 + ht + gap, my - gap, t); break;
+        case 6: bbTraceHexH(ctx, x0 + ht + gap, x1 - ht - gap, my, t); break;
+      }
+    };
+    for (let i = 0; i < 7; i++) {
+      drawSeg(i);
+      if (mask & (1 << i)) {
+        ctx.save();
+        ctx.shadowColor = bbRgba(rgb, 0.42);
+        ctx.shadowBlur = Math.max(6, t * 1.15);
+        ctx.fillStyle = bbRgba(rgb, 0.94);
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = 'rgba(255,255,255,0.032)';
+        ctx.fill();
+      }
+    }
+  }
+
+  function bbDrawMinimalStopwatch(ctx, layout, elapsedSec, style) {
+    const totalSec = Math.floor(elapsedSec);
+    const subsec = elapsedSec - totalSec;
+    const h = Math.floor(totalSec / 3600) % 100;
+    const m = Math.floor(totalSec / 60) % 60;
+    const s = totalSec % 60;
+    const digits = layout.isSix
+      ? [Math.floor(h / 10), h % 10, Math.floor(m / 10), m % 10, Math.floor(s / 10), s % 10]
+      : [Math.floor(m / 10), m % 10, Math.floor(s / 10), s % 10];
+    const digitCol = bbMixRgb([0.878, 0.925, 0.980], style.rgb, 0.22);
+    const pulse = 0.28 + 0.72 * Math.pow(Math.cos(subsec * Math.PI), 2);
+    const segT = layout.digitH * 0.105;
+
+    ctx.save();
+    ctx.translate(layout.centerX, layout.centerY);
+    ctx.transform(1, 0, -0.065, 1, 0, 0);
+    ctx.translate(-layout.centerX, -layout.centerY);
+    for (let i = 0; i < digits.length; i++) {
+      const dr = layout.digitRects[i];
+      bbDrawSevenSegDigit(ctx, digits[i], dr, segT, digitCol);
+      if (i < digits.length - 1 && i % 2 === 1) {
+        const nextDr = layout.digitRects[i + 1];
+        const colX = (dr.x + dr.w + nextDr.x) * 0.5;
+        const ds = segT * 0.86;
+        ctx.fillStyle = bbRgba(digitCol, 0.88 * pulse);
+        for (const f of [0.31, 0.69]) {
+          bbRoundRectPath(ctx, colX - ds * 0.5, dr.y + dr.h * f - ds * 0.5, ds, ds, ds * 0.28);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  function bbTraceSmoothClosed(ctx, pts) {
+    const n = pts.length;
+    if (n < 3) return;
+    ctx.beginPath();
+    ctx.moveTo((pts[n - 1].x + pts[0].x) * 0.5, (pts[n - 1].y + pts[0].y) * 0.5);
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], nxt = pts[(i + 1) % n];
+      ctx.quadraticCurveTo(p.x, p.y, (p.x + nxt.x) * 0.5, (p.y + nxt.y) * 0.5);
+    }
+    ctx.closePath();
+  }
+
+  function bbDrawSpark4(ctx, cx, cy, r, col) {
+    const inn = r * 0.22;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx + inn, cy - inn);
+    ctx.lineTo(cx + r, cy);
+    ctx.lineTo(cx + inn, cy + inn);
+    ctx.lineTo(cx, cy + r);
+    ctx.lineTo(cx - inn, cy + inn);
+    ctx.lineTo(cx - r, cy);
+    ctx.lineTo(cx - inn, cy - inn);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function bbDrawMinimalEyes(ctx, center, r, darkEyes, mood, gaze, blinkClose, isPixel, elapsed) {
+    const es = r * 0.30;
+    const gx = bbClamp(gaze.x * (r / 28), -r * 0.14, r * 0.14);
+    const gy = bbClamp(gaze.y * (r / 28), -r * 0.12, r * 0.12);
+    const left = { x: center.x - es + gx, y: center.y - r * 0.02 + gy };
+    const right = { x: center.x + es + gx, y: center.y - r * 0.02 + gy };
+    const col = darkEyes ? '#0B0D11' : 'rgba(245,250,255,1)';
+
+    if (isPixel) {
+      const px = Math.max(4, Math.round(r * 0.14));
+      const h = blinkClose > 0.55 ? Math.max(2, Math.round(px * 0.5)) : Math.round(px * 2.1);
+      const w = Math.round(px * 1.3);
+      ctx.fillStyle = col;
+      for (const pt of [left, right]) ctx.fillRect(Math.round(pt.x - w * 0.5), Math.round(pt.y - h * 0.5), w, h);
+      return;
+    }
+
+    if (mood === 'happy') {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = Math.max(2.3, r * 0.082);
+      ctx.lineCap = 'round';
+      for (const pt of [left, right]) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y + r * 0.07, r * 0.145, (202 * Math.PI) / 180, (338 * Math.PI) / 180, false);
+        ctx.stroke();
+      }
+    } else if (mood === 'calm') {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = Math.max(2.3, r * 0.08);
+      ctx.lineCap = 'round';
+      for (const pt of [left, right]) {
+        ctx.beginPath();
+        ctx.moveTo(pt.x - r * 0.13, pt.y);
+        ctx.lineTo(pt.x + r * 0.13, pt.y);
+        ctx.stroke();
+      }
+    } else if (mood === 'spark') {
+      const sr = Math.max(2, r * (0.17 + 0.025 * Math.sin(elapsed * 6)) * (1 - blinkClose * 0.85));
+      for (const pt of [left, right]) bbDrawSpark4(ctx, pt.x, pt.y, sr, col);
+    } else if (mood === 'led') {
+      const lw = r * 0.25, lh = Math.max(2.5, r * 0.11 * (1 - blinkClose * 0.85));
+      ctx.fillStyle = col;
+      for (const pt of [left, right]) {
+        bbRoundRectPath(ctx, pt.x - lw * 0.5, pt.y - lh * 0.5, lw, lh, lh * 0.5);
+        ctx.fill();
+      }
+    } else {
+      const openY = Math.max(0.10, 1 - blinkClose * 0.90);
+      const pair = [[left, mood === 'quirky' ? 1.24 : 1.0], [right, mood === 'quirky' ? 0.72 : 1.0]];
+      ctx.fillStyle = col;
+      for (const [pt, sc] of pair) {
+        const ew = r * 0.125 * sc, eh = r * 0.215 * sc * openY;
+        bbRoundRectPath(ctx, pt.x - ew, pt.y - eh, ew * 2, eh * 2, Math.min(ew, eh));
+        ctx.fill();
+      }
+    }
+  }
+
+  function bbDrawMinimalAccent(ctx, center, r, style, accent, tilt, elapsed) {
+    if (accent === 'none') return;
+    ctx.save();
+    ctx.translate(center.x, center.y);
+    ctx.rotate(tilt);
+    if (accent === 'shades') {
+      const w = r * 0.92, h = r * 0.20, y = -r * 0.04;
+      ctx.fillStyle = style.darkEyes ? '#0B0D11' : 'rgba(245,250,255,0.92)';
+      bbRoundRectPath(ctx, -w * 0.5, y - h * 0.5, w, h, h * 0.35);
+      ctx.fill();
+    } else if (accent === 'halo') {
+      const hy = -r * 1.18 - Math.sin(elapsed * 3) * 3;
+      ctx.strokeStyle = bbRgba(style.rgb, 0.85);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(0, hy, r * 0.42, r * 0.11, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (accent === 'orbit') {
+      const a = elapsed * 2.4;
+      const ox = Math.cos(a) * r * 1.28, oy = Math.sin(a) * r * 0.38 - r * 0.25;
+      ctx.strokeStyle = bbRgba(style.rgb, 0.22);
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.ellipse(0, -r * 0.25, r * 1.28, r * 0.38, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      const dr = Math.max(3, r * 0.085);
+      ctx.fillStyle = bbRgba(style.rgb, 0.95);
+      ctx.beginPath();
+      ctx.arc(ox, oy, dr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function bbDrawMinimalBlandiblu(ctx, sim, style) {
+    for (const sp of sim.sparks) {
+      const a = Math.max(0, sp.life / sp.maxLife);
+      const sr = sp.r * a;
+      ctx.fillStyle = bbRgba(sp.rgb, 0.65 * a);
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (sim.splitPhase !== 0) {
+      for (const mb of sim.miniBlobs) {
+        const r = mb.r;
+        const wob = 0.06 * Math.sin(sim.elapsed * 7 + mb.phase);
+        ctx.beginPath();
+        ctx.ellipse(mb.x, mb.y, r * (1 - wob), r * (1 + wob), 0, 0, Math.PI * 2);
+        if (mb.mode === 'line') {
+          ctx.fillStyle = 'rgba(11,13,17,0.55)';
+          ctx.fill();
+          ctx.strokeStyle = bbRgba(mb.rgb, 0.92);
+          ctx.lineWidth = 1.7;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = bbRgba(mb.rgb, 0.88);
+          ctx.fill();
+        }
+        bbDrawMinimalEyes(ctx, { x: mb.x, y: mb.y }, r * 0.9, mb.darkEyes, 'pill', { x: mb.vx * 0.03, y: mb.vy * 0.03 }, 0, false, sim.elapsed);
+      }
+      return;
+    }
+
+    const r = sim.currentRadius;
+    const hop = sim.hopHeight;
+    const groundY = sim.pos.y + r * 0.90;
+    const center = { x: sim.pos.x, y: sim.pos.y - hop };
+
+    const hf = Math.max(0.24, 1 - hop / (r * 3.2));
+    ctx.fillStyle = `rgba(0,0,0,${(0.32 * hf).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(sim.pos.x, groundY, r * 0.72 * hf, r * 0.12 * hf, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const mt = bbSmoothstep(sim.morphProgress);
+    const a0 = BB_SHAPES[sim.currentShape] || BB_SHAPES.blob;
+    const a1 = BB_SHAPES[sim.targetShape] || a0;
+    const ax = a0.w + (a1.w - a0.w) * mt;
+    const ay = a0.h + (a1.h - a0.h) * mt;
+    const breathe = 0.025 * Math.sin(sim.elapsed * 2.7);
+    const sy = (1 + sim.squash + breathe) * ay;
+    const sx = (1 - sim.squash * 0.75 - breathe * 0.5) * ax;
+    const tilt = bbClamp(sim.vel.x * 0.0011, -0.20, 0.20);
+
+    const evalRadius = (ang) => {
+      const r0 = bbShapeRadius(sim.currentShape, ang, sim.elapsed);
+      const r1 = bbShapeRadius(sim.targetShape, ang, sim.elapsed);
+      return (r0 + (r1 - r0) * mt + sim.rippleAmp * Math.sin(6 * ang - sim.ripplePhase)) * r;
+    };
+
+    const traceContour = (scaleMult) => {
+      const sm = scaleMult || 1.0;
+      const count = 64, pts = [];
+      const ct = Math.cos(tilt), st = Math.sin(tilt);
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2;
+        const rad = evalRadius(ang) * sm;
+        const lx = Math.cos(ang) * rad * sx;
+        const ly = Math.sin(ang) * rad * sy;
+        pts.push({ x: center.x + lx * ct - ly * st, y: center.y + lx * st + ly * ct });
+      }
+      bbTraceSmoothClosed(ctx, pts);
+    };
+
+    const isPixel = style.mode === 'pixel';
+    if (style.mode === 'pixel') {
+      const cell = Math.max(5, Math.round(r * 0.16));
+      const span = Math.ceil((r * 1.35) / cell);
+      ctx.fillStyle = bbRgba(style.rgb, 0.90);
+      for (let gy = -span; gy <= span; gy++) {
+        for (let gx = -span; gx <= span; gx++) {
+          const lx = (gx * cell) / sx, ly = (gy * cell) / sy;
+          if (Math.hypot(lx, ly) <= evalRadius(Math.atan2(ly, lx))) {
+            ctx.fillRect(Math.round(center.x + gx * cell - cell * 0.5), Math.round(center.y + gy * cell - cell * 0.5), cell - 1, cell - 1);
+          }
+        }
+      }
+    } else if (style.mode === 'dots') {
+      const step = Math.max(5.5, r * 0.175);
+      const span = Math.ceil((r * 1.35) / step);
+      const dotR = step * 0.34;
+      ctx.fillStyle = bbRgba(style.rgb, 0.88);
+      ctx.beginPath();
+      for (let gy = -span; gy <= span; gy++) {
+        for (let gx = -span; gx <= span; gx++) {
+          const lx = (gx * step) / sx, ly = (gy * step) / sy;
+          const dist = Math.hypot(lx, ly);
+          const maxD = evalRadius(Math.atan2(ly, lx));
+          if (dist <= maxD) {
+            const dr = dist > maxD - step * 0.45 ? dotR * 0.68 : dotR;
+            const px = center.x + gx * step, py = center.y + gy * step;
+            ctx.moveTo(px + dr, py);
+            ctx.arc(px, py, dr, 0, Math.PI * 2);
+          }
+        }
+      }
+      ctx.fill();
+    } else if (style.mode === 'line') {
+      traceContour(1.0);
+      ctx.fillStyle = 'rgba(11,13,17,0.42)';
+      ctx.fill();
+      ctx.strokeStyle = bbRgba(style.rgb, 0.95);
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+    } else if (style.mode === 'glass') {
+      traceContour(1.0);
+      const g = ctx.createLinearGradient(center.x - r, center.y - r, center.x + r, center.y + r);
+      g.addColorStop(0, bbRgba(style.rgb, 0.28));
+      g.addColorStop(1, bbRgba(style.rgb, 0.08));
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.strokeStyle = bbRgba(style.rgb, 0.68);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    } else if (style.mode === 'echo') {
+      traceContour(1.16);
+      ctx.strokeStyle = bbRgba(style.rgb, 0.28);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      traceContour(1.0);
+      ctx.fillStyle = bbRgba(style.rgb, 0.22);
+      ctx.fill();
+      ctx.strokeStyle = bbRgba(style.rgb, 0.90);
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    } else {
+      traceContour(1.0);
+      const deep = bbMixRgb(style.rgb, [0.055, 0.070, 0.110], 0.22);
+      const g = ctx.createLinearGradient(center.x, center.y - r, center.x, center.y + r);
+      g.addColorStop(0, bbRgba(style.rgb, 0.90));
+      g.addColorStop(1, bbRgba(deep, 0.88));
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+    }
+
+    const faceCenter = { x: center.x + sim.faceLag.x, y: center.y - r * 0.02 + sim.faceLag.y };
+    const blinkClose = sim.blinkProgress > 0 ? (sim.blinkProgress <= 1 ? sim.blinkProgress : 2 - sim.blinkProgress) : 0;
+    if (sim.accent !== 'shades') {
+      bbDrawMinimalEyes(ctx, faceCenter, r, style.darkEyes, sim.eyeMood, sim.gazeOffset, blinkClose, isPixel, sim.elapsed);
+    }
+    bbDrawMinimalAccent(ctx, faceCenter, r, style, sim.accent, tilt, sim.elapsed);
+  }
+
   const blandiblu = {
     active: false,
     rafId: null,
     startMs: 0,
     phase: 'Sintetizando respuesta…',
-    mouseX: 130,
-    mouseY: 110,
-    nodes: Array.from({ length: 18 }, (_, i) => ({
-      angle: (i / 18) * Math.PI * 2,
-      r: 56,
-      v: 0,
-    })),
-    particles: Array.from({ length: 14 }, (_, i) => ({
-      a: (i / 14) * Math.PI * 2,
-      dist: 72 + (i % 4) * 10,
-      speed: 0.4 + (i % 3) * 0.22,
-      size: 1.8 + (i % 3) * 0.9,
-    })),
+    mouseX: 0,
+    mouseY: 0,
+    sim: createBlandibluSim(),
   };
 
-  function pokeBlandiblu(strength) {
-    const s = strength || 7.5;
-    blandiblu.nodes.forEach((n, idx) => {
-      n.v += (idx % 2 === 0 ? 1 : -0.75) * s;
-    });
+  function pokeBlandiblu(arg) {
+    if (arg && typeof arg === 'object' && typeof arg.x === 'number' && typeof arg.y === 'number') {
+      blandiblu.sim.poke(arg);
+    } else {
+      blandiblu.sim.poke(null);
+    }
+  }
+
+  function getBlandibluMetricsSuffix() {
+    const u = state.lastTelemetry && state.lastTelemetry.unified;
+    if (!u) return '';
+    const parts = [];
+    if (Number(u.active_lanes || 0) > 0) parts.push(`${Number(u.active_lanes)}L`);
+    const tps = Number(u.aggregate_tps || 0);
+    if (tps > 0.5) parts.push(`${Math.round(tps)} tok/s`);
+    return parts.length ? '  ·  ' + parts.join(' · ') : '';
   }
 
   function setBlandibluPhase(label) {
-    blandiblu.phase = label || 'Procesando…';
-    if ($('blandibluPhase')) $('blandibluPhase').textContent = blandiblu.phase;
-    if ($('blandibluChatPhase')) $('blandibluChatPhase').textContent = blandiblu.phase;
+    blandiblu.phase = label || tr('Procesando…');
+    const txt = tr(blandiblu.phase) + getBlandibluMetricsSuffix();
+    if ($('blandibluPhase')) $('blandibluPhase').textContent = txt;
+    if ($('blandibluChatPhase')) $('blandibluChatPhase').textContent = txt;
   }
 
   function formatStopwatch(ms) {
@@ -2136,115 +3117,57 @@
 
   function drawBlandibluFrame(now) {
     if (!blandiblu.active) return;
-    const elapsed = now - blandiblu.startMs;
-    const sw = formatStopwatch(elapsed);
+    const elapsedMs = Math.max(0, now - blandiblu.startMs);
+    const elapsedSec = elapsedMs / 1000;
+    const sw = formatStopwatch(elapsedMs);
     if ($('blandibluTimer')) $('blandibluTimer').textContent = sw;
     if ($('blandibluChatTimer')) $('blandibluChatTimer').textContent = sw;
+    const phaseTxt = tr(blandiblu.phase) + getBlandibluMetricsSuffix();
+    if ($('blandibluPhase') && $('blandibluPhase').textContent !== phaseTxt) $('blandibluPhase').textContent = phaseTxt;
+    if ($('blandibluChatPhase') && $('blandibluChatPhase').textContent !== phaseTxt) $('blandibluChatPhase').textContent = phaseTxt;
 
-    const canvas = state.showArtPane ? $('blandibluCanvas') : $('blandibluChatCanvas');
+    const onArt = Boolean(state.showArtPane);
+    const canvas = onArt ? $('blandibluCanvas') : $('blandibluChatCanvas');
     if (canvas && canvas.getContext) {
+      const box = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { width: 520, height: 360 };
+      const cssW = Math.max(160, Math.round(box.width || 520));
+      const cssH = Math.max(120, Math.round(box.height || 360));
+      const dpr = Math.min(typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1, 2);
+      const pxW = Math.round(cssW * dpr), pxH = Math.round(cssH * dpr);
+      if (canvas.width !== pxW || canvas.height !== pxH) {
+        canvas.width = pxW;
+        canvas.height = pxH;
+      }
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        const w = canvas.width;
-        const h = canvas.height;
-        ctx.clearRect(0, 0, w, h);
-        const t = now * 0.001;
-        const cx = w * 0.5 + Math.sin(t * 1.3) * 5;
-        const cy = h * 0.5 + Math.cos(t * 1.9) * 7;
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, cssW, cssH);
 
-        const halo = ctx.createRadialGradient(cx, cy, 10, cx, cy, 98);
-        halo.addColorStop(0, 'rgba(90,169,255,0.30)');
-        halo.addColorStop(1, 'rgba(90,169,255,0)');
-        ctx.fillStyle = halo;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 98, 0, Math.PI * 2);
-        ctx.fill();
-
-        for (const p of blandiblu.particles) {
-          const ang = p.a + t * p.speed;
-          const px = cx + Math.cos(ang) * p.dist;
-          const py = cy + Math.sin(ang) * (p.dist * 0.72);
-          ctx.fillStyle = 'rgba(158,208,255,0.65)';
-          ctx.beginPath();
-          ctx.arc(px, py, p.size, 0, Math.PI * 2);
-          ctx.fill();
+        let bottomReserve = 24;
+        if (!onArt) {
+          const comp = document.querySelector('#chatCol .composer');
+          if (comp && comp.offsetHeight) bottomReserve = comp.offsetHeight + 18;
         }
+        const safeH = Math.max(100, cssH - bottomReserve - 24);
+        const container = { x: 0, y: 24, w: cssW, h: safeH };
+        const clockLayout = bbComputeStopwatchLayout(container, elapsedSec);
 
-        const pts = [];
-        for (let i = 0; i < blandiblu.nodes.length; i++) {
-          const nd = blandiblu.nodes[i];
-          const target = 55 + Math.sin(t * 3.1 + i * 0.9) * 3.6 + Math.cos(t * 2.0 - i * 0.5) * 2.2;
-          const force = (target - nd.r) * 0.14;
-          nd.v = (nd.v + force) * 0.84;
-          nd.r = Math.max(38, Math.min(76, nd.r + nd.v));
-          pts.push({
-            x: cx + Math.cos(nd.angle) * nd.r,
-            y: cy + Math.sin(nd.angle) * nd.r * 0.92,
-          });
-        }
+        blandiblu.sim.step(now * 0.001, clockLayout, container);
+        const style = blandiblu.sim.activeStyle();
 
-        const grad = ctx.createRadialGradient(cx - 18, cy - 22, 8, cx, cy, 72);
-        grad.addColorStop(0, '#B8DEFF');
-        grad.addColorStop(0.45, '#5AA9FF');
-        grad.addColorStop(1, '#2658B8');
-        ctx.fillStyle = grad;
-        ctx.strokeStyle = 'rgba(190,226,255,0.65)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        for (let i = 0; i < pts.length; i++) {
-          const p0 = pts[i];
-          const p1 = pts[(i + 1) % pts.length];
-          const mx = (p0.x + p1.x) * 0.5;
-          const my = (p0.y + p1.y) * 0.5;
-          if (i === 0) {
-            const prev = pts[pts.length - 1];
-            ctx.moveTo((prev.x + p0.x) * 0.5, (prev.y + p0.y) * 0.5);
-          }
-          ctx.quadraticCurveTo(p0.x, p0.y, mx, my);
-        }
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        // Ambient radial glow subtly tinted by Blandiblu's active style
+        const glowR = Math.max(container.w, container.h) * 0.52;
+        const glow = ctx.createRadialGradient(clockLayout.centerX, clockLayout.centerY, 8, clockLayout.centerX, clockLayout.centerY, glowR);
+        glow.addColorStop(0, bbRgba(style.rgb, 0.085));
+        glow.addColorStop(1, bbRgba(style.rgb, 0));
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, cssW, cssH);
 
-        ctx.fillStyle = 'rgba(255,255,255,0.28)';
-        ctx.beginPath();
-        ctx.ellipse(cx - 18, cy - 24, 15, 8, -0.45, 0, Math.PI * 2);
-        ctx.fill();
-
-        const dx = Math.max(-1, Math.min(1, (blandiblu.mouseX - cx) / 80));
-        const dy = Math.max(-1, Math.min(1, (blandiblu.mouseY - cy) / 80));
-        const isBlink = (t % 4.2) > 4.04;
-        for (const side of [-1, 1]) {
-          const ex = cx + side * 16 + dx * 3.5;
-          const ey = cy - 4 + dy * 3;
-          if (isBlink) {
-            ctx.strokeStyle = '#0B1324';
-            ctx.lineWidth = 2.6;
-            ctx.beginPath();
-            ctx.moveTo(ex - 6, ey);
-            ctx.lineTo(ex + 6, ey);
-            ctx.stroke();
-          } else {
-            ctx.fillStyle = '#F7FBFF';
-            ctx.beginPath();
-            ctx.ellipse(ex, ey, 7.5, 9, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#0B1324';
-            ctx.beginPath();
-            ctx.arc(ex + dx * 2.5, ey + dy * 2.5, 4.1, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#FFFFFF';
-            ctx.beginPath();
-            ctx.arc(ex + dx * 2.5 - 1.5, ey + dy * 2.5 - 1.8, 1.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-        ctx.strokeStyle = 'rgba(11,19,36,0.75)';
-        ctx.lineWidth = 2.2;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(cx + dx * 2, cy + 12 + dy * 1.5, 7, 0.15 * Math.PI, 0.85 * Math.PI);
-        ctx.stroke();
+        // Giant crisp 7-segment elapsed stopwatch + minimalist morphing Blandiblu
+        bbDrawMinimalStopwatch(ctx, clockLayout, elapsedSec, style);
+        bbDrawMinimalBlandiblu(ctx, blandiblu.sim, style);
+        ctx.restore();
       }
     }
 
@@ -2256,8 +3179,8 @@
   function startBlandiblu(phaseLabel) {
     blandiblu.active = true;
     blandiblu.startMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    blandiblu.sim.resetForNewTask();
     setBlandibluPhase(phaseLabel || 'Iniciando inferencia…');
-    pokeBlandiblu(5);
     syncBlandibluVisibility();
     if (blandiblu.rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(blandiblu.rafId);
     if (typeof requestAnimationFrame === 'function') {
@@ -2267,6 +3190,7 @@
 
   function stopBlandiblu() {
     blandiblu.active = false;
+    blandiblu.sim.hoverPoint = null;
     if (blandiblu.rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(blandiblu.rafId);
     blandiblu.rafId = null;
     syncBlandibluVisibility();
@@ -2662,7 +3586,8 @@ function stripDataUrlPrefix(dataUrl) {
 
   function buildSandboxedDoc(art) {
     if (!art || !art.code) {
-      return '<!doctype html><html><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0B0D11;color:#707D94;font-family:sans-serif;font-size:13px;">Genera una app HTML5, juego o SVG para ver la vista previa en vivo.</body></html>';
+      const emptyMsg = t('Genera una app HTML5, juego o SVG para ver la vista previa en vivo.', 'Generate an HTML5 app, game, or SVG to see the live preview.');
+      return '<!doctype html><html><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0B0D11;color:#707D94;font-family:sans-serif;font-size:13px;">' + esc(emptyMsg) + '</body></html>';
     }
     let code = art.code;
     if (art.kind === 'svg' && !code.toLowerCase().includes('<html')) {
@@ -2786,7 +3711,7 @@ function stripDataUrlPrefix(dataUrl) {
     const titleEl = $('artTitle');
     const verEl = $('artVersionPills');
     const frame = $('artFrame');
-    if (titleEl) titleEl.textContent = art ? ('Vista Previa · ' + art.kind.toUpperCase()) : 'Vista Previa';
+    if (titleEl) titleEl.textContent = art ? (tr('Vista Previa') + ' · ' + art.kind.toUpperCase()) : tr('Vista Previa');
     if (verEl) {
       verEl.innerHTML = sess.artifacts.map((a, idx) =>
         `<button type="button" class="ver-pill${idx === sess.activeArtifactIdx ? ' active' : ''}" data-art-ver="${idx}">v${a.version}</button>`
@@ -2971,7 +3896,7 @@ function stripDataUrlPrefix(dataUrl) {
     }
     const btn = $('artAuditBtn');
     if (btn) btn.disabled = true;
-    showReviewBanner('Capturando vista previa y ejecutando auditoría visual…', null);
+    if (!silent) showReviewBanner(t('Capturando vista previa y ejecutando auditoría visual…', 'Capturing preview and running visual audit…'), null);
     try {
       const snap = await captureArtifactSnapshot(art);
       const errs = state.consoleEntries.filter((e) => e.level === 'error').slice(-6).map((e) => e.text);
@@ -2980,7 +3905,7 @@ function stripDataUrlPrefix(dataUrl) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           image_data_url: snap.image_data_url,
-          prompt: art.prompt || art.title || 'Auditoría HTML5 interactiva',
+          prompt: art.prompt || art.title || 'Interactive HTML5 audit',
           code: art.code,
           console_errors: errs,
           interaction: snap.interaction,
@@ -2989,7 +3914,12 @@ function stripDataUrlPrefix(dataUrl) {
       const data = await r.json();
       const scoreTxt = data.score != null ? (data.score + '/10') : 'N/A';
       const issuesTxt = Array.isArray(data.issues) && data.issues.length ? ' · ' + data.issues[0] : '';
-      showReviewBanner(`Auditoría Visual [${scoreTxt}]: ${data.summary || data.status || 'Completada'}${issuesTxt}`, data.ok === true ? true : (data.ok === false ? false : null));
+      const rawSummary = String(data.summary || data.status || t('Completada', 'Completed'));
+      if (data.score == null && /no disponible/i.test(rawSummary)) {
+        if ($('artReviewBanner')) $('artReviewBanner').classList.add('hidden');
+      } else {
+        showReviewBanner(`${t('Auditoría Visual', 'Visual Audit')} [${scoreTxt}]: ${rawSummary}${issuesTxt}`, data.ok === true ? true : (data.ok === false ? false : null));
+      }
     } catch (e) {
       showReviewBanner('Error en auditoría visual: ' + (e && e.message ? e.message : String(e)), false);
     } finally {
@@ -4284,16 +5214,29 @@ print(resp.choices[0].message.content)`;
       });
     }
 
-    // Blandiblu pointer/click interaction
+    // Blandiblu pointer hover, click-dash & double-click mitosis interaction
     ['blandibluCanvas', 'blandibluChatCanvas'].forEach((cid) => {
       const c = $(cid);
       if (!c) return;
       c.addEventListener('mousemove', (e) => {
         const rect = c.getBoundingClientRect ? c.getBoundingClientRect() : { left: 0, top: 0 };
-        blandiblu.mouseX = e.clientX - rect.left;
-        blandiblu.mouseY = e.clientY - rect.top;
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        blandiblu.mouseX = x;
+        blandiblu.mouseY = y;
+        blandiblu.sim.hoverPoint = { x, y };
       });
-      c.addEventListener('click', () => pokeBlandiblu(10));
+      c.addEventListener('mouseleave', () => {
+        blandiblu.sim.hoverPoint = null;
+      });
+      c.addEventListener('click', (e) => {
+        const rect = c.getBoundingClientRect ? c.getBoundingClientRect() : { left: 0, top: 0 };
+        pokeBlandiblu({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+      });
+      c.addEventListener('dblclick', () => {
+        const pad = Math.max(blandiblu.sim.currentRadius * 1.12, 32);
+        blandiblu.sim.triggerMitosisSplit(blandiblu.sim.lastRect, pad);
+      });
     });
 
     // Artifact Pane controls
@@ -4556,6 +5499,7 @@ print(resp.choices[0].message.content)`;
     });
     applyDomLanguage(document.body);
     try { renderMessages(); } catch {}
+    try { if (!currentArtifact()) renderArtifactPane(); } catch {}
     try { renderSessionsDrawer(); } catch {}
     try { renderSwarmTemplates(); } catch {}
     try { renderSwarmWorkspace(); } catch {}
@@ -4581,6 +5525,7 @@ print(resp.choices[0].message.content)`;
     applySlashSelection,
     sendPrompt,
     stopGeneration,
+    blandiblu,
     startBlandiblu,
     stopBlandiblu,
     pokeBlandiblu,
