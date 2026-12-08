@@ -3,15 +3,19 @@ import SwiftUI
 
 struct HarnessesView: View {
     @ObservedObject var controller: StackController
+    @ObservedObject private var l10n = AppLocalization.shared
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Integraciones y API Local")
+                    Text(L("Integraciones y API Local", "Integrations & Local API"))
                         .font(.system(size: 20, weight: .bold))
                         .foregroundColor(ApexTheme.textPrimary)
-                    Text("Usa ApexSwarm desde tus herramientas de desarrollo favoritas mediante API compatible con OpenAI.")
+                    Text(L(
+                        "Usa ApexSwarm desde tus herramientas de desarrollo favoritas mediante API compatible con OpenAI.",
+                        "Use ApexSwarm from your favorite dev tools via an OpenAI-compatible API."
+                    ))
                         .font(.system(size: 12.5))
                         .foregroundColor(ApexTheme.textSecondary)
                 }
@@ -19,22 +23,22 @@ struct HarnessesView: View {
                 ApexCard(highlight: true) {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("DIRECCIÓN API LOCAL")
+                            Text(L("DIRECCIÓN API LOCAL", "LOCAL API ENDPOINT"))
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundColor(ApexTheme.textMuted)
                             Text("\(controller.proxyBaseURL)/v1")
                                 .font(.system(size: 16, weight: .bold, design: .monospaced))
                                 .foregroundColor(ApexTheme.accentBright)
                                 .textSelection(.enabled)
-                            Text("Modelos disponibles: apex-swarm-auto · apex-swarm-max · apex-swarm-fast")
+                            Text(L("Modelos disponibles: apex-swarm-auto · apex-swarm-max · apex-swarm-fast", "Available models: apex-swarm-auto · apex-swarm-max · apex-swarm-fast"))
                                 .font(.system(size: 11.5))
                                 .foregroundColor(ApexTheme.textSecondary)
                         }
                         Spacer()
-                        Button("Copiar URL") {
+                        Button(L("Copiar URL", "Copy URL")) {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString("\(controller.proxyBaseURL)/v1", forType: .string)
-                            controller.showToast("Dirección API copiada")
+                            controller.showToast(L("Dirección API copiada", "API URL copied"))
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(ApexTheme.accent)
@@ -44,28 +48,28 @@ struct HarnessesView: View {
                 ApexCard(highlight: true) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Label("Harness Open-Source Integrado en Estudio (ACP + MCP)", systemImage: "cpu.fill")
+                            Label(L("Harness Open-Source Integrado en Estudio (ACP + MCP)", "Integrated Open-Source Studio Harness (ACP + MCP)"), systemImage: "cpu.fill")
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundColor(ApexTheme.textPrimary)
                             Spacer()
-                            Text("Activo: \(controller.effectiveHarnessBackend.shortBadge)")
+                            Text("\(L("Activo", "Active")): \(controller.effectiveHarnessBackend.shortBadge)")
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .foregroundColor(ApexTheme.accentBright)
                         }
-                        Text(controller.effectiveHarnessBackend.descriptionText)
+                        Text(controller.effectiveHarnessBackend.localizedDescription)
                             .font(.system(size: 11.5))
                             .foregroundColor(ApexTheme.textSecondary)
                         HStack(spacing: 12) {
                             StatusPill(
-                                text: controller.isHarnessBackendAvailable(.opencode) ? "OpenCode v2 ACP listo" : "OpenCode v2 no instalado",
+                                text: controller.isHarnessBackendAvailable(.opencode) ? L("OpenCode v2 ACP listo", "OpenCode v2 ACP ready") : L("OpenCode v2 no instalado", "OpenCode v2 not installed"),
                                 dotColor: controller.isHarnessBackendAvailable(.opencode) ? ApexTheme.ok : ApexTheme.warn
                             )
                             StatusPill(
-                                text: controller.isHarnessBackendAvailable(.omp) ? "OMP v19.4 Swarm listo" : "OMP v19.4 no instalado",
+                                text: controller.isHarnessBackendAvailable(.omp) ? L("OMP v19.4 Swarm listo", "OMP v19.4 Swarm ready") : L("OMP v19.4 no instalado", "OMP v19.4 not installed"),
                                 dotColor: controller.isHarnessBackendAvailable(.omp) ? ApexTheme.ok : ApexTheme.warn
                             )
                             StatusPill(
-                                text: controller.isApexMCPServerPresent ? "MCP apexswarm (4 tools)" : "MCP no disponible",
+                                text: controller.isApexMCPServerPresent ? "MCP apexswarm (4 tools)" : L("MCP no disponible", "MCP unavailable"),
                                 dotColor: controller.isApexMCPServerPresent ? ApexTheme.ok : ApexTheme.warn
                             )
                             Spacer()
@@ -80,26 +84,26 @@ struct HarnessesView: View {
                 LazyVGrid(columns: harnessCols, spacing: 12) {
                     harnessCard(
                         name: "OpenCode 2",
-                        desc: "Asistente de ingeniería en terminal con verificación automática de sintaxis y herramientas.",
+                        desc: L("Asistente de ingeniería en terminal con verificación automática de sintaxis y herramientas.", "Terminal engineering assistant with automatic syntax verification and tools."),
                         script: "launch_opencode_apexswarm.sh"
                     )
                     if controller.isPiBinaryInstalled {
                         harnessCard(
                             name: "Pi Coding Agent",
-                            desc: "Agente de desarrollo con streaming continuo y selección automática de profundidad.",
+                            desc: L("Agente de desarrollo con streaming continuo y selección automática de profundidad.", "Development agent with continuous streaming and automatic depth selection."),
                             script: "launch_pi_apexswarm.sh"
                         )
                     }
                     harnessCard(
                         name: "Oh My Pi (OMP v19.4)",
-                        desc: "Entorno multi-agente conectado directamente a ApexSwarm en local.",
+                        desc: L("Entorno multi-agente conectado directamente a ApexSwarm en local.", "Multi-agent environment connected directly to local ApexSwarm."),
                         script: "launch_omp_apexswarm.sh"
                     )
                 }
 
                 ApexCard {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Configuración para cualquier cliente OpenAI")
+                        Text(L("Configuración para cualquier cliente OpenAI", "Configuration for any OpenAI client"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(ApexTheme.textPrimary)
                         Text("""
@@ -136,7 +140,7 @@ struct HarnessesView: View {
                     .foregroundColor(ApexTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Button("Abrir en Terminal") {
+                Button(L("Abrir en Terminal", "Open in Terminal")) {
                     controller.launchHarnessInTerminal(scriptName: script)
                 }
                 .buttonStyle(.bordered)
@@ -149,15 +153,16 @@ struct HarnessesView: View {
 
 struct SettingsView: View {
     @ObservedObject var controller: StackController
+    @ObservedObject private var l10n = AppLocalization.shared
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Motor y Ajustes")
+                    Text(L("Motor y Ajustes", "Engine & Settings"))
                         .font(.system(size: 20, weight: .bold))
                         .foregroundColor(ApexTheme.textPrimary)
-                    Text("Control del motor local de inferencia y opciones de rendimiento.")
+                    Text(L("Control del motor local de inferencia y opciones de rendimiento.", "Local inference engine control and performance settings."))
                         .font(.system(size: 12.5))
                         .foregroundColor(ApexTheme.textSecondary)
                 }
@@ -166,21 +171,21 @@ struct SettingsView: View {
                     HStack(spacing: 12) {
                         StatusPill(
                             text: controller.isOnline
-                                ? "\(controller.activeEngineKind.shortTitle) activo (:\(controller.activeBackendPort) + :\(controller.proxyPort))"
-                                : "Motor detenido",
+                                ? L("\(controller.activeEngineKind.shortTitle) activo (:\(controller.activeBackendPort) + :\(controller.proxyPort))", "\(controller.activeEngineKind.shortTitle) active (:\(controller.activeBackendPort) + :\(controller.proxyPort))")
+                                : L("Motor detenido", "Engine stopped"),
                             dotColor: controller.isOnline ? ApexTheme.ok : ApexTheme.err
                         )
                         Spacer()
                         if !controller.isOnline {
-                            Button("Iniciar") { controller.startStack() }
+                            Button(L("Iniciar", "Start")) { controller.startStack() }
                                 .buttonStyle(.borderedProminent)
                                 .tint(ApexTheme.accent)
                                 .disabled(controller.stackBusy)
                         } else {
-                            Button("Reiniciar") { controller.restartStack() }
+                            Button(L("Reiniciar", "Restart")) { controller.restartStack() }
                                 .buttonStyle(.bordered)
                                 .disabled(controller.stackBusy)
-                            Button("Detener") { controller.stopStack() }
+                            Button(L("Detener", "Stop")) { controller.stopStack() }
                                 .buttonStyle(.bordered)
                                 .tint(ApexTheme.err)
                                 .disabled(controller.stackBusy)
@@ -190,13 +195,13 @@ struct SettingsView: View {
 
                 ApexCard {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Motor de inferencia")
+                        Text(L("Motor de inferencia", "Inference Engine"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(ApexTheme.textPrimary)
 
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("Backend local:")
+                                Text(L("Backend local:", "Local backend:"))
                                     .font(.system(size: 12.5))
                                     .foregroundColor(ApexTheme.textSecondary)
                                 Text(controller.selectedEngine.subtitle)
@@ -216,11 +221,11 @@ struct SettingsView: View {
                             HStack(spacing: 10) {
                                 Image(systemName: "arrow.triangle.2.circlepath")
                                     .foregroundColor(ApexTheme.warn)
-                                Text("Has modificado ajustes del motor (backend, modo Eco o carriles). Reinicia para aplicar los cambios.")
+                                Text(L("Has modificado ajustes del motor (backend, modo Eco o carriles). Reinicia para aplicar los cambios.", "You modified engine settings (backend, Eco mode, or lanes). Restart to apply changes."))
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundColor(ApexTheme.textPrimary)
                                 Spacer()
-                                Button("Reiniciar para aplicar") { controller.restartStack() }
+                                Button(L("Reiniciar para aplicar", "Restart to apply")) { controller.restartStack() }
                                     .buttonStyle(.borderedProminent)
                                     .tint(ApexTheme.accent)
                                     .disabled(controller.stackBusy)
@@ -234,11 +239,11 @@ struct SettingsView: View {
                         }
 
                         HStack(spacing: 10) {
-                            Text("Instalar o gestionar componentes locales, motores (Splash / TensorFold EXL3) y modelos:")
+                            Text(L("Instalar o gestionar componentes locales, motores (Splash / TensorFold EXL3) y modelos:", "Install or manage local components, engines (Splash / TensorFold EXL3), and models:"))
                                 .font(.system(size: 11.5))
                                 .foregroundColor(ApexTheme.textSecondary)
                             Spacer()
-                            Button("Asistente de instalación y modelos") {
+                            Button(L("Asistente de instalación y modelos", "Setup & Models Wizard")) {
                                 if controller.selectedEngine == .tensorfold {
                                     controller.selectedInstallProfile = .exl3
                                 }
@@ -250,16 +255,16 @@ struct SettingsView: View {
 
                         Divider().overlay(ApexTheme.hairline)
 
-                        Text("Perfil de cómputo y térmico")
+                        Text(L("Perfil de cómputo y térmico", "Compute & Thermal Profile"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(ApexTheme.textPrimary)
 
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("Modo Silencioso / Eco (menor temperatura)")
+                                Text(L("Modo Silencioso / Eco (menor temperatura)", "Quiet / Eco Mode (lower thermals)"))
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundColor(ApexTheme.textPrimary)
-                                Text("Limita Splash a 4 carriles concurrentes y activa cascada rápida agresiva (-55% a -70% consumo térmico).")
+                                Text(L("Limita Splash a 4 carriles concurrentes y activa cascada rápida agresiva (-55% a -70% consumo térmico).", "Limits Splash to 4 concurrent lanes and enables aggressive fast cascade (-55% to -70% thermal draw)."))
                                     .font(.system(size: 11))
                                     .foregroundColor(ApexTheme.textMuted)
                             }
@@ -270,43 +275,43 @@ struct SettingsView: View {
                         }
 
                         HStack {
-                            Text("Capacidad máxima en modo profundo:")
+                            Text(L("Capacidad máxima en modo profundo:", "Max capacity in deep mode:"))
                                 .font(.system(size: 12.5))
                                 .foregroundColor(ApexTheme.textSecondary)
                             Spacer()
                             Picker("", selection: $controller.deepLanesSetting) {
-                                Text("Equilibrado (12 carriles)").tag(12)
-                                Text("Máxima precisión (20 carriles)").tag(20)
+                                Text(L("Equilibrado (12 carriles)", "Balanced (12 lanes)")).tag(12)
+                                Text(L("Máxima precisión (20 carriles)", "Max precision (20 lanes)")).tag(20)
                             }
                             .frame(width: 225)
                         }
 
                         HStack {
-                            Text("Carriles en integraciones de código:")
+                            Text(L("Carriles en integraciones de código:", "Coding integration lanes:"))
                                 .font(.system(size: 12.5))
                                 .foregroundColor(ApexTheme.textSecondary)
                             Spacer()
-                            Stepper("\(controller.toolLanesSetting) carriles", value: $controller.toolLanesSetting, in: 4...12, step: 2)
+                            Stepper("\(controller.toolLanesSetting) \(L("carriles", "lanes"))", value: $controller.toolLanesSetting, in: 4...12, step: 2)
                                 .frame(width: 150)
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text("Carpeta para guardar artefactos:")
+                                Text(L("Carpeta para guardar artefactos:", "Artifacts export folder:"))
                                     .font(.system(size: 12.5))
                                     .foregroundColor(ApexTheme.textSecondary)
                                 Spacer()
-                                Button("Elegir carpeta...") {
+                                Button(L("Elegir carpeta...", "Choose folder...")) {
                                     controller.chooseArtifactsFolder()
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .tint(ApexTheme.accent)
-                                Button("Abrir") {
+                                Button(L("Abrir", "Open")) {
                                     controller.openArtifactsFolderInFinder()
                                 }
                                 .buttonStyle(.bordered)
                                 if !controller.artifactsOutputDirPath.isEmpty {
-                                    Button("Por defecto") {
+                                    Button(L("Por defecto", "Default")) {
                                         controller.resetArtifactsFolder()
                                     }
                                     .buttonStyle(.bordered)
@@ -321,11 +326,11 @@ struct SettingsView: View {
                         }
 
                         HStack {
-                            Text("Historial de sesiones (JSON):")
+                            Text(L("Historial de sesiones (JSON):", "Session history (JSON):"))
                                 .font(.system(size: 12.5))
                                 .foregroundColor(ApexTheme.textSecondary)
                             Spacer()
-                            Button("Abrir en Finder") {
+                            Button(L("Abrir en Finder", "Open in Finder")) {
                                 NSWorkspace.shared.open(controller.sessionsDir)
                             }
                             .buttonStyle(.bordered)
@@ -336,15 +341,15 @@ struct SettingsView: View {
                 ApexCard {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("Registro del motor")
+                            Text(L("Registro del motor", "Engine Logs"))
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundColor(ApexTheme.textPrimary)
                             Spacer()
-                            Button("Actualizar") { controller.refreshLogs() }
+                            Button(L("Actualizar", "Refresh")) { controller.refreshLogs() }
                                 .buttonStyle(.bordered)
                         }
                         ScrollView {
-                            Text(controller.stackLogPreview.isEmpty ? "Pulsa 'Actualizar' para ver los últimos eventos del motor." : controller.stackLogPreview)
+                            Text(controller.stackLogPreview.isEmpty ? L("Pulsa 'Actualizar' para ver los últimos eventos del motor.", "Click 'Refresh' to inspect the latest engine events.") : controller.stackLogPreview)
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundColor(ApexTheme.textSecondary)
                                 .textSelection(.enabled)

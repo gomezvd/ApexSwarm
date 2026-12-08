@@ -10,6 +10,12 @@ public struct HarnessModelLimits: Sendable, Equatable {
     }
 }
 
+public enum HarnessWorkspaceMode: Sendable, Equatable {
+    case studio
+    case swarmCoordinator
+    case swarmWorker
+}
+
 public struct HarnessLaunchConfiguration: Sendable {
     public var backend: HarnessBackendKind
     public var executableURL: URL
@@ -168,6 +174,38 @@ public enum HarnessRuntimeLocator {
         try? instructions.write(to: agentsMD, atomically: true, encoding: .utf8)
     }
 
+    public static func ensureSwarmCoordinatorWorkspace(at workspaceURL: URL, backend: HarnessBackendKind = .omp) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: workspaceURL, withIntermediateDirectories: true)
+        let agentsMD = workspaceURL.appendingPathComponent("AGENTS.md")
+        let cliRule: String
+        if backend == .opencode {
+            cliRule = """
+            - Invoke Swarm MCP tools via `execute`: `tools.apexswarm_swarm.swarm_title(...)`, `tools.apexswarm_swarm.swarm_update_group(...)`, `tools.apexswarm_swarm.swarm_add(...)`, `tools.apexswarm_swarm.swarm_post(...)`, `tools.apexswarm_swarm.swarm_status(...)`, `tools.apexswarm_swarm.swarm_merge_worker(...)`, `tools.apexswarm_swarm.swarm_kill(...)`, `tools.apexswarm_swarm.swarm_snapshot(...)`.
+            """
+        } else {
+            cliRule = """
+            - In OMP v19.4, invoke Swarm MCP tools as direct `bash` CLIs (`mcp__apexswarm_swarm_swarm_add`, `mcp__apexswarm_swarm_swarm_post`, `mcp__apexswarm_swarm_swarm_update_group`, `mcp__apexswarm_swarm_swarm_merge_worker`, `mcp__apexswarm_swarm_swarm_kill`, `mcp__apexswarm_swarm_swarm_status`).
+            - **OMP CLI `@` TRAP:** NEVER start `--to` or `--message` values with `@` (OMP treats any argument starting with `@` as `@FILE` and fails with ENOENT). Always pass plain names like `--to coordinator --message "Listo: ..."` or `--message-file <path>`; the Swarm server auto-prepends `@target`.
+            """
+        }
+        let instructions = """
+        # ApexSwarm Multi-Agent Swarm Workspace Rules (OVERRIDES Single-Agent Studio Rules)
+        - This directory is a **MULTI-AGENT SWARM WORKSPACE** coordinated via `/v1/swarm/*` and `apexswarm_swarm` MCP tools.
+        - **NEVER collapse a multi-part project into a single solo `apex_synthesize_artifact` call or write large codebases yourself as Coordinator!**
+        - **Dynamic Multi-Wave Parallelism (MANDATORY):**
+          1. The Coordinator is an **orchestrator**, NOT a solo coder. Do NOT assign implementation groups to `owner: coordinator` while parallel worker slots are free (`free_worker_slots > 0` in `swarm_status`).
+          2. `swarm_update_group` ONLY updates the visual Overview card — it does **NOT** open an agent! You MUST call `swarm_add` to spawn each real parallel worker.
+          3. Open **new waves of parallel workers dynamically** whenever a phase finishes (e.g. after research/architecture) OR whenever a task reveals independent modules, subsystems, datasets, or verification lanes (up to `max_workers` concurrently; call `swarm_merge_worker` + `swarm_kill` after each wave to recycle slots).
+          4. **Parallelizing large HTML5/Web apps:** decompose into disjoint modular files (e.g. `src/styles.css` + `src/store.js`, `src/mod-*.js`, `tests/qa.js`) authored in parallel across isolated git worktrees (`workspace: "share"`), merge them cleanly with `swarm_merge_worker`, and assemble/verify the final `index.html` cleanly (with a dedicated `verifier` worker or `apex_visual_audit`).
+          5. **Workers may also spawn parallel helpers** via `swarm_add` when their own assignment splits into large independent subtasks and `free_worker_slots > 0`.
+          6. **END YOUR TURN IMMEDIATELY after calling `swarm_add` for a wave** — NEVER poll `swarm_status`, run `sleep`, or implement delegated work yourself while workers are running. The reactive board automatically wakes you when workers finish and report.
+        \(cliRule)
+        - Save all project files, briefs (`.swarm_briefs/`), and scripts inside this workspace (never `/tmp`).
+        """
+        try? instructions.write(to: agentsMD, atomically: true, encoding: .utf8)
+    }
+
     public static func buildApexMCPServerSpec(
         repoRoot: URL,
         proxyBaseURL: String,
@@ -254,13 +292,21 @@ public enum HarnessRuntimeLocator {
         modelLimits: [String: HarnessModelLimits] = [:],
         extraMCPServers: [HarnessMCPServerSpec] = [],
         sessionTag: String? = nil,
-        writeAgentsMD: Bool = true
+        writeAgentsMD: Bool = true,
+        workspaceMode: HarnessWorkspaceMode = .studio
     ) throws -> HarnessLaunchConfiguration {
         guard let bin = locateBinary(for: backend, repoRoot: repoRoot, dataDir: dataDir) else {
             throw HarnessError.binaryNotFound(backend)
         }
         if writeAgentsMD {
-            try ensureIsolatedGitWorkspace(at: workspaceURL, backend: backend)
+            switch workspaceMode {
+            case .studio:
+                try ensureIsolatedGitWorkspace(at: workspaceURL, backend: backend)
+            case .swarmCoordinator:
+                try ensureSwarmCoordinatorWorkspace(at: workspaceURL, backend: backend)
+            case .swarmWorker:
+                try FileManager.default.createDirectory(at: workspaceURL, withIntermediateDirectories: true)
+            }
         } else {
             try FileManager.default.createDirectory(at: workspaceURL, withIntermediateDirectories: true)
         }
@@ -394,8 +440,11 @@ public enum HarnessRuntimeLocator {
                 maxLimits: limitsFor("apex-swarm-max"),
                 fastLimits: limitsFor("apex-swarm-fast")
             )
+            let thinkingLine = (workspaceMode == .swarmWorker || (workspaceMode == .swarmCoordinator && modelId != "apex-swarm-max"))
+                ? "defaultThinkingLevel: medium\n"
+                : ""
             let ompConfigYAML = """
-            modelRoles:
+            \(thinkingLine)modelRoles:
               default: apex/\(modelId)
               smol: apex/apex-swarm-fast
               plan: apex/apex-swarm-max

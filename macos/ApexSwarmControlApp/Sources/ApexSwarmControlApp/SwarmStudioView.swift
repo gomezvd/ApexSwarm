@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SwarmStudioView: View {
     @ObservedObject var swarm: SwarmCoordinator
+    @ObservedObject private var l10n = AppLocalization.shared
 
     enum CenterTab: String, CaseIterable, Identifiable {
         case overview = "Resumen"
@@ -10,6 +11,13 @@ struct SwarmStudioView: View {
         case inspector = "Inspector"
 
         var id: String { rawValue }
+        var localizedTitle: String {
+            switch self {
+            case .overview: return L("Resumen", "Overview")
+            case .board: return L("Tablón", "Board")
+            case .inspector: return "Inspector"
+            }
+        }
         var icon: String {
             switch self {
             case .overview: return "square.grid.2x2"
@@ -40,12 +48,42 @@ struct SwarmStudioView: View {
     @State private var pendingSnapshotCapture: Bool = false
     @State private var zoomedSnapshot: SwarmTimelineSnapshot? = nil
 
-    private let swarmTemplates: [(String, String, String)] = [
-        ("sparkles.rectangle.stack", "App Web Full-Feature", "Construye una aplicación web interactiva completa de gestión financiera personal con 3 vistas, gráficos en vivo, localStorage y diseño editorial oscuro. Divide entre arquitectura/UI, motor de analítica y verificador visual."),
-        ("gamecontroller.fill", "Juego 3D WebGL Complejo", "Crea un juego 3D completo en Three.js de defensa orbital con nave articulada, oleadas de enemigos, física, audio procedural y HUD completo. Asigna motor 3D, diseño de niveles/HUD y verificador de jugabilidad en paralelo."),
-        ("doc.text.magnifyingglass", "Investigación + Dashboard", "Investiga los últimos avances en inferencia especulativa y arquitecturas MoE 2025-2026 con fuentes verificadas y construye un informe HTML interactivo con comparativas y gráficas SVG."),
-        ("cpu.fill", "Simulador Multi-Agente", "Construye un simulador interactivo de ciudad inteligente en HTML5 Canvas coordinando tráfico, calidad del aire, economía municipal y políticas públicas en tiempo real."),
-    ]
+    private var swarmTemplates: [(String, String, String)] {
+        [
+            (
+                "sparkles.rectangle.stack",
+                L("App Web Full-Feature", "Full-Feature Web App"),
+                L(
+                    "Construye una aplicación web interactiva completa de gestión financiera personal con 3 vistas, gráficos en vivo, localStorage y diseño editorial oscuro. Divide entre arquitectura/UI, motor de analítica y verificador visual.",
+                    "Build a complete interactive personal finance web app with 3 views, live charts, localStorage, and dark editorial styling. Split across architecture/UI, analytics engine, and visual verifier."
+                )
+            ),
+            (
+                "gamecontroller.fill",
+                L("Juego 3D WebGL Complejo", "Complex 3D WebGL Game"),
+                L(
+                    "Crea un juego 3D completo en Three.js de defensa orbital con nave articulada, oleadas de enemigos, física, audio procedural y HUD completo. Asigna motor 3D, diseño de niveles/HUD y verificador de jugabilidad en paralelo.",
+                    "Build a full 3D Three.js orbital defense game with an articulated ship, enemy waves, physics, procedural audio, and complete HUD. Assign 3D engine, level/HUD design, and playtest verifier in parallel."
+                )
+            ),
+            (
+                "doc.text.magnifyingglass",
+                L("Investigación + Dashboard", "Research + Dashboard"),
+                L(
+                    "Investiga los últimos avances en inferencia especulativa y arquitecturas MoE 2025-2026 con fuentes verificadas y construye un informe HTML interactivo con comparativas y gráficas SVG.",
+                    "Research the latest advances in speculative inference and MoE architectures (2025-2026) with verified sources and build an interactive HTML report with comparisons and SVG charts."
+                )
+            ),
+            (
+                "cpu.fill",
+                L("Simulador Multi-Agente", "Multi-Agent Simulator"),
+                L(
+                    "Construye un simulador interactivo de ciudad inteligente en HTML5 Canvas coordinando tráfico, calidad del aire, economía municipal y políticas públicas en tiempo real.",
+                    "Build an interactive smart-city simulator in HTML5 Canvas coordinating traffic, air quality, municipal economy, and public policies in real time."
+                )
+            ),
+        ]
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -124,7 +162,7 @@ struct SwarmStudioView: View {
                 Image(systemName: "person.3.sequence.fill")
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundColor(ApexTheme.accentBright)
-                Text("Swarm Multi-Agente")
+                Text(L("Swarm Multi-Agente", "Multi-Agent Swarm"))
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(ApexTheme.textPrimary)
                     .fixedSize()
@@ -137,7 +175,7 @@ struct SwarmStudioView: View {
                             Task { await swarm.selectSwarm(id: row.id) }
                         }) {
                             HStack {
-                                Text("\(row.title) (\(row.member_count) agentes)")
+                                Text("\(row.title) (\(row.member_count) \(L("agentes", "agents")))")
                                 if swarm.activeSwarm?.id == row.id {
                                     Image(systemName: "checkmark")
                                 }
@@ -146,7 +184,7 @@ struct SwarmStudioView: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Text(swarm.activeSwarm?.title ?? "Seleccionar Swarm")
+                        Text(swarm.activeSwarm?.title ?? L("Seleccionar Swarm", "Select Swarm"))
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(ApexTheme.textPrimary)
                             .lineLimit(1)
@@ -169,8 +207,8 @@ struct SwarmStudioView: View {
             if let active = swarm.activeSwarm {
                 StatusPill(
                     text: active.status == "running"
-                        ? "\(active.workingCount) trabajando · \(active.waitingCount) en espera"
-                        : (active.status == "completed" ? "Completado" : "Detenido"),
+                        ? L("\(active.workingCount) trabajando · \(active.waitingCount) en espera", "\(active.workingCount) working · \(active.waitingCount) waiting")
+                        : (active.status == "completed" ? L("Completado", "Completed") : L("Detenido", "Stopped")),
                     dotColor: active.workingCount > 0 ? ApexTheme.ok : (active.status == "running" ? ApexTheme.accent : ApexTheme.textMuted),
                     subtle: true
                 )
@@ -183,24 +221,27 @@ struct SwarmStudioView: View {
     private var ribbonTrailingGroup: some View {
         HStack(spacing: 8) {
             Picker("", selection: $swarm.preferredBackend) {
-                Text("OMP v19.4 (Agentes)").tag(HarnessBackendKind.omp)
+                Text(L("OMP v19.4 (Agentes)", "OMP v19.4 (Agents)")).tag(HarnessBackendKind.omp)
                 Text("OpenCode v2").tag(HarnessBackendKind.opencode)
             }
             .pickerStyle(.menu)
             .frame(width: 152)
-            .help("Motor ACP para cada miembro del Swarm (OMP v19.4 recomendado por roles smol/plan/slow y tools de ingeniería)")
+            .help(L(
+                "Motor ACP para cada miembro del Swarm (OMP v19.4 recomendado por roles smol/plan/slow y tools de ingeniería)",
+                "ACP engine for each Swarm member (OMP v19.4 recommended for smol/plan/slow roles and engineering tools)"
+            ))
 
-            Stepper("Máx. \(swarm.maxWorkersSetting)", value: $swarm.maxWorkersSetting, in: 2...10)
+            Stepper("\(L("Máx.", "Max")) \(swarm.maxWorkersSetting)", value: $swarm.maxWorkersSetting, in: 2...10)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(ApexTheme.textSecondary)
                 .fixedSize()
-                .help("Límite de workers paralelos simultáneos por Swarm")
+                .help(L("Límite de workers paralelos simultáneos por Swarm", "Maximum concurrent parallel workers per Swarm"))
 
             Button(action: {
                 modalGoalDraft = ""
                 showNewSwarmSheet = true
             }) {
-                Label("Nuevo /swarm", systemImage: "plus.circle.fill")
+                Label(L("Nuevo /swarm", "New /swarm"), systemImage: "plus.circle.fill")
                     .font(.system(size: 11.5, weight: .semibold))
             }
             .buttonStyle(.borderedProminent)
@@ -210,7 +251,7 @@ struct SwarmStudioView: View {
 
             if let active = swarm.activeSwarm, active.status == "running" {
                 Button(action: { swarm.stopActiveSwarm() }) {
-                    Label("Detener", systemImage: "stop.fill")
+                    Label(L("Detener", "Stop"), systemImage: "stop.fill")
                         .font(.system(size: 11.5, weight: .semibold))
                 }
                 .buttonStyle(.borderedProminent)
@@ -225,7 +266,7 @@ struct SwarmStudioView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .tint(showPreviewPane ? ApexTheme.accent : ApexTheme.textSecondary)
-            .help("Mostrar/ocultar Vista Previa en vivo del workspace del Swarm")
+            .help(L("Mostrar/ocultar Vista Previa en vivo del workspace del Swarm", "Show/hide live preview of the Swarm workspace"))
         }
     }
 
@@ -234,7 +275,7 @@ struct SwarmStudioView: View {
     private func rosterSidebar(_ active: SwarmSessionModel) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Text("ROSTER DE AGENTES")
+                Text(L("ROSTER DE AGENTES", "AGENT ROSTER"))
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundColor(ApexTheme.textMuted)
                 Spacer()
@@ -244,7 +285,7 @@ struct SwarmStudioView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
                     .background(Capsule().fill(ApexTheme.accentSoft))
-                    .help("Workers paralelos activos sobre el máximo configurado (\(active.freeWorkerSlots) slots libres)")
+                    .help(L("Workers paralelos activos sobre el máximo configurado (\(active.freeWorkerSlots) slots libres)", "Active parallel workers out of configured max (\(active.freeWorkerSlots) free slots)"))
                 if active.status == "running" && active.freeWorkerSlots > 0 {
                     Button(action: {
                         addWorkerName = ""
@@ -259,7 +300,7 @@ struct SwarmStudioView: View {
                             .foregroundColor(ApexTheme.accent)
                     }
                     .buttonStyle(.plain)
-                    .help("Abrir un nuevo agente paralelo en este Swarm")
+                    .help(L("Abrir un nuevo agente paralelo en este Swarm", "Spawn a new parallel agent in this Swarm"))
                 }
             }
             .padding(.horizontal, 12)
@@ -384,22 +425,22 @@ struct SwarmStudioView: View {
             centerTab = .inspector
         }
         .contextMenu {
-            Button("Inspeccionar agente") {
+            Button(L("Inspeccionar agente", "Inspect agent")) {
                 swarm.selectedMemberName = member.name
                 centerTab = .inspector
             }
-            Button("Mencionar en Tablón") {
+            Button(L("Mencionar en Tablón", "Mention on Board")) {
                 boardTarget = member.name
                 centerTab = .board
             }
             Divider()
-            Menu("Cambiar modelo") {
-                Button("apex-swarm-max (Profundo)") { swarm.switchMemberModel(name: member.name, model: "apex-swarm-max") }
-                Button("apex-swarm-auto (Equilibrado)") { swarm.switchMemberModel(name: member.name, model: "apex-swarm-auto") }
-                Button("apex-swarm-fast (Rápido)") { swarm.switchMemberModel(name: member.name, model: "apex-swarm-fast") }
+            Menu(L("Cambiar modelo", "Switch model")) {
+                Button(L("apex-swarm-max (Profundo)", "apex-swarm-max (Deep)")) { swarm.switchMemberModel(name: member.name, model: "apex-swarm-max") }
+                Button(L("apex-swarm-auto (Equilibrado)", "apex-swarm-auto (Balanced)")) { swarm.switchMemberModel(name: member.name, model: "apex-swarm-auto") }
+                Button(L("apex-swarm-fast (Rápido)", "apex-swarm-fast (Fast)")) { swarm.switchMemberModel(name: member.name, model: "apex-swarm-fast") }
             }
             if member.workspace_mode == "share" && !member.merged && member.memberState != .killed {
-                Button("Integrar worktree a principal") {
+                Button(L("Integrar worktree a principal", "Merge worktree into main")) {
                     swarm.mergeWorker(name: member.name)
                 }
             }
@@ -408,7 +449,7 @@ struct SwarmStudioView: View {
                 Button(role: .destructive) {
                     swarm.killWorker(name: member.name)
                 } label: {
-                    Label("Terminar worker", systemImage: "xmark.circle")
+                    Label(L("Terminar worker", "Terminate worker"), systemImage: "xmark.circle")
                 }
             }
         }
@@ -424,7 +465,7 @@ struct SwarmStudioView: View {
                         HStack(spacing: 5) {
                             Image(systemName: tab.icon)
                                 .font(.system(size: 11.5))
-                            Text(tab.rawValue)
+                            Text(tab.localizedTitle)
                                 .font(.system(size: 12, weight: centerTab == tab ? .bold : .medium))
                             if tab == .board {
                                 Text("\(active.posts.count)")
@@ -480,7 +521,7 @@ struct SwarmStudioView: View {
                                 .font(.system(size: 17, weight: .bold))
                                 .foregroundColor(ApexTheme.textPrimary)
                             Spacer()
-                            Text("Motor: \(active.backend.uppercased())")
+                            Text("\(L("Motor", "Engine")): \(active.backend.uppercased())")
                                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                                 .foregroundColor(ApexTheme.accentBright)
                                 .padding(.horizontal, 8)
@@ -494,10 +535,10 @@ struct SwarmStudioView: View {
 
                         HStack(spacing: 16) {
                             metricPill(label: "Workers", value: "\(active.activeWorkerCount)/\(active.max_workers)")
-                            metricPill(label: "Trabajando", value: "\(active.workingCount)")
-                            metricPill(label: "Grupos", value: "\(active.groups.filter { $0.status == "done" || $0.status == "verified" }.count)/\(active.groups.count)")
-                            metricPill(label: "Mensajes Tablón", value: "\(active.posts.count)")
-                            metricPill(label: "Capturas", value: "\(active.timeline.count)")
+                            metricPill(label: L("Trabajando", "Working"), value: "\(active.workingCount)")
+                            metricPill(label: L("Grupos", "Groups"), value: "\(active.groups.filter { $0.status == "done" || $0.status == "verified" }.count)/\(active.groups.count)")
+                            metricPill(label: L("Mensajes Tablón", "Board Posts"), value: "\(active.posts.count)")
+                            metricPill(label: L("Capturas", "Snapshots"), value: "\(active.timeline.count)")
                         }
                         .padding(.top, 4)
                     }
@@ -505,7 +546,7 @@ struct SwarmStudioView: View {
 
                 // Work Groups
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("GRUPOS DE TRABAJO")
+                    Text(L("GRUPOS DE TRABAJO", "WORK GROUPS"))
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(ApexTheme.textMuted)
 
@@ -513,7 +554,7 @@ struct SwarmStudioView: View {
                         ApexCard {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small)
-                                Text("El coordinador está descomponiendo el objetivo en grupos de trabajo y asignando agentes…")
+                                Text(L("El coordinador está descomponiendo el objetivo en grupos de trabajo y asignando agentes…", "Coordinator is breaking down the goal into work groups and assigning agents…"))
                                     .font(.system(size: 12))
                                     .foregroundColor(ApexTheme.textSecondary)
                             }
@@ -565,7 +606,7 @@ struct SwarmStudioView: View {
                 // Visual Screenshot Timeline
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("LÍNEA DE TIEMPO VISUAL")
+                        Text(L("LÍNEA DE TIEMPO VISUAL", "VISUAL TIMELINE"))
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(ApexTheme.textMuted)
                         Spacer()
@@ -573,7 +614,7 @@ struct SwarmStudioView: View {
 
                     if active.timeline.isEmpty {
                         ApexCard {
-                            Text("Aquí aparecerán los hitos y capturas visuales conforme los agentes y el verificador avancen.")
+                            Text(L("Aquí aparecerán los hitos y capturas visuales conforme los agentes y el verificador avancen.", "Milestones and visual screenshots will appear here as agents and the verifier make progress."))
                                 .font(.system(size: 12))
                                 .foregroundColor(ApexTheme.textMuted)
                         }
@@ -650,7 +691,7 @@ struct SwarmStudioView: View {
             VStack(spacing: 6) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        Text("Dirigir a:")
+                        Text(L("Dirigir a:", "Address:"))
                             .font(.system(size: 10.5))
                             .foregroundColor(ApexTheme.textMuted)
                         ForEach(["coordinator", "all"] + active.members.filter { $0.name != "coordinator" && $0.memberState != .killed }.map { $0.name }, id: \.self) { target in
@@ -670,7 +711,7 @@ struct SwarmStudioView: View {
                 }
 
                 HStack(spacing: 8) {
-                    TextField("Escribe un mensaje al tablón para @\(boardTarget)…", text: $boardInput, axis: .vertical)
+                    TextField(L("Escribe un mensaje al tablón para @\(boardTarget)…", "Write a board message to @\(boardTarget)…"), text: $boardInput, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                         .foregroundColor(ApexTheme.textPrimary)
@@ -684,7 +725,7 @@ struct SwarmStudioView: View {
                         .onSubmit(submitBoardPost)
 
                     Button(action: submitBoardPost) {
-                        Label("Publicar", systemImage: "paperplane.fill")
+                        Label(L("Publicar", "Post"), systemImage: "paperplane.fill")
                             .font(.system(size: 11.5, weight: .semibold))
                     }
                     .buttonStyle(.borderedProminent)
@@ -715,7 +756,7 @@ struct SwarmStudioView: View {
                         .padding(.vertical, 1)
                         .background(Capsule().fill(ApexTheme.accentSoft))
                 } else if post.kind == "goal" {
-                    Text("OBJETIVO")
+                    Text(L("OBJETIVO", "GOAL"))
                         .font(.system(size: 9, weight: .bold))
                         .foregroundColor(ApexTheme.ok)
                         .padding(.horizontal, 5)
@@ -763,7 +804,7 @@ struct SwarmStudioView: View {
                         .foregroundColor(ApexTheme.textSecondary)
                     StatusPill(text: m.memberState.label, dotColor: m.memberState.color, subtle: true)
                     Spacer()
-                    Text("\(m.model) · \(m.workspace_mode == "share" ? "rama \(m.branch)" : "workspace compartido")")
+                    Text("\(m.model) · \(m.workspace_mode == "share" ? "\(L("rama", "branch")) \(m.branch)" : L("workspace compartido", "shared workspace"))")
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundColor(ApexTheme.textMuted)
                 }
@@ -776,7 +817,7 @@ struct SwarmStudioView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     if logs.isEmpty {
-                        Text("Sin eventos todavía para este agente. Los turnos, pensamientos y llamadas de herramientas aparecerán aquí en tiempo real.")
+                        Text(L("Sin eventos todavía para este agente. Los turnos, pensamientos y llamadas de herramientas aparecerán aquí en tiempo real.", "No events yet for this agent. Turns, thoughts, and tool calls will stream here in real time."))
                             .font(.system(size: 12))
                             .foregroundColor(ApexTheme.textMuted)
                             .padding(16)
@@ -814,7 +855,7 @@ struct SwarmStudioView: View {
             HStack(spacing: 8) {
                 Image(systemName: "play.rectangle.fill")
                     .foregroundColor(ApexTheme.accent)
-                Text(swarm.activePreviewArtifact?.title ?? "Vista Previa del Swarm")
+                Text(swarm.activePreviewArtifact?.title ?? L("Vista Previa del Swarm", "Swarm Live Preview"))
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(ApexTheme.textPrimary)
                 if let v = swarm.activePreviewArtifact?.version {
@@ -843,15 +884,15 @@ struct SwarmStudioView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .help("Ver errores de ejecución JS de la Vista Previa")
+                    .help(L("Ver errores de ejecución JS de la Vista Previa", "View preview JS runtime errors"))
                     .popover(isPresented: $showPreviewErrorsPopover, arrowEdge: .bottom) {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text("Errores JS en Vista Previa (\(previewErrors.count))")
+                                Text(L("Errores JS en Vista Previa (\(previewErrors.count))", "Preview JS Errors (\(previewErrors.count))"))
                                     .font(.system(size: 12, weight: .bold))
                                     .foregroundColor(ApexTheme.textPrimary)
                                 Spacer()
-                                Button("Limpiar") {
+                                Button(L("Limpiar", "Clear")) {
                                     previewErrors = []
                                     showPreviewErrorsPopover = false
                                 }
@@ -890,14 +931,14 @@ struct SwarmStudioView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
-                .help("Recargar vista previa")
+                .help(L("Recargar vista previa", "Reload preview"))
 
                 if swarm.activePreviewArtifact != nil {
                     Button(action: captureLivePreviewSnapshot) {
                         Image(systemName: "camera")
                     }
                     .buttonStyle(.borderless)
-                    .help("Guardar captura en la Línea de Tiempo del Swarm")
+                    .help(L("Guardar captura en la Línea de Tiempo del Swarm", "Save screenshot to Swarm Timeline"))
                 }
             }
             .padding(.horizontal, 12)
@@ -933,10 +974,10 @@ struct SwarmStudioView: View {
                     Image(systemName: "cube.transparent")
                         .font(.system(size: 32))
                         .foregroundColor(ApexTheme.textMuted)
-                    Text("Sin artefacto HTML/SVG aún en el workspace del Swarm")
+                    Text(L("Sin artefacto HTML/SVG aún en el workspace del Swarm", "No HTML/SVG artifact yet in the Swarm workspace"))
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(ApexTheme.textSecondary)
-                    Text("En cuanto los agentes escriban o fusionen `index.html`, se renderizará aquí en vivo bajo la CSP del Studio.")
+                    Text(L("En cuanto los agentes escriban o fusionen `index.html`, se renderizará aquí en vivo bajo la CSP del Studio.", "As soon as agents write or merge `index.html`, it will render live here under the Studio CSP."))
                         .font(.system(size: 11.5))
                         .foregroundColor(ApexTheme.textMuted)
                         .multilineTextAlignment(.center)
@@ -958,10 +999,13 @@ struct SwarmStudioView: View {
                 .font(.system(size: 46))
                 .foregroundColor(ApexTheme.accentBright)
             VStack(spacing: 6) {
-                Text("Swarm Multi-Agente (OMP v19.4 + ApexSwarm)")
+                Text(L("Swarm Multi-Agente (OMP v19.4 + ApexSwarm)", "Multi-Agent Swarm (OMP v19.4 + ApexSwarm)"))
                     .font(.system(size: 22, weight: .bold))
                     .foregroundColor(ApexTheme.textPrimary)
-                Text("Lanza un coordinador y varios agentes especializados trabajando en paralelo sobre git worktrees aislados, con tablón compartido (@menciones), grupos de trabajo y vista previa en vivo.")
+                Text(L(
+                    "Lanza un coordinador y varios agentes especializados trabajando en paralelo sobre git worktrees aislados, con tablón compartido (@menciones), grupos de trabajo y vista previa en vivo.",
+                    "Launch a coordinator and specialized agents working in parallel on isolated git worktrees, with a shared message board (@mentions), work groups, and live preview."
+                ))
                     .font(.system(size: 13))
                     .foregroundColor(ApexTheme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -969,7 +1013,7 @@ struct SwarmStudioView: View {
             }
 
             HStack(spacing: 10) {
-                TextField("/swarm Describe el proyecto complejo que quieres que ejecute el equipo…", text: $newGoalDraft, axis: .vertical)
+                TextField(L("/swarm Describe el proyecto complejo que quieres que ejecute el equipo…", "/swarm Describe the complex project you want the team to build…"), text: $newGoalDraft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .foregroundColor(ApexTheme.textPrimary)
@@ -983,7 +1027,7 @@ struct SwarmStudioView: View {
                     .onSubmit(launchFromDraft)
 
                 Button(action: launchFromDraft) {
-                    Label(swarm.isStarting ? "Iniciando…" : "Lanzar Swarm", systemImage: "bolt.fill")
+                    Label(swarm.isStarting ? L("Iniciando…", "Starting…") : L("Lanzar Swarm", "Launch Swarm"), systemImage: "bolt.fill")
                         .font(.system(size: 12.5, weight: .bold))
                 }
                 .buttonStyle(.borderedProminent)
@@ -1034,10 +1078,13 @@ struct SwarmStudioView: View {
 
     private var newSwarmModal: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Lanzar Nuevo Swarm (/swarm)")
+            Text(L("Lanzar Nuevo Swarm (/swarm)", "Launch New Swarm (/swarm)"))
                 .font(.system(size: 16, weight: .bold))
                 .foregroundColor(ApexTheme.textPrimary)
-            Text("Describe el objetivo completo. El coordinador dividirá las tareas en paralelo entre agentes \(swarm.preferredBackend == .omp ? "OMP v19.4" : "OpenCode v2").")
+            Text(L(
+                "Describe el objetivo completo. El coordinador dividirá las tareas en paralelo entre agentes \(swarm.preferredBackend == .omp ? "OMP v19.4" : "OpenCode v2").",
+                "Describe the complete goal. The coordinator will split tasks in parallel across \(swarm.preferredBackend == .omp ? "OMP v19.4" : "OpenCode v2") agents."
+            ))
                 .font(.system(size: 12))
                 .foregroundColor(ApexTheme.textSecondary)
             TextEditor(text: $modalGoalDraft)
@@ -1047,9 +1094,9 @@ struct SwarmStudioView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(ApexTheme.surface2))
             HStack {
                 Spacer()
-                Button("Cancelar") { showNewSwarmSheet = false }
+                Button(L("Cancelar", "Cancel")) { showNewSwarmSheet = false }
                     .buttonStyle(.bordered)
-                Button(swarm.isStarting ? "Iniciando…" : "Lanzar Swarm") {
+                Button(swarm.isStarting ? L("Iniciando…", "Starting…") : L("Lanzar Swarm", "Launch Swarm")) {
                     let g = sanitizeSwarmGoal(modalGoalDraft)
                     guard !g.isEmpty else { return }
                     modalGoalDraft = ""
@@ -1068,22 +1115,25 @@ struct SwarmStudioView: View {
 
     private var addWorkerModal: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Abrir Agente Paralelo")
+            Text(L("Abrir Agente Paralelo", "Spawn Parallel Agent"))
                 .font(.system(size: 16, weight: .bold))
                 .foregroundColor(ApexTheme.textPrimary)
-            Text("Lanza un nuevo worker paralelo en el Swarm activo (con git worktree aislado si eliges `share`).")
+            Text(L(
+                "Lanza un nuevo worker paralelo en el Swarm activo (con git worktree aislado si eliges `share`).",
+                "Launch a new parallel worker in the active Swarm (using an isolated git worktree if you choose `share`)."
+            ))
                 .font(.system(size: 12))
                 .foregroundColor(ApexTheme.textSecondary)
 
             HStack(spacing: 10) {
-                TextField("Nombre (ej. mod-kyc)", text: $addWorkerName)
+                TextField(L("Nombre (ej. mod-kyc)", "Name (e.g. mod-kyc)"), text: $addWorkerName)
                     .textFieldStyle(.roundedBorder)
-                TextField("Rol (ej. Módulo KYC/AML)", text: $addWorkerRole)
+                TextField(L("Rol (ej. Módulo KYC/AML)", "Role (e.g. KYC/AML Module)"), text: $addWorkerRole)
                     .textFieldStyle(.roundedBorder)
             }
 
             HStack(spacing: 12) {
-                Picker("Modelo", selection: $addWorkerModel) {
+                Picker(L("Modelo", "Model"), selection: $addWorkerModel) {
                     Text("apex-swarm-auto").tag("apex-swarm-auto")
                     Text("apex-swarm-max").tag("apex-swarm-max")
                     Text("apex-swarm-fast").tag("apex-swarm-fast")
@@ -1091,13 +1141,13 @@ struct SwarmStudioView: View {
                 .pickerStyle(.menu)
 
                 Picker("Workspace", selection: $addWorkerWorkspace) {
-                    Text("Worktree aislado (share)").tag("share")
-                    Text("Compartido (inherit)").tag("inherit")
+                    Text(L("Worktree aislado (share)", "Isolated worktree (share)")).tag("share")
+                    Text(L("Compartido (inherit)", "Shared (inherit)")).tag("inherit")
                 }
                 .pickerStyle(.menu)
             }
 
-            Text("Asignación (brief):")
+            Text(L("Asignación (brief):", "Assignment (brief):"))
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundColor(ApexTheme.textSecondary)
             TextEditor(text: $addWorkerBrief)
@@ -1108,9 +1158,9 @@ struct SwarmStudioView: View {
 
             HStack {
                 Spacer()
-                Button("Cancelar") { showAddWorkerSheet = false }
+                Button(L("Cancelar", "Cancel")) { showAddWorkerSheet = false }
                     .buttonStyle(.bordered)
-                Button("Abrir Agente") {
+                Button(L("Abrir Agente", "Spawn Agent")) {
                     swarm.addWorkerManual(
                         name: addWorkerName,
                         role: addWorkerRole,
@@ -1139,7 +1189,7 @@ struct SwarmStudioView: View {
                 Text(snap.caption)
                     .font(.system(size: 14, weight: .bold))
                 Spacer()
-                Button("Cerrar") { zoomedSnapshot = nil }
+                Button(L("Cerrar", "Close")) { zoomedSnapshot = nil }
                     .buttonStyle(.borderedProminent)
             }
             if let nsImg = NSImage(contentsOfFile: snap.image_path) {
@@ -1197,7 +1247,7 @@ struct SwarmStudioView: View {
         previewSnapshotBox.capturePNG? { b64 in
             guard let b64, let data = Data(base64Encoded: b64) else { return }
             let ver = swarm.activePreviewArtifact?.version ?? 1
-            swarm.recordSnapshotFromPNG(data: data, caption: "Vista previa v\(ver)")
+            swarm.recordSnapshotFromPNG(data: data, caption: L("Vista previa v\(ver)", "Preview v\(ver)"))
         }
     }
 

@@ -8,6 +8,15 @@ enum ApexControlTab: String, CaseIterable, Identifiable {
     case settings = "Motor y Ajustes"
 
     var id: String { rawValue }
+    var localizedTitle: String {
+        switch self {
+        case .chatStudio: return L("Estudio", "Studio")
+        case .swarm: return "Swarm"
+        case .telemetry: return L("Telemetría", "Telemetry")
+        case .harnesses: return L("Integraciones", "Integrations")
+        case .settings: return L("Motor y Ajustes", "Engine & Settings")
+        }
+    }
     var icon: String {
         switch self {
         case .chatStudio: return "rectangle.split.2x1"
@@ -30,12 +39,12 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .v52: return "Multi-Familia v5.3.2 Frontier + PHOTON-JEV (Recomendado)"
-        case .splash: return "Splash 1.7.3 (8L rápido + Visión)"
-        case .tensorfold: return "TensorFold EXL3 2.50bpw (Baja VRAM · 8L rápido)"
-        case .hybrid: return "Híbrido Dual-Brain (Clover + Inkling · 16L)"
-        case .clover: return "Clover Turbo (8L Multi-Canal)"
-        case .mlx: return "MLX 0.32.5 (64L contexto largo)"
+        case .v52: return L("Multi-Familia v5.3.2 Frontier + PHOTON-JEV (Recomendado)", "Multi-Family v5.3.2 Frontier + PHOTON-JEV (Recommended)")
+        case .splash: return L("Splash 1.7.3 (8L rápido + Visión)", "Splash 1.7.3 (Fast 8L + Vision)")
+        case .tensorfold: return L("TensorFold EXL3 2.50bpw (Baja VRAM · 8L rápido)", "TensorFold EXL3 2.50bpw (Low VRAM · Fast 8L)")
+        case .hybrid: return L("Híbrido Dual-Brain (Clover + Inkling · 16L)", "Dual-Brain Hybrid (Clover + Inkling · 16L)")
+        case .clover: return L("Clover Turbo (8L Multi-Canal)", "Clover Turbo (8L Multi-Lane)")
+        case .mlx: return L("MLX 0.32.5 (64L contexto largo)", "MLX 0.32.5 (64L long context)")
         }
     }
     var shortTitle: String {
@@ -43,19 +52,37 @@ enum ApexEngineKind: String, CaseIterable, Identifiable, Codable {
         case .v52: return "v5.3.2 Frontier"
         case .splash: return "Splash 1.7.3"
         case .tensorfold: return "TensorFold EXL3"
-        case .hybrid: return "Híbrido (Clover+Inkling)"
+        case .hybrid: return L("Híbrido (Clover+Inkling)", "Hybrid (Clover+Inkling)")
         case .clover: return "Clover Turbo"
         case .mlx: return "MLX 0.32.5"
         }
     }
     var subtitle: String {
         switch self {
-        case .v52: return "Inkling-2-Mini 8L + Especialista Qwen3.8-27B ANE + PHOTON-JEV (<2 ms) · auto-adapta 48 GB Eco / 128 GB Max-IQ"
-        case .splash: return "NVFP4+MXFP8 Metal + DFlash2 + Visión · ~525 tok/s · revisión visual en vivo"
-        case .tensorfold: return "Inkling-2-Mini EXL3 2.50bpw + DFlash2 NVFP4 + Visión (PR5610) · ~9.6 GB RAM · hasta 665 tok/s en 8L (ideal poca VRAM o máxima velocidad)"
-        case .hybrid: return "Clover 35B-A3B (borradores ultrarrápidos) + Inkling-2-Mini (juez/verificador/visión) · ~41 GB RAM (Mac ≥64 GB)"
-        case .clover: return "Clover 35B-A3B Híbrido Q8/Q4 · Kapitsa 32-row wide dedup + DFlash2 + VCORESET · ~452–577 tok/s en 8L"
-        case .mlx: return "Motor Python MLX 64 carriles · ideal para repositorios enormes (>64K tokens)"
+        case .v52: return L(
+            "Inkling-2-Mini 8L + Especialista Qwen3.8-27B ANE + PHOTON-JEV (<2 ms) · auto-adapta 48 GB Eco / 128 GB Max-IQ",
+            "Inkling-2-Mini 8L + Qwen3.8-27B ANE Specialist + PHOTON-JEV (<2 ms) · auto-adapts 48 GB Eco / 128 GB Max-IQ"
+        )
+        case .splash: return L(
+            "NVFP4+MXFP8 Metal + DFlash2 + Visión · ~525 tok/s · revisión visual en vivo",
+            "NVFP4+MXFP8 Metal + DFlash2 + Vision · ~525 tok/s · live visual review"
+        )
+        case .tensorfold: return L(
+            "Inkling-2-Mini EXL3 2.50bpw + DFlash2 NVFP4 + Visión (PR5610) · ~9.6 GB RAM · hasta 665 tok/s en 8L (ideal poca VRAM o máxima velocidad)",
+            "Inkling-2-Mini EXL3 2.50bpw + DFlash2 NVFP4 + Vision (PR5610) · ~9.6 GB RAM · up to 665 tok/s on 8L (ideal for low VRAM or peak speed)"
+        )
+        case .hybrid: return L(
+            "Clover 35B-A3B (borradores ultrarrápidos) + Inkling-2-Mini (juez/verificador/visión) · ~41 GB RAM (Mac ≥64 GB)",
+            "Clover 35B-A3B (ultra-fast drafts) + Inkling-2-Mini (judge/verifier/vision) · ~41 GB RAM (≥64 GB Mac)"
+        )
+        case .clover: return L(
+            "Clover 35B-A3B Híbrido Q8/Q4 · Kapitsa 32-row wide dedup + DFlash2 + VCORESET · ~452–577 tok/s en 8L",
+            "Clover 35B-A3B Hybrid Q8/Q4 · Kapitsa 32-row wide dedup + DFlash2 + VCORESET · ~452–577 tok/s on 8L"
+        )
+        case .mlx: return L(
+            "Motor Python MLX 64 carriles · ideal para repositorios enormes (>64K tokens)",
+            "64-lane Python MLX engine · ideal for massive repositories (>64K tokens)"
+        )
         }
     }
     var port: Int {
@@ -94,14 +121,20 @@ enum ApexInstallProfile: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .auto: return "Estándar según RAM (Splash 1.7.3 · NVFP4 / GGUF)"
-        case .exl3: return "Baja VRAM / Rápido: EXL3 2.50bpw (TensorFold PR5610 · ~9.6 GB)"
+        case .auto: return L("Estándar según RAM (Splash 1.7.3 · NVFP4 / GGUF)", "Standard by RAM (Splash 1.7.3 · NVFP4 / GGUF)")
+        case .exl3: return L("Baja VRAM / Rápido: EXL3 2.50bpw (TensorFold PR5610 · ~9.6 GB)", "Low VRAM / Fast: EXL3 2.50bpw (TensorFold PR5610 · ~9.6 GB)")
         }
     }
     var subtitle: String {
         switch self {
-        case .auto: return "Perfil clásico: NVFP4 (~20 GB, ≥32 GB RAM) o GGUF GSQ-RCO en 16–24 GB con Splash 1.7.3."
-        case .exl3: return "Recomendado para poca VRAM o máxima velocidad: Inkling-2-Mini EXL3 2.50bpw + DFlash2 NVFP4 + Visión (~9.6 GB, 8L máx)."
+        case .auto: return L(
+            "Perfil clásico: NVFP4 (~20 GB, ≥32 GB RAM) o GGUF GSQ-RCO en 16–24 GB con Splash 1.7.3.",
+            "Classic profile: NVFP4 (~20 GB, ≥32 GB RAM) or GGUF GSQ-RCO on 16–24 GB with Splash 1.7.3."
+        )
+        case .exl3: return L(
+            "Recomendado para poca VRAM o máxima velocidad: Inkling-2-Mini EXL3 2.50bpw + DFlash2 NVFP4 + Visión (~9.6 GB, 8L máx).",
+            "Recommended for low VRAM or peak speed: Inkling-2-Mini EXL3 2.50bpw + DFlash2 NVFP4 + Vision (~9.6 GB, 8L max)."
+        )
         }
     }
 }
@@ -121,7 +154,7 @@ enum ApexComputeDepth: String, CaseIterable, Identifiable, Codable {
     }
     var title: String {
         switch self {
-        case .balanced: return "Rápido <30s"
+        case .balanced: return L("Rápido <30s", "Fast <30s")
         case .deep: return "Pro"
         case .ultra: return "Ultra"
         }
@@ -136,9 +169,18 @@ enum ApexComputeDepth: String, CaseIterable, Identifiable, Codable {
     }
     var helpText: String {
         switch self {
-        case .balanced: return "Rápido (<30s): síntesis rápida verificada en Chromium con 0 errores (~16–28s)"
-        case .deep: return "Pro (~115s): PlanSearch + arquitectura profunda + juez visual VLM sobre capturas reales"
-        case .ultra: return "Ultra (~145s): máxima calidad de estudio (hasta 32K tokens, 3–4 carriles y pulido visual monotónico)"
+        case .balanced: return L(
+            "Rápido (<30s): síntesis rápida verificada en Chromium con 0 errores (~16–28s)",
+            "Balanced (<30s): fast Chromium-verified synthesis with 0 errors (~16–28s)"
+        )
+        case .deep: return L(
+            "Pro (~115s): PlanSearch + arquitectura profunda + juez visual VLM sobre capturas reales",
+            "Pro (~115s): PlanSearch + deep architecture + VLM visual critic on real screenshots"
+        )
+        case .ultra: return L(
+            "Ultra (~145s): máxima calidad de estudio (hasta 32K tokens, 3–4 carriles y pulido visual monotónico)",
+            "Ultra (~145s): maximum studio quality (up to 32K tokens, 3–4 lanes, monotonic visual polish)"
+        )
         }
     }
 }
@@ -151,16 +193,16 @@ enum ApexModelMode: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .auto: return "Inteligente (Auto)"
-        case .max: return "Máxima Precisión"
-        case .fast: return "Respuesta Rápida"
+        case .auto: return L("Inteligente (Auto)", "Smart (Auto)")
+        case .max: return L("Máxima Precisión", "Max Precision")
+        case .fast: return L("Respuesta Rápida", "Fast Response")
         }
     }
     var subtitle: String {
         switch self {
-        case .auto: return "Equilibrio automático entre velocidad y verificación"
-        case .max: return "Razonamiento profundo con máxima verificación"
-        case .fast: return "Respuesta directa inmediata"
+        case .auto: return L("Equilibrio automático entre velocidad y verificación", "Automatic balance between speed and verification")
+        case .max: return L("Razonamiento profundo con máxima verificación", "Deep reasoning with maximum verification")
+        case .fast: return L("Respuesta directa inmediata", "Immediate direct response")
         }
     }
 }
@@ -180,7 +222,7 @@ enum ArtifactKind: String, Codable {
         case .python: return "Python 3"
         case .javascript: return "JavaScript"
         case .json: return "JSON"
-        case .code: return "Código"
+        case .code: return L("Código", "Code")
         }
     }
 

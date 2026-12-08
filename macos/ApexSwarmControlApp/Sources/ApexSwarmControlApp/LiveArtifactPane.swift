@@ -393,6 +393,7 @@ struct ApexWebView: NSViewRepresentable {
 
 struct LiveArtifactPane: View {
     @ObservedObject var controller: StackController
+    @ObservedObject private var l10n = AppLocalization.shared
     var interactionBus: BlandibluInteractionBus = BlandibluInteractionBus()
     @State private var showCode: Bool = false
     @State private var showConsole: Bool = false
@@ -501,7 +502,7 @@ struct LiveArtifactPane: View {
         HStack(spacing: 8) {
             Image(systemName: "play.rectangle.fill")
                 .foregroundColor(ApexTheme.accent)
-            Text("Vista Previa")
+            Text(L("Vista Previa", "Preview"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(ApexTheme.textPrimary)
                 .lineLimit(1)
@@ -534,14 +535,14 @@ struct LiveArtifactPane: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .help("Recargar vista previa")
+                    .help(L("Recargar vista previa", "Reload preview"))
                 }
 
                 if art.isSandboxRunnable {
                     Button(action: { controller.runActiveArtifactInSandbox() }) {
                         HStack(spacing: 4) {
                             Image(systemName: "play.fill")
-                            Text(controller.isRunningSandbox ? "Ejecutando..." : "Ejecutar")
+                            Text(controller.isRunningSandbox ? L("Ejecutando...", "Running...") : L("Ejecutar", "Run"))
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -551,7 +552,7 @@ struct LiveArtifactPane: View {
                     .fixedSize()
                 }
 
-                Button(showCode ? "Vista Previa" : "Código") {
+                Button(showCode ? L("Vista Previa", "Preview") : L("Código", "Code")) {
                     showCode.toggle()
                 }
                 .buttonStyle(.bordered)
@@ -560,12 +561,12 @@ struct LiveArtifactPane: View {
                 .fixedSize()
 
                 Menu {
-                    Button("Guardar archivo") { controller.saveActiveArtifactToWorkspace() }
-                    Button("Abrir en Navegador") { controller.openActiveArtifactInBrowser() }
-                    Button("Copiar Código") {
+                    Button(L("Guardar archivo", "Save file")) { controller.saveActiveArtifactToWorkspace() }
+                    Button(L("Abrir en Navegador", "Open in Browser")) { controller.openActiveArtifactInBrowser() }
+                    Button(L("Copiar Código", "Copy Code")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(art.code, forType: .string)
-                        controller.showToast("Código copiado")
+                        controller.showToast(L("Código copiado", "Code copied"))
                     }
                 } label: {
                     Image(systemName: "square.and.arrow.up")
@@ -679,7 +680,7 @@ struct LiveArtifactPane: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .help("Estado de ejecución JS en vivo (clic para abrir consola)")
+            .help(L("Estado de ejecución JS en vivo (clic para abrir consola)", "Live JS runtime status (click to toggle console)"))
 
             if controller.liveFPS > 0 && !showCode {
                 Text("\(controller.liveFPS) FPS")
@@ -691,7 +692,7 @@ struct LiveArtifactPane: View {
             if !reviewSteps.isEmpty {
                 Button(action: { withAnimation(.easeInOut(duration: 0.16)) { showReviewTimeline.toggle() } }) {
                     HStack(spacing: 3) {
-                        Text("\(reviewSteps.count) pasos")
+                        Text("\(reviewSteps.count) \(L("pasos", "steps"))")
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                         Image(systemName: showReviewTimeline ? "chevron.up" : "chevron.down")
                             .font(.system(size: 8.5, weight: .bold))
@@ -703,7 +704,7 @@ struct LiveArtifactPane: View {
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
-                .help("Ver timeline detallado de tools y verificaciones del Review Agent")
+                .help(L("Ver timeline detallado de tools y verificaciones del Review Agent", "View detailed Review Agent tool calls and checks"))
             }
         }
     }
@@ -727,7 +728,7 @@ struct LiveArtifactPane: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(ApexTheme.textSecondary)
                 .fixedSize()
-                .help("Audita visualmente tras entrega y repara automáticamente errores JS de v1")
+                .help(L("Audita visualmente tras entrega y repara automáticamente errores JS de v1", "Visually audits after delivery and auto-fixes v1 JS runtime errors"))
 
             Button(action: {
                 let targetMode = runtimeErrors.isEmpty ? "polish" : "auto_fix"
@@ -739,8 +740,8 @@ struct LiveArtifactPane: View {
                     }
                     Text(
                         isRunningHarness
-                            ? (harnessModeInFlight == "auto_fix" ? "Reparando..." : "Puliendo...")
-                            : "⚡ Pulir / Reparar"
+                            ? (harnessModeInFlight == "auto_fix" ? L("Reparando...", "Fixing...") : L("Puliendo...", "Polishing..."))
+                            : L("⚡ Pulir / Reparar", "⚡ Polish / Fix")
                     )
                     .font(.system(size: 11.5, weight: .semibold))
                 }
@@ -750,7 +751,7 @@ struct LiveArtifactPane: View {
             .tint(errCount > 0 ? ApexTheme.err : ApexTheme.accent)
             .disabled(isRunningHarness || controller.isGenerating)
             .fixedSize()
-            .help("Ejecuta POST /v1/apex/review_session con Chromium + Vision Critic + 9 tools quirúrgicas")
+            .help(L("Ejecuta POST /v1/apex/review_session con Chromium + Vision Critic + 9 tools quirúrgicas", "Runs POST /v1/apex/review_session with Chromium + Vision Critic + 9 surgical tools"))
         }
     }
 
@@ -834,11 +835,11 @@ struct LiveArtifactPane: View {
                 Divider().background(ApexTheme.hairline)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Consola y puente de errores (\(runtimeErrors.count) err · \(controller.consoleEntries.count) eventos)")
+                        Text(L("Consola y puente de errores (\(runtimeErrors.count) err · \(controller.consoleEntries.count) eventos)", "Console & Error Bridge (\(runtimeErrors.count) err · \(controller.consoleEntries.count) events)"))
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(ApexTheme.textSecondary)
                         Spacer()
-                        Button("Limpiar") {
+                        Button(L("Limpiar", "Clear")) {
                             runtimeErrors = []
                             controller.consoleEntries = []
                         }
@@ -911,13 +912,13 @@ struct LiveArtifactPane: View {
         harnessBannerOK = true
         let statusMsg: String
         if mode == "auto_verify" {
-            statusMsg = "Verificando v\(art.version) en Chromium + Vision Critic..."
+            statusMsg = L("Verificando v\(art.version) en Chromium + Vision Critic...", "Verifying v\(art.version) in Chromium + Vision Critic...")
         } else if mode == "auto_fix" {
             statusMsg = isAuto
-                ? "Auto-Fix (\(runtimeErrors.count) err) · depurando con tools..."
-                : "Depurando errores de ejecución con tools..."
+                ? L("Auto-Fix (\(runtimeErrors.count) err) · depurando con tools...", "Auto-Fix (\(runtimeErrors.count) err) · debugging with tools...")
+                : L("Depurando errores de ejecución con tools...", "Debugging runtime errors with tools...")
         } else {
-            statusMsg = "Inspeccionando y puliendo con tools + Vision Critic..."
+            statusMsg = L("Inspeccionando y puliendo con tools + Vision Critic...", "Inspecting and polishing with tools + Vision Critic...")
         }
         harnessBannerText = statusMsg
         reviewSteps = []
@@ -995,17 +996,17 @@ struct LiveArtifactPane: View {
 
             if let streamErr {
                 harnessBannerOK = false
-                harnessBannerText = "Error en Review Agent: \(streamErr.prefix(90))"
+                harnessBannerText = L("Error en Review Agent: \(streamErr.prefix(90))", "Review Agent error: \(streamErr.prefix(90))")
                 return
             }
             guard let decoded = finalResult else {
                 harnessBannerOK = false
-                harnessBannerText = "Review Agent finalizó sin resultado"
+                harnessBannerText = L("Review Agent finalizó sin resultado", "Review Agent finished without a result")
                 return
             }
 
             let scoreTag = decoded.score.map { " (\($0)/10)" } ?? ""
-            let summary = (decoded.summary ?? decoded.action ?? "Verificación completada") + (decoded.summary?.contains("/10") == true ? "" : scoreTag)
+            let summary = (decoded.summary ?? decoded.action ?? L("Verificación completada", "Verification complete")) + (decoded.summary?.contains("/10") == true ? "" : scoreTag)
 
             // Anti-destruction guard before promoting
             let safeSize = (art.code.count < 4000) || ((decoded.code?.count ?? 0) >= art.code.count / 2)
@@ -1042,7 +1043,7 @@ struct LiveArtifactPane: View {
                 harnessBannerOK = decoded.ok
                 harnessBannerText = "v\(promoted.version): \(summary)"
                 controller.visualQABadge = decoded.score.map { "✓ Visual \($0)/10" }
-                controller.showToast("Promovido a v\(promoted.version) (\(decoded.edits_applied ?? 1) parches)")
+                controller.showToast(L("Promovido a v\(promoted.version) (\(decoded.edits_applied ?? 1) parches)", "Promoted to v\(promoted.version) (\(decoded.edits_applied ?? 1) patches)"))
             } else {
                 harnessBannerOK = decoded.ok
                 harnessBannerText = summary
@@ -1053,7 +1054,7 @@ struct LiveArtifactPane: View {
         } catch {
             if !Task.isCancelled && controller.currentSessionId == sessionId && controller.activeArtifact?.id == art.id {
                 harnessBannerOK = false
-                harnessBannerText = "Error en Studio Review Agent: \(error.localizedDescription)"
+                harnessBannerText = L("Error en Studio Review Agent: \(error.localizedDescription)", "Studio Review Agent error: \(error.localizedDescription)")
             }
         }
     }
@@ -1073,7 +1074,9 @@ struct LiveArtifactPane: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         StatusPill(
-                            text: res.ok ? "Ejecución correcta (\(String(format: "%.2fs", res.seconds)))" : "Error de ejecución (rc=\(res.returncode))",
+                            text: res.ok
+                                ? L("Ejecución correcta (\(String(format: "%.2fs", res.seconds)))", "Run succeeded (\(String(format: "%.2fs", res.seconds)))")
+                                : L("Error de ejecución (rc=\(res.returncode))", "Execution error (rc=\(res.returncode))"),
                             dotColor: res.ok ? ApexTheme.ok : ApexTheme.err
                         )
                         Spacer()
@@ -1110,6 +1113,7 @@ struct LiveArtifactPane: View {
 private struct EmptyStudioPlaceholderWithSensor: View {
     @ObservedObject var controller: StackController
     @ObservedObject var telemetry: ApexTelemetryFeed
+    @ObservedObject private var l10n = AppLocalization.shared
     let bus: BlandibluInteractionBus
 
     private var isBusy: Bool {
@@ -1125,10 +1129,13 @@ private struct EmptyStudioPlaceholderWithSensor: View {
             if !isBusy {
                 VStack(spacing: 12) {
                     ApexLogoMark(size: 40)
-                    Text("Panel de Vista Previa")
+                    Text(L("Panel de Vista Previa", "Live Preview Pane"))
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(ApexTheme.textPrimary)
-                    Text("Cuando generes un juego, una aplicación HTML, un gráfico SVG o código Python/JS, se abrirá aquí listo para jugar o ejecutar.")
+                    Text(L(
+                        "Cuando generes un juego, una aplicación HTML, un gráfico SVG o código Python/JS, se abrirá aquí listo para jugar o ejecutar.",
+                        "When you generate a game, HTML app, SVG graphic, or Python/JS code, it will open here ready to play or run."
+                    ))
                         .font(.system(size: 12.5))
                         .foregroundColor(ApexTheme.textSecondary)
                         .multilineTextAlignment(.center)

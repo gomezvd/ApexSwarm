@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Builds the native Windows 10/11 x64 executables & installers for ApexSwarm Control v0.3.2:
+# Builds the native Windows 10/11 x64 executables & installers for ApexSwarm Control v0.5.0:
 #   1) windows/ApexSwarm Control.exe                       (Native Win32 launcher with log capture + -WaitForUI)
-#   2) output/apps/ApexSwarm-Windows-Setup-0.3.2.exe       (Single-file 1-click native Windows GUI Setup installer)
-#   3) output/apps/ApexSwarm-Windows-Installer-0.3.2.zip   (Complete portable zip + Setup.exe + .bat/.ps1/.iss)
+#   2) output/apps/ApexSwarm-Windows-Setup-0.5.0.exe       (Single-file 1-click native Windows GUI Setup installer)
+#   3) output/apps/ApexSwarm-Windows-Installer-0.5.0.zip   (Complete portable zip + Setup.exe + .bat/.ps1/.iss)
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-VERSION="0.3.2"
+VERSION="0.5.0"
 WIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$WIN_DIR/.." && pwd)"
 OUT_DIR="$ROOT_DIR/output/apps"

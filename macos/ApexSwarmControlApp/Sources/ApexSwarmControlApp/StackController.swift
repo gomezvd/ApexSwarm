@@ -209,7 +209,7 @@ final class StackController: ObservableObject {
         try? fm.createDirectory(at: self.sessionsDir, withIntermediateDirectories: true)
         loadSessions()
         if sessions.isEmpty {
-            let fresh = ControlSession(title: "Nueva sesión")
+            let fresh = ControlSession(title: L("Nueva sesión", "New session"))
             sessions = [fresh]
             currentSessionId = fresh.id
         } else {
@@ -261,7 +261,7 @@ final class StackController: ObservableObject {
         isInstallingSetup = true
         setupError = nil
         setupProgress = 2.0
-        setupStepLabel = "Iniciando descarga de componentes..."
+        setupStepLabel = L("Iniciando descarga de componentes...", "Starting component download...")
         setupLog = ""
         Task { [self] in
             defer { isInstallingSetup = false }
@@ -276,12 +276,12 @@ final class StackController: ObservableObject {
                 let exitCode = result.status
                 if exitCode == 0 {
                     self.setupProgress = 100.0
-                    self.setupStepLabel = "Instalación completada"
+                    self.setupStepLabel = L("Instalación completada", "Installation completed")
                     if self.selectedInstallProfile == .exl3 {
                         self.selectedEngine = .tensorfold
                     }
                     self.checkSetupStatus(openWizardIfMissing: false)
-                    self.showToast("Componentes instalados correctamente")
+                    self.showToast(L("Componentes instalados correctamente", "Components installed successfully"))
                     self.showSetupWizard = false
                     self.startStack()
                 } else {
@@ -314,7 +314,7 @@ final class StackController: ObservableObject {
 
     var currentSession: ControlSession {
         if let idx = currentSessionIndex { return sessions[idx] }
-        return ControlSession(title: "Nueva sesión")
+        return ControlSession(title: L("Nueva sesión", "New session"))
     }
 
     var activeArtifact: ArtifactVersion? {
@@ -331,7 +331,7 @@ final class StackController: ObservableObject {
     // MARK: - Session Management
 
     func newSession() {
-        let s = ControlSession(title: "Nueva sesión")
+        let s = ControlSession(title: L("Nueva sesión", "New session"))
         sessions.insert(s, at: 0)
         currentSessionId = s.id
         selectedArtifactId = nil
@@ -359,7 +359,7 @@ final class StackController: ObservableObject {
         try? FileManager.default.removeItem(at: url)
         sessions.removeAll(where: { $0.id == id })
         if sessions.isEmpty {
-            let fresh = ControlSession(title: "Nueva sesión")
+            let fresh = ControlSession(title: L("Nueva sesión", "New session"))
             sessions = [fresh]
             currentSessionId = fresh.id
             selectedArtifactId = nil
@@ -371,7 +371,7 @@ final class StackController: ObservableObject {
         } else if currentSessionId == id {
             selectSession(sessions[0].id)
         }
-        showToast("Conversación eliminada")
+        showToast(L("Conversación eliminada", "Conversation deleted"))
     }
 
     func deleteAllOtherSessions() {
@@ -382,7 +382,7 @@ final class StackController: ObservableObject {
             try? FileManager.default.removeItem(at: url)
         }
         sessions.removeAll(where: { $0.id != keepId })
-        showToast("Conversaciones anteriores eliminadas")
+        showToast(L("Conversaciones anteriores eliminadas", "Previous conversations deleted"))
     }
 
     func loadSessions() {
@@ -565,15 +565,15 @@ final class StackController: ObservableObject {
     }
 
     func startStack() {
-        runStackCommand([], success: "Motor \(selectedEngine.shortTitle) activo", failure: "Error al iniciar motor")
+        runStackCommand([], success: L("Motor \(selectedEngine.shortTitle) activo", "Engine \(selectedEngine.shortTitle) running"), failure: L("Error al iniciar motor", "Failed to start engine"))
     }
 
     func stopStack() {
-        runStackCommand(["--stop"], success: "Motor detenido", failure: "No se pudo detener el motor")
+        runStackCommand(["--stop"], success: L("Motor detenido", "Engine stopped"), failure: L("No se pudo detener el motor", "Failed to stop engine"))
     }
 
     func restartStack() {
-        runStackCommand(["--restart"], success: "Motor \(selectedEngine.shortTitle) reiniciado", failure: "Error al reiniciar motor")
+        runStackCommand(["--restart"], success: L("Motor \(selectedEngine.shortTitle) reiniciado", "Engine \(selectedEngine.shortTitle) restarted"), failure: L("Error al reiniciar motor", "Failed to restart engine"))
     }
 
     private func runStackCommand(_ arguments: [String], success: String, failure: String) {
@@ -630,7 +630,7 @@ final class StackController: ObservableObject {
         }
         isQuitting = false
         startTelemetryLoop()
-        showToast("No se pudieron detener los procesos de ApexSwarm")
+        showToast(L("No se pudieron detener los procesos de ApexSwarm", "Could not stop ApexSwarm processes"))
         return false
     }
 
@@ -763,7 +763,7 @@ final class StackController: ObservableObject {
     func addImage(nsImage: NSImage) {
         guard let urlStr = Self.encodeImageToJPEGDataURL(nsImage) else { return }
         if pendingImages.count >= 4 {
-            showToast("Máximo 4 imágenes por mensaje")
+            showToast(L("Máximo 4 imágenes por mensaje", "Maximum 4 images per message"))
             return
         }
         pendingImages.append(urlStr)
@@ -800,7 +800,7 @@ final class StackController: ObservableObject {
         generationSessionId = nil
         isGenerating = false
         streamStartTime = nil
-        showToast("Generación cancelada")
+        showToast(L("Generación cancelada", "Generation cancelled"))
     }
 
     private static func compactHistoryMessage(_ text: String, role: String) -> String {
@@ -1138,7 +1138,7 @@ final class StackController: ObservableObject {
         let url = outDir.appendingPathComponent("\(slug)_v\(art.version).\(art.kind.fileExtension)")
         try? art.code.write(to: url, atomically: true, encoding: .utf8)
         NSWorkspace.shared.open(url)
-        showToast("Abierto: \(url.lastPathComponent)")
+        showToast(L("Abierto: \(url.lastPathComponent)", "Opened: \(url.lastPathComponent)"))
     }
 
     func saveActiveArtifactToWorkspace() {
@@ -1148,7 +1148,7 @@ final class StackController: ObservableObject {
         let slug = art.title.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "_", options: .regularExpression).prefix(32)
         let url = outDir.appendingPathComponent("\(slug)_v\(art.version).\(art.kind.fileExtension)")
         try? art.code.write(to: url, atomically: true, encoding: .utf8)
-        showToast("Guardado en ApexSwarm/studio_exports/\(url.lastPathComponent)")
+        showToast(L("Guardado en ApexSwarm/studio_exports/\(url.lastPathComponent)", "Saved to ApexSwarm/studio_exports/\(url.lastPathComponent)"))
     }
 
     private static func shellSingleQuoted(_ s: String) -> String {
@@ -1177,7 +1177,7 @@ final class StackController: ObservableObject {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         p.arguments = ["-e", appleScript]
         try? p.run()
-        showToast("Lanzando \(scriptName) en Terminal")
+        showToast(L("Lanzando \(scriptName) en Terminal", "Launching \(scriptName) in Terminal"))
     }
 
     func showToast(_ text: String) {
@@ -1263,14 +1263,14 @@ final class StackController: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url {
             artifactsOutputDirPath = url.path
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            showToast("Carpeta de artefactos: \(url.lastPathComponent)")
+            showToast(L("Carpeta de artefactos: \(url.lastPathComponent)", "Artifacts folder: \(url.lastPathComponent)"))
         }
     }
 
     func resetArtifactsFolder() {
         artifactsOutputDirPath = ""
         try? FileManager.default.createDirectory(at: defaultArtifactsDirURL, withIntermediateDirectories: true)
-        showToast("Carpeta de artefactos restaurada por defecto")
+        showToast(L("Carpeta de artefactos restaurada por defecto", "Artifacts folder reset to default"))
     }
 
     func openArtifactsFolderInFinder() {

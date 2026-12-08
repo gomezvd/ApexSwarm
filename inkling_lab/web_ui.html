@@ -457,6 +457,23 @@
     font-weight: 600; box-shadow: 0 10px 28px rgba(0,0,0,0.5); transition: opacity .2s ease;
   }
   .toast.hidden { opacity: 0; pointer-events: none; }
+  .lang-switch-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 6px 9px; border-radius: 9px;
+    background: var(--s2); border: 1px solid var(--line);
+  }
+  .lang-label { font-size: 10.5px; font-weight: 600; color: var(--t2); display: inline-flex; align-items: center; gap: 5px; }
+  .lang-seg {
+    display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+    border-radius: 999px; background: var(--s0); border: 1px solid var(--line);
+  }
+  .lang-btn {
+    border: 0; background: transparent; color: var(--t2); cursor: pointer;
+    font-family: var(--mono); font-size: 10px; font-weight: 600;
+    padding: 2px 7px; border-radius: 999px; transition: all .15s ease;
+  }
+  .lang-btn:hover { color: var(--t1); }
+  .lang-btn.active { background: var(--accent); color: #fff; font-weight: 700; }
 
   @media (max-width: 1024px) {
     .kpi-grid { grid-template-columns: repeat(2, 1fr); }
@@ -485,7 +502,7 @@
       </svg>
       <div>
         <div class="brand-title">ApexSwarm Control</div>
-        <div class="brand-sub">v0.3.2 · Local Engine</div>
+        <div class="brand-sub">v0.5.0 · Local Engine</div>
       </div>
     </div>
 
@@ -512,6 +529,14 @@
     </button>
 
     <div class="rail-footer-wrap">
+      <div class="lang-switch-card" id="langSwitchCard">
+        <span class="lang-label">🌐 <span>Idioma</span></span>
+        <div class="lang-seg" role="group" aria-label="Language">
+          <button type="button" class="lang-btn active" data-lang="es" title="Español">ES</button>
+          <button type="button" class="lang-btn" data-lang="en" title="English">EN</button>
+        </div>
+      </div>
+
       <div class="rail-card accent">
         <div class="rail-kicker"><span class="dot ok" id="railHarnessDot"></span>HARNESS ACTIVO</div>
         <select class="sel" id="railHarnessSel" style="width:100%;font-size:11.5px;padding:4px 7px;">
@@ -1202,10 +1227,16 @@
         <h3>Asistente de Estado e Instalación</h3>
         <div class="kpi-sub">Verificación en vivo mediante <code>/v1/apex/system</code> y <code>/health</code></div>
       </div>
-      <button class="btn xs" data-close-modal="setupWizardModal">✕</button>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div class="lang-seg" role="group" aria-label="Language">
+          <button type="button" class="lang-btn active" data-lang="es" title="Español">ES</button>
+          <button type="button" class="lang-btn" data-lang="en" title="English">EN</button>
+        </div>
+        <button class="btn xs" data-close-modal="setupWizardModal">✕</button>
+      </div>
     </div>
     <div id="wizardChecklist" style="display:flex;flex-direction:column;gap:8px;"></div>
-    <div class="kpi-sub" id="wizardHint">En Windows puedes reinstalar o añadir motores GPU ejecutando <code>Instalar-ApexSwarm.bat</code> o <code>ApexSwarm-Windows-Setup-0.3.2.exe</code>.</div>
+    <div class="kpi-sub" id="wizardHint">En Windows puedes reinstalar o añadir motores GPU ejecutando <code>Instalar-ApexSwarm.bat</code> o <code>ApexSwarm-Windows-Setup-0.5.0.exe</code>.</div>
     <div style="display:flex;justify-content:space-between;gap:8px;">
       <button class="btn" id="wizardRecheckBtn">Comprobar de nuevo</button>
       <button class="btn primary" data-close-modal="setupWizardModal">Continuar a ApexSwarm</button>
@@ -1231,6 +1262,349 @@
 
   const STORAGE_SESSIONS = 'apexswarm_sessions_v2';
   const STORAGE_PREFS = 'apexswarm_prefs_v2';
+  const STORAGE_LANG_KEY = 'apex_ui_lang';
+
+  function detectInitialLang() {
+    try {
+      const saved = localStorage.getItem(STORAGE_LANG_KEY);
+      if (saved === 'es' || saved === 'en') return saved;
+    } catch {}
+    try {
+      const nav = String((navigator && navigator.language) || 'es').toLowerCase();
+      if (nav.startsWith('en')) return 'en';
+    } catch {}
+    return 'es';
+  }
+  let currentLang = detectInitialLang();
+  function t(es, en) { return currentLang === 'en' ? en : es; }
+
+  const I18N_ES_TO_EN = {
+    'Idioma': 'Language',
+    'Estudio': 'Studio',
+    'Telemetría': 'Telemetry',
+    'Integraciones': 'Integrations',
+    'Motor y Ajustes': 'Engine & Settings',
+    'HARNESS ACTIVO': 'ACTIVE HARNESS',
+    'API Directo SSE': 'Direct SSE API',
+    'Conectando…': 'Connecting…',
+    'GPU: detectando…': 'GPU: detecting…',
+    'Iniciar Motor': 'Start Engine',
+    '☰ Sesiones': '☰ Sessions',
+    '+ Nuevo': '+ New',
+    'Investigación': 'Research',
+    'Vista Previa': 'Preview',
+    'Sesiones': 'Sessions',
+    '+ Nueva': '+ New',
+    'Exportar JSON': 'Export JSON',
+    'Limpiar': 'Clear',
+    'Analizando solicitud…': 'Analyzing request…',
+    'Haz clic sobre Blandiblu para interactuar · Generación en curso': 'Click Blandiblu to interact · Generation in progress',
+    'Rápido': 'Fast',
+    'Equilibrado': 'Balanced',
+    'Iterar sobre artefacto actual': 'Iterate on current artifact',
+    '+ Imagen': '+ Image',
+    '■ Detener': '■ Stop',
+    'Enviar': 'Send',
+    '⚡ Pulir / Reparar': '⚡ Polish / Fix',
+    '↗ Abrir': '↗ Open',
+    'Copiar': 'Copy',
+    'Guardar': 'Save',
+    'Auto-Fix si hay error': 'Auto-Fix on error',
+    'Pulido visual automático': 'Automatic visual polish',
+    'Manual (desactivado)': 'Manual (off)',
+    'Aplicar parche': 'Apply patch',
+    'Referencias Visuales': 'Visual References',
+    'Pasos': 'Steps',
+    'Sintetizando artefacto…': 'Synthesizing artifact…',
+    'Haz clic o mueve el cursor cerca de Blandiblu': 'Click or move cursor near Blandiblu',
+    'Consola JS': 'JS Console',
+    'Reparar errores': 'Fix errors',
+    'Swarm Multi-Agente': 'Multi-Agent Swarm',
+    'Seleccionar Swarm…': 'Select Swarm…',
+    'Sin swarm activo': 'No active swarm',
+    'OMP v19.4 (Agentes)': 'OMP v19.4 (Agents)',
+    'Máx.': 'Max',
+    '+ Nuevo /swarm': '+ New /swarm',
+    'Swarm Multi-Agente (Tablón y Worktrees)': 'Multi-Agent Swarm (Board & Worktrees)',
+    'Coordina agentes paralelos especializados (arquitectura, código, UI y verificación) compartiendo tablón': 'Coordinate specialized parallel agents (architecture, code, UI, and verification) sharing a board',
+    ', grupos de trabajo, snapshots y vista previa en vivo.': ', work groups, snapshots, and live preview.',
+    '+ Configurar nuevo Swarm personalizado': '+ Configure custom Swarm',
+    'SWARMS RECIENTES EN EL SERVIDOR': 'RECENT SWARMS ON SERVER',
+    'Roster de Agentes': 'Agent Roster',
+    'Resumen': 'Overview',
+    'Tablón (': 'Board (',
+    'OBJETIVO DEL SWARM': 'SWARM GOAL',
+    'GRUPOS DE TRABAJO': 'WORK GROUPS',
+    '+ Grupo': '+ Group',
+    'Pendiente': 'Pending',
+    'En curso': 'In Progress',
+    'Verificado': 'Verified',
+    'Hecho': 'Done',
+    'Bloqueado': 'Blocked',
+    'Publicar': 'Post',
+    'Vista Previa Swarm': 'Swarm Live Preview',
+    'Errores Preview': 'Preview Errors',
+    'Telemetría del Sistema': 'System Telemetry',
+    'Estado y rendimiento en tiempo real de ApexSwarm': 'Real-time ApexSwarm status & performance',
+    'RENDIMIENTO GLOBAL': 'GLOBAL THROUGHPUT',
+    'En reposo': 'Idle',
+    'ACELERACIÓN': 'ACCELERATION',
+    'Activa': 'Active',
+    'ÚLTIMA RESPUESTA': 'LAST RESPONSE',
+    'Media: — · Verificación 100%': 'Avg: — · Verification 100%',
+    'MEMORIA GPU': 'GPU MEMORY',
+    'Pico: 0.0 GB · Total: — GB': 'Peak: 0.0 GB · Total: — GB',
+    'RESUMEN DE SESIÓN': 'SESSION SUMMARY',
+    'Peticiones totales': 'Total requests',
+    'Carriles activos / máx.': 'Active / max lanes',
+    'Verificado · Fast-Hit': 'Verified · Fast-Hit',
+    'Router JEV: comprobando…': 'JEV Router: checking…',
+    'EJECUCIONES RECIENTES': 'RECENT RUNS',
+    'Tipo': 'Kind',
+    'Tiempo': 'Time',
+    'Aún no hay ejecuciones registradas': 'No runs recorded yet',
+    '⚙ Carriles GPU, memoria KV / Zero-Copy y Proxy Tier 0/1/2 (Nivel 2)': '⚙ GPU Lanes, KV / Zero-Copy Memory & Proxy Tier 0/1/2 (Level 2)',
+    'MAPA DE CARRILES GPU': 'GPU LANE MAP',
+    'DESGLOSE KV / ZERO-COPY': 'KV / ZERO-COPY BREAKDOWN',
+    'Pesos modelo:': 'Model weights:',
+    'Pool KV activo:': 'Active KV pool:',
+    '· Pico:': '· Peak:',
+    'Tokens prefijo compartido:': 'Shared prefix tokens:',
+    'Eventos idle shrink:': 'Idle shrink events:',
+    '· Tool calls rechazados:': '· Rejected tool calls:',
+    'Capacidad configurada:': 'Configured capacity:',
+    'CARRILES ACTIVOS': 'ACTIVE LANES',
+    'Estado': 'State',
+    'Sin peticiones activas': 'No active requests',
+    'Integraciones y API Local': 'Integrations & Local API',
+    'Conecta OpenCode 2, Oh My Pi (OMP), Pi, Python OpenAI SDK o PowerShell al endpoint local de ApexSwarm.': 'Connect OpenCode 2, Oh My Pi (OMP), Pi, Python OpenAI SDK, or PowerShell to the local ApexSwarm endpoint.',
+    'DIRECCIÓN API LOCAL (OPENAI COMPATIBLE)': 'LOCAL API ENDPOINT (OPENAI COMPATIBLE)',
+    'Modelos virtuales:': 'Virtual models:',
+    'Copiar URL': 'Copy URL',
+    'Motor GPU': 'GPU Engine',
+    'Router PHOTON-JEV': 'PHOTON-JEV Router',
+    'Asistente terminal con proveedor': 'Terminal assistant with preconfigured provider',
+    'y servidor MCP local preconfigurados.': 'and local MCP server.',
+    'Copiar ruta': 'Copy path',
+    'Mapeo automático': 'Automatic mapping',
+    'Incluye soporte': 'Includes support for',
+    ') y LoRA opcional en llama.cpp.': ') and optional LoRA in llama.cpp.',
+    'Control del stack local de inferencia, motor GPU, carriles paralelos, registros y autocomprobación.': 'Local inference stack control, GPU engine, parallel lanes, logs, and self-test.',
+    'Asistente de instalación': 'Setup Wizard',
+    'Comprobando motor…': 'Checking engine…',
+    'Iniciar': 'Start',
+    'Reiniciar': 'Restart',
+    'Detener': 'Stop',
+    'MOTOR DE INFERENCIA Y PERFIL DE CÓMPUTO': 'INFERENCE ENGINE & COMPUTE PROFILE',
+    'Motor local activo': 'Active local engine',
+    'Selecciona la arquitectura de inferencia preferida para el siguiente arranque.': 'Select the preferred inference architecture for the next launch.',
+    'Tienes cambios sin guardar. Guarda o reinicia el motor para aplicar el nuevo perfil.': 'You have unsaved changes. Save or restart the engine to apply the new profile.',
+    'Guardar y Reiniciar': 'Save & Restart',
+    'Modo Silencioso / Eco': 'Quiet / Eco Mode',
+    'Limita carriles concurrentes y prioriza cascada rápida para reducir consumo y temperatura.': 'Limits concurrent lanes and prioritizes fast cascade to reduce power and heat.',
+    'Capacidad máxima en modo profundo (Deep Lanes)': 'Max capacity in deep mode (Deep Lanes)',
+    'Número de carriles paralelos para síntesis profunda Tier 2.': 'Number of parallel lanes for Tier 2 deep synthesis.',
+    'Equilibrado (12 carriles)': 'Balanced (12 lanes)',
+    'Máxima precisión (20 carriles)': 'Max precision (20 lanes)',
+    'Carriles en integraciones de código (Tool Lanes)': 'Coding integration lanes (Tool Lanes)',
+    'Paralelismo para OpenCode / OMP / Pi (rango 4–12, paso 2).': 'Parallelism for OpenCode / OMP / Pi (range 4–12, step 2).',
+    'REGISTRO DEL MOTOR EN VIVO': 'LIVE ENGINE LOGS',
+    'Actualizar': 'Refresh',
+    'DIAGNÓSTICO Y AUTOCOMPROBACIÓN': 'DIAGNOSTICS & SELF-TEST',
+    'Verifica conectividad': 'Checks connectivity for',
+    ', telemetría del sistema y ejecución offline en': ', system telemetry, and offline execution on',
+    'Probar Sandbox + API': 'Test Sandbox + API',
+    'Detalles de sistema (/v1/apex/system)': 'System details (/v1/apex/system)',
+    'Lanzar nuevo Swarm Multi-Agente': 'Launch new Multi-Agent Swarm',
+    'Título (opcional)': 'Title (optional)',
+    'Objetivo del Swarm': 'Swarm Goal',
+    'Workspace (opcional)': 'Workspace (optional)',
+    'Motor de agentes': 'Agent engine',
+    'OMP v19.4 (Recomendado)': 'OMP v19.4 (Recommended)',
+    'Máx. Workers (2–10)': 'Max Workers (2–10)',
+    'Modelo Coordinador': 'Coordinator Model',
+    'Modelo Workers': 'Workers Model',
+    'Cancelar': 'Cancel',
+    'Crear y conectar Swarm': 'Create & connect Swarm',
+    'Añadir Worker al Swarm': 'Add Worker to Swarm',
+    'Nombre del worker (sin @)': 'Worker name (without @)',
+    'Rol': 'Role',
+    'Brief / Encargo': 'Brief / Assignment',
+    'Modelo': 'Model',
+    'Compartido (inherit)': 'Shared (inherit)',
+    'Git Worktree aislado (share)': 'Isolated Git Worktree (share)',
+    'Añadir Worker': 'Add Worker',
+    'Asistente de Estado e Instalación': 'Status & Setup Wizard',
+    'Verificación en vivo mediante': 'Live check via',
+    'En Windows puedes reinstalar o añadir motores GPU ejecutando': 'On Windows you can reinstall or add GPU engines by running',
+    'Comprobar de nuevo': 'Check again',
+    'Continuar a ApexSwarm': 'Continue to ApexSwarm',
+    // Titles & placeholders
+    'Historial de sesiones': 'Session history',
+    'Nueva conversación': 'New conversation',
+    'Activar pipeline de Investigación Profunda': 'Enable Deep Research pipeline',
+    'Mostrar u ocultar Vista Previa': 'Show or hide Preview',
+    'Envía el código HTML/SVG activo al servidor para iterar quirúrgicamente': 'Send active HTML/SVG code to the server for surgical iteration',
+    'Adjuntar una o varias imágenes (o arrastra y suelta)': 'Attach one or more images (or drag & drop)',
+    'Escribe un prompt, arrastra imágenes o usa /swarm, /research, /fast…': 'Write a prompt, drag images, or use /swarm, /research, /fast…',
+    'FPS en vivo del iframe': 'Live iframe FPS',
+    'Recargar vista previa': 'Reload preview',
+    'Abrir en pestaña del navegador': 'Open in browser tab',
+    'Copiar código HTML/SVG': 'Copy HTML/SVG code',
+    'Guardar archivo HTML': 'Save HTML file',
+    'Si está activo, repara automáticamente errores JS críticos': 'When enabled, automatically fixes critical JS runtime errors',
+    'Política automática del Studio Harness': 'Automatic Studio Harness policy',
+    'Instrucción quirúrgica para Review Agent (opcional)…': 'Surgical instruction for Review Agent (optional)…',
+    'Vista previa en vivo': 'Live preview',
+    'Actualizar lista de Swarms': 'Refresh Swarm list',
+    'Motor ACP para workers': 'ACP engine for workers',
+    'Título del grupo': 'Group title',
+    'Owner (ej. ui)': 'Owner (e.g. ui)',
+    'Publicar instrucción o @mención en el tablón…': 'Post an instruction or @mention to the board…',
+    'Vista previa del Swarm': 'Swarm live preview',
+    'Ej. Dashboard Financiero + Verificador': 'e.g. Financial Dashboard + Verifier',
+    'Describe qué deben construir y verificar los agentes en paralelo…': 'Describe what agents should build and verify in parallel…',
+    'Ruta de carpeta o vacío para auto': 'Folder path or blank for auto',
+    'ej. ui-architect': 'e.g. ui-architect',
+    'ej. Frontend & Visual QA': 'e.g. Frontend & Visual QA',
+    'Qué archivos posee y criterio de finalizado…': 'Which files it owns and what done looks like…',
+    // Dynamic statuses & toasts
+    'Listo': 'Ready',
+    'Motor listo': 'Engine ready',
+    'Desconectado': 'Offline',
+    'Motor detenido o desconectado': 'Engine stopped or offline',
+    'Generando…': 'Generating…',
+    'Razonando…': 'Reasoning…',
+    'Verificando…': 'Verifying…',
+    'Cargando…': 'Loading…',
+    'Copiado al portapapeles': 'Copied to clipboard',
+    'Conversación eliminada': 'Conversation deleted',
+    'Generación cancelada': 'Generation cancelled',
+    'Configuración guardada': 'Configuration saved',
+  };
+
+  function tr(raw) {
+    if (currentLang !== 'en' || raw == null) return raw;
+    const s = String(raw);
+    const trimmed = s.trim();
+    if (!trimmed) return s;
+    if (Object.prototype.hasOwnProperty.call(I18N_ES_TO_EN, trimmed)) {
+      const lead = s.match(/^\s*/)[0];
+      const trail = s.match(/\s*$/)[0];
+      return lead + I18N_ES_TO_EN[trimmed] + trail;
+    }
+    let out = s;
+    out = out.replace(/^(\d+)\s+carriles$/, '$1 lanes');
+    out = out.replace(/^Media: ([^·]+)· Verificación (\d+)%$/, 'Avg: $1· Verification $2%');
+    out = out.replace(/^Pico: (.+) · Total: (.+)$/, 'Peak: $1 · Total: $2');
+    out = out.replace(/^Pulsa «Actualizar» para consultar \/v1\/apex\/logs\.$/, 'Click "Refresh" to fetch /v1/apex/logs.');
+    out = out.replace(/^([A-Z0-9._-]+) activo \(:18940\)$/, '$1 active (:18940)');
+    out = out.replace(/(\d+)\s+carriles\b/g, '$1 lanes');
+    out = out.replace(/(\d+)\s+mensajes\b/g, '$1 messages');
+    out = out.replace(/(\d+)\s+vistas\b/g, '$1 views');
+    return out;
+  }
+
+  const _i18nOrigText = new WeakMap();
+  function _shouldSkipI18nNode(el) {
+    if (!el || el.nodeType !== 1) return true;
+    const tag = el.tagName;
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'CODE' || tag === 'PRE' || tag === 'TEXTAREA' || tag === 'SVG') return true;
+    if (el.id === 'logOutput' || el.id === 'sysJson') return true;
+    if (el.classList && (el.classList.contains('msg-bubble') || el.classList.contains('bubble'))) return true;
+    return false;
+  }
+
+  function applyDomLanguage(root) {
+    if (!root || typeof document === 'undefined') return;
+    const walk = (node) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        if (!_i18nOrigText.has(node)) _i18nOrigText.set(node, node.nodeValue);
+        const orig = _i18nOrigText.get(node);
+        if (currentLang === 'es') {
+          if (node.nodeValue !== orig) node.nodeValue = orig;
+        } else {
+          const next = tr(orig);
+          if (node.nodeValue !== next) node.nodeValue = next;
+        }
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node.hasAttribute && node.hasAttribute('placeholder')) {
+        if (node.dataset.i18nOrigPh == null) node.dataset.i18nOrigPh = node.getAttribute('placeholder') || '';
+        const origPh = node.dataset.i18nOrigPh;
+        node.setAttribute('placeholder', currentLang === 'es' ? origPh : tr(origPh));
+      }
+      if (node.hasAttribute && node.hasAttribute('title')) {
+        if (node.dataset.i18nOrigTitle == null) node.dataset.i18nOrigTitle = node.getAttribute('title') || '';
+        const origTi = node.dataset.i18nOrigTitle;
+        node.setAttribute('title', currentLang === 'es' ? origTi : tr(origTi));
+      }
+      if (_shouldSkipI18nNode(node)) return;
+      const kids = node.childNodes || [];
+      for (let i = 0; i < kids.length; i++) walk(kids[i]);
+    };
+    walk(root);
+  }
+
+  function getStarterPrompts() {
+    return [
+      {
+        title: t('Tetris Espacial', 'Space Tetris'),
+        desc: t('Juego de Tetris con planetas orbitando y galaxias girando en Canvas', 'Tetris game with orbiting planets and spinning galaxies on Canvas'),
+        prompt: t(STARTER_PROMPTS[0].prompt, 'Build a space-themed Tetris game with orbiting planets and rotating starfield galaxies in a single interactive HTML file.'),
+      },
+      {
+        title: t('Panel Interactivo', 'Interactive Dashboard'),
+        desc: t('Dashboard HTML5 con gráficos animados en vivo de energía solar y baterías', 'HTML5 dashboard with live animated solar energy and battery charts'),
+        prompt: t(STARTER_PROMPTS[1].prompt, 'Create an interactive HTML5 dashboard with live animated charts monitoring solar energy and batteries in an elegant dark theme.'),
+      },
+      {
+        title: t('Algoritmo Python', 'Python Algorithm'),
+        desc: t('Flujo máximo de coste mínimo en Python 3 con auto-tests ejecutables', 'Min-cost max-flow in Python 3 with runnable self-tests'),
+        prompt: t(STARTER_PROMPTS[2].prompt, 'Implement a min-cost max-flow algorithm in Python 3 with runnable self-tests and a clear explanation.'),
+      },
+      {
+        title: t('Sintetizador Web', 'Web Synthesizer'),
+        desc: t('Teclado interactivo WebAudio, visualizador de onda y controles', 'Interactive WebAudio keyboard, waveform visualizer, and audio controls'),
+        prompt: t(STARTER_PROMPTS[3].prompt, 'Build a web music synthesizer app with an interactive keyboard, Canvas waveform visualizer, and WebAudio controls.'),
+      },
+    ];
+  }
+
+  function getSwarmTemplates() {
+    return [
+      {
+        title: t('App Web Full-Feature', 'Full-Feature Web App'),
+        desc: t('Arquitectura/UI + motor de analítica + verificador visual en paralelo', 'Architecture/UI + analytics engine + visual verifier in parallel'),
+        goal: t(SWARM_TEMPLATES[0].goal, 'Build a complete interactive personal finance web app with 3 views, live charts, localStorage, and dark editorial styling. Split across architecture/UI, analytics engine, and visual verifier.'),
+      },
+      {
+        title: t('Juego 3D WebGL Complejo', 'Complex 3D WebGL Game'),
+        desc: t('Motor Three.js + diseño de niveles/HUD + verificador de jugabilidad', 'Three.js engine + level/HUD design + playtest verifier'),
+        goal: t(SWARM_TEMPLATES[1].goal, 'Build a full 3D Three.js orbital defense game with an articulated ship, enemy waves, physics, procedural audio, and complete HUD. Assign 3D engine, level/HUD design, and playtest verifier in parallel.'),
+      },
+      {
+        title: t('Investigación + Dashboard', 'Research + Dashboard'),
+        desc: t('Investigación profunda verificada + informe HTML con gráficas SVG', 'Verified deep research + interactive HTML report with SVG charts'),
+        goal: t(SWARM_TEMPLATES[2].goal, 'Research the latest advances in speculative inference and MoE architectures (2025-2026) with verified sources and build an interactive HTML report with comparisons and SVG charts.'),
+      },
+      {
+        title: t('Simulador Multi-Agente', 'Multi-Agent Simulator'),
+        desc: t('Ciudad inteligente en HTML5 Canvas: tráfico, aire y economía en vivo', 'Smart-city HTML5 Canvas simulator: live traffic, air quality, and economy'),
+        goal: t(SWARM_TEMPLATES[3].goal, 'Build an interactive smart-city simulator in HTML5 Canvas coordinating traffic, air quality, municipal economy, and public policies in real time.'),
+      },
+    ];
+  }
+
+  function getSlashCommands() {
+    return [
+      { cmd: '/swarm', desc: t('Lanzar Swarm multi-agente en paralelo (OMP v19.4 + Tablón)', 'Launch parallel multi-agent Swarm (OMP v19.4 + Board)') },
+      { cmd: '/research', desc: t('Investigación profunda multi-eje con búsqueda en vivo y citas verificadas', 'Multi-axis deep research with live search and verified citations') },
+      { cmd: '/fast', desc: t('Respuesta directa ultrarrápida en 1 carril', 'Ultra-fast single-lane direct response') },
+    ];
+  }
 
   const STARTER_PROMPTS = [
     {
@@ -1345,7 +1719,7 @@
   function showToast(msg) {
     const el = $('toast');
     if (!el) return;
-    el.textContent = String(msg || '');
+    el.textContent = tr(String(msg || ''));
     el.classList.remove('hidden');
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
@@ -1914,9 +2288,9 @@
       box.innerHTML =
         `<div class="empty-hero">` +
           `<h1>ApexSwarm Studio</h1>` +
-          `<p>Motor de enjambre IA local con síntesis HTML5/SVG, agente de revisión visual de 9 herramientas, investigación profunda y Swarm multi-agente.</p>` +
+          `<p>${esc(t('Motor de enjambre IA local con síntesis HTML5/SVG, agente de revisión visual de 9 herramientas, investigación profunda y Swarm multi-agente.', 'Local AI swarm engine with HTML5/SVG synthesis, 9-tool visual review agent, deep research, and multi-agent Swarm.'))}</p>` +
           `<div class="starter-grid">` +
-            STARTER_PROMPTS.map((sp, i) =>
+            getStarterPrompts().map((sp, i) =>
               `<div class="starter-card" data-starter="${i}">` +
                 `<strong>${esc(sp.title)}</strong>` +
                 `<span>${esc(sp.desc)}</span>` +
@@ -1939,7 +2313,7 @@
         );
       }
       const delib = m.reasoning
-        ? `<details class="delib"><summary>Deliberación interna (${esc(String(m.reasoning.length))} caracteres)</summary><pre>${esc(m.reasoning)}</pre></details>`
+        ? `<details class="delib"><summary>${esc(t('Deliberación interna', 'Internal reasoning'))} (${esc(String(m.reasoning.length))} ${esc(t('caracteres', 'chars'))})</summary><pre>${esc(m.reasoning)}</pre></details>`
         : '';
       const metaParts = [];
       if (m.tier) metaParts.push(m.tier);
@@ -1949,7 +2323,7 @@
       const metaHtml = metaParts.length ? `<div class="msg-meta">${metaParts.map((x) => `<span>${esc(x)}</span>`).join('<span>·</span>')}</div>` : '';
       return (
         `<div class="msg assistant">` +
-          `<div class="msg-bubble">${delib}${renderMarkdown(m.content || (m.streaming ? 'Generando…' : ''), m.artifactIndices)}</div>` +
+          `<div class="msg-bubble">${delib}${renderMarkdown(m.content || (m.streaming ? t('Generando…', 'Generating…') : ''), m.artifactIndices)}</div>` +
           metaHtml +
         `</div>`
       );
@@ -2000,7 +2374,7 @@
       return;
     }
     const q = val.toLowerCase();
-    const matches = SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q));
+    const matches = getSlashCommands().filter((c) => c.cmd.startsWith(q));
     if (!matches.length) {
       pop.classList.add('hidden');
       return;
@@ -2739,10 +3113,10 @@ function stripDataUrlPrefix(dataUrl) {
   function renderSwarmTemplates() {
     const grid = $('swarmTemplateGrid');
     if (!grid) return;
-    grid.innerHTML = SWARM_TEMPLATES.map((t, idx) =>
+    grid.innerHTML = getSwarmTemplates().map((tpl, idx) =>
       `<div class="starter-card" data-swarm-tpl="${idx}">` +
-        `<strong>${esc(t.title)}</strong>` +
-        `<span>${esc(t.desc)}</span>` +
+        `<strong>${esc(tpl.title)}</strong>` +
+        `<span>${esc(tpl.desc)}</span>` +
       `</div>`
     ).join('');
   }
@@ -3338,11 +3712,11 @@ function stripDataUrlPrefix(dataUrl) {
     ['railDot', 'topDot', 'telDot', 'settingsOnlineDot', 'intDotApi', 'intDotEngine'].forEach((id) => {
       if ($(id)) $(id).className = dotClass;
     });
-    const statusText = u.status || (ok ? 'Motor listo' : 'Desconectado');
-    if ($('railStatus')) $('railStatus').textContent = ok ? 'Motor listo' : 'Desconectado';
+    const statusText = tr(u.status || (ok ? 'Motor listo' : 'Desconectado'));
+    if ($('railStatus')) $('railStatus').textContent = ok ? t('Motor listo', 'Engine ready') : t('Desconectado', 'Offline');
     if ($('topStatus')) $('topStatus').textContent = statusText;
     if ($('telStatus')) $('telStatus').textContent = statusText;
-    if ($('settingsOnlineText')) $('settingsOnlineText').textContent = ok ? `${(snap.backend_engine || 'auto').toUpperCase()} activo (:18940)` : 'Motor detenido o desconectado';
+    if ($('settingsOnlineText')) $('settingsOnlineText').textContent = ok ? `${(snap.backend_engine || 'auto').toUpperCase()} ${t('activo', 'active')} (:18940)` : t('Motor detenido o desconectado', 'Engine stopped or offline');
     if ($('stackStartBtn')) $('stackStartBtn').style.display = ok ? 'none' : '';
     if ($('stackRestartBtn')) $('stackRestartBtn').style.display = ok ? '' : 'none';
     if ($('stackStopBtn')) $('stackStopBtn').style.display = ok ? '' : 'none';
@@ -3360,22 +3734,22 @@ function stripDataUrlPrefix(dataUrl) {
     if ($('railStats')) $('railStats').textContent = `${tps.toFixed(0)} tok/s · ${memAct.toFixed(1)} / ${memTot > 0 ? memTot.toFixed(0) : '—'} GB`;
 
     // 4 KPI Cards
-    if ($('kpiTps')) $('kpiTps').textContent = tps > 0 ? `${tps.toFixed(1)} tok/s` : 'En reposo';
+    if ($('kpiTps')) $('kpiTps').textContent = tps > 0 ? `${tps.toFixed(1)} tok/s` : t('En reposo', 'Idle');
     drawSpark($('sparkTps'), state.tpsHistory);
 
     const spd = Number(u.dflash2_speedup_x || 0);
-    if ($('kpiSpeedup')) $('kpiSpeedup').textContent = spd > 0 ? `×${spd.toFixed(2)}` : 'Activa';
+    if ($('kpiSpeedup')) $('kpiSpeedup').textContent = spd > 0 ? `×${spd.toFixed(2)}` : t('Activa', 'Active');
     if ($('kpiDrafter')) $('kpiDrafter').textContent = eng.drafter ? `Drafter: ${eng.drafter}` : 'Speculative / DFlash 2';
 
     const lastWall = Number(u.last_wall_sec || 0);
     const avgWall = Number(u.avg_wall_sec || 0);
     if ($('kpiLastWall')) $('kpiLastWall').textContent = lastWall > 0 ? `${lastWall.toFixed(1)} s` : '—';
-    if ($('kpiAvgWall')) $('kpiAvgWall').textContent = `Media: ${avgWall > 0 ? avgWall.toFixed(1) + 's' : '—'} · ${u.last_verified_badge || 'Verificación ' + Number(u.verified_pct || 100).toFixed(0) + '%'}`;
+    if ($('kpiAvgWall')) $('kpiAvgWall').textContent = `${t('Media', 'Avg')}: ${avgWall > 0 ? avgWall.toFixed(1) + 's' : '—'} · ${tr(u.last_verified_badge || (t('Verificación', 'Verification') + ' ' + Number(u.verified_pct || 100).toFixed(0) + '%'))}`;
 
     if ($('kpiMem')) $('kpiMem').textContent = `${memAct.toFixed(1)} GB`;
     const pctMem = memTot > 0 ? Math.min(100, Math.round((memAct / memTot) * 100)) : 0;
     if ($('kpiMemBar')) $('kpiMemBar').style.width = pctMem + '%';
-    if ($('kpiMemSub')) $('kpiMemSub').textContent = `Pico: ${Number(mem.peak_gb || 0).toFixed(1)} GB · Total: ${memTot > 0 ? memTot.toFixed(0) + ' GB' : '—'}`;
+    if ($('kpiMemSub')) $('kpiMemSub').textContent = `${t('Pico', 'Peak')}: ${Number(mem.peak_gb || 0).toFixed(1)} GB · Total: ${memTot > 0 ? memTot.toFixed(0) + ' GB' : '—'}`;
 
     // Session summary
     if ($('sumTotalReq')) $('sumTotalReq').textContent = String(u.total_requests || 0);
@@ -3887,7 +4261,7 @@ print(resp.choices[0].message.content)`;
       $('messages').addEventListener('click', (e) => {
         const st = e.target.closest('[data-starter]');
         if (st) {
-          const sp = STARTER_PROMPTS[Number(st.dataset.starter)];
+          const sp = getStarterPrompts()[Number(st.dataset.starter)];
           if (sp && $('promptInput')) { $('promptInput').value = sp.prompt; sendPrompt(); }
           return;
         }
@@ -4040,7 +4414,7 @@ print(resp.choices[0].message.content)`;
     if ($('swarmTemplateGrid')) $('swarmTemplateGrid').addEventListener('click', (e) => {
       const card = e.target.closest('[data-swarm-tpl]');
       if (card) {
-        const tpl = SWARM_TEMPLATES[Number(card.dataset.swarmTpl)];
+        const tpl = getSwarmTemplates()[Number(card.dataset.swarmTpl)];
         if (tpl) openNewSwarmModal(tpl.goal);
       }
     });
@@ -4160,16 +4534,44 @@ print(resp.choices[0].message.content)`;
     if ($('wizardRecheckBtn')) $('wizardRecheckBtn').addEventListener('click', openSetupWizard);
     if ($('selfTestBtn')) $('selfTestBtn').addEventListener('click', runSelfTest);
 
+    // Language switcher buttons (sidebar + setup wizard)
+    document.querySelectorAll('.lang-btn[data-lang]').forEach((b) => {
+      b.addEventListener('click', () => setLanguage(b.dataset.lang));
+    });
+
     // Close modals
     document.querySelectorAll('[data-close-modal]').forEach((b) => {
       b.addEventListener('click', () => closeModal(b.dataset.closeModal));
     });
   }
 
+  function setLanguage(lang) {
+    const next = (lang === 'en') ? 'en' : 'es';
+    currentLang = next;
+    state.lang = next;
+    try { localStorage.setItem(STORAGE_LANG_KEY, next); } catch {}
+    try { document.documentElement.lang = next; } catch {}
+    document.querySelectorAll('.lang-btn[data-lang]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.lang === next);
+    });
+    applyDomLanguage(document.body);
+    try { renderMessages(); } catch {}
+    try { renderSessionsDrawer(); } catch {}
+    try { renderSwarmTemplates(); } catch {}
+    try { renderSwarmWorkspace(); } catch {}
+    try { syncHarnessLabels(); } catch {}
+    try { if (state.lastTelemetry) applyTelemetrySnapshot(state.lastTelemetry); } catch {}
+    try { applyDomLanguage(document.body); } catch {}
+  }
+
   // Expose structured API for diagnostics & automated tests
   window.__apexUI = {
     state,
     esc,
+    t,
+    tr,
+    setLanguage,
+    getLang: () => currentLang,
     renderMarkdown,
     switchTab,
     createSession,
@@ -4214,6 +4616,7 @@ print(resp.choices[0].message.content)`;
   renderSwarmWorkspace();
   populateIntegrations();
   bindEvents();
+  setLanguage(currentLang);
   loadSystem();
   loadConfig();
   connectTelemetry();

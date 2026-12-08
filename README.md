@@ -20,6 +20,7 @@ the interactive demos and charts. [Original presentation](ApexSwarm-Presentacion
 
 | Highlight | Reported result |
 | --- | --- |
+| **v0.5.0 (`v5.4 Eco-48GB MetalSwap, Qwen4 Selective-Think, 3D QA & Bilingual UI`)** | **48 GB Native M4 Pro `Mono-Inkling v5.4 Turbo (3L · 49K)`: `92.9 / 100` (S-Tier · 0 FAIL · `-99.1%` VRAM stalls)** · **48 GB `Qwen4-35B Q6 + Inkling Exclusive-Swap (≤20.2 GiB)`: `92.4 / 100` @ `78.0 tok/s` (`8 ms` TTFT · `88.5` Real-Work)** · **4-Angle 3D Geometry/Frustum QA + Bilingual ES/EN macOS/Web UI + Dynamic Swarm Capacity Snapshots** |
 | **v0.3.2 (`v5.4 Default Triad, PHOTON-JEV & Agentic Studio`)** | **`v3.1-extreme`: `96.4 / 100` · `Real-Work v1`: `98.5 / 100` · Held-Out Long-Ctx/Patches: `6/6 (100%)` · Real Tool-Calling: `6/6 (100%, 0 err)`** · **`LocalHarnessKit` ACP (`OpenCode v2` / `Pi` / `OMP`) + Native `apexswarm-mcp` (`v0.3.2`)** · **Persistent `StudioBrowserLab` + 9-Tool Vision Review Agent + Live-Web Deep Research v2** |
 | **v0.2.0 (`v6.2 Hydrogen Engine`) Multimodal, 3D/SDF/SVG & Code Swarm (`24.2 GB RAM`)** | **Hydrogen Challenge `6/6 = 100% PASS` (`0` console errs, `0.000` HUD overlap)** · **Plan-Injected `/v1/completions` (`469 tok/s`, `2×–2.7×` speedup)** · **Visual-First `2×2` Concept-to-3D (`Wave 0A→0B→1`), WebGL2 SDF Raymarching, 2.5D Sprite-Stacking, Verlet Continuum, `CIELAB` Neural-Bézier + IK SVG, Deep Research UI & `ComponentSwarm` (`284/284` tests)** |
 | **v0.1.4 (`v5.1 Hybrid-Jev Unified`) full benchmark suite (`24.2 GB RAM`)** | **`v3.1-extreme`: 96.0/100 (`23/24` full pass, 5/6 pillars 100%)** · **LiveCodeBench: `37/40` (`92.5%`)** · **AIME 2025: `26/30` (`86.7%` single-pass)** · **MMLU-Pro STEM: `90/100` (`90.0%` @ `55.8 s`, `1.79×` faster)** · **Real Tool-Calling: `6/6` (`100%`, `0` schema errors)** |
@@ -28,7 +29,22 @@ the interactive demos and charts. [Original presentation](ApexSwarm-Presentacion
 | Gain vs single-lane baseline (Splash 1.7.3) | **+44.75 points** (`52.00 → 96.75`), 4/6 pillars at 100%, 27% faster than v3 Balanced |
 | v4 default-model shootout (`24/24` single pass) | **Inkling-2-Mini (96.75 · ~19.5 GB)** beats Hybrid Dual-Brain (`81.08 · ~40 GB`) by **+15.67 pts** and Clover (`64.82 · 23.0m`) by **+31.93 pts** |
 | Four-turn agentic debugging | **9.26 s**, within a six-scenario suite with 6/6 passes and zero ApexSwarm JSON-schema errors |
-| Distributable installers (`v0.3.2`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.3.2.dmg`) + Windows Installer (`installers/ApexSwarm-Windows-Installer-0.3.2.zip` / `ApexSwarm-Windows-Setup-0.3.2.exe`) + Python wheel (`installers/apexswarm-0.3.2-py3-none-any.whl`) |
+| Distributable installers (`v0.5.0`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.5.0.dmg`) + Windows Installer (`installers/ApexSwarm-Windows-Installer-0.5.0.zip` / `ApexSwarm-Windows-Setup-0.5.0.exe`) + Python wheel (`installers/apexswarm-0.5.0-py3-none-any.whl`) |
+
+## Release v0.5.0 — Eco-48GB MetalSwap (`92.9 IQ` Native / `78 tok/s` Qwen4 XSwap), Selective-Thinking Hybrid, 4-Angle 3D QA & Bilingual macOS/Web Studio
+
+`v0.5.0` delivers a major leap for **48 GB Apple Silicon Macs**, multi-model orchestration, 3D quality assurance, and bilingual UX:
+- **Zero-Thrashing 48 GB Eco-VRAM (`inkling_lab/metal_swap.py`, `scripts/start_apexswarm_stack.sh`):** eliminates 48 GB co-residence OOMs and `claim_wait` stalls (`-99.1%`, down from `1,485 s` to `13.6 s`). Defaults `< 64 GB` Macs to **`Mono-Inkling v5.4 Turbo (3L · 49K · Eco48-Cascade · PHOTON-JEV 9 MB)`** achieving **`92.9 / 100` (S-Tier Frontier · 0 FAIL)** natively on Apple M4 Pro 48 GB with zero extra disk.
+- **First-Class `Qwen4-35B-A3B` Primary & Cross-Family `Exclusive-Swap` (`APEX_ENGINE=qwen4` / `qwen4_xswap`):** pairs `Qwen4-35B-A3B` (`--ple-memory 2G`, only `20.2 GiB` active RAM, `8L @ 64K`) with **Selective-Thinking** (Direct on fast/auxiliary stages, bounded Thinking on Stage B/anchor) and on-demand `MetalSwapCoordinator` swaps (`POST /v1/memory/release`, `3.4 s` restore) to `Inkling-2-Mini NVFP4` Specialist — reaching **`92.4 / 100` (S-Tier) at `78.0 tok/s` (`8 ms` TTFT · `Eff=62.6`)** and **`88.5–90.0 / 100` on `Real-Work v1`** inside a `<= 20.2 GiB` peak RAM budget.
+- **4-Angle 3D Geometry/Frustum QA, Bilingual ES/EN Studio & Dynamic Swarm Capacity:** adds 4-angle geometry/frustum verification + `2×2` mflux reference QA, full ES/EN localization (`AppLocalization.swift`) across `ApexSwarm Control.app` and `web_ui.html`, live worker capacity snapshots in `swarm_board.py`/`swarm_mcp_server.py`, and fixes parent-CWD shadowing when launching `inkling_lab.apex_server`.
+
+### Prebuilt Installers (`v0.5.0`)
+
+Prebuilt distributable installers are included under [`installers/`](installers/)
+with checksums in [`installers/SHA256SUMS.txt`](installers/SHA256SUMS.txt):
+- **macOS (Apple Silicon):** `installers/ApexSwarm-Control-Installer-0.5.0.dmg`
+- **Windows (portable bundle / setup):** `installers/ApexSwarm-Windows-Installer-0.5.0.zip` / `installers/ApexSwarm-Windows-Setup-0.5.0.exe`
+- **Python wheel:** `installers/apexswarm-0.5.0-py3-none-any.whl`
 
 ## Release v0.3.2 — v5.4 Default Triad, PHOTON-JEV, Agentic Studio (`LocalHarnessKit` ACP + `apexswarm-mcp`), Persistent `StudioBrowserLab` Review Agent & Frontier Deep Research v2
 

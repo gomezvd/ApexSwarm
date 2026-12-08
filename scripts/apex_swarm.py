@@ -48,6 +48,11 @@ except Exception:
     _photon_build_perturbed_variants = None
     _photon_build_perturbed_variants_with_meta = None
 
+try:
+    from inkling_lab import metal_swap as _metal_swap
+except Exception:
+    _metal_swap = None
+
 _PHOTON_CODET_POOL_LOCK = threading.Lock()
 _PHOTON_CODET_POOL_CACHE: dict[str, object] = {}
 
@@ -373,6 +378,15 @@ class Swarm:
             if parallel_specialist is not None
             else (os.environ.get("APEX_PARALLEL_SPECIALIST", "").strip().lower() in ("1", "true", "yes"))
         )
+        self.exclusive_swap = bool(
+            _metal_swap is not None
+            and _metal_swap.is_exclusive_swap_enabled()
+            and self.specialist_endpoint
+            and self.specialist_model
+        )
+        if self.exclusive_swap:
+            self.parallel_specialist = False
+        self.eco_4slot_cascade = _env_flag("APEX_ECO48_CASCADE", False) or self.exclusive_swap
         self.strict_fast_hit = bool(strict_fast_hit)
         self.fast_cascade_exit = bool(fast_cascade_exit)
         self.enable_inline_code_tir = bool(enable_inline_code_tir)
@@ -1042,18 +1056,28 @@ class Swarm:
             if eff_budget > 0 and (is_qwen_target or "exl3" in tm_low or caps.get("thinking_budget")):
                 req["thinking_budget"] = eff_budget
             if is_qwen_target:
-                if "qwen4" in tm_low and (eff == "none" or stage in {"fast_solver", "fast_program", "fast_tir_repair"}):
+                _q4_force_direct = (
+                    (use_fast_brain and stage in {"fast_solver", "fast_program", "fast_tir_repair"})
+                    or eff in ("none", "minimal")
+                    or stage == "fast_tir_repair"
+                )
+                if "qwen4" in tm_low and _q4_force_direct:
                     req["top_p"] = 0.80
                     req["top_k"] = 20
                     req.setdefault("presence_penalty", 1.5)
                     req["chat_template_kwargs"] = {"enable_thinking": False}
                     req.pop("reasoning_effort", None)
                     req["thinking_token_budget"] = 0
-                    if stage in {"fast_solver", "fast_program"}:
+                    if use_fast_brain and stage in {"fast_solver", "fast_program"}:
                         req["max_tokens"] = min(int(req["max_tokens"]), 3072)
                 else:
                     req["top_p"] = 0.95
                     req["top_k"] = 20
+                    if eff == "none":
+                        req.setdefault("presence_penalty", 1.2)
+                    elif "qwen4" in tm_low:
+                        req.setdefault("presence_penalty", 0.5)
+                        req["max_tokens"] = min(int(req["max_tokens"]), 12288)
             elif ks is not None:
                 req["k_schedule"] = ks
         ep_key = str(target_endpoint or "").rstrip("/")
@@ -1192,7 +1216,18 @@ class Swarm:
 
         for attempt_idx in range(3):
             try:
-                if routed_specialist and not self.parallel_specialist:
+                if self.exclusive_swap and _metal_swap is not None:
+                    _swap_role = "specialist" if routed_specialist else "primary"
+                    _swap_peer = self.endpoint if routed_specialist else self.specialist_endpoint
+                    async with _metal_swap.get_metal_swap_coordinator().lease(
+                        _swap_role, self.session, peer_base_url=_swap_peer, enabled=True
+                    ):
+                        if routed_specialist:
+                            async with self._specialist_lock:
+                                await _post_once()
+                        else:
+                            await _post_once()
+                elif routed_specialist and not self.parallel_specialist:
                     async with self._specialist_lock:
                         await _post_once()
                 else:
@@ -1367,7 +1402,12 @@ class Swarm:
         )
         audit_budget = 192 if self.v4v_guard_enabled else 64
         audit_effort = "low" if self.v4v_guard_enabled else None
-        use_spec_second = bool(self.v4v_guard_enabled and self.specialist_endpoint and self.specialist_model)
+        use_spec_second = bool(
+            self.v4v_guard_enabled
+            and self.specialist_endpoint
+            and self.specialist_model
+            and not self.exclusive_swap
+        )
 
         async def _run_auditor(idx_a: int, focus: str) -> str:
             kw: dict = {}
@@ -1444,7 +1484,12 @@ class Swarm:
             )
             return _parse_referee_verdict(raw)
 
-        has_spec = bool(self.v4v_guard_enabled and self.specialist_endpoint and self.specialist_model)
+        has_spec = bool(
+            self.v4v_guard_enabled
+            and self.specialist_endpoint
+            and self.specialist_model
+            and not self.exclusive_swap
+        )
         calls = [
             _call(cand_a, cand_b, out_a, out_b, use_spec=False),
             _call(cand_b, cand_a, out_b, out_a, use_spec=False),
@@ -1777,13 +1822,14 @@ class Swarm:
 
         # Adaptive 2-stage Cascade (Stage-1A B=2 Fast Pair -> remaining Stage-A -> Deep escalation ONLY on disagreement!)
         _aggr_struct = os.environ.get("APEX_AGGRESSIVE_CASCADE_EXIT", "").strip().lower() in ("1", "true", "yes")
-        if eff_lanes >= 8 or (_aggr_struct and eff_lanes >= 6):
-            fast_n = 3 if (_aggr_struct and eff_lanes < 8) else 4
+        _use_eco48_struct = bool(self.eco_4slot_cascade and 4 <= eff_lanes < 8)
+        if eff_lanes >= 8 or (_aggr_struct and eff_lanes >= 6) or _use_eco48_struct:
+            fast_n = 2 if _use_eco48_struct else (3 if (_aggr_struct and eff_lanes < 8) else 4)
             t0_fast_exec = len(self.trace)
             fast_raw: list[tuple[str, str, float]] = []
             fast_pair_hit = False
 
-            if self.fast_pair_enabled and len(self.p.prompt) < 40000 and fast_n >= 3:
+            if self.fast_pair_enabled and len(self.p.prompt) < 40000 and (fast_n >= 3 or _use_eco48_struct):
                 # Stage 1A: B=2 Fast Pair -> instant 2-call exit when 2 distinct-AST verified scripts agree!
                 pair_res = await asyncio.gather(attempt(0, fast=True), attempt(1, fast=True))
                 for item in pair_res:
@@ -1808,17 +1854,18 @@ class Swarm:
                     )
                 else:
                     # Stage 1B: launch remaining Stage-A slots with zero-grace irreversible-lead early-abort
-                    rem_fast = await _run_structured_wave(
-                        [attempt(i, fast=True) for i in range(2, fast_n)],
-                        min_done=max(1, min(3, fast_n) - 2),
-                        grace_sec=12.0,
-                        prior_exec_pairs=pair_exec_pairs,
-                        min_lead_votes=2,
-                    )
-                    for item in rem_fast:
-                        rec = _record_structured_item(item)
-                        if rec is not None:
-                            fast_raw.append(rec)
+                    if fast_n > 2:
+                        rem_fast = await _run_structured_wave(
+                            [attempt(i, fast=True) for i in range(2, fast_n)],
+                            min_done=max(1, min(3, fast_n) - 2),
+                            grace_sec=12.0,
+                            prior_exec_pairs=pair_exec_pairs,
+                            min_lead_votes=2,
+                        )
+                        for item in rem_fast:
+                            rec = _record_structured_item(item)
+                            if rec is not None:
+                                fast_raw.append(rec)
             else:
                 fast_gathered = await _run_structured_wave(
                     [attempt(i, fast=True) for i in range(fast_n)],
@@ -1891,7 +1938,7 @@ class Swarm:
                         "prints exactly one JSON object via json.dumps."
                     )
                 bb_text = bb.render()
-                rem_n = eff_lanes - fast_n
+                rem_n = min(4, max(3, eff_lanes)) if _use_eco48_struct else (eff_lanes - fast_n)
                 if bb_text and rem_n >= 3:
                     if self.adaptive_consensus:
                         # Keep >= 2/3 of Wave-2 slots strictly unanchored (Cortheon ReasonForge v5 anti-anchoring),
@@ -2176,8 +2223,8 @@ class Swarm:
         kind = self.p.kind
         js = kind == "js"
         lang = "JavaScript" if js else "Python"
-        ntests = max(2, self.lanes // 3)
-        nsol = self.lanes - ntests
+        ntests = max(3, self.lanes // 3) if (self.eco_4slot_cascade and self.lanes >= 4) else max(2, self.lanes // 3)
+        nsol = max(2, self.lanes - ntests) if self.eco_4slot_cascade else (self.lanes - ntests)
         if js and not self.node:
             raise RuntimeError("Node is required for a JavaScript task")
         node = self.node if js else None
@@ -2306,11 +2353,13 @@ class Swarm:
                     cand_list.append(code_s)
                     cand_trunc[code_s] = is_trunc
                     cand_budget[code_s] = bud_s
+                    cand_votes[code_s] = 1
                     cand_family[code_s] = fam_s
                     cand_surprisal[code_s] = surp_s
                 else:
                     cand_trunc[code_s] = cand_trunc[code_s] and is_trunc
                     cand_budget[code_s] = max(cand_budget[code_s], bud_s)
+                    cand_votes[code_s] = cand_votes.get(code_s, 1) + 1
                     if surp_s > cand_surprisal.get(code_s, 0.0):
                         cand_surprisal[code_s] = surp_s
 
@@ -2334,18 +2383,20 @@ class Swarm:
         candidates: list[str] = []
         cand_trunc: dict[str, bool] = {}
         cand_budget: dict[str, int] = {}
+        cand_votes: dict[str, int] = {}
         specialist_cands: set[str] = set()
         suites: list[str] = []
         _specialist_sniper_ran = False
         _stage_a_has_perfect = False
 
         # ---- DIRECT DEEP WAVE (v0.2.0+: jev:strong_direct & no public stdio oracle -> 2 deep 24K lanes: Clean-Direct + PlanSearch, high tok/s, zero premature kill) ----
-        use_cascade = (self.lanes >= 8 or self.fast_cascade_exit) and nsol >= 4
+        _use_eco48_code = bool(self.eco_4slot_cascade and 4 <= self.lanes < 8)
+        use_cascade = ((self.lanes >= 8 or self.fast_cascade_exit) and nsol >= 4) or _use_eco48_code
         _is_quant_sim = bool(self.v4_enabled and _v4_regime == "QUANTITATIVE_SIM")
         _saved_q_harnesses: list[str] = []
         if (self.skip_stage_a or _is_quant_sim) and len(stdio_public_ex) < 2:
             deep_n = 3 if _is_quant_sim else 2
-            nt_direct = min(3 if _is_quant_sim else 2, max(3 if _is_quant_sim else 2, ntests))
+            nt_direct = 3 if (self.exclusive_swap or _is_quant_sim) else min(2, max(2, ntests))
             deep_buds = [2048, 1536, 1280][:deep_n] if _is_quant_sim else [1536, 1280][:deep_n]
             _dw_eff = os.environ.get("APEX_DEEP_WAVE_EFFORT", "").strip().lower() or "medium"
             _par_ddw_spec = bool(self.parallel_specialist and self.specialist_endpoint and self.specialist_model)
@@ -2689,15 +2740,17 @@ class Swarm:
                         )
                         return candidates[best_ds]
         elif use_cascade:
-            fast_buds = [192, 320, 448, 640]
+            fast_buds = [320, 640] if _use_eco48_code else [192, 320, 448, 640]
             _aggr_nt = os.environ.get("APEX_AGGRESSIVE_CASCADE_EXIT", "").strip().lower() in ("1", "true", "yes")
-            fast_nt = min(2, ntests) if (_aggr_nt and self.fast_cascade_exit and not self.strict_fast_hit) else min(3, ntests)
+            fast_nt = 2 if _use_eco48_code else (min(2, ntests) if (_aggr_nt and self.fast_cascade_exit and not self.strict_fast_hit) else min(3, ntests))
             t0_fast = len(self.trace)
             bb = WaveBlackboard()
             is_hybrid_code = bool(self.fast_endpoint and self.fast_model)
             # On strict_fast_hit (Jev STRONG_DIRECT), promote upper Stage-A slots to medium effort in parallel
             # so shallow minimal-effort misreadings (e.g. index vs value) cannot trigger premature cascade_fast_hit.
             def _stage_a_effort(slot_idx: int) -> str | None:
+                if _use_eco48_code and not is_hybrid_code and slot_idx >= 1:
+                    return "medium"
                 if self.strict_fast_hit and not is_hybrid_code and slot_idx >= 2:
                     return "medium"
                 return None
@@ -3006,8 +3059,8 @@ class Swarm:
                 if perfect_idx and (len(fast_useful) + len(stdio_public_ex)) >= 3:
                     _stage_a_has_perfect = True
                 _aggr = os.environ.get("APEX_AGGRESSIVE_CASCADE_EXIT", "").strip().lower() in ("1", "true", "yes")
-                _min_tests_hit = 3 if (_aggr and self.fast_cascade_exit and not self.strict_fast_hit) else 4
-                _min_solvers_hit = 2 if (_aggr and self.fast_cascade_exit and not self.strict_fast_hit) else 3
+                _min_tests_hit = 3 if (_use_eco48_code or (_aggr and self.fast_cascade_exit and not self.strict_fast_hit)) else 4
+                _min_solvers_hit = 2 if (_use_eco48_code or (_aggr and self.fast_cascade_exit and not self.strict_fast_hit)) else 3
                 _prim_fast_rows = [
                     r for r in self.trace[t0_fast:]
                     if r.get("stage") == "fast_solver" and not r.get("specialist")
@@ -3030,8 +3083,9 @@ class Swarm:
                     )
                 _spec_perfect_idx = [i for i in perfect_idx if candidates[i] in specialist_cands]
                 _prim_perfect_idx = [i for i in perfect_idx if candidates[i] not in specialist_cands]
-                _prefer_prim_sa = os.environ.get("APEX_CROSS_FAMILY_PREFER", "specialist").strip().lower() == "primary"
-                _true_cross_family_sa = (not is_hybrid_code) or (fast_family != spec_family) or (not self.strict_fast_hit)
+                _prefer_prim_sa = (os.environ.get("APEX_CROSS_FAMILY_PREFER", "specialist").strip().lower() == "primary") or (prim_family == spec_family)
+                _stage_a_fam = fast_family if is_hybrid_code else prim_family
+                _true_cross_family_sa = (_stage_a_fam != spec_family) or (not self.strict_fast_hit)
                 if (not _stage_a_high_trunc) and _true_cross_family_sa and _spec_perfect_idx and _prim_perfect_idx and (len(fast_useful) + len(stdio_public_ex)) >= 3:
                     _pick_pool_sa = _prim_perfect_idx if _prefer_prim_sa else _spec_perfect_idx
                     best_s = max(_pick_pool_sa, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
@@ -3069,7 +3123,8 @@ class Swarm:
                     return candidates[best_s]
                 _strict_ok = (not self.strict_fast_hit) or any(candidates[i] in cand_non_minimal for i in perfect_idx)
                 _allow_same_fam_fast_close = (not is_hybrid_code) or (not self.strict_fast_hit) or (len(fast_useful) >= 4 and len(perfect_idx) >= 4)
-                if (not _stage_a_high_trunc) and _allow_same_fam_fast_close and len(fast_useful) >= _min_tests_hit and len(perfect_idx) >= _min_solvers_hit and _strict_ok:
+                _perf_vote_cnt = sum(cand_votes.get(candidates[i], 1) for i in perfect_idx) if _use_eco48_code else len(perfect_idx)
+                if (not _stage_a_high_trunc) and _allow_same_fam_fast_close and len(fast_useful) >= _min_tests_hit and _perf_vote_cnt >= _min_solvers_hit and _strict_ok:
                     best_f = max(perfect_idx, key=lambda i: (cand_budget.get(candidates[i], 0), -i))
                     self.matrix.append(
                         dict(
@@ -3161,7 +3216,7 @@ class Swarm:
             # Launches 1 clean-room high-precision candidate on specialist_model (e.g. Qwen3.8-27B Q4/G64)
             # ONLY when >=1 Stage-A solver passed 100% of >=3 tests so cross_family_fast_hit can close immediately!
             # Otherwise Stage B runs first and the post-wave sniper runs once right after Stage B.
-            if self.specialist_endpoint and self.specialist_model and (not _specialist_sniper_ran) and _stage_a_has_perfect and candidates:
+            if self.specialist_endpoint and self.specialist_model and (not _specialist_sniper_ran) and (not self.exclusive_swap) and _stage_a_has_perfect and candidates:
                 _specialist_sniper_ran = True
                 await self._progress(
                     f"[ApexSwarm · Specialist Sniper Wave S1] Launching 1 clean-room candidate on {self.specialist_model}...\n"
@@ -3211,7 +3266,8 @@ class Swarm:
                     else:
                         cand_trunc[spec_code] = cand_trunc[spec_code] and spec_trunc
                         cand_budget[spec_code] = max(cand_budget[spec_code], 1280)
-                    _true_cross_s1 = (not is_hybrid_code) or (fast_family != spec_family) or (not self.strict_fast_hit)
+                    _stage_a_fam_s1 = fast_family if is_hybrid_code else prim_family
+                    _true_cross_s1 = (_stage_a_fam_s1 != spec_family) or (not self.strict_fast_hit)
                     if s_all_ok and prior_agree and _true_cross_s1:
                         _s1_vec = tuple(bool(ok) for ok, _ in s_checks)
                         self.matrix.append(
@@ -3231,9 +3287,9 @@ class Swarm:
                         return spec_code
 
             # Stage B: Escalate to deep full-k=8 solvers reusing the SAME warmed Zero-Copy Shared Prefix KV!
-            deep_n = max(4, nsol - len(fast_buds))
-            extra_nt = max(1, ntests - fast_nt)
-            deep_ladder = (768, 896, 1024, 1152) if self.lanes <= 8 else (768, 1024, 1280, 1536)
+            deep_n = 3 if _use_eco48_code else max(4, nsol - len(fast_buds))
+            extra_nt = 1 if _use_eco48_code else max(1, ntests - fast_nt)
+            deep_ladder = (768, 1024, 1280) if _use_eco48_code else ((768, 896, 1024, 1152) if self.lanes <= 8 else (768, 1024, 1280, 1536))
             deep_buds = [deep_ladder[i % len(deep_ladder)] for i in range(deep_n)]
             bb_text = bb.render()
             n_clean = max(1, deep_n // 3) if (bb_text and deep_n >= 3) else 0
@@ -3309,7 +3365,44 @@ class Swarm:
             _ingest_solvers(res[:nsol], buds, solver_rows, candidates, cand_trunc, cand_budget)
             suites = _expand_suites(res[nsol:])
 
-        if self.specialist_endpoint and self.specialist_model and not _specialist_sniper_ran:
+        _need_post_wave_spec = bool(self.specialist_endpoint and self.specialist_model and not _specialist_sniper_ran)
+        if _need_post_wave_spec and self.exclusive_swap and candidates and suites:
+            # On <= 48 GB exclusive-swap hardware, check if primary ALREADY reached clean 100% consensus
+            # across >= 3 valid blind tests before paying a Metal weight swap (~14s round-trip).
+            _pre_vflags = await asyncio.gather(*(suite_is_valid(s) for s in suites))
+            _pre_useful = [s for s, keep in zip(suites, _pre_vflags) if keep]
+            if (len(_pre_useful) + len(stdio_public_ex)) >= 2:
+                async def _pre_all_ok(c_src: str) -> bool:
+                    if cand_trunc.get(c_src, False):
+                        return False
+                    chk = await asyncio.gather(*(check_detail(c_src, s) for s in ["", *_pre_useful]))
+                    if not all(ok for ok, _ in chk):
+                        return False
+                    if stdio_public_ex:
+                        st_chk = await asyncio.gather(
+                            *(check_stdio_example(c_src, inp_s, exp_s) for inp_s, exp_s in stdio_public_ex)
+                        )
+                        if not all(ok for ok, _, _ in st_chk):
+                            return False
+                    return True
+                _pre_flags = await asyncio.gather(*(_pre_all_ok(c) for c in candidates))
+                _pre_perf_cnt = sum(cand_votes.get(c, 1) for c, ok in zip(candidates, _pre_flags) if ok)
+                if _pre_perf_cnt >= 2:
+                    _need_post_wave_spec = False
+                    _specialist_sniper_ran = True
+                    self.trace.append(
+                        dict(
+                            stage="exclusive_swap_skip_consensus",
+                            perfect_primary=_pre_perf_cnt,
+                            valid_tests=len(_pre_useful) + len(stdio_public_ex),
+                        )
+                    )
+                    await self._progress(
+                        f"[ApexSwarm · Exclusive-Swap Skip] {_pre_perf_cnt} primary candidates already passed 100% of "
+                        f"{len(_pre_useful) + len(stdio_public_ex)} valid tests -> skipping specialist swap (0s overhead)!\n"
+                    )
+
+        if _need_post_wave_spec:
             _specialist_sniper_ran = True
             await self._progress(
                 f"[ApexSwarm · Specialist Sniper] Launching 1 sequential clean-room 4-bit candidate on {self.specialist_model} (0 Metal contention)...\n"
@@ -4110,7 +4203,7 @@ class Swarm:
             f"[ApexSwarm · Wave 2] Generating {n_patch} candidate patches + {n_tests} sandbox tests in parallel...\n"
         )
         extra_patch_jobs = []
-        if self.specialist_endpoint and self.specialist_model:
+        if self.specialist_endpoint and self.specialist_model and not self.exclusive_swap:
             spec_p_eff = "none" if "qwen" in str(self.specialist_model).lower() else "medium"
             extra_patch_jobs.append(
                 self.ask(
@@ -4291,7 +4384,7 @@ class Swarm:
             self.p.prompt,
             contract=self.p.contract,
             primary_fn=_primary_fn,
-            specialist_fn=_specialist_fn if has_spec else None,
+            specialist_fn=(_specialist_fn if (has_spec and not (self.exclusive_swap and prim_ctx >= 49152)) else None),
             synth_fn=_synth_fn,
             warm_prefix_fn=_warm_fn,
             primary_max_context=prim_ctx,

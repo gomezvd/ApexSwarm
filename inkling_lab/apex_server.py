@@ -67,7 +67,7 @@ try:
 except Exception:
     apex_longctx_swarm = None  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
-from inkling_lab import jev_router, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
+from inkling_lab import jev_router, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     MODEL_AUTO,
     MODEL_FAST,
@@ -944,6 +944,17 @@ class ApexSwarmProxy:
         _par_spec = _is_cloud_spec or (
             os.environ.get("APEX_PARALLEL_SPECIALIST", "").strip().lower() in ("1", "true", "yes")
         )
+        _excl_swap = bool(
+            metal_swap.is_exclusive_swap_enabled()
+            and self.specialist_backend_url
+            and self.specialist_backend_model
+        )
+        if _excl_swap:
+            async with metal_swap.get_metal_swap_coordinator().lease(
+                "specialist", sess, peer_base_url=self.backend_url, enabled=True
+            ):
+                async with self._specialist_lock:
+                    return await _do_specialist_post()
         if _par_spec:
             return await _do_specialist_post()
         async with self._specialist_lock:
@@ -974,36 +985,45 @@ class ApexSwarmProxy:
         rid, conc = self._register_inflight(int(p.get("thinking_token_budget") or 0))
         t0 = time.perf_counter()
         last_err: Exception | None = None
-        try:
-            for attempt in range(3):
-                try:
-                    async with sess.post(f"{target_url}/v1/chat/completions", json=p) as resp:
-                        if resp.status in (429, 502, 503, 504) and attempt < 2:
+        _excl_swap_prim = bool(
+            (not routed_fast)
+            and metal_swap.is_exclusive_swap_enabled()
+            and self.specialist_backend_url
+            and self.specialist_backend_model
+        )
+        async with metal_swap.get_metal_swap_coordinator().lease(
+            "primary", sess, peer_base_url=self.specialist_backend_url, enabled=_excl_swap_prim
+        ):
+            try:
+                for attempt in range(3):
+                    try:
+                        async with sess.post(f"{target_url}/v1/chat/completions", json=p) as resp:
+                            if resp.status in (429, 502, 503, 504) and attempt < 2:
+                                await asyncio.sleep(0.5 * (attempt + 1))
+                                continue
+                            if resp.status != 200:
+                                raise RuntimeError(f"Backend HTTP {resp.status}: {(await resp.text())[:300]}")
+                            out = await resp.json()
+                            if not isinstance(out.get("timings"), dict):
+                                dt_ms = max(1.0, (time.perf_counter() - t0) * 1000.0)
+                                c_tok = int((out.get("usage") or {}).get("completion_tokens") or 0)
+                                if c_tok > 0:
+                                    out["timings"] = {
+                                        "predicted_n": c_tok,
+                                        "predicted_ms": dt_ms,
+                                        "predicted_per_second": c_tok * 1000.0 / dt_ms,
+                                    }
+                            self._record_splash_timings(out, conc_at_start=conc)
+                            return out
+                    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                        last_err = exc
+                        if attempt < 2:
                             await asyncio.sleep(0.5 * (attempt + 1))
                             continue
-                        if resp.status != 200:
-                            raise RuntimeError(f"Backend HTTP {resp.status}: {(await resp.text())[:300]}")
-                        out = await resp.json()
-                        if not isinstance(out.get("timings"), dict):
-                            dt_ms = max(1.0, (time.perf_counter() - t0) * 1000.0)
-                            c_tok = int((out.get("usage") or {}).get("completion_tokens") or 0)
-                            if c_tok > 0:
-                                out["timings"] = {
-                                    "predicted_n": c_tok,
-                                    "predicted_ms": dt_ms,
-                                    "predicted_per_second": c_tok * 1000.0 / dt_ms,
-                                }
-                        self._record_splash_timings(out, conc_at_start=conc)
-                        return out
-                except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-                    last_err = exc
-                    if attempt < 2:
-                        await asyncio.sleep(0.5 * (attempt + 1))
-                        continue
-                    raise
-            raise last_err or RuntimeError("Backend chat failed after retries")
-        finally:
-            self._inflight.pop(rid, None)
+                        raise
+                raise last_err or RuntimeError("Backend chat failed after retries")
+            finally:
+                self._inflight.pop(rid, None)
 
     async def run_tool_swarm(
         self,
@@ -1939,6 +1959,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             "specialist_backend_url": proxy.specialist_backend_url,
             "specialist_backend_model": proxy.specialist_backend_model,
             "eco_mode": proxy.eco_mode,
+            "exclusive_swap": metal_swap.get_metal_swap_coordinator().stats(),
             "models": [MODEL_AUTO, MODEL_MAX, MODEL_FAST],
         }
 
@@ -2596,7 +2617,25 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 progress=body.get("progress"),
                 summary=str(body.get("summary") or ""),
             )
-            return JSONResponse({"ok": True, "group": grp})
+            cap = mgr.capacity_snapshot(swarm_id)
+            hint = ""
+            grp_owner = str(grp.get("owner") or "").strip().lower()
+            grp_status = str(grp.get("status") or "").strip().lower()
+            if grp_status not in ("done", "verified"):
+                if any(u["owner"] == grp_owner and u["group_id"] == grp["id"] for u in cap["unspawned_group_owners"]):
+                    hint = (
+                        f"Owner '{grp_owner}' is NOT a live agent yet — swarm_update_group only updates the Overview card. "
+                        f"Call swarm_add(name='{grp_owner}', ...) to spawn them in parallel ({cap['free_worker_slots']} slots free)."
+                    )
+                elif grp_owner == "coordinator" and cap["free_worker_slots"] > 0:
+                    hint = (
+                        f"Group '{grp['id']}' is assigned to coordinator while {cap['free_worker_slots']}/{cap['max_workers']} "
+                        "parallel worker slots are free. Prefer delegating this group to a parallel worker via swarm_add."
+                    )
+            resp_obj: dict[str, Any] = {"ok": True, "group": grp, **cap}
+            if hint:
+                resp_obj["hint"] = hint
+            return JSONResponse(resp_obj)
         except KeyError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
 
@@ -2617,7 +2656,8 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 n=int(body.get("n") or 1),
                 tasks=body.get("tasks") if isinstance(body.get("tasks"), list) else None,
             )
-            return JSONResponse({"ok": True, "members": created})
+            cap = mgr.capacity_snapshot(swarm_id)
+            return JSONResponse({"ok": True, "members": created, **cap})
         except KeyError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
         except Exception as exc:

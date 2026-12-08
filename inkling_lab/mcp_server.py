@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 SERVER_NAME = "apexswarm-mcp"
-SERVER_VERSION = "0.3.2"
+SERVER_VERSION = "0.5.0"
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 _TRANSIENT_PREFIXES = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")

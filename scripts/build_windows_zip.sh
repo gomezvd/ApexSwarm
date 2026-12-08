@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds the portable ApexSwarm-Windows-Installer-0.3.2.zip from the latest ApexSwarm sources.
+# Builds the portable ApexSwarm-Windows-Installer-0.5.0.zip from the latest ApexSwarm sources.
 # Never mutates tracked windows/ApexSwarmControl.ico in place.
 set -euo pipefail
 
-VERSION="0.3.2"
+VERSION="0.5.0"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 OUT_DIR="$ROOT/output/apps"

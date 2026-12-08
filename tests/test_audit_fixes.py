@@ -57,8 +57,8 @@ def test_mcp_resolve_safe_path_rejects_traversal_and_absolute_escape(monkeypatch
 
 
 def test_mcp_tools_spec_and_version_032() -> None:
-    assert apex_version == "0.3.2"
-    assert mcp_server.SERVER_VERSION == "0.3.2"
+    assert apex_version == "0.5.0"
+    assert mcp_server.SERVER_VERSION == "0.5.0"
     synth = next(t for t in mcp_server.TOOLS_SPEC if t["name"] == "apex_synthesize_artifact")
     props = synth["inputSchema"]["properties"]
     assert "research" in props["kind"]["enum"]

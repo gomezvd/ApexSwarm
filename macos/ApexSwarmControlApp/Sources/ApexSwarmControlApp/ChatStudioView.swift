@@ -11,17 +11,48 @@ private struct ChatScrollBottomMaxYKey: PreferenceKey {
 
 struct ChatStudioView: View {
     @ObservedObject var controller: StackController
+    @ObservedObject private var l10n = AppLocalization.shared
     @State private var draftPrompt: String = ""
     @State private var showSessionsDrawer: Bool = false
     @State private var stickToBottom: Bool = true
     @State private var waitBus = BlandibluInteractionBus()
 
-    private let starterPrompts: [(String, String, String)] = [
-        ("gamecontroller", "Tetris Espacial", "Crea un juego de Tetris con inspiracion espacial, con planetas orbitando y galaxias con cientos de estrellas rotando en el fondo"),
-        ("chart.xyaxis.line", "Panel Interactivo", "Crea un panel interactivo en HTML5 con graficos animados en tiempo real para monitorizar energia solar y baterias"),
-        ("chevron.left.forwardslash.chevron.right", "Algoritmo Python", "Implementa en Python 3 un algoritmo de flujo maximo de coste minimo con auto-tests ejecutables y explicacion clara"),
-        ("waveform", "Sintetizador Web", "Crea una aplicacion web de sintetizador musical con teclado interactivo, visualizador de onda en Canvas y controles de audio"),
-    ]
+    private var starterPrompts: [(String, String, String)] {
+        [
+            (
+                "gamecontroller",
+                L("Tetris Espacial", "Space Tetris"),
+                L(
+                    "Crea un juego de Tetris con inspiracion espacial, con planetas orbitando y galaxias con cientos de estrellas rotando en el fondo",
+                    "Build a space-themed Tetris game with orbiting planets and rotating starfield galaxies in the background"
+                )
+            ),
+            (
+                "chart.xyaxis.line",
+                L("Panel Interactivo", "Interactive Dashboard"),
+                L(
+                    "Crea un panel interactivo en HTML5 con graficos animados en tiempo real para monitorizar energia solar y baterias",
+                    "Create an interactive HTML5 dashboard with live animated charts monitoring solar energy and batteries"
+                )
+            ),
+            (
+                "chevron.left.forwardslash.chevron.right",
+                L("Algoritmo Python", "Python Algorithm"),
+                L(
+                    "Implementa en Python 3 un algoritmo de flujo maximo de coste minimo con auto-tests ejecutables y explicacion clara",
+                    "Implement a min-cost max-flow algorithm in Python 3 with runnable self-tests and a clear explanation"
+                )
+            ),
+            (
+                "waveform",
+                L("Sintetizador Web", "Web Synthesizer"),
+                L(
+                    "Crea una aplicacion web de sintetizador musical con teclado interactivo, visualizador de onda en Canvas y controles de audio",
+                    "Build a web music synthesizer app with an interactive keyboard, Canvas waveform visualizer, and audio controls"
+                )
+            ),
+        ]
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -55,12 +86,12 @@ struct ChatStudioView: View {
                     .foregroundColor(ApexTheme.textSecondary)
             }
             .buttonStyle(.plain)
-            .help("Conversaciones guardadas")
+            .help(L("Conversaciones guardadas", "Saved conversations"))
 
             Button(action: { controller.newSession() }) {
                 HStack(spacing: 4) {
                     Image(systemName: "square.and.pencil")
-                    Text("Nuevo")
+                    Text(L("Nuevo", "New"))
                 }
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(ApexTheme.textSecondary)
@@ -68,7 +99,7 @@ struct ChatStudioView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(controller.isGenerating)
-            .help("Iniciar nueva conversación sin contexto anterior")
+            .help(L("Iniciar nueva conversación sin contexto anterior", "Start a new conversation without prior context"))
 
             ChatTelemetryRibbon(telemetry: controller.telemetry, isGenerating: controller.isGenerating)
 
@@ -77,18 +108,21 @@ struct ChatStudioView: View {
             Button(action: { controller.researchModeEnabled.toggle() }) {
                 HStack(spacing: 5) {
                     Image(systemName: controller.researchModeEnabled ? "magnifyingglass.circle.fill" : "magnifyingglass.circle")
-                    Text("Investigación")
+                    Text(L("Investigación", "Research"))
                 }
                 .font(.system(size: 11.5, weight: .semibold))
             }
             .buttonStyle(.bordered)
             .tint(controller.researchModeEnabled ? ApexTheme.accent : ApexTheme.textSecondary)
-            .help("Activar pipeline de Investigación Profunda (descomposición en ejes, análisis paralelo Zero-Copy KV y síntesis verificada sin URLs inventadas)")
+            .help(L(
+                "Activar pipeline de Investigación Profunda (descomposición en ejes, análisis paralelo Zero-Copy KV y síntesis verificada sin URLs inventadas)",
+                "Enable Deep Research pipeline (axis decomposition, parallel Zero-Copy KV analysis, and verified synthesis without hallucinated URLs)"
+            ))
 
             Button(action: { controller.showStudioPane.toggle() }) {
                 HStack(spacing: 5) {
                     Image(systemName: controller.showStudioPane ? "rectangle.righthalf.inset.filled" : "rectangle.split.2x1")
-                    Text("Vista Previa")
+                    Text(L("Vista Previa", "Preview"))
                 }
                 .font(.system(size: 11.5, weight: .semibold))
             }
@@ -204,7 +238,7 @@ struct ChatStudioView: View {
                                             HStack(spacing: 4) {
                                                 Image(systemName: "arrow.down")
                                                     .font(.system(size: 10, weight: .bold))
-                                                Text("Ir al final")
+                                                Text(L("Ir al final", "Jump to bottom"))
                                                     .font(.system(size: 11, weight: .semibold))
                                             }
                                             .foregroundColor(ApexTheme.textPrimary)
@@ -253,7 +287,7 @@ struct ChatStudioView: View {
     private var sessionsSidebar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Conversaciones")
+                Text(L("Conversaciones", "Conversations"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(ApexTheme.textSecondary)
                 Spacer()
@@ -265,7 +299,7 @@ struct ChatStudioView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(controller.isGenerating)
-                    .help("Borrar todas las conversaciones excepto la actual")
+                    .help(L("Borrar todas las conversaciones excepto la actual", "Delete all conversations except the current one"))
                 }
                 Button(action: { controller.newSession() }) {
                     Image(systemName: "plus.circle.fill")
@@ -273,7 +307,7 @@ struct ChatStudioView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(controller.isGenerating)
-                .help("Nueva conversación")
+                .help(L("Nueva conversación", "New conversation"))
             }
             .padding(.horizontal, 10)
             .padding(.top, 10)
@@ -291,7 +325,7 @@ struct ChatStudioView: View {
                                         .font(.system(size: 11.5, weight: s.id == controller.currentSessionId ? .semibold : .regular))
                                         .foregroundColor(s.id == controller.currentSessionId ? ApexTheme.textPrimary : ApexTheme.textSecondary)
                                         .lineLimit(1)
-                                    Text("\(s.messages.count) mensajes · \(s.artifacts.count) vistas")
+                                    Text("\(s.messages.count) \(L("mensajes", "messages")) · \(s.artifacts.count) \(L("vistas", "views"))")
                                         .font(.system(size: 10))
                                         .foregroundColor(ApexTheme.textMuted)
                                 }
@@ -307,7 +341,7 @@ struct ChatStudioView: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(controller.isGenerating && s.id == controller.currentSessionId)
-                            .help("Eliminar esta conversación")
+                            .help(L("Eliminar esta conversación", "Delete this conversation"))
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -319,7 +353,7 @@ struct ChatStudioView: View {
                             Button(role: .destructive) {
                                 controller.deleteSession(s.id)
                             } label: {
-                                Label("Eliminar conversación", systemImage: "trash")
+                                Label(L("Eliminar conversación", "Delete conversation"), systemImage: "trash")
                             }
                         }
                     }
@@ -339,7 +373,10 @@ struct ChatStudioView: View {
                 Text("ApexSwarm Control")
                     .font(.system(size: 24, weight: .bold))
                     .foregroundColor(ApexTheme.textPrimary)
-                Text("Estudio local de inteligencia artificial en Apple Silicon.\nDiseña, ejecuta y previsualiza juegos, aplicaciones web y código directamente desde esta conversación.")
+                Text(L(
+                    "Estudio local de inteligencia artificial en Apple Silicon.\nDiseña, ejecuta y previsualiza juegos, aplicaciones web y código directamente desde esta conversación.",
+                    "Local AI studio running on Apple Silicon.\nDesign, run, and preview games, web apps, and code directly from this conversation."
+                ))
                     .font(.system(size: 13))
                     .foregroundColor(ApexTheme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -393,7 +430,7 @@ struct ChatStudioView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "bolt.fill")
                                 .font(.system(size: 9.5, weight: .semibold))
-                            Text("Rápido")
+                            Text(L("Rápido", "Fast"))
                                 .font(.system(size: 10.5, weight: isFast ? .bold : .medium))
                         }
                         .foregroundColor(isFast ? .white : ApexTheme.textSecondary)
@@ -403,11 +440,11 @@ struct ChatStudioView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(controller.isGenerating)
-                    .help("Respuesta directa ultrarrápida en 1 carril (apex-swarm-fast)")
+                    .help(L("Respuesta directa ultrarrápida en 1 carril (apex-swarm-fast)", "Ultra-fast single-lane direct response (apex-swarm-fast)"))
 
                     ForEach(ApexComputeDepth.allCases) { depth in
                         let isSelected = controller.selectedMode != .fast && controller.selectedComputeDepth == depth
-                        let labelTitle: String = (depth == .balanced) ? "Equilibrado" : depth.title
+                        let labelTitle: String = (depth == .balanced) ? L("Equilibrado", "Balanced") : depth.title
                         Button(action: {
                             controller.selectedMode = (depth == .ultra) ? .max : .auto
                             controller.selectedComputeDepth = depth
@@ -453,7 +490,7 @@ struct ChatStudioView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
-                    .help("Abrir la carpeta de trabajo viva (FSEvents) de esta sesión en Finder")
+                    .help(L("Abrir la carpeta de trabajo viva (FSEvents) de esta sesión en Finder", "Open this session's live workspace folder (FSEvents) in Finder"))
                 }
             }
             if let art = controller.activeArtifact {
@@ -462,10 +499,10 @@ struct ChatStudioView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.triangle.2.circlepath")
                                 .foregroundColor(controller.attachActiveArtifact ? ApexTheme.accent : ApexTheme.textMuted)
-                            Text("Iterar sobre el artefacto actual: v\(art.version) (\(art.kind.label))\(art.harnessAction != nil ? " · ⚡ Studio Harness" : "")")
+                            Text(L("Iterar sobre el artefacto actual", "Iterate on current artifact") + ": v\(art.version) (\(art.kind.label))\(art.harnessAction != nil ? " · ⚡ Studio Harness" : "")")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundColor(controller.attachActiveArtifact ? ApexTheme.textPrimary : ApexTheme.textSecondary)
-                            Text("· desmarcado = petición nueva")
+                            Text(L("· desmarcado = petición nueva", "· unchecked = new request"))
                                 .font(.system(size: 10.5))
                                 .foregroundColor(ApexTheme.textMuted)
                         }
@@ -506,9 +543,9 @@ struct ChatStudioView: View {
             if draftPrompt.trimmingCharacters(in: .whitespaces).hasPrefix("/") && !draftPrompt.contains(" ") {
                 let query = draftPrompt.trimmingCharacters(in: .whitespaces).lowercased()
                 let slashItems: [(String, String, String)] = [
-                    ("/swarm", "person.3.sequence.fill", "Lanzar Swarm multi-agente en paralelo (OMP v19.4 + Tablón estilo Antigravity)"),
-                    ("/research", "magnifyingglass.circle.fill", "Investigación profunda multi-eje con búsqueda en vivo y citas verificadas"),
-                    ("/fast", "bolt.fill", "Respuesta directa ultrarrápida en 1 carril"),
+                    ("/swarm", "person.3.sequence.fill", L("Lanzar Swarm multi-agente en paralelo (OMP v19.4 + Tablón estilo Antigravity)", "Launch parallel multi-agent Swarm (OMP v19.4 + shared board)")),
+                    ("/research", "magnifyingglass.circle.fill", L("Investigación profunda multi-eje con búsqueda en vivo y citas verificadas", "Multi-axis deep research with live search and verified citations")),
+                    ("/fast", "bolt.fill", L("Respuesta directa ultrarrápida en 1 carril", "Ultra-fast single-lane direct response")),
                 ].filter { $0.0.hasPrefix(query) }
                 if !slashItems.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
@@ -571,9 +608,9 @@ struct ChatStudioView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(controller.isGenerating)
-                .help("Adjuntar imagen o captura para visión")
+                .help(L("Adjuntar imagen o captura para visión", "Attach image or screenshot for vision"))
 
-                TextField("Describe una aplicación, juego, algoritmo o adjunta una imagen...", text: $draftPrompt, axis: .vertical)
+                TextField(L("Describe una aplicación, juego, algoritmo o adjunta una imagen...", "Describe an app, game, algorithm, or attach an image..."), text: $draftPrompt, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .foregroundColor(ApexTheme.textPrimary)
@@ -595,7 +632,7 @@ struct ChatStudioView: View {
 
                 if controller.isGenerating {
                     Button(action: { controller.cancelGeneration() }) {
-                        Label("Detener", systemImage: "stop.fill")
+                        Label(L("Detener", "Stop"), systemImage: "stop.fill")
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .buttonStyle(.borderedProminent)
@@ -606,7 +643,7 @@ struct ChatStudioView: View {
                         draftPrompt = ""
                         controller.sendPrompt(p)
                     }) {
-                        Label("Enviar", systemImage: "arrow.up.circle.fill")
+                        Label(L("Enviar", "Send"), systemImage: "arrow.up.circle.fill")
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .buttonStyle(.borderedProminent)
@@ -644,13 +681,14 @@ struct ChatStudioView: View {
 
 private struct ChatTelemetryRibbon: View {
     @ObservedObject var telemetry: ApexTelemetryFeed
+    @ObservedObject private var l10n = AppLocalization.shared
     let isGenerating: Bool
 
     var body: some View {
         let values = telemetry.snapshot?.unified
         HStack(spacing: 12) {
             StatusPill(
-                text: values?.status ?? (isGenerating ? "Razonando..." : "Sin conexión"),
+                text: values.map { localizeBackendStatus($0.status) } ?? (isGenerating ? L("Razonando...", "Reasoning...") : L("Sin conexión", "Offline")),
                 dotColor: telemetry.snapshot?.backend_ok == true ? (isGenerating ? ApexTheme.accent : ApexTheme.ok) : ApexTheme.err
             )
 
@@ -658,17 +696,17 @@ private struct ChatTelemetryRibbon: View {
                 HStack(spacing: 16) {
                     let tpsVal = u.aggregate_tps > 0 ? u.aggregate_tps : u.last_aggregate_tps
                     ribbonMetric(
-                        label: "RENDIMIENTO",
-                        value: tpsVal > 0 ? String(format: "%.0f tok/s", tpsVal) : "En reposo",
+                        label: L("RENDIMIENTO", "THROUGHPUT"),
+                        value: tpsVal > 0 ? String(format: "%.0f tok/s", tpsVal) : L("En reposo", "Idle"),
                         emphasized: u.aggregate_tps > 0
                     )
                     ribbonMetric(
-                        label: "MEMORIA",
+                        label: L("MEMORIA", "MEMORY"),
                         value: String(format: "%.1f / %.0f GB", u.active_memory_gb, u.total_memory_gb),
                         emphasized: false
                     )
                     if u.active_lanes > 0 {
-                        ribbonMetric(label: "PROCESOS", value: "\(u.active_lanes) activos", emphasized: true)
+                        ribbonMetric(label: L("PROCESOS", "LANES"), value: "\(u.active_lanes) \(L("activos", "active"))", emphasized: true)
                     }
                 }
             }
@@ -691,6 +729,7 @@ private struct ChatTelemetryRibbon: View {
 private struct ChatMessageCard: View {
     let msg: ChatMessage
     @ObservedObject var controller: StackController
+    @ObservedObject private var l10n = AppLocalization.shared
     @State private var showDelib: Bool = false
     @State private var showReasoning: Bool = false
     @State private var expandFullContent: Bool = false
@@ -716,14 +755,14 @@ private struct ChatMessageCard: View {
                     Spacer()
                 } else {
                     Spacer()
-                    Text("Tú")
+                    Text(L("Tú", "You"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(ApexTheme.textMuted)
                 }
             }
 
             if msg.role == "assistant" && msg.finishReason == "length" {
-                Label("Respuesta incompleta · límite de tokens", systemImage: "exclamationmark.circle")
+                Label(L("Respuesta incompleta · límite de tokens", "Incomplete response · token limit reached"), systemImage: "exclamationmark.circle")
                     .font(.system(size: 11))
                     .foregroundColor(ApexTheme.warn)
             }
@@ -751,7 +790,7 @@ private struct ChatMessageCard: View {
                             Image(systemName: "waveform")
                                 .foregroundColor(ApexTheme.accent)
                                 .font(.system(size: 10.5))
-                            Text(msg.deliberation.last?.label ?? "Proceso de verificación")
+                            Text(msg.deliberation.last?.label ?? L("Proceso de verificación", "Verification pipeline"))
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundColor(ApexTheme.textSecondary)
                                 .lineLimit(1)
@@ -782,11 +821,11 @@ private struct ChatMessageCard: View {
                                 .foregroundColor(ApexTheme.accent)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
-                                    Text("Vista v\(art.version) · \(art.kind.label) lista")
+                                    Text(L("Vista v\(art.version) · \(art.kind.label) lista", "Preview v\(art.version) · \(art.kind.label) ready"))
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundColor(ApexTheme.textPrimary)
                                     if art.harnessAction != nil {
-                                        Text("⚡ Pulido")
+                                        Text(L("⚡ Pulido", "⚡ Polished"))
                                             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                             .foregroundColor(ApexTheme.ok)
                                             .padding(.horizontal, 6)
@@ -794,7 +833,7 @@ private struct ChatMessageCard: View {
                                             .background(Capsule().fill(ApexTheme.ok.opacity(0.14)))
                                     }
                                 }
-                                Text(art.harnessSummary ?? "\(art.code.count) caracteres · Abrir en el panel interactivo")
+                                Text(art.harnessSummary ?? L("\(art.code.count) caracteres · Abrir en el panel interactivo", "\(art.code.count) chars · Open in interactive pane"))
                                     .font(.system(size: 10.5))
                                     .foregroundColor(ApexTheme.textSecondary)
                                     .lineLimit(1)
@@ -815,7 +854,7 @@ private struct ChatMessageCard: View {
 
                     if relatedVersions.count > 1 {
                         HStack(spacing: 5) {
-                            Text("Versiones:")
+                            Text(L("Versiones:", "Versions:"))
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundColor(ApexTheme.textMuted)
                             ForEach(relatedVersions) { ver in
@@ -864,7 +903,7 @@ private struct ChatMessageCard: View {
             }
 
             if msg.role == "assistant" && !msg.reasoning.isEmpty {
-                DisclosureGroup("Razonamiento del modelo", isExpanded: $showReasoning) {
+                DisclosureGroup(L("Razonamiento del modelo", "Model reasoning"), isExpanded: $showReasoning) {
                     if showReasoning {
                         Text(msg.reasoning)
                             .font(.system(size: 11, design: .monospaced))
@@ -893,7 +932,7 @@ private struct ChatMessageCard: View {
                             HStack(spacing: 4) {
                                 Image(systemName: expandFullContent ? "chevron.up" : "chevron.down")
                                     .font(.system(size: 10, weight: .semibold))
-                                Text(expandFullContent ? "Contraer bloque de código" : "Mostrar código completo en el chat")
+                                Text(expandFullContent ? L("Contraer bloque de código", "Collapse code block") : L("Mostrar código completo en el chat", "Show full code in chat"))
                                     .font(.system(size: 11, weight: .medium))
                             }
                             .foregroundColor(ApexTheme.accent)
@@ -917,7 +956,7 @@ private struct ChatMessageCard: View {
                     ProgressView()
                         .controlSize(.small)
                         .frame(width: 16, height: 16)
-                    Text("Elaborando y verificando respuesta...")
+                    Text(L("Elaborando y verificando respuesta...", "Drafting and verifying response..."))
                         .font(.system(size: 12))
                         .foregroundColor(ApexTheme.textSecondary)
                 }
@@ -945,8 +984,8 @@ private struct ChatMessageCard: View {
             || lowerHead.hasPrefix("<svg")
         ) {
             let note = msg.artifactId != nil
-                ? "*Código completo en Vista Previa*"
-                : "*Preparando Vista Previa interactiva…*"
+                ? L("*Código completo en Vista Previa*", "*Full code in Preview*")
+                : L("*Preparando Vista Previa interactiva…*", "*Preparing interactive Preview…*")
             return (note, true)
         }
 
@@ -957,7 +996,7 @@ private struct ChatMessageCard: View {
             let afterOpen = raw[openRange.upperBound...]
             if !afterOpen.contains("```") && afterOpen.count > 240 {
                 let lead = raw[..<openRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-                let note = "*Preparando Vista Previa interactiva…*"
+                let note = L("*Preparando Vista Previa interactiva…*", "*Preparing interactive Preview…*")
                 return (lead.isEmpty ? note : (lead + "\n\n" + note), true)
             }
         }
@@ -986,8 +1025,8 @@ private struct ChatMessageCard: View {
                 if m.range.location > cursor {
                     result += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
                 }
-                let label = lang.isEmpty ? "código" : lang.uppercased()
-                result += "\n*Bloque \(label) completo en Vista Previa (\(bodyLen) caracteres)*\n"
+                let label = lang.isEmpty ? L("código", "code") : lang.uppercased()
+                result += "\n*\(L("Bloque \(label) completo en Vista Previa (\(bodyLen) caracteres)", "Full \(label) block in Preview (\(bodyLen) chars)"))*\n"
                 cursor = m.range.location + m.range.length
                 collapsedAny = true
             }

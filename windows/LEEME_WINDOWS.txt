@@ -1,4 +1,4 @@
-ApexSwarm Control v0.3.2 — Edición para Windows 10 / 11 (x64)
+ApexSwarm Control v0.5.0 — Edición para Windows 10 / 11 (x64)
 =============================================================
 
 Requisitos:
@@ -9,14 +9,14 @@ Requisitos:
 
 Opción A — Instalador Directo (.exe de 1 clic, recomendado)
 -----------------------------------------------------------
-1. Ejecuta `ApexSwarm-Windows-Setup-0.3.2.exe` (no requiere permisos de Administrador).
+1. Ejecuta `ApexSwarm-Windows-Setup-0.5.0.exe` (no requiere permisos de Administrador).
 2. El asistente extrae el runtime completo en `%LOCALAPPDATA%\ApexSwarm`, prepara el entorno virtual Python aislado, detecta automáticamente tu GPU y guarda la configuración en `%LOCALAPPDATA%\ApexSwarm\config.json`, descarga el motor GPU y pesos adaptados a tu VRAM, preconfigura OpenCode 2 / OMP / Pi, crea accesos directos en Escritorio y Menú Inicio y abre `ApexSwarm Control`.
 3. Al cerrar la ventana de `ApexSwarm Control`, los procesos del stack se detienen limpiamente de forma automática.
 
 Opción B — Instalación desde el paquete `.zip`
 ----------------------------------------------
-1. Extrae `ApexSwarm-Windows-Installer-0.3.2.zip` en cualquier carpeta.
-2. Haz doble clic en `ApexSwarm-Windows-Setup-0.3.2.exe` o en `Instalar-ApexSwarm.bat`.
+1. Extrae `ApexSwarm-Windows-Installer-0.5.0.zip` en cualquier carpeta.
+2. Haz doble clic en `ApexSwarm-Windows-Setup-0.5.0.exe` o en `Instalar-ApexSwarm.bat`.
 
 Uso con clientes OpenAI / Harnesses de código (OpenCode 2, OMP, Pi, Cursor, Python)
 -----------------------------------------------------------------------------------

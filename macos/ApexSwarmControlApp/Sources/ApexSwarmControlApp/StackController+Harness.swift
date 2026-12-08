@@ -569,7 +569,10 @@ extension StackController {
                     self.updateAssistantMessage(
                         sessionId: sessionId,
                         msgId: msgId,
-                        content: "Error en el harness \(backend.title): \(error.localizedDescription)\n\nVerifica que el motor ApexSwarm (`\(self.proxyBaseURL)`) esté activo.",
+                        content: L(
+                            "Error en el harness \(backend.localizedTitle): \(error.localizedDescription)\n\nVerifica que el motor ApexSwarm (`\(self.proxyBaseURL)`) esté activo.",
+                            "Harness error (\(backend.localizedTitle)): \(error.localizedDescription)\n\nVerify that the ApexSwarm engine (`\(self.proxyBaseURL)`) is running."
+                        ),
                         reasoning: errSnap.reasoning,
                         wallSec: Date().timeIntervalSince(t0),
                         tokens: errSnap.totalTokens,

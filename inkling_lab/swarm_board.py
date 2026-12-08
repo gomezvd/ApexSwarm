@@ -79,10 +79,10 @@ def _ensure_git_repo(ws: Path) -> str:
         # No initial commit yet — create a tiny anchor commit
         gi = ws / ".gitignore"
         if not gi.exists():
-            gi.write_text(".swarm_worktrees/\n.swarm_briefs/\n.swarm_snaps/\n.DS_Store\n", encoding="utf-8")
+            gi.write_text(".swarm_worktrees/\n.swarm_briefs/\n.swarm_snaps/\nAGENTS.md\n.DS_Store\n", encoding="utf-8")
         else:
             txt = gi.read_text(encoding="utf-8", errors="ignore")
-            missing = [p for p in (".swarm_worktrees/", ".swarm_briefs/", ".swarm_snaps/") if p not in txt]
+            missing = [p for p in (".swarm_worktrees/", ".swarm_briefs/", ".swarm_snaps/", "AGENTS.md") if p not in txt]
             if missing:
                 gi.write_text(txt.rstrip() + "\n" + "\n".join(missing) + "\n", encoding="utf-8")
         _run_git(ws, ["add", ".gitignore"])
@@ -93,7 +93,7 @@ def _ensure_git_repo(ws: Path) -> str:
         excl = ws / ".git" / "info" / "exclude"
         if excl.parent.is_dir():
             txt = excl.read_text(encoding="utf-8", errors="ignore") if excl.exists() else ""
-            missing = [p for p in (".swarm_worktrees/", ".swarm_briefs/", ".swarm_snaps/") if p not in txt]
+            missing = [p for p in (".swarm_worktrees/", ".swarm_briefs/", ".swarm_snaps/", "AGENTS.md") if p not in txt]
             if missing:
                 excl.write_text((txt.rstrip() + "\n" if txt.strip() else "") + "\n".join(missing) + "\n", encoding="utf-8")
     return branch if branch and branch != "HEAD" else "main"
@@ -372,6 +372,30 @@ class SwarmManager:
         self._emit(swarm_id, "group_updated", grp)
         return grp
 
+    def capacity_snapshot(self, swarm_id: str) -> dict[str, Any]:
+        with self._lock:
+            s = self._swarms.get(swarm_id)
+            if not s:
+                raise KeyError(f"Unknown swarm: {swarm_id}")
+            members = s.get("members") or []
+            max_w = int(s.get("max_workers") or 6)
+            active_workers = sum(1 for m in members if m["name"] != "coordinator" and m["state"] not in ("killed", "done"))
+            live_names = {m["name"] for m in members if m["state"] != "killed"}
+            unspawned_owners: list[dict[str, str]] = []
+            for g in (s.get("groups") or []):
+                st = str(g.get("status") or "").lower()
+                if st in ("done", "verified"):
+                    continue
+                owner = str(g.get("owner") or "").lstrip("@").strip().lower()
+                if owner and owner != "coordinator" and owner not in live_names:
+                    unspawned_owners.append({"group_id": str(g.get("id") or ""), "owner": owner})
+            return {
+                "active_workers": active_workers,
+                "max_workers": max_w,
+                "free_worker_slots": max(0, max_w - active_workers),
+                "unspawned_group_owners": unspawned_owners,
+            }
+
     def add_workers(
         self,
         swarm_id: str,
@@ -423,6 +447,11 @@ class SwarmManager:
                 if not _VALID_NAME_RE.match(wname):
                     raise ValueError(f"Generated worker name '{wname}' exceeds 24 chars or has invalid characters.")
                 if wname in existing_names:
+                    existing_m = next((m for m in s["members"] if m["name"] == wname), None)
+                    if existing_m and existing_m.get("state") == "killed":
+                        raise ValueError(
+                            f"Worker '{wname}' was previously killed; spawn a new instance with a fresh name such as '{wname}-2'."
+                        )
                     raise ValueError(f"Worker '{wname}' already exists in this swarm.")
 
             root_ws = Path(s["workspace_path"])
@@ -449,6 +478,13 @@ class SwarmManager:
                         worker_ws_mode = "inherit"
                         w_ws = root_ws
                         w_branch = base_branch
+                    else:
+                        root_briefs = root_ws / ".swarm_briefs"
+                        if root_briefs.is_dir():
+                            try:
+                                shutil.copytree(root_briefs, w_ws / ".swarm_briefs", dirs_exist_ok=True)
+                            except OSError:
+                                pass
 
                 member = {
                     "name": wname,
@@ -537,6 +573,10 @@ class SwarmManager:
             m = next((x for x in s["members"] if x["name"] == clean), None)
             if not m:
                 raise KeyError(f"Unknown member: {clean}")
+            if m.get("state") == "killed":
+                return m
+            if state == "working" and s.get("status") != "running":
+                state = None
             if state is not None:
                 m["state"] = state
             if active_tool is not None:

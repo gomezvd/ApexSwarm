@@ -16,7 +16,7 @@ import urllib.request
 from typing import Any
 
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
-SERVER_INFO = {"name": "apexswarm-swarm", "version": "0.3.2"}
+SERVER_INFO = {"name": "apexswarm-swarm", "version": "0.5.0"}
 
 
 def _proxy_base_url() -> str:
@@ -71,7 +71,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     },
     {
         "name": "swarm_update_group",
-        "description": "Create or update a Work Group card in the Swarm Overview pane (tracks milestone/subsystem progress).",
+        "description": (
+            "Create or update a Work Group card in the Swarm Overview pane (tracks milestone/subsystem progress). "
+            "NOTE: this only updates the UI card; it does NOT spawn an agent — call swarm_add to launch parallel workers."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -88,9 +91,11 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "swarm_add",
         "description": (
-            "Spawn one or more named parallel Swarm workers (OMP v19.4 ACP agents) and post their brief on the "
-            "shared message board. Use workspace='share' (isolated git worktree) for parallel authors editing code, "
-            "and workspace='inherit' for readers/researchers/verifiers."
+            "Spawn one or more named parallel Swarm workers (OMP v19.4 / OpenCode ACP agents) and post their brief on the "
+            "shared message board. Both the coordinator AND workers may dynamically open new parallel workers/helpers at any "
+            "wave whenever a task can be split into independent subtasks (up to max_workers). Use workspace='share' "
+            "(isolated git worktree) for parallel authors editing disjoint files, and workspace='inherit' for "
+            "readers/researchers/verifiers."
         ),
         "inputSchema": {
             "type": "object",
@@ -99,9 +104,13 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "role": {"type": "string", "description": "Short role label shown in the Roster UI."},
                 "brief": {"type": "string", "description": "Complete assignment: what this worker owns, files to create/edit, and what done looks like. Alternatively pass brief_file."},
                 "brief_file": {"type": "string", "description": "Path to a UTF-8 file containing the full brief (avoids shell backtick/quote escaping issues for long technical specs)."},
-                "model": {"type": "string", "enum": ["apex-swarm-auto", "apex-swarm-max", "apex-swarm-fast"]},
+                "model": {
+                    "type": "string",
+                    "enum": ["apex-swarm-auto", "apex-swarm-max", "apex-swarm-fast"],
+                    "description": "Model tier: default 'apex-swarm-auto' (recommended for parallel workers: frontier quality + fast 1-lane tool continuations), 'apex-swarm-fast' for lightweight exploration/QA, avoid putting multiple parallel workers on 'apex-swarm-max' (6 internal lanes per tool call).",
+                },
                 "workspace": {"type": "string", "enum": ["inherit", "share"], "default": "inherit"},
-                "n": {"type": "integer", "minimum": 1, "maximum": 6, "description": "Spawn n homogeneous copies (<name>-1..<name>-n)."},
+                "n": {"type": "integer", "minimum": 1, "maximum": 12, "description": "Spawn n homogeneous copies (<name>-1..<name>-n)."},
                 "tasks": {"type": "array", "items": {"type": "string"}, "description": "Optional per-worker slices (<name>-1..<name>-k) combined with brief."},
             },
             "required": ["name", "role"],
@@ -109,13 +118,17 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     },
     {
         "name": "swarm_post",
-        "description": "Post a public message to the Swarm shared message board. Mention @coordinator, @all, or @<worker> to wake up waiting members.",
+        "description": (
+            "Post a public message to the Swarm shared message board and wake up waiting targets. "
+            "IMPORTANT FOR OMP CLI: pass plain roster names in --to (e.g. 'coordinator', 'all', 'builder-1') "
+            "and NEVER start --to or --message with '@' (OMP treats leading '@' as @FILE; the server adds @mentions automatically)."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "message": {"type": "string", "description": "Board message (include @mentions to notify specific members). Alternatively pass message_file."},
+                "message": {"type": "string", "description": "Board message body (do NOT start with '@' in OMP CLI; use --to or --message-file)."},
                 "message_file": {"type": "string", "description": "Path to a UTF-8 file containing the message body."},
-                "to": {"type": "string", "description": "Optional explicit target roster name(s) separated by commas (e.g. 'coordinator' or 'builder-1,verifier')."},
+                "to": {"type": "string", "description": "Explicit target roster name(s) separated by commas WITHOUT leading '@' (e.g. 'coordinator', 'all', or 'builder-1,verifier')."},
             },
             "required": [],
         },
@@ -231,11 +244,27 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if not data.get("id"):
             return data
         posts = data.get("posts") or []
+        members = data.get("members") or []
+        groups = data.get("groups") or []
+        max_w = int(data.get("max_workers") or 6)
+        active_w = sum(1 for m in members if m.get("name") != "coordinator" and m.get("state") not in ("killed", "done"))
+        live_names = {m.get("name") for m in members if m.get("state") != "killed"}
+        unspawned_owners = [
+            {"group_id": g.get("id", ""), "owner": str(g.get("owner") or "").lstrip("@").strip().lower()}
+            for g in groups
+            if str(g.get("status") or "").lower() not in ("done", "verified")
+            and str(g.get("owner") or "").lstrip("@").strip().lower() not in ("", "coordinator")
+            and str(g.get("owner") or "").lstrip("@").strip().lower() not in live_names
+        ]
         resp: dict[str, Any] = {
             "ok": True,
             "swarm_id": data["id"],
             "title": data["title"],
             "status": data["status"],
+            "max_workers": max_w,
+            "active_workers": active_w,
+            "free_worker_slots": max(0, max_w - active_w),
+            "unspawned_group_owners": unspawned_owners,
             "members": [
                 {
                     "name": m["name"],
@@ -246,9 +275,9 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                     "merged": m.get("merged", False),
                     "active_tool": m.get("active_tool", ""),
                 }
-                for m in (data.get("members") or [])
+                for m in members
             ],
-            "groups": data.get("groups") or [],
+            "groups": groups,
             "total_posts": len(posts),
             "recent_posts": posts[-12:],
         }

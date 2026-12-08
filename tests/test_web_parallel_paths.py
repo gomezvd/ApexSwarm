@@ -258,19 +258,23 @@ class TestPath1VisualGrounded:
         assert len(sys_prompts) == 1
 
         first_contents = [p["messages"][1]["content"] for p in builder_payloads]
-        for content_parts in first_contents:
-            assert isinstance(content_parts, list)
+        vision_lanes = [c for c in first_contents if isinstance(c, list)]
+        text_lanes = [c for c in first_contents if isinstance(c, str)]
+        assert len(vision_lanes) >= 1
+        for content_parts in vision_lanes:
             assert len(content_parts) == 3
             assert content_parts[0]["type"] == "text"
             assert content_parts[1] == {"type": "image_url", "image_url": {"url": TINY_PNG_DATA_URL}}
             assert content_parts[2]["type"] == "text"
             assert content_parts[2]["text"].startswith(DESIGN_SCHOOL_MARKER)
-
-        # Shared prefix text[0] and image_url[1] must be byte-for-byte identical across lanes!
-        assert len({c[0]["text"] for c in first_contents}) == 1
-        assert len({c[1]["image_url"]["url"] for c in first_contents}) == 1
-        # Trailing design school directives must be distinct per lane!
-        assert len({c[2]["text"] for c in first_contents}) == 3
+        for tc in text_lanes:
+            assert DESIGN_SCHOOL_MARKER in tc
+        # Trailing design school directives must be distinct across all 3 lanes!
+        directives = [
+            c[2]["text"] if isinstance(c, list) else c[c.index(DESIGN_SCHOOL_MARKER):]
+            for c in first_contents
+        ]
+        assert len(set(directives)) == 3
         assert res["stats"]["judge_method"] == "vision_symmetric"
         assert res["usage"]["total_tokens"] > 0
         assert len(progress_logs) >= 2

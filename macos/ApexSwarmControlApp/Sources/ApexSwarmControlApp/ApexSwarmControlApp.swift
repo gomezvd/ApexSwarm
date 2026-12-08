@@ -25,6 +25,7 @@ struct ApexSwarmControlApp: App {
 
 private struct MenuBarControlsView: View {
     @ObservedObject var controller: StackController
+    @ObservedObject private var l10n = AppLocalization.shared
     let lifecycle: StackLifecycleDelegate
     @Environment(\.openWindow) private var openWindow
 
@@ -37,7 +38,7 @@ private struct MenuBarControlsView: View {
             }
             MenuTelemetrySummary(telemetry: controller.telemetry)
             Divider()
-            Button("Abrir Ventana") {
+            Button(L("Abrir Ventana", "Open Window")) {
                 NSApp.activate(ignoringOtherApps: true)
                 if let win = NSApp.windows.first(where: {
                     $0.canBecomeMain && !($0 is NSPanel) && $0.level == .normal
@@ -48,14 +49,19 @@ private struct MenuBarControlsView: View {
                     openWindow(id: "main")
                 }
             }
-            Button(controller.isOnline ? "Reiniciar Motor" : "Iniciar Motor") {
+            Button(controller.isOnline ? L("Reiniciar Motor", "Restart Engine") : L("Iniciar Motor", "Start Engine")) {
                 if controller.isOnline { controller.restartStack() } else { controller.startStack() }
             }
             if controller.isOnline {
-                Button("Detener Motor") { controller.stopStack() }
+                Button(L("Detener Motor", "Stop Engine")) { controller.stopStack() }
+            }
+            Menu(L("Idioma: \(l10n.language.displayName)", "Language: \(l10n.language.displayName)")) {
+                ForEach(AppLanguage.allCases) { lang in
+                    Button(lang.displayName) { l10n.setLanguage(lang) }
+                }
             }
             Divider()
-            Button("Salir") { NSApp.terminate(nil) }
+            Button(L("Salir", "Quit")) { NSApp.terminate(nil) }
         }
         .padding(8)
         .onAppear { lifecycle.controller = controller }
@@ -78,6 +84,7 @@ final class StackLifecycleDelegate: NSObject, NSApplicationDelegate {
 
 struct MainControlShell: View {
     @ObservedObject var controller: StackController
+    @ObservedObject private var l10n = AppLocalization.shared
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -147,7 +154,7 @@ struct MainControlShell: View {
                         Image(systemName: tab.icon)
                             .font(.system(size: 13))
                             .frame(width: 18)
-                        Text(tab.rawValue)
+                        Text(tab.localizedTitle)
                             .font(.system(size: 12.5, weight: controller.selectedTab == tab ? .semibold : .regular))
                         Spacer()
                         if tab == .swarm, controller.swarmCoordinator.activeWorkingAgentCount > 0 {
@@ -173,13 +180,17 @@ struct MainControlShell: View {
 
             Spacer()
 
+            LanguageSwitcherPill()
+                .padding(.horizontal, 10)
+                .padding(.bottom, 2)
+
             // Active Embedded Harness Card (always visible on every tab)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Circle()
                         .fill(controller.effectiveHarnessBackend == .directApex ? ApexTheme.warn : ApexTheme.ok)
                         .frame(width: 6.5, height: 6.5)
-                    Text("HARNESS ACTIVO")
+                    Text(L("HARNESS ACTIVO", "ACTIVE HARNESS"))
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundColor(ApexTheme.textMuted)
                 }
@@ -187,7 +198,7 @@ struct MainControlShell: View {
                     ForEach(HarnessBackendKind.allCases) { h in
                         Button(action: { controller.selectedHarnessBackend = h }) {
                             HStack {
-                                Text(h.title)
+                                Text(h.localizedTitle)
                                 if controller.selectedHarnessBackend == h {
                                     Image(systemName: "checkmark")
                                 }
@@ -211,8 +222,8 @@ struct MainControlShell: View {
 
                 Text(
                     controller.effectiveHarnessBackend == .directApex
-                        ? "SSE directo sin tools"
-                        : (controller.isApexMCPServerPresent ? "ACP + MCP (Web·QA·Img)" : "ACP activo")
+                        ? L("SSE directo sin tools", "Direct SSE without tools")
+                        : (controller.isApexMCPServerPresent ? "ACP + MCP (Web·QA·Img)" : L("ACP activo", "ACP active"))
                 )
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundColor(ApexTheme.textSecondary)
@@ -233,13 +244,13 @@ struct MainControlShell: View {
                     Circle()
                         .fill(controller.isOnline ? ApexTheme.ok : ApexTheme.err)
                         .frame(width: 6.5, height: 6.5)
-                    Text(controller.isOnline ? "Motor listo" : "Desconectado")
+                    Text(controller.isOnline ? L("Motor listo", "Engine ready") : L("Desconectado", "Offline"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(ApexTheme.textPrimary)
                 }
                 SidebarTelemetrySummary(telemetry: controller.telemetry)
                 if !controller.isOnline {
-                    Button("Iniciar") { controller.startStack() }
+                    Button(L("Iniciar", "Start")) { controller.startStack() }
                         .buttonStyle(.borderedProminent)
                         .tint(ApexTheme.accent)
                         .controlSize(.small)
@@ -261,10 +272,11 @@ struct MainControlShell: View {
 
 private struct MenuTelemetrySummary: View {
     @ObservedObject var telemetry: ApexTelemetryFeed
+    @ObservedObject private var l10n = AppLocalization.shared
 
     var body: some View {
         if let values = telemetry.snapshot?.unified {
-            Text(values.status)
+            Text(localizeBackendStatus(values.status))
                 .font(.system(size: 11))
             let rate = values.aggregate_tps > 0 ? values.aggregate_tps : values.last_aggregate_tps
             Text(String(format: "%.0f tok/s · %.1f GB RAM", rate, values.active_memory_gb))
@@ -275,10 +287,11 @@ private struct MenuTelemetrySummary: View {
 
 private struct SidebarTelemetrySummary: View {
     @ObservedObject var telemetry: ApexTelemetryFeed
+    @ObservedObject private var l10n = AppLocalization.shared
 
     var body: some View {
         if let values = telemetry.snapshot?.unified {
-            Text(String(format: "%.1f GB · %d activos", values.active_memory_gb, values.active_lanes))
+            Text(String(format: "%.1f GB · %d %@", values.active_memory_gb, values.active_lanes, L("activos", "active")))
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundColor(ApexTheme.textMuted)
         }

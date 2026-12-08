@@ -165,7 +165,7 @@ unsafe fn msg_box(msg: &str, flags: u32) -> i32 {
 
     let mut cap = [0u16; 96];
     let mut cpos = 0;
-    let _ = push_str_utf16(&mut cap, &mut cpos, "Instalador ApexSwarm Control v0.3.2");
+    let _ = push_str_utf16(&mut cap, &mut cpos, "Instalador ApexSwarm Control v0.5.0");
 
     unsafe { MessageBoxW(0, text.as_ptr(), cap.as_ptr(), flags) }
 }
@@ -174,7 +174,7 @@ unsafe fn msg_box(msg: &str, flags: u32) -> i32 {
 pub unsafe extern "system" fn WinMainCRTStartup() -> ! {
     let choice = unsafe {
         msg_box(
-            "¿Deseas instalar ApexSwarm Control v0.3.2 en tu PC Windows x64?\n\n• Destino: %LOCALAPPDATA%\\ApexSwarm (sin permisos de Administrador)\n• Auto-detecta NVIDIA CUDA (Strata-Inkling) o AMD/Intel/CPU (llama.cpp Vulkan)\n• Crea accesos directos en Escritorio y Menú Inicio y abre la app al terminar.",
+            "¿Deseas instalar ApexSwarm Control v0.5.0 en tu PC Windows x64?\n\n• Destino: %LOCALAPPDATA%\\ApexSwarm (sin permisos de Administrador)\n• Auto-detecta NVIDIA CUDA (Strata-Inkling) o AMD/Intel/CPU (llama.cpp Vulkan)\n• Crea accesos directos en Escritorio y Menú Inicio y abre la app al terminar.",
             MB_OKCANCEL | MB_ICONINFORMATION,
         )
     };

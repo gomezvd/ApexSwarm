@@ -198,6 +198,7 @@ struct WelcomeEmptyOrWaitSpace<Content: View>: View {
 struct StudioWaitOverlay: View {
     @ObservedObject var controller: StackController
     @ObservedObject var telemetry: ApexTelemetryFeed
+    @ObservedObject private var l10n = AppLocalization.shared
     let bus: BlandibluInteractionBus
 
     @State private var sim = BlandibluMinimalSimulation()
@@ -221,24 +222,24 @@ struct StudioWaitOverlay: View {
 
     private var statusBadgeText: String {
         if controller.isHarnessRunning {
-            return controller.harnessStatusText ?? "Puliendo artefacto…"
+            return controller.harnessStatusText ?? L("Puliendo artefacto…", "Polishing artifact…")
         }
-        if controller.isRunningSandbox { return "Ejecutando en sandbox…" }
-        if controller.stackBusy { return "Preparando motor…" }
+        if controller.isRunningSandbox { return L("Ejecutando en sandbox…", "Running in sandbox…") }
+        if controller.stackBusy { return L("Preparando motor…", "Preparing engine…") }
         if controller.isGenerating {
             if let lastStep = controller.currentSession.messages.last?.deliberation.last?.label,
                !lastStep.isEmpty {
                 return lastStep
             }
             if let st = telemetry.snapshot?.unified.status, !st.isEmpty, st != "Listo" {
-                return st
+                return localizeBackendStatus(st)
             }
-            return "Razonando…"
+            return L("Razonando…", "Reasoning…")
         }
         if activeLanes > 0 {
-            return telemetry.snapshot?.unified.status ?? "Procesando…"
+            return telemetry.snapshot.map { localizeBackendStatus($0.unified.status) } ?? L("Procesando…", "Processing…")
         }
-        return "Trabajando…"
+        return L("Trabajando…", "Working…")
     }
 
     private var metricsPillText: String? {

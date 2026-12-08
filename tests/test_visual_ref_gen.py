@@ -272,7 +272,7 @@ def test_concept_and_sprite_prompt_builders() -> None:
     p_3d = build_concept_sheet_prompt(
         "clockwork observatory", domain="3d_scene", palette_hint=""
     )
-    assert "2x2 orthographic & isometric architectural/3D diorama concept sheet" in p_3d
+    assert "2x2 technical 3D turnaround & architectural diorama reference sheet" in p_3d
     assert ", ," not in p_3d
     assert "no text watermark" in p_3d
 

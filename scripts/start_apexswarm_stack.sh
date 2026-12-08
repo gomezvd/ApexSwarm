@@ -13,8 +13,11 @@ set -euo pipefail
 
 RUNTIME_ROOT="${0:A:h:h}"
 DATA_DIR="${APEX_DATA_DIR:-$HOME/Library/Application Support/ApexSwarm}"
+_BOOT_RAM_GB="${APEX_MEM_GB:-$(sysctl -n hw.memsize 2>/dev/null | awk '{printf "%d", ($1/1073741824)+0.5}')}"
 if [[ -n "${APEX_ENGINE:-}" ]]; then
   ENGINE="$APEX_ENGINE"
+elif (( _BOOT_RAM_GB < 64 )) && ls -d "$HOME/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/"*/UD-Q* >/dev/null 2>&1; then
+  ENGINE="qwen4_xswap"
 elif [[ -d "$HOME/next-lm_v1.0/output/mtplx/models/Qwen3.8-27B-Q4G64-NextLM" ]] \
   || ls -d "$HOME/.cache/huggingface/hub/models--mlx-community--Qwen3.8-27B-4bit/snapshots/"* >/dev/null 2>&1; then
   ENGINE="v52"
@@ -756,9 +759,9 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
   done
   INK_DRAFT="$(ls -d "$HOME"/.cache/huggingface/hub/models--incoai--Inkling-2-Mini-DFlash2/snapshots/* 2>/dev/null | tail -n 1 || true)"
   QWEN_DRAFT="$(ls -d "$HOME"/.cache/huggingface/hub/models--z-lab--Qwen3.8-27B-DFlash2/snapshots/* 2>/dev/null | tail -n 1 || true)"
-  TF_PAR=$(( RAM_GB >= 64 ? 8 : 4 ))
-  SPEC_CTX=$(( RAM_GB >= 64 ? 32768 : 16384 ))
-  SPEC_IDLE_UNLOAD=$(( RAM_GB >= 64 ? 0 : 12 ))
+  TF_PAR="${APEX_SPLASH_LANES:-$(( RAM_GB >= 64 ? 8 : 3 ))}"
+  SPEC_CTX=$(( RAM_GB >= 64 ? 32768 : 32768 ))
+  SPEC_IDLE_UNLOAD=0
 
   # Definitive ApexSwarm v5.2 profiles by unified memory tier:
   # - 128 GB (RAM >= 96 GB): maxiq (97.8 IQ: Splash Inkling 8L + Qwen3.8-Flash-Next 125B + Qwen3.5-9B),
@@ -805,6 +808,9 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     fi
   else
     MODE_128="eco48"
+    export APEX_EXCLUSIVE_SWAP="${APEX_EXCLUSIVE_SWAP:-1}"
+    export APEX_ECO48_CASCADE="${APEX_ECO48_CASCADE:-1}"
+    export APEX_PHOTON_PERTURB_CACHE_SAFE="${APEX_PHOTON_PERTURB_CACHE_SAFE:-1}"
     export APEX_AGGRESSIVE_CASCADE_EXIT="${APEX_AGGRESSIVE_CASCADE_EXIT:-1}"
   fi
 
@@ -882,9 +888,11 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
         break
       fi
     done
-    # Splash >= 1.7.4 adds Inkling SWA KV auto-release: safely raise 48 GB ctx 32768 -> 49152 (fixes 33.3K T4 overflow)
+    # Certified 48 GB Eco-VRAM profile: 3L @ 49152 ctx + --max-cache-disk 0 cuts claim_wait by 98.5% (21.9s vs 1,485s) while passing T4!
     if (( RAM_GB >= 64 )); then
       TF_CTX="${APEX_MAX_CONTEXT:-65536}"
+    elif [[ "${APEX_EXCLUSIVE_SWAP:-1}" == "1" ]]; then
+      TF_CTX="${APEX_MAX_CONTEXT:-49152}"
     elif [[ "$SPLASH_VER" == 1.7.<4-> || "$SPLASH_VER" == 1.<8->.* || "$SPLASH_VER" == <2->.* ]]; then
       TF_CTX="${APEX_MAX_CONTEXT:-49152}"
     else
@@ -900,7 +908,11 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
       prepare_port "$BACKEND_PORT"
       INK_ECO_ARGS=()
       if (( RAM_GB < 64 )); then
-        INK_ECO_ARGS=(--kv-format int8 --idle-release 30s)
+        if [[ "${APEX_EXCLUSIVE_SWAP:-1}" == "1" ]]; then
+          INK_ECO_ARGS=(--kv-format int8 --idle-release off --max-cache-disk 0)
+        else
+          INK_ECO_ARGS=(--kv-format int8 --idle-release 30s --max-cache-disk 0)
+        fi
       fi
       print -r -- "[stack] Starting Splash ${SPLASH_VER} (${CPU_BRAND} · ${TF_PAR}L · ctx=${TF_CTX} · DFlash2 + Vision) on :$BACKEND_PORT..."
       (
@@ -920,9 +932,21 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     fi
   fi
 
-  if curl -fsS -m 2 "http://127.0.0.1:$SPEC_PORT/v1/models" 2>/dev/null | grep -q "$SPEC_MODEL"; then
+  USE_48GB_SPEC="1"
+  if (( RAM_GB < 64 )) && [[ "${APEX_48GB_SPECIALIST:-0}" != "1" ]]; then
+    USE_48GB_SPEC="0"
+    print -r -- "[stack] 48GB Eco-VRAM: Mono-Inkling v5.4 (3L · 49K · Eco48-Cascade) active — skipping Qwen3.8-27B specialist (set APEX_48GB_SPECIALIST=1 to enable Exclusive-Swap)."
+  fi
+  if [[ "$USE_48GB_SPEC" == "0" ]]; then
+    :
+  elif curl -fsS -m 2 "http://127.0.0.1:$SPEC_PORT/v1/models" 2>/dev/null | grep -q "$SPEC_MODEL"; then
     print -r -- "[stack] Qwen3.8-27B Q4/G64 Specialist already healthy on :$SPEC_PORT"
   else
+    # On <= 48 GB Macs with Exclusive-Swap, release Primary weights (~45 ms) before booting Specialist
+    # so both engines NEVER overlap in Metal during startup calibration.
+    if (( RAM_GB < 64 )) && [[ "${APEX_EXCLUSIVE_SWAP:-1}" == "1" ]]; then
+      curl -fsS -m 10 -X POST "http://127.0.0.1:$BACKEND_PORT/v1/memory/release" -H "Content-Type: application/json" -d '{}' >/dev/null 2>&1 || true
+    fi
     prepare_port "$SPEC_PORT"
     SPLASH_SPEC_RT=""
     SPLASH_SPEC_VER="1.7.3"
@@ -992,15 +1016,23 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
       curl -fsS -m 2 "http://127.0.0.1:$SPEC_PORT/v1/models" 2>/dev/null | grep -q "$SPEC_MODEL" && break
       sleep 1
     done
+    # On <= 48 GB Macs with Exclusive-Swap, immediately release Specialist weights (<0.5 GiB idle) so Primary owns 100% of Metal!
+    if (( RAM_GB < 64 )) && [[ "${APEX_EXCLUSIVE_SWAP:-1}" == "1" ]]; then
+      curl -fsS -m 10 -X POST "http://127.0.0.1:$SPEC_PORT/v1/memory/release" -H "Content-Type: application/json" -d '{}' >/dev/null 2>&1 || true
+      print -r -- "[stack] Exclusive-Swap: released Qwen3.8-27B weights (<0.5 GiB idle until on-demand rescue)."
+    fi
   fi
 
   # Default-auto Qwen4-35B-A3B UD-Q4_K_XL + RadixArk/DFlash2 via Splash 1.7.7 (APEX_QWEN4_FAST=auto|1|0).
-  # In auto mode, activates automatically whenever Splash 1.7.7 and UD-Q4_K_XL are installed locally
-  # (902 tok/s 8L on 128 GB; ~26 GB PLE-SSD on 48 GB). Set APEX_QWEN4_FAST=0 for instant fallback.
+  # Auto-enabled only on >= 96 GB Macs; on <= 48 GB Macs, co-launching a 3rd large model causes Metal OOM/swap.
   QWEN4_FAST_READY="0"
   QWEN4_PORT="${APEX_QWEN4_PORT:-18970}"
   QWEN4_MODEL="${APEX_QWEN4_MODEL:-unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL}"
-  QWEN4_MODE="${APEX_QWEN4_FAST:-auto}"
+  if (( RAM_GB >= 96 )); then
+    QWEN4_MODE="${APEX_QWEN4_FAST:-auto}"
+  else
+    QWEN4_MODE="${APEX_QWEN4_FAST:-0}"
+  fi
   if [[ "$QWEN4_MODE" != "0" && "$QWEN4_MODE" != "false" && "$QWEN4_MODE" != "no" ]]; then
     SPLASH_Q4_RT=""
     for sq_cand in \
@@ -1053,7 +1085,17 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     fi
   fi
 
-  if [[ "$QWEN4_FAST_READY" != "1" ]] && ! curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" >/dev/null 2>&1; then
+  HAS_PHOTON_JEV="0"
+  if [[ -f "$RUNTIME_ROOT/assets/photon_jev/model.safetensors" || -f "$RUNTIME_ROOT/output/photon_jev/model.safetensors" ]]; then
+    HAS_PHOTON_JEV="1"
+  fi
+  SKIP_SMALL_FAST_ON_48GB="0"
+  if (( RAM_GB < 96 )) && [[ "$QWEN4_FAST_READY" != "1" && "$HAS_PHOTON_JEV" == "1" && "${APEX_FORCE_4B_ROUTER:-0}" != "1" ]]; then
+    SKIP_SMALL_FAST_ON_48GB="1"
+    print -r -- "[stack] 48GB Eco-VRAM: skipping 5 GiB ${CLOVER_MODEL} Kapitsa server (PHOTON-JEV 9 MB handles routing; warm Inkling handles Tier-0)."
+  fi
+
+  if [[ "$QWEN4_FAST_READY" != "1" && "$SKIP_SMALL_FAST_ON_48GB" != "1" ]] && ! curl -fsS -m 2 "http://127.0.0.1:$CLOVER_PORT/v1/models" >/dev/null 2>&1; then
     KAP_BIN=""
     for kb in "$NEXTLM_CAND/.runtime/kapitsa-0.2.40/bin/kapitsa" "$NEXTLM_CAND/.runtime/kapitsa-0.2.39/bin/kapitsa"; do
       [[ -x "$kb" ]] && KAP_BIN="$kb" && break
@@ -1103,6 +1145,9 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
     export APEX_FAST_SWARM_ALLOW="${APEX_FAST_SWARM_ALLOW:-1}"
     export APEX_AGGRESSIVE_CASCADE_EXIT="${APEX_AGGRESSIVE_CASCADE_EXIT:-0}"
     FAST_BACKEND_ARGS=(--fast-backend-url "http://127.0.0.1:$QWEN4_PORT" --fast-backend-model "$QWEN4_MODEL")
+  elif [[ "$SKIP_SMALL_FAST_ON_48GB" == "1" ]]; then
+    export APEX_FAST_SWARM_ALLOW="${APEX_FAST_SWARM_ALLOW:-0}"
+    FAST_BACKEND_ARGS=()
   else
     export APEX_FAST_SWARM_ALLOW="${APEX_FAST_SWARM_ALLOW:-0}"
     FAST_BACKEND_ARGS=(--fast-backend-url "http://127.0.0.1:$CLOVER_PORT" --fast-backend-model "$CLOVER_MODEL")
@@ -1116,7 +1161,9 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
   else
     export APEX_PARALLEL_SPECIALIST="${APEX_PARALLEL_SPECIALIST:-0}"
   fi
-  if [[ "$MODE_128" == "maxiq" ]] && curl -fsS -m 2 "http://127.0.0.1:$FLASH125_PORT/v1/models" >/dev/null 2>&1; then
+  if [[ "$USE_48GB_SPEC" == "0" ]]; then
+    SPECIALIST_BACKEND_ARGS=()
+  elif [[ "$MODE_128" == "maxiq" ]] && curl -fsS -m 2 "http://127.0.0.1:$FLASH125_PORT/v1/models" >/dev/null 2>&1; then
     export APEX_SPECIALIST_MAX_CONTEXT="65536"
     SPECIALIST_BACKEND_ARGS=(--specialist-backend-url "http://127.0.0.1:$FLASH125_PORT" --specialist-backend-model "$FLASH125_MODEL")
   else
@@ -1126,14 +1173,138 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
       ACCENT_BACKEND_ARGS=(--accent-backend-url "http://127.0.0.1:$FLASH125_PORT" --accent-backend-model "$FLASH125_MODEL")
     fi
   fi
-  DEEP_LANES="${APEX_DEEP_LANES:-$(( RAM_GB >= 64 ? 8 : 6 ))}"
+  DEEP_LANES="${APEX_DEEP_LANES:-$(( RAM_GB >= 64 ? 8 : 4 ))}"
   TOOL_LANES="${APEX_TOOL_LANES:-$(( RAM_GB >= 64 ? 6 : 4 ))}"
+fi
+
+# First-class Qwen4-35B-A3B Primary + optional Cross-Family Exclusive-Swap (Inkling-2-Mini NVFP4 Specialist)
+# Certified 48 GB Eco-VRAM profile: ~20.2 GiB active RAM (--ple-memory 2G, 8L @ 64K, Selective-Think, 0 claim_wait)
+if [[ "$ENGINE" == "qwen4" || "$ENGINE" == "qwen4_xswap" ]]; then
+  PROXY_ENGINE_ARG="splash"
+  BACKEND_PORT="${APEX_BACKEND_PORT:-18970}"
+  SPEC_PORT="${APEX_SPECIALIST_PORT:-18888}"
+  NEXTLM_Q4_ROOT=""
+  for nr in "${RUNTIME_ROOT:h}" "$HOME/Documents/next-lm_v1.0" "$HOME/next-lm_v1.0"; do
+    [[ -d "$nr/runtime/splash-1.7.7" ]] && NEXTLM_Q4_ROOT="$nr" && break
+  done
+  SPLASH_Q4_RT=""
+  for sq_cand in \
+    "${NEXTLM_Q4_ROOT:+$NEXTLM_Q4_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26}" \
+    "$DATA_DIR/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26" \
+    "$RUNTIME_ROOT/runtime/splash-1.7.7/splash-1.7.7-arm64-macos26"; do
+    if [[ -n "$sq_cand" && -x "$sq_cand/engine/splash" && -x "$sq_cand/python/bin/python3" ]]; then
+      SPLASH_Q4_RT="$sq_cand"
+      break
+    fi
+  done
+  if [[ -z "$SPLASH_Q4_RT" ]]; then
+    print -u2 "[stack] Splash 1.7.7 runtime not found for ENGINE=$ENGINE."
+    exit 1
+  fi
+  BACKEND_MODEL="${APEX_QWEN4_MODEL:-}"
+  Q4_LINK=""
+  if [[ -n "$BACKEND_MODEL" ]]; then
+    Q4_LINK="$(cd "$SPLASH_Q4_RT" && "$SPLASH_Q4_RT/python/bin/python3" -m install.models --model "$BACKEND_MODEL" --language-only link 2>/dev/null || true)"
+  else
+    for cand_q4 in "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL" "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL"; do
+      cand_link="$(cd "$SPLASH_Q4_RT" && "$SPLASH_Q4_RT/python/bin/python3" -m install.models --model "$cand_q4" --language-only link 2>/dev/null || true)"
+      if [[ -n "$cand_link" && -e "$cand_link" ]]; then
+        BACKEND_MODEL="$cand_q4"
+        Q4_LINK="$cand_link"
+        break
+      fi
+    done
+  fi
+  if [[ -z "$BACKEND_MODEL" || -z "$Q4_LINK" || ! -e "$Q4_LINK" ]]; then
+    print -u2 "[stack] Qwen4-35B-A3B GGUF (UD-Q6_K_XL or UD-Q4_K_XL) not installed in Splash 1.7.7."
+    exit 1
+  fi
+  Q4_CTX="${APEX_MAX_CONTEXT:-65536}"
+  Q4_CONC="${APEX_SPLASH_LANES:-8}"
+  Q4_PLE="${APEX_QWEN4_PLE_MEMORY:-$(( RAM_GB >= 96 ? 0 : 1 ))}"
+  Q4_PLE_ARG=(--ple-memory 2G)
+  [[ "$Q4_PLE" == "0" || "$Q4_PLE" == "off" ]] && Q4_PLE_ARG=(--ple-memory off)
+  [[ "$Q4_PLE" != "0" && "$Q4_PLE" != "1" && "$Q4_PLE" != "off" ]] && Q4_PLE_ARG=(--ple-memory "$Q4_PLE")
+  if curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -qi "Qwen4"; then
+    print -r -- "[stack] Qwen4-35B-A3B Primary already healthy on :$BACKEND_PORT ($BACKEND_MODEL)"
+  else
+    prepare_port "$BACKEND_PORT"
+    print -r -- "[stack] Starting Qwen4-35B-A3B Primary via Splash 1.7.7 (${Q4_CONC}L · ctx=${Q4_CTX} · ${Q4_PLE_ARG[*]} · Selective-Think) on :$BACKEND_PORT..."
+    env PYTHONPATH="$SPLASH_Q4_RT" nohup "$SPLASH_Q4_RT/python/bin/python3" -u -P -m server.server "$Q4_LINK" \
+      --model "$BACKEND_MODEL" \
+      --binary "$SPLASH_Q4_RT/engine/splash" \
+      --host 127.0.0.1 --port "$BACKEND_PORT" \
+      --max-context "$Q4_CTX" --max-concurrent-requests "$Q4_CONC" \
+      "${Q4_PLE_ARG[@]}" --expert-memory off \
+      --kv-format int8 --state-format bf16 \
+      --idle-release off --max-cache-disk 0 \
+      --default-reasoning-effort none --activations auto --no-webui \
+      < /dev/null > "$LOG_DIR/splash-qwen4-primary-$BACKEND_PORT.log" 2>&1 &
+    record_worker "$BACKEND_PORT" "$!"
+    for _ in {1..120}; do
+      curl -fsS -m 2 "http://127.0.0.1:$BACKEND_PORT/v1/models" 2>/dev/null | grep -qi "Qwen4" && break
+      sleep 1
+    done
+  fi
+  export APEX_MAX_CONTEXT="$Q4_CTX"
+  export APEX_ECO48_CASCADE="${APEX_ECO48_CASCADE:-1}"
+  export APEX_PHOTON_PERTURB_CACHE_SAFE="${APEX_PHOTON_PERTURB_CACHE_SAFE:-1}"
+  export APEX_AGGRESSIVE_CASCADE_EXIT="${APEX_AGGRESSIVE_CASCADE_EXIT:-0}"
+  DEEP_LANES="${APEX_DEEP_LANES:-8}"
+  TOOL_LANES="${APEX_TOOL_LANES:-6}"
+  # Optional Cross-Family Exclusive-Swap Specialist: Inkling-2-Mini NVFP4 (peak <= 21 GiB RAM via POST /v1/memory/release)
+  XSWAP_SPEC="${APEX_QWEN4_XSWAP:-$( [[ "$ENGINE" == "qwen4_xswap" ]] && print 1 || print auto )}"
+  INK_SPEC_DIR=""
+  for m_cand in "$DATA_DIR/models/inkling-2-mini-nvfp4" "$HOME/.cache/kapitsa/models/inkling-2-mini-nvfp4"; do
+    [[ -f "$m_cand/config.json" ]] && INK_SPEC_DIR="$m_cand" && break
+  done
+  SPLASH_INK_RT=""
+  for sp_cand in \
+    "$DATA_DIR/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
+    "$RUNTIME_ROOT/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
+    "${RUNTIME_ROOT:h}/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26" \
+    "$HOME/next-lm_v1.0/runtime/splash-1.7.3/splash-1.7.3-arm64-macos26"; do
+    [[ -x "$sp_cand/python/bin/python3" ]] && SPLASH_INK_RT="$sp_cand" && break
+  done
+  if [[ "$XSWAP_SPEC" != "0" && "$XSWAP_SPEC" != "false" && -n "$INK_SPEC_DIR" && -n "$SPLASH_INK_RT" ]]; then
+    INK_SPEC_CTX="${APEX_SPECIALIST_MAX_CONTEXT:-49152}"
+    INK_SPEC_DRAFT="$(ls -d "$HOME"/.cache/huggingface/hub/models--incoai--Inkling-2-Mini-DFlash2/snapshots/* 2>/dev/null | tail -n 1 || true)"
+    if ! curl -fsS -m 2 "http://127.0.0.1:$SPEC_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini"; then
+      if (( RAM_GB < 64 )); then
+        curl -fsS -m 10 -X POST "http://127.0.0.1:$BACKEND_PORT/v1/memory/release" -H "Content-Type: application/json" -d {} >/dev/null 2>&1 || true
+      fi
+      prepare_port "$SPEC_PORT"
+      print -r -- "[stack] Starting Inkling-2-Mini NVFP4 Cross-Family Specialist (Exclusive-Swap · 2L · ctx=${INK_SPEC_CTX}) on :$SPEC_PORT..."
+      (
+        cd "$SPLASH_INK_RT" && exec nohup "$SPLASH_INK_RT/python/bin/python3" -m install.launcher serve \
+          --model "thinkingmachines/Inkling-2-Mini" \
+          --model-dir "$INK_SPEC_DIR" \
+          ${INK_SPEC_DRAFT:+--draft-model "$INK_SPEC_DRAFT"} \
+          --offline --host 127.0.0.1 --port "$SPEC_PORT" \
+          --max-context "$INK_SPEC_CTX" --max-concurrent-requests 2 \
+          --kv-format int8 --idle-release off --max-cache-disk 0 \
+          --verify-rows all --decode-share 1.0 --no-webui
+      ) < /dev/null > "$LOG_DIR/splash-inkling-spec-$SPEC_PORT.log" 2>&1 &
+      record_worker "$SPEC_PORT" "$!"
+      for _ in {1..60}; do
+        curl -fsS -m 2 "http://127.0.0.1:$SPEC_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini" && break
+        sleep 1
+      done
+    fi
+    if (( RAM_GB < 64 )); then
+      curl -fsS -m 10 -X POST "http://127.0.0.1:$SPEC_PORT/v1/memory/release" -H "Content-Type: application/json" -d {} >/dev/null 2>&1 || true
+      export APEX_EXCLUSIVE_SWAP="${APEX_EXCLUSIVE_SWAP:-1}"
+      export APEX_PARALLEL_SPECIALIST="${APEX_PARALLEL_SPECIALIST:-0}"
+    fi
+    export APEX_SPECIALIST_MAX_CONTEXT="$INK_SPEC_CTX"
+    SPECIALIST_BACKEND_ARGS=(--specialist-backend-url "http://127.0.0.1:$SPEC_PORT" --specialist-backend-model "thinkingmachines/Inkling-2-Mini")
+  fi
 fi
 
 JEV_ROUTER_ARGS=()
 if [[ -n "${APEX_JEV_ROUTER_URL:-}" ]]; then
   JEV_ROUTER_ARGS+=(--jev-router-url "$APEX_JEV_ROUTER_URL")
-elif [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" || "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "v52" ]]; then
+elif [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" || "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "v52" || "$ENGINE" == "qwen4" || "$ENGINE" == "qwen4_xswap" ]]; then
   # Prefer local MLX PHOTON-JEV (<2 ms, 9 MB, death-spiral detector) when trained checkpoint is present; fallback to self openai_1tok
   if [[ -z "${APEX_JEV_MODE:-}" ]] && ([[ -f "$RUNTIME_ROOT/assets/photon_jev/model.safetensors" ]] || [[ -f "$RUNTIME_ROOT/output/photon_jev/model.safetensors" ]]); then
     JEV_ROUTER_ARGS+=(--jev-router-url self --jev-mode photon)
@@ -1196,18 +1367,19 @@ if proxy_matches_config; then
 else
   prepare_port "$PROXY_PORT"
   print -r -- "[stack] Starting inkling_lab.apex_server on :$PROXY_PORT -> :$BACKEND_PORT ($ENGINE)..."
-  nohup "$PROXY_PY" -u -m inkling_lab.apex_server \
-    --host 127.0.0.1 --port "$PROXY_PORT" \
-    --backend-url "http://127.0.0.1:$BACKEND_PORT" \
-    --backend-model "$BACKEND_MODEL" \
-    --backend-engine "$PROXY_ENGINE_ARG" \
-    "${FAST_BACKEND_ARGS[@]}" \
-    "${SPECIALIST_BACKEND_ARGS[@]}" \
-    "${ACCENT_BACKEND_ARGS[@]}" \
-    "${JEV_ROUTER_ARGS[@]}" \
-    --deep-lanes "$DEEP_LANES" --tool-lanes "$TOOL_LANES" \
-    "${ECO_FLAG[@]}" \
-    < /dev/null > "$LOG_DIR/apex-proxy.log" 2>&1 &
+  (
+    cd "$RUNTIME_ROOT" && exec nohup "$PROXY_PY" -u -m inkling_lab.apex_server \
+      --host 127.0.0.1 --port "$PROXY_PORT" \
+      --backend-url "http://127.0.0.1:$BACKEND_PORT" \
+      --backend-model "$BACKEND_MODEL" \
+      --backend-engine "$PROXY_ENGINE_ARG" \
+      "${FAST_BACKEND_ARGS[@]}" \
+      "${SPECIALIST_BACKEND_ARGS[@]}" \
+      "${ACCENT_BACKEND_ARGS[@]}" \
+      "${JEV_ROUTER_ARGS[@]}" \
+      --deep-lanes "$DEEP_LANES" --tool-lanes "$TOOL_LANES" \
+      "${ECO_FLAG[@]}"
+  ) < /dev/null > "$LOG_DIR/apex-proxy.log" 2>&1 &
   record_worker "$PROXY_PORT" "$!"
   for _ in {1..15}; do
     if curl -fsS -m 2 "http://127.0.0.1:$PROXY_PORT/health" >/dev/null 2>&1; then

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    ApexSwarm Control v0.3.2 — Windows 10/11 x64 Installer (Strata-Inkling 0.1.71 + llama.cpp Vulkan/CUDA + Harnesses).
+    ApexSwarm Control v0.5.0 — Windows 10/11 x64 Installer (Strata-Inkling 0.1.71 + llama.cpp Vulkan/CUDA + Harnesses).
 .DESCRIPTION
     Auto-detects NVIDIA GPU (CUDA 12 / CUDA 13) or AMD/Intel/CPU (Vulkan llama.cpp), installs the complete
     ApexSwarm Layer 3 runtime (ALL inkling_lab/*.py, web_ui.html, ALL scripts/*.py, assets/photon_jev & assets/webgl),
@@ -28,7 +28,7 @@ if (-not (Test-Path "$BundleRoot\inkling_lab\apex_server.py")) {
 }
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  ApexSwarm Control v0.3.2 (Windows x64) — Instalador" -ForegroundColor Cyan
+Write-Host "  ApexSwarm Control v0.5.0 (Windows x64) — Instalador" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
 # Helper: find Python 3.10+
@@ -525,7 +525,7 @@ foreach ($lnkPath in @(
     $lnk.TargetPath = $launcherTarget
     $lnk.WorkingDirectory = $InstallDir
     if (Test-Path $icoPath) { $lnk.IconLocation = "$icoPath,0" }
-    $lnk.Description = "ApexSwarm Control v0.3.2 — Enjambre IA Local"
+    $lnk.Description = "ApexSwarm Control v0.5.0 — Enjambre IA Local"
     $lnk.Save()
 }
 
@@ -546,7 +546,7 @@ foreach ($entry in @(
 }
 
 Write-Host "`n============================================================" -ForegroundColor Green
-Write-Host "  ¡Instalación completada (v0.3.2 · engine=$($cfgData.engine))!" -ForegroundColor Green
+Write-Host "  ¡Instalación completada (v0.5.0 · engine=$($cfgData.engine))!" -ForegroundColor Green
 Write-Host "  Abre 'ApexSwarm Control' desde tu Escritorio o Menú Inicio." -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green
 

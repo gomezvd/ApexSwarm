@@ -2931,8 +2931,14 @@ async def run_surgical_patch_swarm(
         )
 
     lanes = int(getattr(swarm, "lanes", 8) or 8)
-    n_patch = min(8, max(4, lanes // 2))
-    n_tests = min(8, max(5, lanes // 2)) if sources else 0
+    _eco48_patch = bool(getattr(swarm, "eco_4slot_cascade", False) and lanes < 8)
+    _excl_swap = bool(getattr(swarm, "exclusive_swap", False))
+    if _eco48_patch:
+        n_patch = 3
+        n_tests = 3 if sources else 0
+    else:
+        n_patch = min(8, max(4, lanes // 2))
+        n_tests = min(8, max(5, lanes // 2)) if sources else 0
     ladder = (256, 512, 1024, 1536)
     safe_plans = plans or list(ANGLES)
 
@@ -2987,7 +2993,7 @@ async def run_surgical_patch_swarm(
     extra_labels: list[str] = []
     extra_families: list[str] = []
 
-    if getattr(swarm, "specialist_endpoint", None) and getattr(swarm, "specialist_model", None):
+    if (not _excl_swap) and getattr(swarm, "specialist_endpoint", None) and getattr(swarm, "specialist_model", None):
         spec_model = str(swarm.specialist_model)
         spec_fam = _verify_guards.model_family_key(spec_model) if _verify_guards else "specialist"
         # Do NOT force effort="none" on non-tool surgical patches: let the specialist reason carefully!
@@ -3042,7 +3048,13 @@ async def run_surgical_patch_swarm(
             f"{n_tests} differential tests ({len(sources)} file(s), fmt={out_fmt})...\n"
         )
 
-    results = await asyncio.gather(*patch_jobs, *extra_patch_jobs, *test_jobs)
+    if _eco48_patch and not extra_patch_jobs:
+        # Keep each wave <= 4 concurrent requests to avoid queueing on 4-slot 48GB Splash servers
+        _p_res = await asyncio.gather(*patch_jobs)
+        _t_res = await asyncio.gather(*test_jobs) if test_jobs else []
+        results = [*_p_res, *_t_res]
+    else:
+        results = await asyncio.gather(*patch_jobs, *extra_patch_jobs, *test_jobs)
     n_total_patch = n_patch + len(extra_patch_jobs)
 
     raw_patches: list[str] = []
@@ -3144,7 +3156,7 @@ async def run_surgical_patch_swarm(
             rep_jobs = [swarm.ask("patch", repair_prompt, 6144, 1024)]
             rep_labels = ["repair_primary"]
             rep_fams = [prim_fam]
-            if getattr(swarm, "specialist_endpoint", None) and getattr(swarm, "specialist_model", None):
+            if (not _excl_swap) and getattr(swarm, "specialist_endpoint", None) and getattr(swarm, "specialist_model", None):
                 spec_model = str(swarm.specialist_model)
                 rep_jobs.append(
                     swarm.ask(
@@ -3159,7 +3171,11 @@ async def run_surgical_patch_swarm(
                 rep_labels.append("repair_specialist")
                 rep_fams.append(_verify_guards.model_family_key(spec_model) if _verify_guards else "specialist")
 
-            rep_raws = await asyncio.gather(*rep_jobs)
+            if _excl_swap and len(rep_jobs) >= 2:
+                # Run primary repair first, then specialist repair cleanly under exclusive Metal swap
+                rep_raws = [await rep_jobs[0], await rep_jobs[1]]
+            else:
+                rep_raws = await asyncio.gather(*rep_jobs)
             added_any = False
             for rtxt, rlbl, rfam in zip(rep_raws, rep_labels, rep_fams):
                 if (not _is_prompt_echo_or_garbage(rtxt)) and rtxt not in seen_raw:

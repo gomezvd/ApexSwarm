@@ -16,7 +16,7 @@ Whenever you run any evaluation or benchmark (`scripts/llm_eval_catalog_v3.py`, 
    python scripts/update_benchs.py \
      --ingest-v3 /path/to/catalog.json \
      --machine-id <machine-id> --chip "<Apple M5 Max | Apple M4 Pro | ...>" --ram-gb <128|48> \
-     --apex-version "v0.3.2 / v5.2" --git-commit "$(git rev-parse --short HEAD)"
+     --apex-version "v0.5.0 / v5.4" --git-commit "$(git rev-parse --short HEAD)"
    ```
    *(Use `--ingest-real-work` for `bench_real_work.py`, `--ingest-lanes` for multi-lane scaling, or `--render` after adding a custom suite).*
 3. If you introduce a **new benchmark script**, add its in-depth methodology and task breakdown to Section 2 of `Benchs.md`.

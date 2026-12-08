@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Starts the full ApexSwarm Control v0.3.2 stack on Windows (auto-detecting Strata-Inkling / llama.cpp Vulkan/CUDA / Hybrid),
+    Starts the full ApexSwarm Control v0.5.0 stack on Windows (auto-detecting Strata-Inkling / llama.cpp Vulkan/CUDA / Hybrid),
     launches the unified OpenAI Proxy + 5-tab Web Control UI on :18940, and optionally opens a dedicated Edge/Chrome
     --app window with -WaitForUI clean shutdown on window close.
 #>
@@ -29,7 +29,7 @@ $cfgFile = "$InstallDir\config.json"
 New-Item -ItemType Directory -Force -Path $logDir, $pidDir | Out-Null
 
 if (-not (Test-Path $venvPy)) {
-    throw "No se encontró el entorno Python en $venvPy. Ejecuta Instalar-ApexSwarm.bat o ApexSwarm-Windows-Setup-0.3.2.exe primero."
+    throw "No se encontró el entorno Python en $venvPy. Ejecuta Instalar-ApexSwarm.bat o ApexSwarm-Windows-Setup-0.5.0.exe primero."
 }
 
 $env:PYTHONPATH = "$appDir;$appDir\scripts"

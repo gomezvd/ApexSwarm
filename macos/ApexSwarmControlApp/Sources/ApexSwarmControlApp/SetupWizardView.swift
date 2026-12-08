@@ -4,6 +4,7 @@ import SwiftUI
 /// the lightweight proxy venv, Inkling-2-Mini NVFP4, or DFlash2 have not yet been downloaded.
 struct SetupWizardView: View {
     @ObservedObject var controller: StackController
+    @ObservedObject private var l10n = AppLocalization.shared
 
     var body: some View {
         ZStack {
@@ -14,15 +15,19 @@ struct SetupWizardView: View {
                 HStack(spacing: 14) {
                     ApexLogoMark(size: 46)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Configuración inicial de ApexSwarm")
+                        Text(L("Configuración inicial de ApexSwarm", "ApexSwarm Initial Setup"))
                             .font(.system(size: 20, weight: .bold))
                             .foregroundColor(ApexTheme.textPrimary)
-                        Text("La app solo incluye nuestro código (~3 MB). Descarga ahora los componentes abiertos desde fuentes oficiales para ejecutar IA local con visión en tu Mac.")
+                        Text(L(
+                            "La app solo incluye nuestro código (~3 MB). Descarga ahora los componentes abiertos desde fuentes oficiales para ejecutar IA local con visión en tu Mac.",
+                            "The app only includes our code (~3 MB). Download open components from official sources to run local AI with vision on your Mac."
+                        ))
                             .font(.system(size: 12.5))
                             .foregroundColor(ApexTheme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
+                    LanguageSwitcherPill(compact: true)
                     if controller.setupStatus?.ready == true && !controller.isInstallingSetup {
                         Button(action: { controller.showSetupWizard = false }) {
                             Image(systemName: "xmark")
@@ -35,7 +40,7 @@ struct SetupWizardView: View {
                 ApexCard {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("Perfil de motor y modelo:")
+                            Text(L("Perfil de motor y modelo:", "Engine & model profile:"))
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(ApexTheme.textPrimary)
                             Spacer()
@@ -66,7 +71,7 @@ struct SetupWizardView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "memorychip")
                             .foregroundColor(ApexTheme.accentBright)
-                        Text("Mac detectado: \(ram) GB RAM · Perfil activo: \(profileSummary)")
+                        Text(L("Mac detectado: \(ram) GB RAM · Perfil activo: \(profileSummary)", "Detected Mac: \(ram) GB RAM · Active profile: \(profileSummary)"))
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(ApexTheme.accentBright)
                         Spacer()
@@ -80,43 +85,43 @@ struct SetupWizardView: View {
                     VStack(alignment: .leading, spacing: 11) {
                         if controller.selectedInstallProfile == .exl3 {
                             componentRow(
-                                title: "Motor TensorFold PR5610 (Metal 4 NAX / Metal 3 EXL3 · 8L máx)",
+                                title: L("Motor TensorFold PR5610 (Metal 4 NAX / Metal 3 EXL3 · 8L máx)", "TensorFold PR5610 Engine (Metal 4 NAX / Metal 3 EXL3 · 8L max)"),
                                 source: "GitHub · grantoverton/TensorFold-pr (inkling2-exl3) · Zig 0.17.0 · ~26 MB",
                                 installed: controller.setupStatus?.tensorfold_ok == true
                             )
                             Divider().overlay(ApexTheme.hairline)
                             componentRow(
-                                title: "Entorno ligero del proxy ApexSwarm",
+                                title: L("Entorno ligero del proxy ApexSwarm", "Lightweight ApexSwarm proxy runtime"),
                                 source: "PyPI · fastapi, uvicorn, aiohttp, huggingface_hub · ~15 MB",
                                 installed: controller.setupStatus?.venv_ok == true
                             )
                             Divider().overlay(ApexTheme.hairline)
                             componentRow(
-                                title: controller.setupStatus?.model_label ?? "Inkling-2-Mini EXL3 2.50bpw + DFlash2 + Visión (TensorFold PR5610)",
-                                source: controller.setupStatus?.model_source ?? "Hugging Face · grant-ai/Inkling-2-Mini-EXL3 · ~9.6 GB (Baja VRAM · 8L rápido)",
+                                title: controller.setupStatus?.model_label ?? L("Inkling-2-Mini EXL3 2.50bpw + DFlash2 + Visión (TensorFold PR5610)", "Inkling-2-Mini EXL3 2.50bpw + DFlash2 + Vision (TensorFold PR5610)"),
+                                source: controller.setupStatus?.model_source ?? "Hugging Face · grant-ai/Inkling-2-Mini-EXL3 · ~9.6 GB",
                                 installed: controller.setupStatus?.model_ok == true && controller.setupStatus?.draft_ok == true
                             )
                         } else {
                             componentRow(
-                                title: "Motor Splash 1.7.3 (Metal + Visión + Python 3.13)",
+                                title: L("Motor Splash 1.7.3 (Metal + Visión + Python 3.13)", "Splash 1.7.3 Engine (Metal + Vision + Python 3.13)"),
                                 source: "GitHub Releases · incoai/splash · ~103 MB · SHA256",
                                 installed: controller.setupStatus?.splash_ok == true
                             )
                             Divider().overlay(ApexTheme.hairline)
                             componentRow(
-                                title: "Entorno ligero del proxy ApexSwarm",
+                                title: L("Entorno ligero del proxy ApexSwarm", "Lightweight ApexSwarm proxy runtime"),
                                 source: "PyPI · fastapi, uvicorn, aiohttp · ~15 MB",
                                 installed: controller.setupStatus?.venv_ok == true
                             )
                             Divider().overlay(ApexTheme.hairline)
                             componentRow(
-                                title: controller.setupStatus?.model_label ?? "Modelo Inkling-2-Mini (NVFP4 + MXFP8 + Visión)",
+                                title: controller.setupStatus?.model_label ?? L("Modelo Inkling-2-Mini (NVFP4 + MXFP8 + Visión)", "Inkling-2-Mini Model (NVFP4 + MXFP8 + Vision)"),
                                 source: controller.setupStatus?.model_source ?? "Hugging Face · thinkingmachines/Inkling-2-Mini · ~20.0 GB",
                                 installed: controller.setupStatus?.model_ok == true
                             )
                             Divider().overlay(ApexTheme.hairline)
                             componentRow(
-                                title: "Acelerador especulativo DFlash2",
+                                title: L("Acelerador especulativo DFlash2", "DFlash2 Speculative Accelerator"),
                                 source: "Hugging Face · incoai/Inkling-2-Mini-DFlash2 · ~944 MB",
                                 installed: controller.setupStatus?.draft_ok == true
                             )
@@ -129,7 +134,7 @@ struct SetupWizardView: View {
                     HStack(spacing: 12) {
                         Image(systemName: "internaldrive")
                             .foregroundColor(st.free_gb >= reqGb ? ApexTheme.ok : ApexTheme.warn)
-                        Text(String(format: "Espacio libre: %.1f GB (necesario ~%.0f GB) · Destino: ~/Library/Application Support/ApexSwarm", st.free_gb, reqGb))
+                        Text(String(format: L("Espacio libre: %.1f GB (necesario ~%.0f GB) · Destino: ~/Library/Application Support/ApexSwarm", "Free space: %.1f GB (required ~%.0f GB) · Path: ~/Library/Application Support/ApexSwarm"), st.free_gb, reqGb))
                             .font(.system(size: 11.5))
                             .foregroundColor(ApexTheme.textSecondary)
                         Spacer()
@@ -140,7 +145,7 @@ struct SetupWizardView: View {
                     ApexCard(highlight: true) {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text(controller.setupStepLabel.isEmpty ? "Preparando instalación..." : controller.setupStepLabel)
+                                Text(controller.setupStepLabel.isEmpty ? L("Preparando instalación...", "Preparing installation...") : controller.setupStepLabel)
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundColor(ApexTheme.textPrimary)
                                 Spacer()
@@ -177,13 +182,13 @@ struct SetupWizardView: View {
 
                 HStack(spacing: 12) {
                     if !controller.isInstallingSetup {
-                        Button("Comprobar de nuevo") {
+                        Button(L("Comprobar de nuevo", "Check again")) {
                             controller.checkSetupStatus(openWizardIfMissing: false)
                         }
                         .buttonStyle(.bordered)
 
                         if controller.setupStatus?.ready != true {
-                            Button("Omitir por ahora") {
+                            Button(L("Omitir por ahora", "Skip for now")) {
                                 controller.showSetupWizard = false
                             }
                             .buttonStyle(.plain)
@@ -194,7 +199,7 @@ struct SetupWizardView: View {
                     Spacer()
 
                     if controller.setupStatus?.ready == true {
-                        Button("Continuar a ApexSwarm") {
+                        Button(L("Continuar a ApexSwarm", "Continue to ApexSwarm")) {
                             if controller.selectedInstallProfile == .exl3 {
                                 controller.selectedEngine = .tensorfold
                             }
@@ -204,7 +209,7 @@ struct SetupWizardView: View {
                         .buttonStyle(.borderedProminent)
                         .tint(ApexTheme.accent)
                     } else {
-                        Button(controller.isInstallingSetup ? "Descargando..." : "Descargar e instalar componentes") {
+                        Button(controller.isInstallingSetup ? L("Descargando...", "Downloading...") : L("Descargar e instalar componentes", "Download & install components")) {
                             controller.runSetupInstaller()
                         }
                         .buttonStyle(.borderedProminent)
@@ -241,7 +246,7 @@ struct SetupWizardView: View {
                     .foregroundColor(ApexTheme.textMuted)
             }
             Spacer()
-            Text(installed ? "Instalado" : "Pendiente")
+            Text(installed ? L("Instalado", "Installed") : L("Pendiente", "Pending"))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(installed ? ApexTheme.ok : ApexTheme.textSecondary)
         }

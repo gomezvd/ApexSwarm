@@ -3,6 +3,7 @@ import SwiftUI
 
 struct TelemetryDashboardView: View {
     @ObservedObject var telemetry: ApexTelemetryFeed
+    @ObservedObject private var l10n = AppLocalization.shared
     @State private var showInternalDetail: Bool = false
 
     private static let processorName: String? = {
@@ -41,7 +42,7 @@ struct TelemetryDashboardView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "cpu")
                                 .foregroundColor(ApexTheme.accent)
-                            Text("Carriles GPU, memoria KV y prefijo compartido")
+                            Text(L("Carriles GPU, memoria KV y prefijo compartido", "GPU lanes, KV memory & shared prefix"))
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundColor(ApexTheme.textPrimary)
                         }
@@ -62,16 +63,16 @@ struct TelemetryDashboardView: View {
     private var unifiedHeader: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Telemetría del Sistema")
+                Text(L("Telemetría del Sistema", "System Telemetry"))
                     .font(.system(size: 20, weight: .bold))
                     .foregroundColor(ApexTheme.textPrimary)
-                Text(Self.processorName ?? "Estado y rendimiento de ApexSwarm")
+                Text(Self.processorName ?? L("Estado y rendimiento de ApexSwarm", "ApexSwarm status and performance"))
                     .font(.system(size: 12))
                     .foregroundColor(ApexTheme.textSecondary)
             }
             Spacer()
             StatusPill(
-                text: telemetry.snapshot?.unified.status ?? "Sin conexión",
+                text: telemetry.snapshot.map { localizeBackendStatus($0.unified.status) } ?? L("Sin conexión", "Offline"),
                 dotColor: telemetry.snapshot?.backend_ok == true ? ApexTheme.ok : ApexTheme.err
             )
         }
@@ -82,11 +83,11 @@ struct TelemetryDashboardView: View {
         return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
             ApexCard(highlight: true) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("RENDIMIENTO GLOBAL")
+                    Text(L("RENDIMIENTO GLOBAL", "GLOBAL THROUGHPUT"))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(ApexTheme.textMuted)
                     let tps = (u?.aggregate_tps ?? 0) > 0 ? (u?.aggregate_tps ?? 0) : (u?.last_aggregate_tps ?? 0)
-                    Text(tps > 0 ? String(format: "%.1f tok/s", tps) : "En reposo")
+                    Text(tps > 0 ? String(format: "%.1f tok/s", tps) : L("En reposo", "Idle"))
                         .font(.system(size: 21, weight: .bold, design: .monospaced))
                         .foregroundColor(ApexTheme.accentBright)
                     SparklineView(values: telemetry.tpsHistory, color: ApexTheme.accent)
@@ -96,14 +97,14 @@ struct TelemetryDashboardView: View {
 
             ApexCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("ACELERACIÓN")
+                    Text(L("ACELERACIÓN", "ACCELERATION"))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(ApexTheme.textMuted)
                     let x = u?.dflash2_speedup_x ?? 0
-                    Text(x > 0 ? String(format: "×%.2f", x) : "Activa")
+                    Text(x > 0 ? String(format: "×%.2f", x) : L("Activa", "Active"))
                         .font(.system(size: 21, weight: .bold, design: .monospaced))
                         .foregroundColor(ApexTheme.textPrimary)
-                    Text("Tokens verificados por paso de GPU")
+                    Text(L("Tokens verificados por paso de GPU", "Verified tokens per GPU step"))
                         .font(.system(size: 11))
                         .foregroundColor(ApexTheme.textSecondary)
                 }
@@ -111,13 +112,13 @@ struct TelemetryDashboardView: View {
 
             ApexCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("ÚLTIMA RESPUESTA")
+                    Text(L("ÚLTIMA RESPUESTA", "LAST RESPONSE"))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(ApexTheme.textMuted)
                     Text(u?.last_wall_sec ?? 0 > 0 ? String(format: "%.1fs", u?.last_wall_sec ?? 0) : "—")
                         .font(.system(size: 21, weight: .bold, design: .monospaced))
                         .foregroundColor(ApexTheme.textPrimary)
-                    Text(u?.last_verified_badge ?? "Listo para trabajar")
+                    Text(u.map { localizeBackendStatus($0.last_verified_badge) } ?? L("Listo para trabajar", "Ready to work"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(ApexTheme.textSecondary)
                         .lineLimit(1)
@@ -126,7 +127,7 @@ struct TelemetryDashboardView: View {
 
             ApexCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("MEMORIA GPU")
+                    Text(L("MEMORIA GPU", "GPU MEMORY"))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(ApexTheme.textMuted)
                     let mem = u?.active_memory_gb ?? 0
@@ -139,7 +140,7 @@ struct TelemetryDashboardView: View {
                         .foregroundColor(highUsage ? ApexTheme.warn : ApexTheme.textPrimary)
                     ProgressView(value: usage)
                         .tint(highUsage ? ApexTheme.warn : ApexTheme.accent)
-                    Text("de \(Int(tot)) GB")
+                    Text(L("de \(Int(tot)) GB", "of \(Int(tot)) GB"))
                         .font(.system(size: 10.5))
                         .foregroundColor(ApexTheme.textMuted)
                 }
@@ -151,11 +152,11 @@ struct TelemetryDashboardView: View {
         let u = telemetry.snapshot?.unified
         return ApexCard {
             HStack(spacing: 28) {
-                summaryItem("Solicitudes", "\(u?.total_requests ?? 0)", false)
-                summaryItem("Tiempo medio", u?.avg_wall_sec ?? 0 > 0 ? String(format: "%.1fs", u?.avg_wall_sec ?? 0) : "—", true)
-                summaryItem("Cierres rápidos", String(format: "%.0f%%", u?.cascade_fast_hit_pct ?? 0), false)
-                summaryItem("Verificadas", u.map { String(format: "%.0f%%", $0.verified_pct) } ?? "—", false)
-                summaryItem("Carga actual", u.map { "\($0.active_lanes) / \($0.max_lanes)" } ?? "—", (u?.active_lanes ?? 0) > 0)
+                summaryItem(L("Solicitudes", "Requests"), "\(u?.total_requests ?? 0)", false)
+                summaryItem(L("Tiempo medio", "Avg Time"), u?.avg_wall_sec ?? 0 > 0 ? String(format: "%.1fs", u?.avg_wall_sec ?? 0) : "—", true)
+                summaryItem(L("Cierres rápidos", "Fast Hits"), String(format: "%.0f%%", u?.cascade_fast_hit_pct ?? 0), false)
+                summaryItem(L("Verificadas", "Verified"), u.map { String(format: "%.0f%%", $0.verified_pct) } ?? "—", false)
+                summaryItem(L("Carga actual", "Active Load"), u.map { "\($0.active_lanes) / \($0.max_lanes)" } ?? "—", (u?.active_lanes ?? 0) > 0)
                 Spacer()
             }
         }
@@ -176,18 +177,18 @@ struct TelemetryDashboardView: View {
         let runs = telemetry.snapshot?.detail.recent_runs ?? []
         return ApexCard {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Actividad reciente")
+                Text(L("Actividad reciente", "Recent Activity"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(ApexTheme.textPrimary)
                 if runs.isEmpty {
-                    Text("Aún no se han completado turnos en esta sesión.")
+                    Text(L("Aún no se han completado turnos en esta sesión.", "No turns completed yet in this session."))
                         .font(.system(size: 12))
                         .foregroundColor(ApexTheme.textMuted)
                 } else {
                     ForEach(runs.reversed()) { r in
                         HStack {
                             StatusPill(text: r.kind, dotColor: ApexTheme.accent, subtle: true)
-                            Text("\(r.lanes) carriles")
+                            Text("\(r.lanes) \(L("carriles", "lanes"))")
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundColor(ApexTheme.textSecondary)
                             Spacer()
@@ -218,11 +219,11 @@ struct TelemetryDashboardView: View {
         return ApexCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(maxSlots > 0 ? "Mapa de \(maxSlots) carriles GPU" : "Sin datos de carriles GPU")
+                    Text(maxSlots > 0 ? L("Mapa de \(maxSlots) carriles GPU", "\(maxSlots)-Lane GPU Map") : L("Sin datos de carriles GPU", "No GPU lane data"))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(ApexTheme.textPrimary)
                     Spacer()
-                    legendDot("Libre", ApexTheme.surface3)
+                    legendDot(L("Libre", "Free"), ApexTheme.surface3)
                     legendDot("Prefill", ApexTheme.accentDeep)
                     legendDot("Thinking", ApexTheme.accent.opacity(0.65))
                     legendDot("Decode", ApexTheme.accentBright)
@@ -263,14 +264,14 @@ struct TelemetryDashboardView: View {
         let m = telemetry.snapshot?.detail.memory
         return ApexCard {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Desglose de Memoria GPU y Prefijo Zero-Copy")
+                Text(L("Desglose de Memoria GPU y Prefijo Zero-Copy", "GPU Memory & Zero-Copy Prefix Breakdown"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(ApexTheme.textPrimary)
                 HStack(spacing: 24) {
-                    summaryItem("Pesos Modelo", String(format: "%.2f GB", m?.weights_gb ?? 0), false)
-                    summaryItem("Pool KV", String(format: "%.2f GB", m?.pool_kv_gb ?? 0), true)
-                    summaryItem("Pico Sesión", String(format: "%.2f GB", m?.peak_gb ?? 0), false)
-                    summaryItem("Prefijo Compartido", "\(m?.prefix_cached_tokens ?? 0) tok", true)
+                    summaryItem(L("Pesos Modelo", "Model Weights"), String(format: "%.2f GB", m?.weights_gb ?? 0), false)
+                    summaryItem(L("Pool KV", "KV Pool"), String(format: "%.2f GB", m?.pool_kv_gb ?? 0), true)
+                    summaryItem(L("Pico Sesión", "Session Peak"), String(format: "%.2f GB", m?.peak_gb ?? 0), false)
+                    summaryItem(L("Prefijo Compartido", "Shared Prefix"), "\(m?.prefix_cached_tokens ?? 0) tok", true)
                     summaryItem("Auto-Shrinks", "\(m?.idle_shrink_events ?? 0)", false)
                     Spacer()
                 }
@@ -281,7 +282,7 @@ struct TelemetryDashboardView: View {
     private func activeLanesTable(_ lanes: [LaneDetail]) -> some View {
         ApexCard {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Carriles activos (\(lanes.count))")
+                Text(L("Carriles activos (\(lanes.count))", "Active lanes (\(lanes.count))"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(ApexTheme.textPrimary)
                 ForEach(lanes.prefix(12)) { ln in
@@ -301,11 +302,11 @@ struct TelemetryDashboardView: View {
         let p = telemetry.snapshot?.detail.proxy
         return ApexCard {
             HStack(spacing: 24) {
-                summaryItem("Rápido (Tier 0)", "\(p?.tier0_fast ?? 0)", false)
-                summaryItem("Herramientas (Tier 1)", "\(p?.tier1_tool_swarm ?? 0)", false)
-                summaryItem("Profundo (Tier 2)", "\(p?.tier2_apex_deep ?? 0)", true)
-                summaryItem("Fast-Hits Cascada", "\(p?.cascade_fast_hits ?? 0)", true)
-                summaryItem("Tool Calls filtrados", "\(p?.invalid_tool_calls_rejected ?? 0)", false)
+                summaryItem(L("Rápido (Tier 0)", "Fast (Tier 0)"), "\(p?.tier0_fast ?? 0)", false)
+                summaryItem(L("Herramientas (Tier 1)", "Tools (Tier 1)"), "\(p?.tier1_tool_swarm ?? 0)", false)
+                summaryItem(L("Profundo (Tier 2)", "Deep (Tier 2)"), "\(p?.tier2_apex_deep ?? 0)", true)
+                summaryItem(L("Fast-Hits Cascada", "Cascade Fast-Hits"), "\(p?.cascade_fast_hits ?? 0)", true)
+                summaryItem(L("Tool Calls filtrados", "Filtered Tool Calls"), "\(p?.invalid_tool_calls_rejected ?? 0)", false)
                 Spacer()
             }
         }

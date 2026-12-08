@@ -1,4 +1,4 @@
-fcb600c1a0d8fe0e7707f8d841f80a4baab7377329795033165e8ca4f54003ed  ApexSwarm-Control-Installer-0.3.2.dmg
-a2cefa58cade465f90bb9ca44ab8b6fd177377dc945937dbfb9b4140e958e864  ApexSwarm-Windows-Setup-0.3.2.exe
-8cbec1d0a713528c4ae23d01eea43ad710d578f55205b1f63081a4ae2e357326  ApexSwarm-Windows-Installer-0.3.2.zip
-faea2133362a369e6611eb5882568e28d05a8ca8a65184b10ade7b8a4251a199  apexswarm-0.3.2-py3-none-any.whl
+e8e15def2b10513feedf6258d49d034ce2d909140f3efa489ec6908b836efd31  ApexSwarm-Control-Installer-0.5.0.dmg
+bf086259e7bcc742ebaef2c58003c182341ec5cbeeb1f17eae0cf8ad3f17967c  ApexSwarm-Windows-Installer-0.5.0.zip
+e2fefe8263c3453f514ae2694403ddecc62516c189180169558b502997140456  ApexSwarm-Windows-Setup-0.5.0.exe
+2d89b4d0b856e7b491b21b8a12a75de10a7eae900a4bf15f3ca18648c5073fda  apexswarm-0.5.0-py3-none-any.whl

@@ -11,12 +11,12 @@ enum SwarmMemberState: String, Codable, CaseIterable {
 
     var label: String {
         switch self {
-        case .working: return "Trabajando"
-        case .waiting: return "Esperando"
-        case .stopped: return "Detenido"
-        case .done: return "Completado"
+        case .working: return L("Trabajando", "Working")
+        case .waiting: return L("Esperando", "Waiting")
+        case .stopped: return L("Detenido", "Stopped")
+        case .done: return L("Completado", "Done")
         case .error: return "Error"
-        case .killed: return "Terminado"
+        case .killed: return L("Terminado", "Terminated")
         }
     }
 
@@ -83,11 +83,11 @@ struct SwarmWorkGroup: Identifiable, Codable, Equatable {
 
     var statusLabel: String {
         switch status {
-        case "pending": return "Pendiente"
-        case "in_progress": return "En curso"
-        case "verified": return "Verificado"
-        case "done": return "Hecho"
-        case "blocked": return "Bloqueado"
+        case "pending": return L("Pendiente", "Pending")
+        case "in_progress": return L("En curso", "In Progress")
+        case "verified": return L("Verificado", "Verified")
+        case "done": return L("Hecho", "Done")
+        case "blocked": return L("Bloqueado", "Blocked")
         default: return status
         }
     }
