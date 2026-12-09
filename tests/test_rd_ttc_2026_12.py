@@ -529,7 +529,7 @@ def test_apex_swarm_cortheon_code_commit_headroom_and_runtime_syntax_error_not_d
     import re
     from pathlib import Path
 
-    src = Path("/Users/gomezvd/next-lm_v1.0/ApexSwarm/scripts/apex_swarm.py").read_text(encoding="utf-8")
+    src = (Path(__file__).resolve().parent.parent / "scripts" / "apex_swarm.py").read_text(encoding="utf-8")
     assert "_code_commit_stages" in src
     assert "min(max(4096, eff_max_tok // 2), 6144)" in src
     m = re.search(r'_struct_err_re = re\.compile\(\s*r"([^"]+)"\s*r"([^"]+)"\s*r"([^"]+)"', src)
