@@ -1701,10 +1701,24 @@ class Swarm:
                 commit_msgs[-1]["content"] = f"{commit_msgs[-1].get('content', '')}\n\n{commit_prompt}"
             else:
                 commit_msgs.append(dict(role="user", content=commit_prompt))
+            _code_commit_stages = {
+                "solver",
+                "direct_candidate",
+                "direct_high",
+                "repair",
+                "ce_repair",
+                "repair_clean_room",
+                "patch",
+            }
+            _commit_max_tok = (
+                min(max(4096, eff_max_tok // 2), 6144)
+                if stage in _code_commit_stages
+                else min(max(1024, eff_max_tok // 4), 2048)
+            )
             commit_req: dict = {
                 "model": target_model,
                 "messages": commit_msgs,
-                "max_tokens": min(max(1024, eff_max_tok // 4), 2048),
+                "max_tokens": _commit_max_tok,
                 "temperature": min(temp_val, 0.25),
             }
             if is_qwen_target or caps.get("thinking_switch"):
@@ -4202,7 +4216,8 @@ class Swarm:
                     self.trace.append(dict(stage="v4v_zero_pass_quarantined", count=len(v4v_zero_q), indices=v4v_zero_q))
                 auditable_zero = [j for j in all_fail_idx if j not in v4v_zero_q]
                 _struct_err_re = re.compile(
-                    r"(SyntaxError|NameError|ImportError|ModuleNotFoundError|AttributeError|"
+                    r"(SyntaxError:\s*(?:invalid syntax|unterminated|unexpected EOF|was never closed|leading zeros)|"
+                    r"NameError|ImportError|ModuleNotFoundError|AttributeError|"
                     r"time limit exceeded|missing \d+ required positional|takes \d+ positional argument|unexpected keyword argument)",
                     re.I,
                 )
@@ -4350,7 +4365,9 @@ class Swarm:
                 (
                     round(
                         sum(
-                            judgefolio_family_weight(cand_family.get(candidates[k], self.model))
+                            max(1.0, judgefolio_family_weight(cand_family.get(candidates[k], self.model)))
+                            if candidates[k] in specialist_cands
+                            else judgefolio_family_weight(cand_family.get(candidates[k], self.model))
                             for k in range(len(candidates))
                             if vectors[k] == v and not trunc_flags[k]
                         ),
@@ -4603,18 +4620,22 @@ class Swarm:
 
         _cov_fuzz_ran = False
 
-        async def _maybe_cov_guided_fuzz(cur_best_idx: int) -> str | None:
-            """T3a: SWE-Fuzz coverage-guided targeted test generation (arXiv:2612.11350)."""
+        async def _maybe_cov_guided_fuzz(
+            cur_best_idx: int,
+            *,
+            candidate_override: str | None = None,
+        ) -> str | None:
+            """T3a: SWE-Fuzz coverage-guided targeted test generation + V4V-gated ce_repair (arXiv:2612.11350)."""
             nonlocal _cov_fuzz_ran
             if (
                 _cov_fuzz_ran
                 or js
                 or (not self.cov_fuzz_enabled)
-                or (not candidates)
+                or (not candidates and not candidate_override)
                 or self.dmtd.in_reserve_window()
             ):
                 return None
-            cand_src = candidates[cur_best_idx]
+            cand_src = candidate_override if candidate_override else candidates[cur_best_idx]
             if len(cand_src.splitlines()) < 18:
                 return None
             _cov_fuzz_ran = True
@@ -4635,37 +4656,44 @@ class Swarm:
                     executable_count=len(cov.get("executable_lines") or []),
                 )
             )
-            if cov_ratio >= 0.95 or len(uncov) < 2:
+            if (cov_ratio >= 0.95 or len(uncov) < 2) and len(useful) >= 2:
                 return None
             uncov_block = "\n".join(f"  L{ln}: {txt}" for ln, txt in uncov[:10])
             cov_prompt = (
                 "Write ONLY 1 concise standalone Python 3 assert test snippet (<35 lines, no prose) "
-                "grounded strictly in <problem> that exercises the UNTESTED branches below of the current candidate "
-                "to expose any edge-case bug:\n"
-                f"Uncovered lines (coverage={cov_ratio * 100:.1f}%):\n{uncov_block}\n\n"
+                "grounded strictly in <problem> that exercises ALL listed grammar/API features and the UNTESTED "
+                "branches below of the current candidate to expose any runtime or logic bug:\n"
+                f"Uncovered lines (coverage={cov_ratio * 100:.1f}%):\n{uncov_block or '(sparse existing tests)'}\n\n"
                 f"Candidate excerpt:\n```python\n{cand_src[:3500]}\n```"
             )
             raw_cov_test = await self.ask("blind_test", cov_prompt, 1280, 256)
             cov_suite = extract_code_block(raw_cov_test, "python")
             if not cov_suite or not await suite_is_valid(cov_suite):
                 return None
-            # Check how candidates perform on the coverage-targeted suite
-            cov_results = await asyncio.gather(*(check(c_src, cov_suite) for c_src in candidates[:6]))
-            if not any(cov_results):
-                return None  # All failed -> likely invalid/ambiguous test, ignore safely
-            if cov_results[cur_best_idx]:
+            cand_ok, cand_err = await check_detail(cand_src, cov_suite)
+            if cand_ok:
                 self.folio.add_lemma("swe_fuzz_pass", cov_suite.splitlines()[0][:120])
                 return None
-            # Current best FAILED the coverage-targeted test while a sibling PASSED -> audit with V4V if enabled!
-            if self.v4v_guard_enabled:
-                ok_audit = await self.audit_test_suite(cov_suite, ["failed on current top candidate"], contested=True)
+            # Current candidate FAILED cov_suite -> check siblings and audit with V4V before acting!
+            cov_results = await asyncio.gather(*(check(c_src, cov_suite) for c_src in candidates[:6]))
+            err_brief = _summarize_sandbox_error(cand_err) or "failed on current top candidate"
+            # Guard against broken test calling wrong API name / missing import when nobody passes
+            if not any(cov_results) and re.search(
+                r"(NameError|ImportError|ModuleNotFoundError|time limit exceeded|missing \d+ required positional|takes \d+ positional argument|unexpected keyword argument)",
+                err_brief,
+                re.I,
+            ):
+                return None
+            # Require V4V audit whenever v4v_guard is enabled OR nobody passed (shared bug repair)
+            if self.v4v_guard_enabled or not any(cov_results):
+                ok_audit = await self.audit_test_suite(cov_suite, [err_brief], contested=True)
                 if not ok_audit:
                     self.folio.add_nogood("cov_suite_rejected", "v4v_rejected_cov_suite", ["cov_fuzz"])
                     return None
             self.ce_bank.add_suite_ce(cov_suite)
             passing_siblings = [
                 i for i in range(min(len(candidates), len(cov_results)))
-                if cov_results[i] and i != cur_best_idx and not trunc_flags[i]
+                if cov_results[i] and (candidate_override is not None or i != cur_best_idx) and not trunc_flags[i]
                 and (not n_stdio or sum(vectors[i][-n_stdio:]) == n_stdio)
                 and sum(vectors[i]) >= sum(vectors[cur_best_idx]) - 1
             ]
@@ -4683,6 +4711,48 @@ class Swarm:
                     f"[ApexSwarm · SWE-Fuzz Coverage] Uncovered-branch test ({cov_ratio * 100:.0f}% cov) exposed bug -> promoted sibling #{winner_i}.\n"
                 )
                 return candidates[winner_i]
+            # No sibling passed the V4V-verified bug-exposing test -> run 1 targeted Hedge ce_repair!
+            _rep_spec = bool(self.specialist_endpoint and self.specialist_model)
+            _rep_eff = self._specialist_effort() if _rep_spec else "medium"
+            rep_prompt = (
+                "The current Python implementation FAILED a verified specification test. Fix the root cause cleanly "
+                "without breaking any existing behavior, and output ONLY the complete runnable Python code.\n\n"
+                f"Failing test:\n```python\n{cov_suite[:1600]}\n```\n"
+                f"Error:\n{err_brief[:500]}\n\n"
+                f"Current implementation:\n```python\n{cand_src[:14000]}\n```"
+            )
+            rep_raw = await self.ask(
+                "ce_repair",
+                rep_prompt,
+                8192 if _rep_spec else 6144,
+                0 if _rep_eff == "none" else 768,
+                effort=_rep_eff,
+                use_specialist=_rep_spec,
+            )
+            rep_code = _sanitize_cand(extract_code_block(rep_raw, "python"))
+            if rep_code and rep_code != cand_src:
+                rep_ok_cov, _ = await check_detail(rep_code, cov_suite)
+                if rep_ok_cov:
+                    rep_vec, _, _ = await vector_timed(rep_code)
+                    _req_stdio = sum(vectors[cur_best_idx][-n_stdio:]) if n_stdio else 0
+                    _rep_stdio = sum(rep_vec[-n_stdio:]) if n_stdio else 0
+                    _hedge_ok = True
+                    if self.ce_bank.count() > 0:
+                        _hp, _ht, _ = await asyncio.to_thread(self.ce_bank.verify_sync, rep_code, timeout=4)
+                        _hedge_ok = (_hp == _ht)
+                    if rep_vec and rep_vec[0] and _rep_stdio >= _req_stdio and sum(rep_vec) >= sum(vectors[cur_best_idx]) and _hedge_ok:
+                        self.trace.append(
+                            dict(
+                                stage="swe_fuzz_ce_repair_promoted",
+                                coverage_ratio=cov_ratio,
+                                err_brief=err_brief[:160],
+                                used_specialist=_rep_spec,
+                            )
+                        )
+                        await self._progress(
+                            f"[ApexSwarm · SWE-Fuzz CE-Repair] Repaired exposed bug ({err_brief[:90]}) passing 100% of verified suites!\n"
+                        )
+                        return rep_code
             return None
 
         top_agree_idxs = [
@@ -4881,12 +4951,17 @@ class Swarm:
                     best_stdio_b = sum(vectors[best][-n_stdio:]) if n_stdio else 0
                     if trunc_flags[best] or (best_stdio_c, sum(best_cv)) > (best_stdio_b, sum(vectors[best])):
                         fuzz_pick = await _maybe_sound_brute_fuzz(best, extra_candidates=[best_child])
-                        return fuzz_pick if fuzz_pick is not None else best_child
+                        if fuzz_pick is not None:
+                            return fuzz_pick
+                        cov_pick = await _maybe_cov_guided_fuzz(best, candidate_override=best_child)
+                        return cov_pick if cov_pick is not None else best_child
                     if (best_stdio_c, sum(best_cv)) == (best_stdio_b, sum(vectors[best])) and best_child != candidates[best]:
                         fuzz_pick = await _maybe_sound_brute_fuzz(best, extra_candidates=[best_child])
                         if fuzz_pick is not None:
                             return fuzz_pick
-                        return await self.judge(candidates[best], best_child)
+                        judged = await self.judge(candidates[best], best_child)
+                        cov_pick = await _maybe_cov_guided_fuzz(best, candidate_override=judged)
+                        return cov_pick if cov_pick is not None else judged
 
         cov_pick = await _maybe_cov_guided_fuzz(best)
         if cov_pick is not None:

@@ -416,3 +416,126 @@ def test_t4_judgefolio1_weights_and_tool_subtraction():
     orig_by_name = {t["function"]["name"]: t for t in full_tools}
     for t in pruned:
         assert t == orig_by_name[t["function"]["name"]]
+
+
+def test_tool_swarm_bug_catcher_strictly_outranks_unverified_majority():
+    """Executable sandbox bug-catcher passes must strictly beat a 4-vote partial-fix majority."""
+    import asyncio
+    import json
+    from inkling_lab import tool_swarm
+
+    buggy_py = (
+        "class Box:\n"
+        "    def __init__(self, x=1):\n"
+        "        self.x = x or 1\n"
+        "    def double(self):\n"
+        "        return self.x + 1\n"
+    )
+    partial_edit = {
+        "path": "box.py",
+        "old_text": "        self.x = x or 1",
+        "new_text": "        self.x = 1 if x is None else x",
+    }
+    complete_edit = {
+        "path": "box.py",
+        "old_text": "        self.x = x or 1\n    def double(self):\n        return self.x + 1",
+        "new_text": "        self.x = 1 if x is None else x\n    def double(self):\n        return self.x * 2",
+    }
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "edit_file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"}},
+                    "required": ["path", "old_text", "new_text"],
+                },
+            },
+        }
+    ]
+    messages = [
+        {"role": "user", "content": "pytest failed on box.py:\n1) x=0 must not fall back to 1\n2) double() must return x*2"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"path": "box.py"})}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "read_file", "content": buggy_py},
+    ]
+
+    def _tc_resp(args_dict):
+        return {
+            "choices": [{
+                "finish_reason": "tool_calls",
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{"id": "call_e", "type": "function", "function": {"name": "edit_file", "arguments": json.dumps(args_dict)}}],
+                },
+            }],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 40, "total_tokens": 140},
+        }
+
+    class _Stats:
+        death_spiral_rescues = 0
+        invalid_tool_calls_rejected = 0
+
+    class _DummyProxy:
+        backend_model = "thinkingmachines/Inkling-2-Mini"
+        resolved_engine = "splash"
+        specialist_backend_url = "http://127.0.0.1:18962"
+        specialist_backend_model = "qwen38-27b-q4g64-dflash2"
+        stats = _Stats()
+        spec_called = 0
+
+        async def _backend_chat(self, req):
+            # Bug-catcher test request has no tools
+            if not req.get("tools"):
+                return {
+                    "choices": [{
+                        "finish_reason": "stop",
+                        "message": {"content": "```python\nassert Box(0).x == 0\nassert Box(3).double() == 6\n```"},
+                    }],
+                    "usage": {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70},
+                }
+            # All 4 primary lanes emit the partial 1/2 edit!
+            return _tc_resp(partial_edit)
+
+        async def _backend_specialist_chat(self, req):
+            self.spec_called += 1
+            if not req.get("tools"):
+                return {
+                    "choices": [{
+                        "finish_reason": "stop",
+                        "message": {"content": "```python\nassert Box(0).double() == 0\nassert Box(5).double() == 10\n```"},
+                    }],
+                    "usage": {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70},
+                }
+            # Orthogonal specialist nails both bugs in 1 shot!
+            return _tc_resp(complete_edit)
+
+    async def _noop_progress(_msg):
+        return None
+
+    proxy = _DummyProxy()
+    win_msg, win_fin, _usage = asyncio.run(
+        tool_swarm.run_tool_swarm(proxy, {"messages": messages, "tools": tools, "max_tokens": 2048}, lanes=4, on_progress=_noop_progress)
+    )
+    assert proxy.spec_called >= 1
+    assert win_fin == "tool_calls"
+    win_args = json.loads(win_msg["tool_calls"][0]["function"]["arguments"])
+    assert "self.x * 2" in win_args["new_text"], f"Expected sandbox-verified complete edit to beat 4-vote partial majority, got {win_args}"
+
+
+def test_apex_swarm_cortheon_code_commit_headroom_and_runtime_syntax_error_not_dropped():
+    """Code stages get >=4096 commit tokens and runtime parser SyntaxError is not mistaken for broken Python test."""
+    import re
+    from pathlib import Path
+
+    src = Path("/Users/gomezvd/next-lm_v1.0/ApexSwarm/scripts/apex_swarm.py").read_text(encoding="utf-8")
+    assert "_code_commit_stages" in src
+    assert "min(max(4096, eff_max_tok // 2), 6144)" in src
+    m = re.search(r'_struct_err_re = re\.compile\(\s*r"([^"]+)"\s*r"([^"]+)"\s*r"([^"]+)"', src)
+    assert m is not None
+    pat = re.compile(m.group(1) + m.group(2) + m.group(3), re.I)
+    assert not pat.search("SyntaxError: expected let, got ('kw', 'let')")
+    assert not pat.search("SyntaxError: unexpected character: '?' at position 35")
+    assert pat.search("SyntaxError: invalid syntax")
+    assert pat.search("NameError: name 'foo' is not defined")

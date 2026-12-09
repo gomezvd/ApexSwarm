@@ -154,10 +154,10 @@ async def run_tool_swarm(
             f"[ApexSwarm · Tier 1 Tool-Swarm] Launching {lanes} parallel lanes over Zero-Copy shared prefix...\n"
         )
 
-    # On Splash 1.7.3 use light sampling + low/medium efforts to avoid Inkling-2-Mini's greedy <think> loop,
-    # and quorum cancellation so 1 slow straggler never blocks a harness tool turn!
-    efforts = ["medium", "high", "medium", "high", "medium", "high"] if is_spiral else ["low", "medium", "low", "medium", "low", "medium", "low", "medium"]
-    budgets = [512, 768, 384, 768, 512, 640] if is_spiral else [256, 512, 192, 640, 384, 512, 256, 768]
+    # On Splash use light sampling + low/medium efforts on routine turns, but elevate to medium/high on
+    # death-spirals AND multi-requirement Python bugfix turns so low-budget partial patches do not dominate.
+    efforts = ["medium", "high", "medium", "high", "medium", "high"] if (is_spiral or is_py_bugfix_turn) else ["low", "medium", "low", "medium", "low", "medium", "low", "medium"]
+    budgets = [512, 768, 384, 1024, 512, 768] if (is_spiral or is_py_bugfix_turn) else [256, 512, 192, 640, 384, 512, 256, 768]
     is_splash = proxy.resolved_engine == "splash"
     is_clover = proxy.resolved_engine == "clover"
     temps = (0.4, 0.55, 0.65, 0.5, 0.6, 0.7) if is_clover else ((0.2, 0.35, 0.5, 0.25, 0.4, 0.55) if is_splash else (0.0, 0.2, 0.35, 0.15, 0.3, 0.45))
@@ -190,8 +190,8 @@ async def run_tool_swarm(
     _allow_early_tool_cons = (
         os.environ.get("APEX_TOOL_EARLY_CONSENSUS", "1").strip().lower() not in ("0", "false", "no")
         and lanes >= 3
-        # Assay Stop-and-Ship Guard (arXiv:2612.10099): never early-ship non-thinking Qwen partial patches on py bugfix
-        and not (is_py_bugfix_turn and is_qwen_primary)
+        # Assay Stop-and-Ship Guard (arXiv:2612.10099): never early-ship homogeneous partial patches on py bugfix turns
+        and not is_py_bugfix_turn
     )
     if _allow_early_tool_cons:
         def _extract_tool_sig(res: Any) -> tuple[bool, str | None]:
@@ -220,7 +220,33 @@ async def run_tool_swarm(
             grace_sec=10.0,
         )
     else:
+        _bugfix_spec_task = None
+        if (
+            is_py_bugfix_turn
+            and os.environ.get("APEX_TOOL_STATE_VERIFY", "1").strip().lower() not in ("0", "false", "no", "off")
+            and getattr(proxy, "specialist_backend_url", None)
+            and getattr(proxy, "specialist_backend_model", None)
+        ):
+            async def _one_bugfix_specialist():
+                spec_sub = dict(base_body)
+                spec_sub["model"] = proxy.specialist_backend_model
+                spec_sub["stream"] = False
+                spec_sub["max_tokens"] = min(max_tokens, 16384)
+                spec_sub["temperature"] = 0.15
+                spec_sub["reasoning_effort"] = "none"
+                try:
+                    return await proxy._backend_specialist_chat(spec_sub)
+                except Exception as exc:
+                    return {"_error": str(exc)}
+            _bugfix_spec_task = asyncio.create_task(_one_bugfix_specialist())
         raw_outs = await apex_swarm.gather_with_quorum([_one_lane(i) for i in range(lanes)], min_done=min_quorum, grace_sec=12.0)
+        if _bugfix_spec_task is not None:
+            try:
+                _spec_bugfix_res = await asyncio.wait_for(_bugfix_spec_task, timeout=25.0)
+                if isinstance(_spec_bugfix_res, dict) and "_error" not in _spec_bugfix_res:
+                    raw_outs = [*raw_outs, _spec_bugfix_res]
+            except Exception:
+                _bugfix_spec_task.cancel()
 
     # IMPORTANT: OpenAI `usage.prompt_tokens` MUST reflect 1-lane conversation context size (NOT N× summed across
     # parallel lanes!), otherwise coding harnesses (OMP, Pi, OpenCode) think the context window is full and trigger
@@ -230,6 +256,7 @@ async def run_tool_swarm(
     swarm_total_tokens = 0
     valid_candidates: list[tuple[dict[str, Any], str, float, str, int]] = []  # (msg, finish, bonus, sig, comp_tok)
     cand_patched_by_sig: dict[str, dict[str, str]] = {}
+    cand_atomic_edit_sigs: set[str] = set()
     cand_redundant_sigs: set[str] = set()
     edit_reject_diags: list[str] = []
     invalid_count = 0
@@ -287,12 +314,19 @@ async def run_tool_swarm(
                     )
                     return False
                 sb_bonus += 0.40
+        _edit_calls = [
+            tc for tc in tcs
+            if isinstance(tc, dict) and str(((tc.get("function") or {}).get("name")) or "").lower() in ("edit_file", "replace_file", "patch_file", "str_replace")
+        ]
+        _atomic_bonus = 0.35 if (e_patched and len(e_patched) == 1 and len(_edit_calls) == 1) else 0.0
         sig = _candidate_signature(msg)
         if e_patched:
             cand_patched_by_sig[sig] = e_patched
+            if _atomic_bonus > 0:
+                cand_atomic_edit_sigs.add(sig)
         if is_red:
             cand_redundant_sigs.add(sig)
-        valid_candidates.append((msg, fin, bonus + e_bon + sb_bonus + extra_bonus, sig, c_tok))
+        valid_candidates.append((msg, fin, bonus + e_bon + sb_bonus + _atomic_bonus + extra_bonus, sig, c_tok))
         return True
 
     for res in raw_outs:
@@ -341,7 +375,9 @@ async def run_tool_swarm(
         valid_candidates = [c for c in valid_candidates if c[3] not in cand_redundant_sigs]
 
     # Bug-catcher sandbox verification on Python bugfix turns (>=1 valid patched .py candidate!):
-    # Catches homogeneous false-accept partial fixes (Assay 2612.10099) even when all fast lanes agree on a 1/3 patch!
+    # Catches homogeneous false-accept partial fixes (Assay 2612.10099) using up to 2 orthogonal test suites,
+    # and enforces executable ground-truth priority so unverified vote counts never outrank sandbox-verified fixes.
+    bug_catcher_passed_by_sig: dict[str, int] = {}
     distinct_py_sigs = [s for s in dict.fromkeys(c[3] for c in valid_candidates) if s in cand_patched_by_sig]
     if (
         is_py_bugfix_turn
@@ -351,92 +387,153 @@ async def run_tool_swarm(
         target_path = next((p for p in loaded_files if p.lower().endswith(".py")), "")
         if target_path and all(target_path in cand_patched_by_sig.get(s, {}) for s in distinct_py_sigs):
             orig_src = loaded_files[target_path]
-            test_req = {
+            _bug_req_prompt = (
+                f"User bug requirements:\n{_last_user_text(messages)[:1800]}\n\n"
+                f"Original buggy `{target_path}`:\n```python\n{orig_src[:3200]}\n```\n"
+                "Write a COMPACT standalone Python 3 assert script (<= 30 lines, no comments, no prose, code only) "
+                "verifying EVERY SINGLE numbered/listed bug requirement independently with deterministic clocks/inputs:"
+            )
+            test_req_prim = {
                 "model": proxy.backend_model,
                 "messages": [
                     {
                         "role": "system",
                         "content": "Return ONLY a concise standalone Python 3 assert script (no external libs, "
-                        "no prose) that tests EVERY bug requirement stated by the user against the code already defined in globals().",
+                        "no prose) that independently asserts EVERY single bug requirement stated by the user "
+                        "against the classes/functions already defined in globals().",
                     },
-                    {
-                        "role": "user",
-                        "content": f"User bug requirements:\n{_last_user_text(messages)[:1600]}\n\nOriginal buggy `{target_path}`:\n```python\n{orig_src[:3000]}\n```\nWrite concise asserts verifying all listed fixes:",
-                    },
+                    {"role": "user", "content": _bug_req_prompt},
                 ],
-                "max_tokens": 768,
+                "max_tokens": 3072,
                 "temperature": 0.0,
                 "stream": False,
             }
             if is_qwen_primary:
-                test_req["chat_template_kwargs"] = {"enable_thinking": False}
+                test_req_prim["chat_template_kwargs"] = {"enable_thinking": False}
             else:
-                test_req["reasoning_effort"] = "low"
-                test_req["thinking_token_budget"] = 256
+                test_req_prim["reasoning_effort"] = "minimal"
+                test_req_prim["thinking_token_budget"] = 192
+
+            test_jobs = [proxy._backend_chat(test_req_prim)]
+            _has_spec = bool(getattr(proxy, "specialist_backend_url", None) and getattr(proxy, "specialist_backend_model", None))
+            if _has_spec:
+                test_req_spec = {
+                    "model": proxy.specialist_backend_model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "Return ONLY a concise standalone Python 3 assert script (no external libs, "
+                            "no prose) testing EVERY numbered/listed bug requirement plus boundary edge cases "
+                            "against the code already defined in globals().",
+                        },
+                        {"role": "user", "content": _bug_req_prompt},
+                    ],
+                    "max_tokens": 3072,
+                    "temperature": 0.1,
+                    "reasoning_effort": "none",
+                    "stream": False,
+                }
+                test_jobs.append(proxy._backend_specialist_chat(test_req_spec))
             try:
-                t_out = await proxy._backend_chat(test_req)
-                t_raw = ((t_out.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-                t_code = extract_code_block(t_raw, "python") or t_raw.strip()
-                if t_code and "assert" in t_code:
+                t_outs = await asyncio.gather(*test_jobs, return_exceptions=True)
+                valid_bug_suites: list[str] = []
+                for t_out in t_outs:
+                    if not isinstance(t_out, dict):
+                        continue
+                    t_raw = ((t_out.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                    t_code = extract_code_block(t_raw, "python") or t_raw.strip()
+                    if not t_code or "assert" not in t_code or t_code in valid_bug_suites:
+                        continue
+                    try:
+                        compile(t_code, "<bug_catcher>", "exec")
+                    except SyntaxError:
+                        continue
                     orig_proc = await asyncio.to_thread(
                         apex_sandbox.execute, orig_src + "\n\n" + t_code, node=None, timeout=4
                     )
                     if orig_proc.returncode != 0:
-                        pass_bonus_by_sig: dict[str, float] = {}
-                        first_fail_err = ""
-                        for s in distinct_py_sigs[:4]:
+                        valid_bug_suites.append(t_code)
+
+                if valid_bug_suites:
+                    first_fail_err = ""
+                    first_fail_suite = valid_bug_suites[0]
+                    for s in distinct_py_sigs[:6]:
+                        passed_n = 0
+                        for suite_src in valid_bug_suites:
                             p_proc = await asyncio.to_thread(
-                                apex_sandbox.execute, cand_patched_by_sig[s][target_path] + "\n\n" + t_code, node=None, timeout=4
+                                apex_sandbox.execute, cand_patched_by_sig[s][target_path] + "\n\n" + suite_src, node=None, timeout=4
                             )
                             if p_proc.returncode == 0:
-                                pass_bonus_by_sig[s] = 2.5
+                                passed_n += 1
                             elif not first_fail_err:
                                 first_fail_err = (p_proc.stderr or p_proc.stdout or "assertion failed").strip()[-400:]
-                        # If EVERY current patch failed the verified bug-catcher test, run 1 targeted sandbox-feedback repair!
-                        if not pass_bonus_by_sig and first_fail_err:
-                            rep_sub = dict(base_body)
-                            rep_sub["model"] = proxy.backend_model
-                            rep_sub["stream"] = False
-                            rep_sub["max_tokens"] = min(max_tokens, 16384)
-                            rep_sub["temperature"] = 0.15
-                            rep_note = (
-                                f"[STATE-VS-SOURCE SANDBOX FEEDBACK] Your previous partial edit to `{target_path}` FAILED "
-                                f"the bug-verification tests:\n```python\n{t_code[:1200]}\n```\n"
-                                f"Error:\n{first_fail_err}\n"
-                                "Emit ONE complete `edit_file` call replacing the relevant block of the ORIGINAL file "
-                                "loaded above so that ALL numbered bug requirements pass simultaneously."
-                            )
-                            rep_sub["messages"] = [*list(rep_sub.get("messages") or []), {"role": "user", "content": rep_note}]
-                            if is_qwen_primary:
-                                rep_sub["chat_template_kwargs"] = {"enable_thinking": False}
-                            else:
-                                rep_sub["reasoning_effort"] = "high"
-                                rep_sub["thinking_token_budget"] = 1024
-                            try:
-                                rep_out = await proxy._backend_chat(rep_sub)
+                                first_fail_suite = suite_src
+                        bug_catcher_passed_by_sig[s] = passed_n
+
+                    best_passed = max(bug_catcher_passed_by_sig.values(), default=0)
+                    # If NO current patch passed ALL verified bug-catcher suites, run 1 targeted sandbox-feedback repair!
+                    if best_passed < len(valid_bug_suites) and first_fail_err:
+                        rep_sub = dict(base_body)
+                        rep_sub["stream"] = False
+                        rep_sub["max_tokens"] = min(max_tokens, 16384)
+                        rep_sub["temperature"] = 0.15
+                        rep_note = (
+                            f"[STATE-VS-SOURCE SANDBOX FEEDBACK] Previous partial edit(s) to `{target_path}` FAILED "
+                            f"the bug-verification tests:\n```python\n{first_fail_suite[:1400]}\n```\n"
+                            f"Error:\n{first_fail_err}\n"
+                            "Emit ONE complete `edit_file` call replacing the relevant block of the ORIGINAL file "
+                            "loaded above so that ALL numbered bug requirements pass simultaneously."
+                        )
+                        rep_sub["messages"] = [*list(rep_sub.get("messages") or []), {"role": "user", "content": rep_note}]
+                        rep_jobs = []
+                        if _has_spec:
+                            spec_rep = dict(rep_sub)
+                            spec_rep["reasoning_effort"] = "none"
+                            rep_jobs.append(proxy._backend_specialist_chat(spec_rep))
+                        prim_rep = dict(rep_sub)
+                        prim_rep["model"] = proxy.backend_model
+                        if is_qwen_primary:
+                            prim_rep["chat_template_kwargs"] = {"enable_thinking": False}
+                        else:
+                            prim_rep["reasoning_effort"] = "high"
+                            prim_rep["thinking_token_budget"] = 1024
+                        rep_jobs.append(proxy._backend_chat(prim_rep))
+                        try:
+                            rep_outs = await asyncio.gather(*rep_jobs, return_exceptions=True)
+                            for rep_out in rep_outs:
+                                if not isinstance(rep_out, dict):
+                                    continue
                                 added = await _eval_and_append_candidate(rep_out, extra_bonus=0.50)
                                 if added:
                                     rep_sig = valid_candidates[-1][3]
                                     rep_patched = cand_patched_by_sig.get(rep_sig, {}).get(target_path)
                                     if rep_patched:
-                                        r_proc = await asyncio.to_thread(
-                                            apex_sandbox.execute, rep_patched + "\n\n" + t_code, node=None, timeout=4
-                                        )
-                                        if r_proc.returncode == 0:
-                                            pass_bonus_by_sig[rep_sig] = 3.0
-                                            await on_progress(
-                                                "[ApexSwarm · State-vs-Source Sandbox] Feedback-guided repair passed bug-catcher tests!\n"
+                                        r_passed = 0
+                                        for suite_src in valid_bug_suites:
+                                            r_proc = await asyncio.to_thread(
+                                                apex_sandbox.execute, rep_patched + "\n\n" + suite_src, node=None, timeout=4
                                             )
-                            except Exception:
-                                pass
-                        if pass_bonus_by_sig:
-                            valid_candidates = [
-                                (m, f, b + pass_bonus_by_sig.get(s, 0.0), s, ct)
-                                for (m, f, b, s, ct) in valid_candidates
-                            ]
-                            await on_progress(
-                                f"[ApexSwarm · State-vs-Source Sandbox] Bug-catcher test verified {len(pass_bonus_by_sig)}/{len(distinct_py_sigs)} candidate patch(es).\n"
-                            )
+                                            if r_proc.returncode == 0:
+                                                r_passed += 1
+                                        bug_catcher_passed_by_sig[rep_sig] = max(
+                                            bug_catcher_passed_by_sig.get(rep_sig, 0), r_passed
+                                        )
+                                        if r_passed == len(valid_bug_suites):
+                                            await on_progress(
+                                                "[ApexSwarm · State-vs-Source Sandbox] Feedback-guided repair passed all bug-catcher tests!\n"
+                                            )
+                        except Exception:
+                            pass
+
+                    if any(v > 0 for v in bug_catcher_passed_by_sig.values()):
+                        valid_candidates = [
+                            (m, f, b + 3.0 * float(bug_catcher_passed_by_sig.get(s, 0)), s, ct)
+                            for (m, f, b, s, ct) in valid_candidates
+                        ]
+                        _n_pass_any = sum(1 for v in bug_catcher_passed_by_sig.values() if v > 0)
+                        await on_progress(
+                            f"[ApexSwarm · State-vs-Source Sandbox] Bug-catcher verified {_n_pass_any}/{len(bug_catcher_passed_by_sig)} candidate patch(es) across {len(valid_bug_suites)} suite(s).\n"
+                        )
             except Exception:
                 pass
 
@@ -495,11 +592,23 @@ async def run_tool_swarm(
 
     ranked_sigs = sorted(
         best_by_sig.keys(),
-        key=lambda s: (sig_counts[s] + best_by_sig[s][2], sig_counts[s]),
+        key=lambda s: (bug_catcher_passed_by_sig.get(s, 0), sig_counts[s] + best_by_sig[s][2], sig_counts[s]),
         reverse=True,
     )
     top_sig = ranked_sigs[0]
-    if len(ranked_sigs) == 1 or sig_counts[top_sig] >= sig_counts[ranked_sigs[1]] + 2:
+    _top_bc_strict_win = (
+        len(ranked_sigs) >= 2
+        and (
+            bug_catcher_passed_by_sig.get(top_sig, 0) > bug_catcher_passed_by_sig.get(ranked_sigs[1], 0)
+            or (
+                bug_catcher_passed_by_sig.get(top_sig, 0) >= 1
+                and bug_catcher_passed_by_sig.get(top_sig, 0) == bug_catcher_passed_by_sig.get(ranked_sigs[1], 0)
+                and top_sig in cand_atomic_edit_sigs
+                and ranked_sigs[1] not in cand_atomic_edit_sigs
+            )
+        )
+    )
+    if len(ranked_sigs) == 1 or _top_bc_strict_win or sig_counts[top_sig] >= sig_counts[ranked_sigs[1]] + 2:
         win_msg, win_fin, _, win_ctok = best_by_sig[top_sig]
         await on_progress(
             f"[ApexSwarm · Tier 1] Clear consensus ({sig_counts[top_sig]}/{len(valid_candidates)} votes); emitting verified action.\n"

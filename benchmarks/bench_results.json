@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-08T23:05:00+01:00",
+  "updated_at": "2026-12-09T03:09:47+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -7596,6 +7596,228 @@
             "pts": 30.0,
             "max": 30.0,
             "sec": 122.97,
+            "notes": "complete_html, smoke_ok(bonus=1.0), controls=5"
+          }
+        }
+      }
+    },
+    {
+      "id": "2026-12-08_win11-blackwell-16gb_strata-inkling-sq10_16l",
+      "date": "2026-12-08",
+      "timestamp": "2026-12-08T23:30:00+01:00",
+      "machine": {
+        "id": "win11-rtxpro4000-blackwell-16gb",
+        "hostname": "windows11-blackwell-laptop",
+        "chip": "Intel Core Ultra 24c + NVIDIA RTX PRO 4000 Blackwell Laptop (16 GB VRAM, sm_120, CUDA 13.2)",
+        "ram_gb": 64,
+        "gpu_features": "CUDA 13.2 sm120_tc=1 Driver 596.71"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.1-win-blackwell",
+        "git_commit": "f812926",
+        "engine": "strata-inkling 0.1.71 (CUDA 13, DFlash 2 ON @ 16L, kv=k8v4)",
+        "quantization": "SQ-10.strata (9.75 GiB, 100% VRAM)"
+      },
+      "suite": {
+        "id": "engine_scaling_windows_blackwell",
+        "profile": "16L_dflash2_sm120",
+        "tasks_count": 4
+      },
+      "label": "Inkling-2-Mini-SQ-10.strata (Strata 0.1.71 CUDA 13 · Blackwell 16GB)",
+      "metrics": {
+        "decode_tok_s_1l": 83.2,
+        "prefill_ppts_1l": 2379.0,
+        "decode_tok_s_4l": 159.4,
+        "decode_tok_s_8l": 234.0,
+        "decode_tok_s_16l": 324.2,
+        "vram_used_gib": 13.6,
+        "vram_free_gib": 2.7,
+        "hard7_iq_ref_pct": 61.5
+      }
+    },
+    {
+      "id": "2026-12-08_win11-blackwell-16gb_strata-inkling-sqv2-20_16l",
+      "date": "2026-12-08",
+      "timestamp": "2026-12-08T23:35:00+01:00",
+      "machine": {
+        "id": "win11-rtxpro4000-blackwell-16gb",
+        "hostname": "windows11-blackwell-laptop",
+        "chip": "Intel Core Ultra 24c + NVIDIA RTX PRO 4000 Blackwell Laptop (16 GB VRAM, sm_120, CUDA 13.2)",
+        "ram_gb": 64,
+        "gpu_features": "CUDA 13.2 sm120_tc=1 Driver 596.71"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.1-win-blackwell",
+        "git_commit": "f812926",
+        "engine": "strata-inkling 0.1.71 (InkHybrid VRAM+24c RAM, DFlash 2 ON @ 16L)",
+        "quantization": "SQv2-20.strata (18.04 GiB, 1414 experts VRAM + RAM)"
+      },
+      "suite": {
+        "id": "engine_scaling_windows_blackwell",
+        "profile": "16L_hybrid_dflash2_sm120",
+        "tasks_count": 4
+      },
+      "label": "Inkling-2-Mini-SQv2-20.strata (Strata 0.1.71 InkHybrid · Blackwell 16GB)",
+      "metrics": {
+        "decode_tok_s_1l": 57.1,
+        "prefill_ppts_1l": 638.0,
+        "decode_tok_s_4l": 79.5,
+        "decode_tok_s_8l": 102.2,
+        "decode_tok_s_16l": 118.9,
+        "vram_used_gib": 13.7,
+        "vram_free_gib": 2.6,
+        "hard7_iq_ref_pct": 93.3
+      }
+    },
+    {
+      "id": "2026-12-08_win11-blackwell-16gb_strata-qwen4-xswap",
+      "date": "2026-12-08",
+      "timestamp": "2026-12-08T23:40:00+01:00",
+      "machine": {
+        "id": "win11-rtxpro4000-blackwell-16gb",
+        "hostname": "windows11-blackwell-laptop",
+        "chip": "Intel Core Ultra 24c + NVIDIA RTX PRO 4000 Blackwell Laptop (16 GB VRAM, sm_120, CUDA 13.2)",
+        "ram_gb": 64,
+        "gpu_features": "CUDA 13.2 sm120_tc=1 Driver 596.71"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.1-win-blackwell",
+        "git_commit": "f812926",
+        "engine": "Strata 0.2.29 (strata-q4-lite 0.1.77 CUDA 13 + strata-control 0.1.78 /v1/unload)",
+        "quantization": "Qwen4-35B-A3B Compact.strata + PLE-Q4 RAM + MTP + Vision + --lazy Inkling SQv2-20"
+      },
+      "suite": {
+        "id": "qwen4_xswap_windows_blackwell",
+        "profile": "qwen4_xswap_16gb",
+        "tasks_count": 4
+      },
+      "label": "Qwen4-35B-A3B Compact + qwen4_xswap (Strata 0.2.29 · Blackwell 16GB)",
+      "metrics": {
+        "decode_tok_s_1l": 141.7,
+        "prefill_ppts_1l": 163.2,
+        "mtp_accept_pct": 76.5,
+        "qwen4_vram_mib": 14228,
+        "unload_sec": 1.81,
+        "unload_vram_mib": 0,
+        "lazy_inkling_reload_sec": 21.4,
+        "inkling_vram_mib": 13708
+      }
+    },
+    {
+      "record_id": "realwork_m5max-128gb-tb_apexswarm-v5-4-rd2612-default-triad-splash-1-7-8-statetier-ttc-m5-max-12",
+      "date": "2026-12-09",
+      "timestamp": "2026-12-09 00:12:05",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.0 / v5.4-rd2612",
+        "git_commit": "f812926",
+        "engine": "ApexSwarm Hybrid/Council"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.4-rd2612 Default Triad (Splash 1.7.8 + StateTier + TTC, M5 Max 128GB)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "real-work-v1",
+        "profile": "full",
+        "scope": "4-daily-workflows",
+        "tasks_count": 4,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 90.0,
+        "max_score": 100.0,
+        "wall_sec": 215.67,
+        "subtasks": {
+          "R4_fast_dev_turn": {
+            "pts": 15.0,
+            "max": 15.0,
+            "sec": 1.26,
+            "notes": "dt=1.26s"
+          },
+          "R2_tool_bugfix": {
+            "pts": 20.0,
+            "max": 30.0,
+            "sec": 25.36,
+            "notes": "schema+match_ok, unit=1/3"
+          },
+          "R3_arch_synthesis_es": {
+            "pts": 25.0,
+            "max": 25.0,
+            "sec": 153.42,
+            "notes": "checks=5/5, ttr=0.83, chars=6979"
+          },
+          "R1_webapp_orbital_sim": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 35.49,
+            "notes": "complete_html, smoke_ok(bonus=1.0), controls=5"
+          }
+        }
+      }
+    },
+    {
+      "record_id": "realwork_m5max-128gb-tb_apexswarm-v5-4-rd2612d-default-triad-splash-1-7-8-statetier-full-fixes-m",
+      "date": "2026-12-09",
+      "timestamp": "2026-12-09 01:36:34",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.0 / v5.4-rd2612d",
+        "git_commit": "f812926",
+        "engine": "ApexSwarm Hybrid/Council"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.4-rd2612d Default Triad (Splash 1.7.8 + StateTier + Full Fixes, M5 Max 128GB)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "real-work-v1",
+        "profile": "full",
+        "scope": "4-daily-workflows",
+        "tasks_count": 4,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 100.0,
+        "max_score": 100.0,
+        "wall_sec": 250.65,
+        "subtasks": {
+          "R4_fast_dev_turn": {
+            "pts": 15.0,
+            "max": 15.0,
+            "sec": 1.64,
+            "notes": "dt=1.64s"
+          },
+          "R2_tool_bugfix": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 94.45,
+            "notes": "schema+match_ok, unit=3/3"
+          },
+          "R3_arch_synthesis_es": {
+            "pts": 25.0,
+            "max": 25.0,
+            "sec": 124.12,
+            "notes": "checks=5/5, ttr=0.64, chars=5711"
+          },
+          "R1_webapp_orbital_sim": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 30.31,
             "notes": "complete_html, smoke_ok(bonus=1.0), controls=5"
           }
         }

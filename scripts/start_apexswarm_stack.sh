@@ -316,7 +316,7 @@ if [[ "$ENGINE" == "splash" || "$ENGINE" == "hybrid" ]]; then
       MMPROJ_ARGS=(--mmproj "$MMPROJ_FILE")
     fi
     STRICT_THINK_ARGS=()
-    if [[ "${APEX_SPLASH_STRICT_THINKING:-1}" != "0" && ( "$SPLASH_VER" == 1.7.<8-> || "$SPLASH_VER" == 1.<8->.* || "$SPLASH_VER" == <2->.* ) ]]; then
+    if [[ "${APEX_SPLASH_STRICT_THINKING:-0}" != "0" && ( "$SPLASH_VER" == 1.7.<8-> || "$SPLASH_VER" == 1.<8->.* || "$SPLASH_VER" == <2->.* ) ]]; then
       STRICT_THINK_ARGS=(--strict-thinking)
     fi
     (
@@ -935,7 +935,7 @@ if [[ "$ENGINE" == "option2" || "$ENGINE" == "tensorfold_dual" || "$ENGINE" == "
         fi
       fi
       INK_STRICT_ARGS=()
-      if [[ "${APEX_SPLASH_STRICT_THINKING:-1}" != "0" && ( "$SPLASH_VER" == 1.7.<8-> || "$SPLASH_VER" == 1.<8->.* || "$SPLASH_VER" == <2->.* ) ]]; then
+      if [[ "${APEX_SPLASH_STRICT_THINKING:-0}" != "0" && ( "$SPLASH_VER" == 1.7.<8-> || "$SPLASH_VER" == 1.<8->.* || "$SPLASH_VER" == <2->.* ) ]]; then
         INK_STRICT_ARGS=(--strict-thinking)
       fi
       print -r -- "[stack] Starting Splash ${SPLASH_VER} (${CPU_BRAND} · ${TF_PAR}L · ctx=${TF_CTX} · DFlash2 + Vision${INK_STRICT_ARGS:+ · strict-thinking}) on :$BACKEND_PORT..."
@@ -1346,7 +1346,7 @@ if [[ "$ENGINE" == "qwen4" || "$ENGINE" == "qwen4_xswap" ]]; then
     INK_SPEC_CTX="${APEX_SPECIALIST_MAX_CONTEXT:-49152}"
     INK_SPEC_DRAFT="$(ls -d "$HOME"/.cache/huggingface/hub/models--incoai--Inkling-2-Mini-DFlash2/snapshots/* 2>/dev/null | tail -n 1 || true)"
     INK_SPEC_STRICT_ARGS=()
-    if [[ "${APEX_SPLASH_STRICT_THINKING:-1}" != "0" && ( "$SPLASH_INK_VER" == 1.7.<8-> || "$SPLASH_INK_VER" == 1.<8->.* || "$SPLASH_INK_VER" == <2->.* ) ]]; then
+    if [[ "${APEX_SPLASH_STRICT_THINKING:-0}" != "0" && ( "$SPLASH_INK_VER" == 1.7.<8-> || "$SPLASH_INK_VER" == 1.<8->.* || "$SPLASH_INK_VER" == <2->.* ) ]]; then
       INK_SPEC_STRICT_ARGS=(--strict-thinking)
     fi
     if ! curl -fsS -m 2 "http://127.0.0.1:$SPEC_PORT/v1/models" 2>/dev/null | grep -q "Inkling-2-Mini"; then
