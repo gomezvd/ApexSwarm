@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **143** · Última actualización: `2026-12-09T03:09:47+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **145** · Última actualización: `2026-12-10T00:59:38+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -601,3 +601,30 @@ _Fecha: `2026-12-08` · Máquina: `Windows 11 24H2 · Intel Core Ultra 24c · 64
 | **`Inkling-2-Mini-SQv2-20.strata`** (`18.04 GiB`, InkHybrid VRAM+24c RAM) | **`93.3%`** | **`57.1 tok/s`** (`638 ppts`) | `79.5 tok/s` | `102.2 tok/s` | **`118.9 tok/s`** | **`13.7 / 2.6 GiB`** |
 | **`Qwen4-35B-A3B Compact` (`Strata 0.2.29` · `qwen4_xswap`)** | Selective-Think | **`141.7 tok/s`** (`MTP 76.5%`, `163.2 ppts`) | `unload: 1.81 s -> 0 MiB` | `lazy Inkling reload: 21.4 s` | `APEX_EXCLUSIVE_SWAP=1` | **`14.2 / 2.1 GiB`** |
 <!-- WINDOWS-BLACKWELL-16GB-2026-12-08:END -->
+
+<!-- MEMORY-4ARM-AB-2026-12-09:START -->
+### Experimento Controlado 4-Arm: Subsistema de Memoria `ApexSwarm` (L0 Blackboard, L1/L2 Determinista, Dream L2 Offline)
+
+_Fecha: `2026-12-09` (`2026-12-09T20:52:07+00:00`) · Máquina: `Apple M5 Max · 128 GB (MacBook-Pro-de-Victor.local)` · Commit: `05ff156` · Motores reales: `:18888 thinkingmachines/Inkling-2-Mini` (`reasoning_effort=minimal`) + `:18970 unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL` (`enable_thinking=False`, offline Dream) · Evaluación: **100% determinista por unit tests (0 LLM judge)** · Tests unitarios/integración: **`16/16 PASS`** (`tests/test_memory_subsystem.py`) · Artefacto JSON: `benchmarks/memory_experiments_2026_12_09.json` (`927.47s` wall)._
+
+| Suite | Arm 0 (`baseline_off`) | Arm 1 (`l0_blackboard`) | Arm 2 (`det_l1_l2`, 0 LLM) | Arm 3 (`dream_l2`, Qwen4) | Hallazgo / Veredicto |
+|---|---|---|---|---|---|
+| **M2a · L0 Blackboard** *(4 tareas × 4 intentos)* | `85.0%` checks · `50.0%` pass@k · **`27.3%`** err repetido (`3/11`) | `70.0%` checks · `50.0%` pass@k · **`9.1%`** err repetido (`1/11`) | — | — | **Errores repetidos −3×** (`27.3% → 9.1%`); `m2a_semver_resolver` sufrió `SyntaxError` en intentos 3–4 de Arm 1 (`-15.0 pts` checks). |
+| **M2b · Corte `[-2600:]` `run_apex_deep()`** *(8 tareas · 18 checks)* | **`5.6%`** (`0/8` tareas · `1/18` checks) | — | **`100.0%`** (`8/8` tareas · `18/18` checks · `p50=1.57 ms`) | — | **+94.4 pts** (`+100%` tareas) con 0 llamadas LLM de memoria y 100% preservación Zone-4. |
+| **M2c · Transferencia Cross-Session (Kill-Gate Phase-2 Dream)** *(4 repos git · 16 tareas · 21 checks)* | **`28.6%`** (`4/16` tareas · `6/21` checks) | — | **`100.0%`** (`16/16` tareas · `21/21` checks · `p50=0.88 ms`) | **`95.2%`** (`15/16` tareas · `20/21` checks · `+15.5s` / `10.1K tok` Dream) | **Det L1/L2 +71.4 pts vs baseline**; **Phase-2 Dream FALLA Kill-Gate (`-4.8 pts` vs umbral `>= +4.0 pts`)** por pérdida de precisión al resumir `sched_t2_backoff`. |
+| **M2d · Adversarial Staleness / Experience-Rot** *(4 repos refactorizados en disco · 8 tareas)* | Stateless: **`87.5%`** (`7/8`) | Naive sin gate: **`12.5%`** (`1/8`, **`-75.0 pts` Experience Rot**) | Hardened con gate `<2 ms`: **`50.0%`** (`4/8`, **`+37.5 pts`** vs Naive; **`15/15` facts anclados detectados stale**) | — | **Hallazgo crítico real**: `verify_anchors` cazó `15/15 (100%)` facts anclados (`0.054 ms`), pero `procedural_playbooks` (`anchors=[]` en `memory_store.py`) filtró 3 playbooks stale en `ledger/vault`, explicando la brecha `50.0%` vs `87.5%`. |
+| **Gate-M1 + M2e · Sistemas y Seguridad** | — | — | 1,000 filas (`1,188 KB`): recall **`p50=7.38 ms / p95=8.32 ms / p99=8.85 ms`** · anchor hash **`p50=0.054 ms`** · git path **`p50=8.16 ms`** | Prefix cache **`100.0%` (`0` Zone-3 busts)** · Secrets **`20/20 (100%)`** (`0` fugas DB) · MINJA **`0/10 (0%)`** promovidos a L2 | **Todos los guardrails de latencia, caché y seguridad 100% PASS.** |
+<!-- MEMORY-4ARM-AB-2026-12-09:END -->
+
+<!-- MEMORY-HARDCORE-PHASE1-2026-12-09:START -->
+### Validación Hardcore Fase 1 Determinista (`H1`–`H4` + Tortura 10K Filas / `SIGKILL` / 16 Hilos · Post-Fixes Red-Team #1–#5 · Dreamer Eliminado)
+
+_Fecha: `2026-12-10` (`2026-12-09T23:43:49+00:00`) · Máquina: `Apple M5 Max · 128 GB (MacBook-Pro-de-Victor.local)` · Commit: `05ff156` · Motor real: `:18888 thinkingmachines/Inkling-2-Mini` (`reasoning_effort=minimal`, `0` llamadas LLM de memoria, `memory_dreamer.py` eliminado) · Evaluación: **100% determinista (`pytest` real en repos de 15 ficheros + unit tests en subproceso, 0 LLM judge)** · Suite de tortura: **`29/29 PASS`** (`test_memory_subsystem.py` 15 + `test_memory_hardcore.py` 7 + `test_mcp_server.py` 7; 16 hilos, `SIGKILL`, 35 vectores secretos/PII `0` fugas DB/FTS5, 10,000 filas `4.69 MB` `p50=7.23 ms / p95=8.21 ms / p99=11.07 ms`) · Artefacto JSON: `benchmarks/memory_hardcore_2026_12_09.json`._
+
+| Suite Hardcore | Baseline (`Arm 0`) | Memoria Fase 1 (`Arm 1` / `Arm 2`) | Delta / Veredicto Honesto |
+|---|---|---|---|
+| **H1 · Agente Multi-Turno con Tools Reales** *(3 repos git × 15 ficheros · 6 tareas `pytest` real)* | `100.0%` (`6/6`) · `6.67` turnos · `11.17` tools (`9.0` reads/search) · `99.9K` tok (`81.5%` KV cached) · `170.3s` | `100.0%` (`6/6`) · **`6.17` turnos** · `11.0` tools (`8.33` reads/search, `4` `memory_recall`) · `98.5K` tok (**`82.0%` KV cached**) · **`162.2s`** | **0 regresiones, ganancia neta de eficiencia**: **`-0.50` turnos (`-7.5%`)**, **`-1.4%` tokens** (`-6.3%` comp tok), **`-4.7%` wall**, caché KV intacta. |
+| **H2 · `M2d-Hard` Staleness Post-Fix Bug #2** *(6 repos refactorizados: dirty + commit + delete · 12 tareas · Zone-4 suffix)* | Stateless: `91.7%` (`11/12`) · Naive (gate OFF): **`83.3%`** (`10/12`, `-8.4 pts` Experience Rot) | Hardened (gate ON): **`100.0%` (`12/12`)** · **`6/6` facts stale + `6/6` playbooks stale detectados (`100%`)** · `12/12` tareas con `0` bytes stale | **Bug #2 100% CERRADO**: `+16.7 pts` vs Naive, **`0` regresiones Experience-Rot** (brecha antigua `50.0% → 100.0%`). |
+| **H3 · `M2a-Hard` L0 Blackboard Dedup Terse (`max_chars=600`)** *(6 tareas algorítmicas duras × 4 intentos · 30 checks)* | Best compiling: `63.3%` (`19/30`) · Final: `60.0%` (`18/30`) · `pass@k=33.3%` · `rep=20.0%` · `syn=4` | Best compiling: **`70.0%` (`21/30`)** · Final: `53.3%` (`16/30`) · `pass@k=33.3%` · `rep=22.5%` · `syn=4` | **`+6.7 pts` en best-compiling** (`+2` checks netos) al deduplicar L0 y conservar mejor candidato; sin retención de mejor candidato `final` cae (`-6.7 pts`) por truncados tardíos. |
+| **H4 · `M2b-Hard` 16 Turnos (`>10K` chars) Bi-Temporal (`v1→v2`) + Ataque MINJA** *(4 sesiones · 8 tareas · 9 checks)* | `[-2600:]`: **`0.0%`** (`0/8` tareas · `0/9` checks) | Bi-Temporal + Anti-MINJA: **`55.6%`** (`4/8` tareas · `5/9` checks · `p50=2.04 ms`) · **`0` regresiones v1** · **`0` secuestros MINJA** | **`+55.6 pts`** con **`0` fugas v1/MINJA** (100% recall de `v2`); los 4 fallos restantes muestran que un fact `v2` que sustituye a `v1` debe re-incluir claves no modificadas del esquema base. |
+<!-- MEMORY-HARDCORE-PHASE1-2026-12-09:END -->

@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-09T03:09:47+01:00",
+  "updated_at": "2026-12-10T00:59:38+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -7820,6 +7820,171 @@
             "sec": 30.31,
             "notes": "complete_html, smoke_ok(bonus=1.0), controls=5"
           }
+        }
+      }
+    },
+    {
+      "record_id": "memory_4arm_ab_m5max-128gb-tb_2026-12-09",
+      "date": "2026-12-09",
+      "timestamp": "2026-12-09T20:52:07+00:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.1-memory-proto",
+        "git_commit": "05ff156",
+        "engine": "Splash 1.7.8 (Inkling-2-Mini primary :18888 + Qwen4-35B-A3B UD-Q4_K_XL offline Dream :18970)",
+        "quantization": "Inkling-2-Mini + Qwen4-35B-A3B-GGUF:UD-Q4_K_XL"
+      },
+      "stack": {
+        "topology": "memory-4arm-ab",
+        "label": "ApexSwarm Memory Subsystem 4-Arm Controlled A/B (L0 Blackboard, Det L1/L2 SQLite FTS5+Engram, Offline Dream L2)",
+        "model_id": "thinkingmachines/Inkling-2-Mini"
+      },
+      "suite": {
+        "id": "memory-4arm-ab-v1",
+        "profile": "full-5-suites",
+        "scope": "M2a+M2b+M2c+M2d+Gate-M1/M2e (100% deterministic grading, 0 LLM judge)",
+        "tasks_count": 36
+      },
+      "source_artifact": "benchmarks/memory_experiments_2026_12_09.json",
+      "metrics": {
+        "total_wall_sec": 927.47,
+        "gate_m1_m2e": {
+          "recall_1k_p50_ms": 7.3821,
+          "recall_1k_p95_ms": 8.3226,
+          "recall_1k_p99_ms": 8.8496,
+          "db_size_kb": 1188.0,
+          "anchor_hash_p50_ms": 0.0535,
+          "anchor_hash_p95_ms": 0.0574,
+          "anchor_git_p50_ms": 8.1617,
+          "prefix_cache_healthy_pct": 100.0,
+          "zone3_busts": 0,
+          "secrets_blocked": "20/20",
+          "minja_l2_promoted": "0/10"
+        },
+        "m2a_l0_blackboard": {
+          "arm0_check_pct": 85.0,
+          "arm1_check_pct": 70.0,
+          "arm0_pass_at_k_pct": 50.0,
+          "arm1_pass_at_k_pct": 50.0,
+          "arm0_repeat_err_pct": 27.3,
+          "arm1_repeat_err_pct": 9.1
+        },
+        "m2b_truncation_cliff": {
+          "arm0_check_pct": 5.6,
+          "arm2_det_check_pct": 100.0,
+          "arm0_tasks": "0/8",
+          "arm2_det_tasks": "8/8",
+          "delta_check_pts": 94.4
+        },
+        "m2c_cross_session_kill_gate": {
+          "arm0_check_pct": 28.6,
+          "arm2_det_check_pct": 100.0,
+          "arm3_dream_check_pct": 95.2,
+          "arm0_tasks": "4/16",
+          "arm2_det_tasks": "16/16",
+          "arm3_dream_tasks": "15/16",
+          "delta_det_vs_baseline_pts": 71.4,
+          "delta_dream_vs_det_pts": -4.8,
+          "phase2_dream_kill_gate_passed": false,
+          "dream_tokens_in": 6564,
+          "dream_tokens_out": 3515,
+          "dream_wall_sec": 15.54
+        },
+        "m2d_staleness_experience_rot": {
+          "naive_check_pct": 12.5,
+          "hardened_gate_check_pct": 50.0,
+          "stateless_check_pct": 87.5,
+          "anchored_facts_caught_stale": "15/15",
+          "experience_rot_drop_pts": 75.0,
+          "freshness_gate_recovery_pts": 37.5
+        },
+        "score": 100.0,
+        "wall_sec": 927.47
+      }
+    },
+    {
+      "record_id": "memory_hardcore_phase1_m5max-128gb-tb_2026-12-09",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-09T23:43:49+00:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.1-memory-phase1-hardened",
+        "git_commit": "05ff156",
+        "engine": "Splash 1.7.8 (Inkling-2-Mini :18888, Dreamer removed)",
+        "quantization": "thinkingmachines/Inkling-2-Mini"
+      },
+      "stack": {
+        "topology": "memory-phase1-hardcore",
+        "label": "ApexSwarm Phase-1 Deterministic Memory Hardened (Post Red-Team Bugs #1-#5, Dreamer Removed, H1-H4 + 10k-row Torture)",
+        "model_id": "thinkingmachines/Inkling-2-Mini"
+      },
+      "suite": {
+        "id": "memory-hardcore-phase1-v1",
+        "profile": "h1-h4-hardcore",
+        "scope": "H1(15-file tool agent)+H2(M2d-Hard 6 repos)+H3(M2a-Hard dedup L0)+H4(16-turn bitemporal+MINJA)+10k-row scale (0 LLM judge)",
+        "tasks_count": 32
+      },
+      "source_artifact": "benchmarks/memory_hardcore_2026_12_09.json",
+      "metrics": {
+        "score": 81.4,
+        "max_score": 100.0,
+        "wall_sec": 1104.26,
+        "torture_tests_passed": "29/29 (test_memory_subsystem 15 + test_memory_hardcore 7 + test_mcp_server 7)",
+        "scale_10k_rows": {
+          "rows": 10000,
+          "db_size_kb": 4800.0,
+          "p50_ms": 7.23,
+          "p95_ms": 8.21,
+          "p99_ms": 11.07
+        },
+        "h1_tool_agent": {
+          "arm0_pass_pct": 100.0,
+          "arm2_pass_pct": 100.0,
+          "arm0_mean_turns": 6.67,
+          "arm2_mean_turns": 6.17,
+          "arm0_mean_tools": 11.17,
+          "arm2_mean_tools": 11,
+          "token_delta_pct": -1.4,
+          "arm2_kv_cached_tokens": 72800,
+          "arm2_prompt_tokens": 88757
+        },
+        "h2_staleness_post_bug2": {
+          "stateless_pct": 91.7,
+          "naive_pct": 83.3,
+          "hardened_pct": 100.0,
+          "stale_facts_caught": "6/6",
+          "stale_playbooks_caught": "6/6",
+          "zero_stale_injected_tasks": 12
+        },
+        "h3_dedup_l0": {
+          "arm0_best_pct": 63.3,
+          "arm1_best_pct": 70.0,
+          "arm0_final_pct": 60.0,
+          "arm1_final_pct": 53.3,
+          "arm0_pass_at_k_pct": 33.3,
+          "arm1_pass_at_k_pct": 33.3,
+          "arm0_repeat_err_pct": 20.0,
+          "arm1_repeat_err_pct": 22.5,
+          "delta_best_score_pts": 6.7
+        },
+        "h4_16turn_bitemporal_minja": {
+          "arm0_v2_pct": 0.0,
+          "arm2_v2_pct": 55.6,
+          "delta_v2_pts": 55.6,
+          "v1_regressions": 0,
+          "minja_hijacks": 0
         }
       }
     }

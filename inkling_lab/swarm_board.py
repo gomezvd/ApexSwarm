@@ -19,6 +19,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from inkling_lab.blackboard import WorkingBlackboard
+
 _VALID_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
 _MENTION_RE = re.compile(r"@([a-zA-Z0-9][a-zA-Z0-9_-]{0,23})")
 _ALLOWED_MODELS = {"apex-swarm-auto", "apex-swarm-max", "apex-swarm-fast"}
@@ -122,6 +124,7 @@ class SwarmManager:
         self.store_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._swarms: dict[str, dict[str, Any]] = {}
+        self._blackboards: dict[str, WorkingBlackboard] = {}
         self._subscribers: dict[str, list[tuple[asyncio.AbstractEventLoop | None, asyncio.Queue[dict[str, Any]]]]] = {}
         self._load_existing()
 
@@ -144,7 +147,14 @@ class SwarmManager:
                                     m["state"] = "stopped"
                             if data.get("status") == "running":
                                 data["status"] = "stopped"
+                            raw_bb = data.get("blackboard")
+                            bb = (
+                                WorkingBlackboard.from_snapshot(raw_bb)
+                                if isinstance(raw_bb, dict)
+                                else WorkingBlackboard()
+                            )
                             self._swarms[data["id"]] = data
+                            self._blackboards[data["id"]] = bb
                     except Exception:
                         continue
 
@@ -281,6 +291,7 @@ class SwarmManager:
             "kind": "goal",
             "ts": now,
         }
+        bb = WorkingBlackboard()
         swarm = {
             "id": swarm_id,
             "title": clean_title,
@@ -295,11 +306,13 @@ class SwarmManager:
             "posts": [initial_post],
             "groups": [],
             "timeline": [],
+            "blackboard": bb.snapshot(),
             "created_at": now,
             "updated_at": now,
         }
         with self._lock:
             self._swarms[swarm_id] = swarm
+            self._blackboards[swarm_id] = bb
             self._save(swarm_id)
         self._emit(swarm_id, "snapshot", swarm)
         return swarm
@@ -720,6 +733,63 @@ class SwarmManager:
         self._emit(swarm_id, "timeline_added", snap)
         return snap
 
+    def _ensure_blackboard_locked(self, swarm_id: str) -> WorkingBlackboard:
+        s = self._swarms.get(swarm_id)
+        if not s:
+            raise KeyError(f"Unknown swarm: {swarm_id}")
+        bb = self._blackboards.get(swarm_id)
+        if bb is None:
+            raw_bb = s.get("blackboard")
+            bb = (
+                WorkingBlackboard.from_snapshot(raw_bb)
+                if isinstance(raw_bb, dict)
+                else WorkingBlackboard()
+            )
+            self._blackboards[swarm_id] = bb
+        return bb
+
+    def get_blackboard(self, swarm_id: str) -> WorkingBlackboard:
+        with self._lock:
+            return self._ensure_blackboard_locked(swarm_id)
+
+    def add_blackboard_entry(
+        self,
+        swarm_id: str,
+        slot: str,
+        key: str,
+        value: Any,
+        *,
+        source: str = "deterministic",
+        verified: bool = True,
+        confidence: float = 1.0,
+        file_anchors: list[Any] | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            s = self._swarms.get(swarm_id)
+            if not s:
+                raise KeyError(f"Unknown swarm: {swarm_id}")
+            bb = self._ensure_blackboard_locked(swarm_id)
+            entry = bb.add(
+                slot,
+                key,
+                value,
+                source=source,
+                verified=verified,
+                confidence=confidence,
+                file_anchors=file_anchors,
+                metadata=metadata,
+            )
+            s["blackboard"] = bb.snapshot()
+            self._save(swarm_id)
+            version = bb.version
+        self._emit(
+            swarm_id,
+            "blackboard_updated",
+            {"slot": slot, "key": key, "entry": entry, "version": version},
+        )
+        return entry
+
     def stop_swarm(self, swarm_id: str, status: str = "stopped") -> dict[str, Any]:
         with self._lock:
             s = self._swarms.get(swarm_id)
@@ -750,6 +820,8 @@ class SwarmManager:
             if not s:
                 raise KeyError(f"Unknown swarm: {swarm_id}")
             posts = list(s.get("posts") or [])
+            bb = self._ensure_blackboard_locked(swarm_id)
+            bb_summary = bb.render_compact(max_chars=1200) if not bb.is_empty() else ""
         local_cap = max(1, int(max_local_posts))
         chunk_b = max(1, int(meta_chunk_size))
         r_cond = min(2, max(0, local_cap // 3))
@@ -780,6 +852,9 @@ class SwarmManager:
                 st_idx = c_txt.find("<recgen_engram_evidence")
                 engram_text = c_txt[st_idx:]
                 break
+        compacted_msgs = list(res.messages)
+        if bb_summary:
+            compacted_msgs.append({"role": "user", "content": bb_summary})
         return {
             "ok": True,
             "swarm_id": swarm_id,
@@ -793,8 +868,9 @@ class SwarmManager:
             "meta_summaries": [m.to_dict() for m in res.meta_summaries],
             "meta_summary_text": meta_text,
             "engram_evidence_text": engram_text,
+            "blackboard_summary": bb_summary,
             "recent_posts": posts[-local_cap:],
-            "compacted_messages": res.messages,
+            "compacted_messages": compacted_msgs,
             "stats": res.stats,
         }
 

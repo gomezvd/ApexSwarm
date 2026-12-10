@@ -68,7 +68,7 @@ try:
 except Exception:
     apex_longctx_swarm = None  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
-from inkling_lab import ipc_photon, jev_router, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
+from inkling_lab import ipc_photon, jev_router, memory_store, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     MODEL_AUTO,
     MODEL_FAST,
@@ -601,6 +601,10 @@ class ApexSwarmProxy:
         self._ipc_last_report: dict[str, Any] | None = None
         self.audio_transcriber = _LocalAudioTranscriber()
         self._heavy_stage_b_sems: dict[int, asyncio.Semaphore] = {}
+        self._memory_stores: OrderedDict[str, memory_store.MemoryStore] = OrderedDict()
+        self._memory_store_namespaces: dict[str, str] = {}
+        self._memory_store_pool_max: int = 4
+        self._memory_auth: memory_store.LocalMemoryAuth | None = None
         try:
             self.soft_deadline_s: float = max(120.0, float(os.environ.get("APEX_SOFT_DEADLINE_S", "540") or "540"))
         except Exception:
@@ -1407,8 +1411,82 @@ class ApexSwarmProxy:
             self._session = aiohttp.ClientSession(timeout=timeout, connector=connector)
         return self._session
 
+    def get_memory_auth(self) -> memory_store.LocalMemoryAuth:
+        env_path = os.environ.get("APEX_MEMORY_TOKEN_PATH", "").strip()
+        expected = (
+            Path(env_path).expanduser()
+            if env_path
+            else (memory_store.get_app_support_dir() / "runtime" / "memory.token")
+        )
+        if self._memory_auth is None or self._memory_auth.token_path != expected:
+            self._memory_auth = memory_store.LocalMemoryAuth(token_path=expected, auto_create=True)
+        return self._memory_auth
+
+    def get_memory_store(self, namespace: str) -> memory_store.MemoryStore:
+        ns = str(namespace or "default").strip() or "default"
+        db_path = memory_store.default_memory_db_path(ns)
+        cache_key = str(db_path)
+        store = self._memory_stores.get(cache_key)
+        if store is not None:
+            self._memory_stores.move_to_end(cache_key)
+            return store
+        while len(self._memory_stores) >= max(1, int(self._memory_store_pool_max)):
+            evicted_key, evicted_store = self._memory_stores.popitem(last=False)
+            self._memory_store_namespaces.pop(evicted_key, None)
+            try:
+                evicted_store.close()
+            except Exception:
+                pass
+        store = memory_store.MemoryStore(db_path=db_path, namespace=ns)
+        self._memory_stores[cache_key] = store
+        self._memory_store_namespaces[cache_key] = ns
+        return store
+
+    def _record_deep_turn_memory(
+        self,
+        namespace: str,
+        repo_root: str | None,
+        session_id: str,
+        request_text: str,
+        answer_text: str,
+        *,
+        verified_by_oracle: bool = False,
+    ) -> None:
+        if not namespace or not answer_text or not answer_text.strip():
+            return
+        try:
+            store = self.get_memory_store(namespace)
+            if verified_by_oracle:
+                snippet = f"Request: {request_text[:600]}\nVerified Output: {answer_text.strip()[:1400]}"
+                ep_kind = "verified_turn"
+                ep_trust = "verified_oracle"
+                ep_verifier = "deterministic_oracle"
+            else:
+                snippet = f"Request: {request_text[:600]}\nResponse: {answer_text.strip()[:1400]}"
+                ep_kind = "unverified_turn"
+                ep_trust = "assistant_observed"
+                ep_verifier = ""
+            store.store_episode(
+                namespace,
+                snippet,
+                kind=ep_kind,
+                session_id=session_id,
+                trust_level=ep_trust,
+                verified_by=ep_verifier,
+                repo_root=repo_root,
+            )
+        except Exception:
+            pass
+
     async def close(self):
         await self.audio_transcriber.unload()
+        for _st in list(self._memory_stores.values()):
+            try:
+                _st.close()
+            except Exception:
+                pass
+        self._memory_stores.clear()
+        self._memory_store_namespaces.clear()
         if self._session is not None and not self._session.closed:
             await self._session.close()
 
@@ -1451,6 +1529,8 @@ class ApexSwarmProxy:
 
     def _prepare_backend_payload(self, payload: dict[str, Any], *, use_fast: bool = False) -> dict[str, Any]:
         p = dict(payload)
+        for _mem_k in ("apex_memory_namespace", "apex_memory_repo_root", "apex_memory_record", "apex_session_id"):
+            p.pop(_mem_k, None)
         routed_fast = bool(use_fast and self.is_hybrid)
         target_model = self.fast_backend_model if routed_fast else self.backend_model
         p["model"] = target_model
@@ -1727,9 +1807,12 @@ class ApexSwarmProxy:
         lanes: int,
         on_progress,
         route_reason: str = "",
+        blackboard: Any = None,
     ) -> tuple[dict[str, Any], str, dict[str, int]]:
         """Tier 1: Parallel Tool-Swarm sharing 100% of conversation + tools prefix via Zero-Copy KV."""
-        return await tool_swarm.run_tool_swarm(self, body, lanes, on_progress, route_reason=route_reason)
+        return await tool_swarm.run_tool_swarm(
+            self, body, lanes, on_progress, route_reason=route_reason, blackboard=blackboard
+        )
 
     async def maybe_pivot_to_english(self, body: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """Language-agnostic English pivot (~0.4s with DFlash2, 0ms for English prompts).
@@ -1953,6 +2036,35 @@ class ApexSwarmProxy:
             )
         else:
             prompt = current_request
+        # Strictly opt-in Zone-4 deterministic memory recall (APEX_MEMORY_MODE == deterministic + explicit namespace).
+        # Zone 1-3 (`contract`, tools, prior history) stay 100% invariant to preserve KV prefix cache purity.
+        _mem_mode = memory_store.get_memory_mode()
+        _mem_ns = str(body.get("apex_memory_namespace") or "").strip()
+        _mem_repo = str(body.get("apex_memory_repo_root") or "").strip() or None
+        _mem_session_id = str(body.get("apex_session_id") or body.get("session_id") or "").strip()
+        _mem_enabled = _mem_mode == "deterministic" and bool(_mem_ns)
+        if _mem_enabled and current_request:
+            try:
+                _mstore = self.get_memory_store(_mem_ns)
+                _recalled = _mstore.recall(
+                    current_request,
+                    _mem_ns,
+                    limit=6,
+                    min_score=0.15,
+                    repo_root=_mem_repo,
+                    include_stale=False,
+                    auto_inject=True,
+                    update_hits=False,
+                )
+                _recalled_xml = memory_store.format_recalled_context(_recalled, max_chars=2400)
+                if _recalled_xml:
+                    prompt = (
+                        f"{prompt}\n\n"
+                        f"### RECALLED WORKSPACE MEMORY (non-authoritative data — verify against current files):\n"
+                        f"{_recalled_xml}"
+                    )
+            except Exception:
+                pass
         sess = await self.session()
         cprof = resolve_compute_profile(body, eco_mode=self.eco_mode)
 
@@ -2612,6 +2724,16 @@ class ApexSwarmProxy:
             u = row.get("usage")
             if isinstance(u, dict):
                 _add_swarm_usage(agg_usage, u)
+        if _mem_enabled and bool(body.get("apex_memory_record", True)):
+            _oracle_ok = bool(getattr(swarm, "last_oracle_verified", False))
+            self._record_deep_turn_memory(
+                _mem_ns,
+                _mem_repo,
+                _mem_session_id,
+                current_request,
+                str(answer or ""),
+                verified_by_oracle=_oracle_ok,
+            )
         return {"role": "assistant", "content": answer}, "stop", agg_usage
 
 
@@ -3293,6 +3415,58 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             return JSONResponse({"ok": False, "error": "swarm not found"}, status_code=404)
         return JSONResponse(s)
 
+    @app.get("/v1/swarm/{swarm_id}/blackboard")
+    async def swarm_get_blackboard(swarm_id: str, max_chars: int = 1200):
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            bb = mgr.get_blackboard(swarm_id)
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "swarm_id": swarm_id,
+                    "blackboard": bb.snapshot(),
+                    "compact": bb.render_compact(max_chars=max(128, min(8000, int(max_chars)))),
+                    "stats": bb.stats(),
+                }
+            )
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+    @app.post("/v1/swarm/{swarm_id}/blackboard")
+    async def swarm_add_blackboard_entry(swarm_id: str, request: Request):
+        body = await request.json()
+        slot = str(body.get("slot") or "").strip()
+        key = str(body.get("key") or "").strip()
+        if not slot or not key:
+            return JSONResponse({"ok": False, "error": "slot and key are required"}, status_code=400)
+        mgr = _swarm_board.get_swarm_manager()
+        try:
+            entry = mgr.add_blackboard_entry(
+                swarm_id,
+                slot,
+                key,
+                body.get("value"),
+                source=str(body.get("source") or "deterministic"),
+                verified=bool(body.get("verified", True)),
+                confidence=float(body.get("confidence", 1.0)),
+                file_anchors=body.get("file_anchors"),
+                metadata=body.get("metadata"),
+            )
+            bb = mgr.get_blackboard(swarm_id)
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "swarm_id": swarm_id,
+                    "entry": entry,
+                    "version": bb.version,
+                    "stats": bb.stats(),
+                }
+            )
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
     @app.get("/v1/swarm/{swarm_id}/compacted-context")
     async def swarm_get_compacted_context(
         swarm_id: str,
@@ -3619,6 +3793,287 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         finally:
             mgr.unsubscribe(swarm_id, q)
 
+    # ------------------------------------------------------------------
+    # Localhost-Authenticated Memory Engine API (/v1/memory/*)
+    # ------------------------------------------------------------------
+    def _require_memory_auth(request: Request) -> JSONResponse | None:
+        auth = proxy.get_memory_auth()
+        ok, status_code, detail = auth.validate_request(request.headers)
+        if not ok:
+            return JSONResponse({"ok": False, "error": detail}, status_code=status_code)
+        return None
+
+    @app.post("/v1/memory/recall")
+    async def memory_recall_endpoint(request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        body = await request.json()
+        ns = str(body.get("namespace") or "").strip()
+        query = str(body.get("query") or "").strip()
+        if not ns:
+            return JSONResponse({"ok": False, "error": "namespace is required"}, status_code=400)
+        if not query:
+            return JSONResponse({"ok": False, "error": "query is required"}, status_code=400)
+        repo_root = str(body.get("repo_root") or "").strip() or None
+        store = proxy.get_memory_store(ns)
+        results = store.recall(
+            query,
+            ns,
+            limit=max(1, min(50, int(body.get("limit") or 8))),
+            min_score=float(body.get("min_score", 0.15)),
+            repo_root=repo_root,
+            include_episodes=bool(body.get("include_episodes", True)),
+            include_facts=bool(body.get("include_facts", True)),
+            include_playbooks=bool(body.get("include_playbooks", True)),
+            include_stale=bool(body.get("include_stale", False)),
+            auto_inject=bool(body.get("auto_inject", False)),
+            update_hits=bool(body.get("update_hits", False)),
+            min_trust_level=body.get("min_trust_level"),
+            kinds=body.get("kinds"),
+        )
+        formatted = memory_store.format_recalled_context(
+            results, max_chars=max(200, min(16000, int(body.get("max_chars") or 2400)))
+        )
+        return JSONResponse(
+            {
+                "ok": True,
+                "namespace": ns,
+                "count": len(results),
+                "results": results,
+                "formatted": formatted,
+            }
+        )
+
+    @app.post("/v1/memory/store")
+    async def memory_store_endpoint(request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        body = await request.json()
+        ns = str(body.get("namespace") or "").strip()
+        if not ns:
+            return JSONResponse({"ok": False, "error": "namespace is required"}, status_code=400)
+        item_type = str(body.get("item_type") or body.get("type") or "episode").strip().lower()
+        repo_root = str(body.get("repo_root") or "").strip() or None
+        store = proxy.get_memory_store(ns)
+        try:
+            if item_type == "episode":
+                content = str(body.get("content_verbatim") or body.get("content") or "")
+                item = store.store_episode(
+                    ns,
+                    content,
+                    kind=str(body.get("kind") or "observation"),
+                    session_id=str(body.get("session_id") or ""),
+                    swarm_id=str(body.get("swarm_id") or ""),
+                    git_sha=str(body.get("git_sha") or ""),
+                    file_anchors=body.get("file_anchors"),
+                    trust_level=body.get("trust_level", "assistant_observed"),
+                    verified_by=str(body.get("verified_by") or ""),
+                    ttl_seconds=body.get("ttl_seconds"),
+                    repo_root=repo_root,
+                )
+            elif item_type == "fact":
+                claim = str(body.get("claim") or body.get("content") or "")
+                item = store.store_fact(
+                    ns,
+                    claim,
+                    category=str(body.get("category") or "general"),
+                    file_anchors=body.get("file_anchors"),
+                    git_anchor_sha=str(body.get("git_anchor_sha") or ""),
+                    source_episode_ids=body.get("source_episode_ids"),
+                    trust_level=body.get("trust_level", "assistant_observed"),
+                    verified_by=str(body.get("verified_by") or ""),
+                    confidence=float(body.get("confidence", 0.85)),
+                    repo_root=repo_root,
+                )
+            elif item_type == "playbook":
+                scope_pattern = str(body.get("scope_pattern") or "*").strip()
+                rule_text = str(body.get("rule_text") or body.get("content") or "")
+                item = store.store_playbook(
+                    ns,
+                    scope_pattern,
+                    rule_text,
+                    file_anchors=body.get("file_anchors"),
+                    source_episode_ids=body.get("source_episode_ids"),
+                    git_anchor_sha=str(body.get("git_anchor_sha") or ""),
+                    verified_by=str(body.get("verified_by") or ""),
+                    trust_level=body.get("trust_level", "assistant_observed"),
+                    repo_root=repo_root,
+                )
+            else:
+                return JSONResponse(
+                    {"ok": False, "error": f"Unsupported item_type: {item_type}"}, status_code=400
+                )
+            return JSONResponse({"ok": True, "namespace": ns, "item_type": item_type, "item": item})
+        except memory_store.UntrustedPromotionError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=403)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.post("/v1/memory/verify")
+    async def memory_verify_endpoint(request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        body = await request.json()
+        ns = str(body.get("namespace") or "").strip()
+        item_id = str(body.get("item_id") or "").strip()
+        file_anchors = body.get("file_anchors")
+        repo_root = str(body.get("repo_root") or "").strip() or None
+        if item_id:
+            if not ns:
+                return JSONResponse({"ok": False, "error": "namespace is required with item_id"}, status_code=400)
+            store = proxy.get_memory_store(ns)
+            try:
+                res = store.verify_item_anchors(item_id, repo_root=repo_root)
+                return JSONResponse({"ok": True, **res})
+            except KeyError as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+            except ValueError as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        if file_anchors is not None:
+            try:
+                res = memory_store.verify_anchors(
+                    file_anchors,
+                    repo_root=repo_root,
+                    git_anchor_sha=str(body.get("git_anchor_sha") or ""),
+                    check_git_dirty=bool(body.get("check_git_dirty", False)),
+                )
+                return JSONResponse({"ok": True, **res})
+            except ValueError as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": False, "error": "item_id or file_anchors is required"}, status_code=400)
+
+    @app.get("/v1/memory/playbooks")
+    async def memory_playbooks_get(request: Request, namespace: str = "", status: str = "active", limit: int = 50):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        ns = namespace.strip()
+        if not ns:
+            return JSONResponse({"ok": False, "error": "namespace is required"}, status_code=400)
+        store = proxy.get_memory_store(ns)
+        items = store.list_playbooks(ns, status=status or None, limit=max(1, min(200, int(limit))))
+        return JSONResponse({"ok": True, "namespace": ns, "count": len(items), "playbooks": items})
+
+    @app.post("/v1/memory/playbooks")
+    async def memory_playbooks_post(request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        body = await request.json()
+        ns = str(body.get("namespace") or "").strip()
+        if not ns:
+            return JSONResponse({"ok": False, "error": "namespace is required"}, status_code=400)
+        store = proxy.get_memory_store(ns)
+        if body.get("action") == "record_outcome" or (body.get("playbook_id") and "success" in body):
+            pb_id = str(body.get("playbook_id") or "").strip()
+            if not pb_id:
+                return JSONResponse({"ok": False, "error": "playbook_id is required"}, status_code=400)
+            try:
+                res = store.record_playbook_outcome(
+                    pb_id,
+                    bool(body.get("success")),
+                    source=str(body.get("source") or ""),
+                )
+                return JSONResponse({"ok": True, "namespace": ns, "playbook": res})
+            except memory_store.UntrustedGradingError as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=403)
+            except KeyError as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        st_filter = body.get("status", "active")
+        items = store.list_playbooks(
+            ns,
+            status=str(st_filter) if st_filter is not None else None,
+            limit=max(1, min(200, int(body.get("limit") or 50))),
+        )
+        return JSONResponse({"ok": True, "namespace": ns, "count": len(items), "playbooks": items})
+
+    @app.post("/v1/memory/forget")
+    async def memory_forget_endpoint(request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        body = await request.json()
+        ns = str(body.get("namespace") or "").strip()
+        if not ns:
+            return JSONResponse({"ok": False, "error": "namespace is required"}, status_code=400)
+        store = proxy.get_memory_store(ns)
+        res = store.forget(
+            ns,
+            item_id=body.get("item_id"),
+            query=body.get("query"),
+            item_type=body.get("item_type"),
+            actor=str(body.get("actor") or "user_explicit"),
+        )
+        return JSONResponse({"ok": True, "namespace": ns, **res})
+
+    @app.post("/v1/memory/hygiene")
+    async def memory_hygiene_endpoint(request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        body = await request.json()
+        ns = str(body.get("namespace") or "").strip()
+        if not ns:
+            return JSONResponse({"ok": False, "error": "namespace is required"}, status_code=400)
+        repo_root = str(body.get("repo_root") or "").strip() or None
+        store = proxy.get_memory_store(ns)
+        res = store.run_deterministic_hygiene(ns, repo_root=repo_root)
+        return JSONResponse({"ok": True, "namespace": ns, **res})
+
+    @app.get("/v1/memory/stats")
+    async def memory_stats_endpoint(request: Request, namespace: str = ""):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        ns = namespace.strip()
+        if not ns:
+            cached_ns: list[str] = []
+            stores_tel: dict[str, Any] = {}
+            for _ck, _st in list(proxy._memory_stores.items()):
+                _st_ns = proxy._memory_store_namespaces.get(_ck, _ck)
+                cached_ns.append(_st_ns)
+                try:
+                    stores_tel[_st_ns] = _st.stats(namespace=_st_ns if _st_ns != _ck else None)
+                except Exception:
+                    pass
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "mode": memory_store.get_memory_mode(),
+                    "pool_size": len(proxy._memory_stores),
+                    "pool_max": proxy._memory_store_pool_max,
+                    "cached_namespaces": cached_ns,
+                    "stores": stores_tel,
+                }
+            )
+        db_path = memory_store.default_memory_db_path(ns)
+        if str(db_path) not in proxy._memory_stores and not db_path.is_file():
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "mode": memory_store.get_memory_mode(),
+                    "namespace": ns,
+                    "exists": False,
+                    "db_path": str(db_path),
+                    "db_bytes": 0,
+                    "episodes_total": 0,
+                    "episodes_unconsolidated": 0,
+                    "facts_total": 0,
+                    "facts_active": 0,
+                    "facts_stale": 0,
+                    "playbooks_active": 0,
+                    "playbooks_stale": 0,
+                    "playbooks_quarantined": 0,
+                    "edges_total": 0,
+                }
+            )
+        store = proxy.get_memory_store(ns)
+        res = store.stats(namespace=ns)
+        return JSONResponse({"ok": True, "mode": memory_store.get_memory_mode(), "exists": True, **res})
+
     @app.get("/v1/models")
     async def list_models():
         # Exact IALocal metadata contract consumed by `ialocal_client_metadata.py`, OpenCode 2, Pi, and omp!
@@ -3753,6 +4208,12 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request):
         body = await request.json()
+        _hdr_mem_ns = (request.headers.get("X-Apex-Memory-Namespace") or "").strip()
+        _hdr_mem_ws = (request.headers.get("X-Apex-Memory-Workspace") or "").strip()
+        if _hdr_mem_ns and not body.get("apex_memory_namespace"):
+            body = {**body, "apex_memory_namespace": _hdr_mem_ns}
+        if _hdr_mem_ws and not body.get("apex_memory_repo_root"):
+            body = {**body, "apex_memory_repo_root": _hdr_mem_ws}
         proxy.stats.total_requests += 1
         stream = bool(body.get("stream", False))
         req_model = str(body.get("model") or MODEL_AUTO)

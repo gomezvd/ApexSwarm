@@ -24,6 +24,7 @@ import apex_sandbox  # noqa: E402
 import apex_swarm  # noqa: E402
 from apex_utils import extract_code_block  # noqa: E402
 from inkling_lab import design_craft, research_pipeline, tool_opt  # noqa: E402
+from inkling_lab.blackboard import WorkingBlackboard  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     _RUN_PYTHON_TOOL,
     _add_swarm_usage,
@@ -105,12 +106,30 @@ def _maybe_inject_research_guidance(body: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _append_zone4_blackboard_hint(body: dict[str, Any], hint: str) -> dict[str, Any]:
+    if not hint:
+        return body
+    out = dict(body)
+    out["messages"] = [*list(body.get("messages") or []), {"role": "user", "content": hint}]
+    return out
+
+
+def _tool_calls_label(tcs: Any) -> str:
+    names = [
+        str(((tc.get("function") or {}).get("name")) or "unknown")
+        for tc in (tcs or [])
+        if isinstance(tc, dict)
+    ]
+    return ",".join(names[:3]) if names else "tool_call"
+
+
 async def run_tool_swarm(
     proxy: Any,
     body: dict[str, Any],
     lanes: int,
     on_progress,
     route_reason: str = "",
+    blackboard: WorkingBlackboard | None = None,
 ) -> tuple[dict[str, Any], str, dict[str, int]]:
     """Tier 1: Parallel Tool-Swarm sharing 100% of conversation + tools prefix via Zero-Copy KV."""
     messages = body.get("messages") or []
@@ -140,8 +159,24 @@ async def run_tool_swarm(
         and any(str(p).lower().endswith(".py") for p in loaded_files)
         and any(k in _last_user_low for k in ("pytest", "bug", "fix", "failed", "1)", "2)", "error"))
     )
+    bb = blackboard if blackboard is not None else WorkingBlackboard()
     is_spiral, err_streak, err_excerpt = detect_death_spiral(messages)
     rescue_body = _inject_death_spiral_backtrack(base_body, err_streak, err_excerpt) if is_spiral else base_body
+    _prior_bb_hint = ""
+    if blackboard is not None and not blackboard.is_empty():
+        _tail_ctx = "\n".join(_text_of(m.get("content")) for m in (rescue_body.get("messages") or [])[-3:])
+        _rendered_prior = blackboard.render_compact(
+            max_chars=600,
+            slots=("failed_tools", "nogoods", "bugs", "invariants", "contracts"),
+            exclude_text=_tail_ctx,
+        )
+        if _rendered_prior:
+            _prior_bb_hint = (
+                "[L0 WORKING BLACKBOARD — avoid repeating prior failed tool calls and honor verified constraints]\n"
+                + _rendered_prior
+            )
+            rescue_body = _append_zone4_blackboard_hint(rescue_body, _prior_bb_hint)
+    _has_prior_bb = bool(_prior_bb_hint)
     n_clean_rescue = max(1, lanes // 3) if (is_spiral and lanes >= 3) else 0
     if is_spiral:
         proxy.stats.death_spiral_rescues += 1
@@ -165,7 +200,7 @@ async def run_tool_swarm(
     is_qwen_primary = "qwen" in str(proxy.backend_model or "").lower()
 
     async def _one_lane(idx: int):
-        use_rescue = is_spiral and idx < (lanes - n_clean_rescue)
+        use_rescue = (is_spiral and idx < (lanes - n_clean_rescue)) or (not is_spiral and _has_prior_bb)
         sub = dict(rescue_body if use_rescue else base_body)
         sub["model"] = proxy.backend_model
         sub["stream"] = False
@@ -284,12 +319,16 @@ async def run_tool_swarm(
         if fin == "length":
             invalid_count += 1
             proxy.stats.invalid_tool_calls_rejected += 1
+            bb.record_failed_attempt("lane", "finish_reason=length (truncated output)", fingerprint="finish_length")
             return False
         tcs = msg.get("tool_calls") or []
         ok, errs, bonus = validate_tool_calls(tcs, tools, messages=messages)
         if not ok:
             invalid_count += 1
             proxy.stats.invalid_tool_calls_rejected += 1
+            _t_lbl = _tool_calls_label(tcs)
+            _err_s = "; ".join(str(e) for e in (errs or [])[:2]) or "invalid tool call schema"
+            bb.record_failed_attempt(_t_lbl, _err_s, fingerprint=f"schema:{_t_lbl}:{_err_s[:80]}")
             return False
         if not tcs and not (msg.get("content") or "").strip():
             invalid_count += 1
@@ -301,6 +340,9 @@ async def run_tool_swarm(
             invalid_count += 1
             proxy.stats.invalid_tool_calls_rejected += 1
             edit_reject_diags.extend(e_diags)
+            _t_lbl = _tool_calls_label(tcs)
+            _diag_s = "; ".join(str(d) for d in (e_diags or [])[:2]) or "edit tool verification failed"
+            bb.record_failed_attempt(_t_lbl, _diag_s, fingerprint=f"edit:{_t_lbl}:{_diag_s[:80]}")
             return False
         sb_bonus = 0.0
         for p_path, p_code in e_patched.items():
@@ -309,9 +351,9 @@ async def run_tool_swarm(
                 if proc.returncode != 0:
                     invalid_count += 1
                     proxy.stats.invalid_tool_calls_rejected += 1
-                    edit_reject_diags.append(
-                        f"sandbox load failed for patched '{p_path}': {(proc.stderr or '')[:160]}"
-                    )
+                    _sb_err = f"sandbox load failed for patched '{p_path}': {(proc.stderr or '')[:160]}"
+                    edit_reject_diags.append(_sb_err)
+                    bb.record_failed_attempt(f"sandbox:{p_path}", _sb_err, fingerprint=f"sandbox:{p_path}:{_sb_err[:80]}")
                     return False
                 sb_bonus += 0.40
         _edit_calls = [
@@ -355,6 +397,11 @@ async def run_tool_swarm(
                 )
                 if edit_reject_diags:
                     _diag_note += " Previous rejected attempts: " + " | ".join(edit_reject_diags[:2])
+                _bb_diag = bb.render_compact(
+                    max_chars=600, slots=("failed_tools", "nogoods", "bugs"), exclude_text=_diag_note
+                )
+                if _bb_diag:
+                    _diag_note += "\n" + _bb_diag
                 verify_sub["messages"] = [*list(verify_sub.get("messages") or []), {"role": "user", "content": _diag_note}]
             if is_qwen_primary:
                 ctk = dict(verify_sub.get("chat_template_kwargs") or {})
@@ -477,6 +524,7 @@ async def run_tool_swarm(
                         rep_sub["stream"] = False
                         rep_sub["max_tokens"] = min(max_tokens, 16384)
                         rep_sub["temperature"] = 0.15
+                        bb.record_counterexample(f"bug_catcher:{target_path}", first_fail_err[:240])
                         rep_note = (
                             f"[STATE-VS-SOURCE SANDBOX FEEDBACK] Previous partial edit(s) to `{target_path}` FAILED "
                             f"the bug-verification tests:\n```python\n{first_fail_suite[:1400]}\n```\n"
@@ -484,6 +532,11 @@ async def run_tool_swarm(
                             "Emit ONE complete `edit_file` call replacing the relevant block of the ORIGINAL file "
                             "loaded above so that ALL numbered bug requirements pass simultaneously."
                         )
+                        _bb_rep = bb.render_compact(
+                            max_chars=600, slots=("failed_tools", "nogoods", "bugs"), exclude_text=rep_note
+                        )
+                        if _bb_rep:
+                            rep_note += "\n" + _bb_rep
                         rep_sub["messages"] = [*list(rep_sub.get("messages") or []), {"role": "user", "content": rep_note}]
                         rep_jobs = []
                         if _has_spec:
@@ -539,6 +592,15 @@ async def run_tool_swarm(
 
     if (is_spiral or not valid_candidates) and getattr(proxy, "specialist_backend_url", None) and getattr(proxy, "specialist_backend_model", None):
         spec_sub = dict(rescue_body if is_spiral else base_body)
+        _spec_tail = "\n".join(_text_of(m.get("content")) for m in (spec_sub.get("messages") or [])[-3:])
+        _bb_spec = bb.render_compact(
+            max_chars=600, slots=("failed_tools", "nogoods", "bugs"), exclude_text=_spec_tail
+        )
+        if _bb_spec and not _prior_bb_hint:
+            spec_sub = _append_zone4_blackboard_hint(
+                spec_sub,
+                "[L0 AVOIDED FAILURES — do NOT repeat these rejected tool calls]\n" + _bb_spec,
+            )
         spec_sub["stream"] = False
         spec_sub["max_tokens"] = min(max_tokens, 16384)
         spec_sub["temperature"] = 0.2

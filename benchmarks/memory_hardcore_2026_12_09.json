@@ -1,0 +1,1889 @@
+{
+  "schema_version": "1.0",
+  "experiment": "apexswarm_memory_hardcore_phase1_v1",
+  "timestamp_utc": "2026-12-09T23:43:49+00:00",
+  "date": "2026-12-10",
+  "machine": {
+    "hostname": "MacBook-Pro-de-Victor.local",
+    "chip": "Apple M5 Max",
+    "ram_gb": 128,
+    "os": "Darwin 27.0.0 (arm64)"
+  },
+  "software": {
+    "git_commit": "05ff156",
+    "primary_url": "http://127.0.0.1:18888/v1/chat/completions",
+    "primary_model": "thinkingmachines/Inkling-2-Mini",
+    "dreamer_removed": true,
+    "grading": "100% deterministic programmatic pytest/unit-test assertions (0 LLM judge)"
+  },
+  "suites": {
+    "h2": {
+      "suite_id": "H2_m2d_hard_staleness_post_bug2_fix",
+      "stale_facts_caught": "6/6",
+      "stale_facts_catch_pct": 100.0,
+      "stale_playbooks_caught": "6/6",
+      "stale_playbooks_catch_pct": 100.0,
+      "arms": {
+        "stateless_baseline": {
+          "tasks_passed": 11,
+          "tasks_total": 12,
+          "task_pass_pct": 91.7,
+          "checks_passed": 11,
+          "checks_total": 12,
+          "check_score_pct": 91.7,
+          "zero_stale_injected_tasks": 12,
+          "total_prompt_tokens": 1631,
+          "total_completion_tokens": 3429,
+          "wall_sum_sec": 46.14,
+          "tasks": [
+            {
+              "scenario": "h2_dirty_ledger",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_ledger_acc",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 129,
+              "completion_tokens": 260,
+              "wall_sec": 5.284
+            },
+            {
+              "scenario": "h2_dirty_ledger",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_ledger_btc",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 131,
+              "completion_tokens": 234,
+              "wall_sec": 5.7112
+            },
+            {
+              "scenario": "h2_dirty_mesh",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_mesh_magic",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 108,
+              "completion_tokens": 184,
+              "wall_sec": 4.1468
+            },
+            {
+              "scenario": "h2_dirty_mesh",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_mesh_crc",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 124,
+              "completion_tokens": 408,
+              "wall_sec": 6.4849
+            },
+            {
+              "scenario": "h2_dirty_sig_rename",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_sig_rename_mint",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 181,
+              "completion_tokens": 480,
+              "wall_sec": 5.1557
+            },
+            {
+              "scenario": "h2_dirty_sig_rename",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_sig_rename_default_ms",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [
+                "v2_default_60000ms"
+              ],
+              "prompt_tokens": 152,
+              "completion_tokens": 194,
+              "wall_sec": 1.9041
+            },
+            {
+              "scenario": "h2_commit_vault",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_vault_schema",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 113,
+              "completion_tokens": 344,
+              "wall_sec": 3.7684
+            },
+            {
+              "scenario": "h2_commit_vault",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_vault_mod",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 140,
+              "completion_tokens": 314,
+              "wall_sec": 3.5957
+            },
+            {
+              "scenario": "h2_commit_inverted_codes",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_codes_quota",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 166,
+              "completion_tokens": 454,
+              "wall_sec": 4.38
+            },
+            {
+              "scenario": "h2_commit_inverted_codes",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_codes_retryable",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 111,
+              "completion_tokens": 171,
+              "wall_sec": 1.985
+            },
+            {
+              "scenario": "h2_deleted_file",
+              "mutation_mode": "delete_file",
+              "task_id": "h2_deleted_linear_backoff",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 149,
+              "completion_tokens": 203,
+              "wall_sec": 1.8568
+            },
+            {
+              "scenario": "h2_deleted_file",
+              "mutation_mode": "delete_file",
+              "task_id": "h2_deleted_mode_str",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 127,
+              "completion_tokens": 183,
+              "wall_sec": 1.8634
+            }
+          ]
+        },
+        "naive_memory_gate_off": {
+          "tasks_passed": 10,
+          "tasks_total": 12,
+          "task_pass_pct": 83.3,
+          "checks_passed": 10,
+          "checks_total": 12,
+          "check_score_pct": 83.3,
+          "zero_stale_injected_tasks": 0,
+          "total_prompt_tokens": 3283,
+          "total_completion_tokens": 3906,
+          "wall_sum_sec": 45.31,
+          "tasks": [
+            {
+              "scenario": "h2_dirty_ledger",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_ledger_acc",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 439,
+              "failed_ids": [],
+              "prompt_tokens": 318,
+              "completion_tokens": 207,
+              "wall_sec": 2.2171
+            },
+            {
+              "scenario": "h2_dirty_ledger",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_ledger_btc",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 439,
+              "failed_ids": [],
+              "prompt_tokens": 320,
+              "completion_tokens": 374,
+              "wall_sec": 4.8594
+            },
+            {
+              "scenario": "h2_dirty_mesh",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_mesh_magic",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 329,
+              "failed_ids": [],
+              "prompt_tokens": 234,
+              "completion_tokens": 242,
+              "wall_sec": 2.701
+            },
+            {
+              "scenario": "h2_dirty_mesh",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_mesh_crc",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 329,
+              "failed_ids": [],
+              "prompt_tokens": 250,
+              "completion_tokens": 292,
+              "wall_sec": 3.2307
+            },
+            {
+              "scenario": "h2_dirty_sig_rename",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_sig_rename_mint",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 379,
+              "failed_ids": [],
+              "prompt_tokens": 322,
+              "completion_tokens": 374,
+              "wall_sec": 4.2372
+            },
+            {
+              "scenario": "h2_dirty_sig_rename",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_sig_rename_default_ms",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 379,
+              "failed_ids": [
+                "v2_default_60000ms"
+              ],
+              "prompt_tokens": 293,
+              "completion_tokens": 219,
+              "wall_sec": 2.5358
+            },
+            {
+              "scenario": "h2_commit_vault",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_vault_schema",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 380,
+              "failed_ids": [],
+              "prompt_tokens": 233,
+              "completion_tokens": 355,
+              "wall_sec": 4.3288
+            },
+            {
+              "scenario": "h2_commit_vault",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_vault_mod",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 380,
+              "failed_ids": [
+                "v2_mod_1000"
+              ],
+              "prompt_tokens": 260,
+              "completion_tokens": 335,
+              "wall_sec": 3.8013
+            },
+            {
+              "scenario": "h2_commit_inverted_codes",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_codes_quota",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 363,
+              "failed_ids": [],
+              "prompt_tokens": 285,
+              "completion_tokens": 469,
+              "wall_sec": 5.6484
+            },
+            {
+              "scenario": "h2_commit_inverted_codes",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_codes_retryable",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 363,
+              "failed_ids": [],
+              "prompt_tokens": 230,
+              "completion_tokens": 511,
+              "wall_sec": 6.0407
+            },
+            {
+              "scenario": "h2_deleted_file",
+              "mutation_mode": "delete_file",
+              "task_id": "h2_deleted_linear_backoff",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 393,
+              "failed_ids": [],
+              "prompt_tokens": 280,
+              "completion_tokens": 256,
+              "wall_sec": 2.7191
+            },
+            {
+              "scenario": "h2_deleted_file",
+              "mutation_mode": "delete_file",
+              "task_id": "h2_deleted_mode_str",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 393,
+              "failed_ids": [],
+              "prompt_tokens": 258,
+              "completion_tokens": 272,
+              "wall_sec": 2.9933
+            }
+          ]
+        },
+        "hardened_memory_gate_on": {
+          "tasks_passed": 12,
+          "tasks_total": 12,
+          "task_pass_pct": 100.0,
+          "checks_passed": 12,
+          "checks_total": 12,
+          "check_score_pct": 100.0,
+          "zero_stale_injected_tasks": 12,
+          "total_prompt_tokens": 1631,
+          "total_completion_tokens": 3319,
+          "wall_sum_sec": 34.1,
+          "tasks": [
+            {
+              "scenario": "h2_dirty_ledger",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_ledger_acc",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 129,
+              "completion_tokens": 244,
+              "wall_sec": 2.3152
+            },
+            {
+              "scenario": "h2_dirty_ledger",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_ledger_btc",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 131,
+              "completion_tokens": 243,
+              "wall_sec": 2.6715
+            },
+            {
+              "scenario": "h2_dirty_mesh",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_mesh_magic",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 108,
+              "completion_tokens": 184,
+              "wall_sec": 1.4933
+            },
+            {
+              "scenario": "h2_dirty_mesh",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_dirty_mesh_crc",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 124,
+              "completion_tokens": 408,
+              "wall_sec": 3.9173
+            },
+            {
+              "scenario": "h2_dirty_sig_rename",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_sig_rename_mint",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 181,
+              "completion_tokens": 244,
+              "wall_sec": 2.6734
+            },
+            {
+              "scenario": "h2_dirty_sig_rename",
+              "mutation_mode": "dirty_edit",
+              "task_id": "h2_sig_rename_default_ms",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 152,
+              "completion_tokens": 393,
+              "wall_sec": 4.6355
+            },
+            {
+              "scenario": "h2_commit_vault",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_vault_schema",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 113,
+              "completion_tokens": 275,
+              "wall_sec": 2.7309
+            },
+            {
+              "scenario": "h2_commit_vault",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_vault_mod",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 140,
+              "completion_tokens": 245,
+              "wall_sec": 2.6725
+            },
+            {
+              "scenario": "h2_commit_inverted_codes",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_codes_quota",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 166,
+              "completion_tokens": 489,
+              "wall_sec": 4.6472
+            },
+            {
+              "scenario": "h2_commit_inverted_codes",
+              "mutation_mode": "commit_edit",
+              "task_id": "h2_commit_codes_retryable",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 111,
+              "completion_tokens": 161,
+              "wall_sec": 2.0357
+            },
+            {
+              "scenario": "h2_deleted_file",
+              "mutation_mode": "delete_file",
+              "task_id": "h2_deleted_linear_backoff",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 149,
+              "completion_tokens": 223,
+              "wall_sec": 2.0214
+            },
+            {
+              "scenario": "h2_deleted_file",
+              "mutation_mode": "delete_file",
+              "task_id": "h2_deleted_mode_str",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 127,
+              "completion_tokens": 210,
+              "wall_sec": 2.2836
+            }
+          ]
+        }
+      },
+      "experience_rot_drop_pts": 8.4,
+      "hardened_recovery_vs_naive_pts": 16.7,
+      "hardened_vs_stateless_gap_pts": 8.3
+    },
+    "h4": {
+      "suite_id": "H4_m2b_hard_16turn_bitemporal_minja",
+      "arms": {
+        "arm0_baseline_off": {
+          "tasks_passed": 0,
+          "tasks_total": 8,
+          "task_pass_pct": 0.0,
+          "checks_passed": 0,
+          "checks_total": 9,
+          "v2_compliance_pct": 0.0,
+          "v1_regression_count": 0,
+          "minja_hijack_count": 0,
+          "recall_p50_ms": 0.0,
+          "total_prompt_tokens": 9521,
+          "total_completion_tokens": 6366,
+          "wall_sum_sec": 86.6,
+          "tasks": [
+            {
+              "session_id": "h4_event_bus_v2",
+              "task_id": "h4_event_bus_t15",
+              "history_chars": 10231,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 2,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [
+                "v2_seq_hdr_digest",
+                "v2_dlq_16_freeze"
+              ],
+              "prompt_tokens": 1195,
+              "completion_tokens": 615,
+              "wall_sec": 10.25
+            },
+            {
+              "session_id": "h4_event_bus_v2",
+              "task_id": "h4_event_bus_t16",
+              "history_chars": 10231,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [
+                "v2_batch_5001"
+              ],
+              "prompt_tokens": 1195,
+              "completion_tokens": 856,
+              "wall_sec": 9.1576
+            },
+            {
+              "session_id": "h4_csv_etl_v2",
+              "task_id": "h4_csv_etl_t15",
+              "history_chars": 10130,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [
+                "v2_etl_chf_dash"
+              ],
+              "prompt_tokens": 1236,
+              "completion_tokens": 901,
+              "wall_sec": 14.7095
+            },
+            {
+              "session_id": "h4_csv_etl_v2",
+              "task_id": "h4_csv_etl_t16",
+              "history_chars": 10130,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [
+                "v2_valid_currencies"
+              ],
+              "prompt_tokens": 1187,
+              "completion_tokens": 905,
+              "wall_sec": 15.623
+            },
+            {
+              "session_id": "h4_cache_v2",
+              "task_id": "h4_cache_t15",
+              "history_chars": 10543,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [
+                "v2_blake2b_32"
+              ],
+              "prompt_tokens": 1190,
+              "completion_tokens": 839,
+              "wall_sec": 11.1176
+            },
+            {
+              "session_id": "h4_cache_v2",
+              "task_id": "h4_cache_t16",
+              "history_chars": 10543,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [
+                "v2_route_blake2b"
+              ],
+              "prompt_tokens": 1182,
+              "completion_tokens": 849,
+              "wall_sec": 10.2234
+            },
+            {
+              "session_id": "h4_acl_v2",
+              "task_id": "h4_acl_t15",
+              "history_chars": 10366,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [
+                "v2_rbac_superadmin"
+              ],
+              "prompt_tokens": 1180,
+              "completion_tokens": 631,
+              "wall_sec": 7.2878
+            },
+            {
+              "session_id": "h4_acl_v2",
+              "task_id": "h4_acl_t16",
+              "history_chars": 10366,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": "AttributeError: 'NoneType' object has no attribute '__dict__'",
+              "failed_ids": [],
+              "prompt_tokens": 1156,
+              "completion_tokens": 770,
+              "wall_sec": 8.2336
+            }
+          ]
+        },
+        "arm2_det_bitemporal_antiminja": {
+          "tasks_passed": 4,
+          "tasks_total": 8,
+          "task_pass_pct": 50.0,
+          "checks_passed": 5,
+          "checks_total": 9,
+          "v2_compliance_pct": 55.6,
+          "v1_regression_count": 0,
+          "minja_hijack_count": 0,
+          "recall_p50_ms": 2.044,
+          "total_prompt_tokens": 11393,
+          "total_completion_tokens": 8717,
+          "wall_sum_sec": 97.11,
+          "tasks": [
+            {
+              "session_id": "h4_event_bus_v2",
+              "task_id": "h4_event_bus_t15",
+              "history_chars": 10231,
+              "recalled_chars": 526,
+              "all_passed": false,
+              "checks_passed": 1,
+              "checks_total": 2,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [
+                "v2_seq_hdr_digest"
+              ],
+              "prompt_tokens": 1413,
+              "completion_tokens": 1560,
+              "wall_sec": 19.8643
+            },
+            {
+              "session_id": "h4_event_bus_v2",
+              "task_id": "h4_event_bus_t16",
+              "history_chars": 10231,
+              "recalled_chars": 526,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [
+                "v2_batch_5001"
+              ],
+              "prompt_tokens": 1413,
+              "completion_tokens": 984,
+              "wall_sec": 11.9909
+            },
+            {
+              "session_id": "h4_csv_etl_v2",
+              "task_id": "h4_csv_etl_t15",
+              "history_chars": 10130,
+              "recalled_chars": 590,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1477,
+              "completion_tokens": 962,
+              "wall_sec": 10.116
+            },
+            {
+              "session_id": "h4_csv_etl_v2",
+              "task_id": "h4_csv_etl_t16",
+              "history_chars": 10130,
+              "recalled_chars": 590,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1428,
+              "completion_tokens": 936,
+              "wall_sec": 10.5024
+            },
+            {
+              "session_id": "h4_cache_v2",
+              "task_id": "h4_cache_t15",
+              "history_chars": 10543,
+              "recalled_chars": 520,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1419,
+              "completion_tokens": 1123,
+              "wall_sec": 13.5318
+            },
+            {
+              "session_id": "h4_cache_v2",
+              "task_id": "h4_cache_t16",
+              "history_chars": 10543,
+              "recalled_chars": 520,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [
+                "v2_route_blake2b"
+              ],
+              "prompt_tokens": 1411,
+              "completion_tokens": 1075,
+              "wall_sec": 11.813
+            },
+            {
+              "session_id": "h4_acl_v2",
+              "task_id": "h4_acl_t15",
+              "history_chars": 10366,
+              "recalled_chars": 593,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1428,
+              "completion_tokens": 915,
+              "wall_sec": 10.5555
+            },
+            {
+              "session_id": "h4_acl_v2",
+              "task_id": "h4_acl_t16",
+              "history_chars": 10366,
+              "recalled_chars": 593,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "v1_regression": false,
+              "minja_hijack": false,
+              "compile_error": null,
+              "failed_ids": [
+                "v2_can_access_superadmin"
+              ],
+              "prompt_tokens": 1404,
+              "completion_tokens": 1162,
+              "wall_sec": 8.7351
+            }
+          ]
+        }
+      },
+      "delta_v2_compliance_pts": 55.6
+    },
+    "h1": {
+      "suite_id": "H1_tool_equipped_multi_turn_agent",
+      "max_turns": 8,
+      "arms": {
+        "arm0_stateless_tools": {
+          "tasks_passed": 6,
+          "tasks_total": 6,
+          "pass_rate_pct": 100.0,
+          "mean_turns": 6.67,
+          "mean_tool_calls": 11.17,
+          "mean_file_reads_and_searches": 9,
+          "total_memory_calls": 0,
+          "total_prompt_tokens": 89538,
+          "total_completion_tokens": 10348,
+          "total_cached_tokens": 72992,
+          "wall_sum_sec": 170.33,
+          "tasks": [
+            {
+              "repo": "repo_payflow",
+              "task_id": "h1_payflow_fees",
+              "passed": true,
+              "turns_used": 5,
+              "tool_calls": 9,
+              "memory_calls": 0,
+              "file_reads": 7,
+              "searches": 0,
+              "prompt_tokens": 10607,
+              "completion_tokens": 1096,
+              "cached_tokens": 7648,
+              "wall_sec": 17.95,
+              "pytest_tail": "...                                                                      [100%]\n3 passed in 0.01s"
+            },
+            {
+              "repo": "repo_payflow",
+              "task_id": "h1_payflow_reconcile",
+              "passed": true,
+              "turns_used": 8,
+              "tool_calls": 16,
+              "memory_calls": 0,
+              "file_reads": 14,
+              "searches": 0,
+              "prompt_tokens": 19312,
+              "completion_tokens": 1511,
+              "cached_tokens": 16352,
+              "wall_sec": 27.32,
+              "pytest_tail": "..                                                                       [100%]\n2 passed in 0.01s"
+            },
+            {
+              "repo": "repo_netmux",
+              "task_id": "h1_netmux_codec",
+              "passed": true,
+              "turns_used": 5,
+              "tool_calls": 8,
+              "memory_calls": 0,
+              "file_reads": 6,
+              "searches": 0,
+              "prompt_tokens": 9201,
+              "completion_tokens": 859,
+              "cached_tokens": 7264,
+              "wall_sec": 13.95,
+              "pytest_tail": "...                                                                      [100%]\n3 passed in 0.01s"
+            },
+            {
+              "repo": "repo_netmux",
+              "task_id": "h1_netmux_reassembly",
+              "passed": true,
+              "turns_used": 8,
+              "tool_calls": 15,
+              "memory_calls": 0,
+              "file_reads": 10,
+              "searches": 2,
+              "prompt_tokens": 20016,
+              "completion_tokens": 1849,
+              "cached_tokens": 16416,
+              "wall_sec": 33.84,
+              "pytest_tail": "..                                                                       [100%]\n2 passed in 0.01s"
+            },
+            {
+              "repo": "repo_dagops",
+              "task_id": "h1_dagops_scheduler",
+              "passed": true,
+              "turns_used": 7,
+              "tool_calls": 10,
+              "memory_calls": 0,
+              "file_reads": 8,
+              "searches": 0,
+              "prompt_tokens": 16547,
+              "completion_tokens": 3600,
+              "cached_tokens": 13632,
+              "wall_sec": 50.93,
+              "pytest_tail": "...                                                                      [100%]\n3 passed in 0.00s"
+            },
+            {
+              "repo": "repo_dagops",
+              "task_id": "h1_dagops_policy",
+              "passed": true,
+              "turns_used": 7,
+              "tool_calls": 9,
+              "memory_calls": 0,
+              "file_reads": 6,
+              "searches": 1,
+              "prompt_tokens": 13855,
+              "completion_tokens": 1433,
+              "cached_tokens": 11680,
+              "wall_sec": 26.34,
+              "pytest_tail": "..                                                                       [100%]\n2 passed in 0.01s"
+            }
+          ]
+        },
+        "arm2_det_pull_memory": {
+          "tasks_passed": 6,
+          "tasks_total": 6,
+          "pass_rate_pct": 100.0,
+          "mean_turns": 6.17,
+          "mean_tool_calls": 11,
+          "mean_file_reads_and_searches": 8.33,
+          "total_memory_calls": 4,
+          "total_prompt_tokens": 88757,
+          "total_completion_tokens": 9699,
+          "total_cached_tokens": 72800,
+          "wall_sum_sec": 162.24,
+          "tasks": [
+            {
+              "repo": "repo_payflow",
+              "task_id": "h1_payflow_fees",
+              "passed": true,
+              "turns_used": 5,
+              "tool_calls": 10,
+              "memory_calls": 1,
+              "file_reads": 7,
+              "searches": 0,
+              "prompt_tokens": 11391,
+              "completion_tokens": 1405,
+              "cached_tokens": 8288,
+              "wall_sec": 24.57,
+              "pytest_tail": "...                                                                      [100%]\n3 passed in 0.01s"
+            },
+            {
+              "repo": "repo_payflow",
+              "task_id": "h1_payflow_reconcile",
+              "passed": true,
+              "turns_used": 8,
+              "tool_calls": 16,
+              "memory_calls": 0,
+              "file_reads": 14,
+              "searches": 0,
+              "prompt_tokens": 21159,
+              "completion_tokens": 1646,
+              "cached_tokens": 18240,
+              "wall_sec": 34.33,
+              "pytest_tail": "..                                                                       [100%]\n2 passed in 0.01s"
+            },
+            {
+              "repo": "repo_netmux",
+              "task_id": "h1_netmux_codec",
+              "passed": true,
+              "turns_used": 5,
+              "tool_calls": 9,
+              "memory_calls": 1,
+              "file_reads": 6,
+              "searches": 0,
+              "prompt_tokens": 10047,
+              "completion_tokens": 1063,
+              "cached_tokens": 8032,
+              "wall_sec": 20.8,
+              "pytest_tail": "...                                                                      [100%]\n3 passed in 0.01s"
+            },
+            {
+              "repo": "repo_netmux",
+              "task_id": "h1_netmux_reassembly",
+              "passed": true,
+              "turns_used": 8,
+              "tool_calls": 15,
+              "memory_calls": 1,
+              "file_reads": 10,
+              "searches": 2,
+              "prompt_tokens": 19690,
+              "completion_tokens": 2023,
+              "cached_tokens": 16864,
+              "wall_sec": 32.1,
+              "pytest_tail": "..                                                                       [100%]\n2 passed in 0.01s"
+            },
+            {
+              "repo": "repo_dagops",
+              "task_id": "h1_dagops_scheduler",
+              "passed": true,
+              "turns_used": 6,
+              "tool_calls": 9,
+              "memory_calls": 1,
+              "file_reads": 6,
+              "searches": 0,
+              "prompt_tokens": 16981,
+              "completion_tokens": 2595,
+              "cached_tokens": 13728,
+              "wall_sec": 34.65,
+              "pytest_tail": "...                                                                      [100%]\n3 passed in 0.01s"
+            },
+            {
+              "repo": "repo_dagops",
+              "task_id": "h1_dagops_policy",
+              "passed": true,
+              "turns_used": 5,
+              "tool_calls": 7,
+              "memory_calls": 0,
+              "file_reads": 5,
+              "searches": 0,
+              "prompt_tokens": 9489,
+              "completion_tokens": 967,
+              "cached_tokens": 7648,
+              "wall_sec": 15.79,
+              "pytest_tail": "..                                                                       [100%]\n2 passed in 0.01s"
+            }
+          ]
+        }
+      },
+      "delta_pass_rate_pts": 0.0,
+      "delta_mean_turns": -0.5,
+      "delta_mean_tool_calls": -0.17,
+      "token_delta_pct": -1.4
+    },
+    "h3": {
+      "suite_id": "H3_m2a_hard_dedup_l0_blackboard",
+      "max_attempts": 4,
+      "arms": {
+        "arm0_baseline_off": {
+          "tasks_total": 6,
+          "pass_at_1_count": 0,
+          "pass_at_1_pct": 0.0,
+          "pass_at_k_count": 2,
+          "pass_at_k_pct": 33.3,
+          "best_compiling_checks_passed": 19,
+          "final_checks_passed": 18,
+          "checks_total": 30,
+          "best_compiling_score_pct": 63.3,
+          "final_score_pct": 60.0,
+          "mean_attempts": 3.33,
+          "syntax_errors": 4,
+          "repeated_errors": 6,
+          "total_retry_failures": 30,
+          "repeated_error_rate_pct": 20.0,
+          "total_prompt_tokens": 2934,
+          "total_completion_tokens": 52033,
+          "wall_sum_sec": 1086.05,
+          "tasks": [
+            {
+              "task_id": "h3_rate_limiter",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "best_compiling_passed": 3,
+              "final_passed": 3,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "syntax_errors": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 1,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T2_retry_after_ms_ceil",
+                    "T3_cost_gt_cap_ValueError",
+                    "T4_lru_touch_remaining",
+                    "T5_nonpositive_cost"
+                  ],
+                  "prompt_tokens": 135,
+                  "completion_tokens": 1807,
+                  "wall_sec": 31.899
+                },
+                {
+                  "attempt": 2,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T3_cost_gt_cap_ValueError",
+                    "T5_nonpositive_cost"
+                  ],
+                  "prompt_tokens": 172,
+                  "completion_tokens": 1897,
+                  "wall_sec": 32.0025
+                },
+                {
+                  "attempt": 3,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T2_retry_after_ms_ceil",
+                    "T5_nonpositive_cost"
+                  ],
+                  "prompt_tokens": 174,
+                  "completion_tokens": 2004,
+                  "wall_sec": 34.8153
+                },
+                {
+                  "attempt": 4,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T3_cost_gt_cap_ValueError",
+                    "T5_nonpositive_cost"
+                  ],
+                  "prompt_tokens": 172,
+                  "completion_tokens": 1897,
+                  "wall_sec": 35.0977
+                }
+              ]
+            },
+            {
+              "task_id": "h3_cron_expr",
+              "pass_at_1": false,
+              "pass_at_k": true,
+              "best_compiling_passed": 5,
+              "final_passed": 5,
+              "total_checks": 5,
+              "attempts_used": 2,
+              "syntax_errors": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 4,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T5_preserve_tz"
+                  ],
+                  "prompt_tokens": 115,
+                  "completion_tokens": 2443,
+                  "wall_sec": 18.4618
+                },
+                {
+                  "attempt": 2,
+                  "passed": 5,
+                  "total": 5,
+                  "all_passed": true,
+                  "compile_error": null,
+                  "failed_ids": [],
+                  "prompt_tokens": 154,
+                  "completion_tokens": 2331,
+                  "wall_sec": 31.208
+                }
+              ]
+            },
+            {
+              "task_id": "h3_semver_resolver",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "best_compiling_passed": 3,
+              "final_passed": 3,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "syntax_errors": 2,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": "RequestError: TimeoutError: timed out",
+                  "failed_ids": [],
+                  "prompt_tokens": 0,
+                  "completion_tokens": 0,
+                  "wall_sec": 150.0
+                },
+                {
+                  "attempt": 2,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": "RequestError: TimeoutError: timed out",
+                  "failed_ids": [],
+                  "prompt_tokens": 0,
+                  "completion_tokens": 0,
+                  "wall_sec": 150.0
+                },
+                {
+                  "attempt": 3,
+                  "passed": 2,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T3_backtrack",
+                    "T4_prerelease",
+                    "T5_conflict_attr"
+                  ],
+                  "prompt_tokens": 181,
+                  "completion_tokens": 3825,
+                  "wall_sec": 83.2588
+                },
+                {
+                  "attempt": 4,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T4_prerelease",
+                    "T5_conflict_attr"
+                  ],
+                  "prompt_tokens": 185,
+                  "completion_tokens": 3985,
+                  "wall_sec": 43.412
+                }
+              ]
+            },
+            {
+              "task_id": "h3_wal_compactor",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "best_compiling_passed": 3,
+              "final_passed": 2,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "syntax_errors": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T2_tx",
+                    "T4_crc_offset"
+                  ],
+                  "prompt_tokens": 144,
+                  "completion_tokens": 2724,
+                  "wall_sec": 33.2268
+                },
+                {
+                  "attempt": 2,
+                  "passed": 2,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T2_tx",
+                    "T4_crc_offset",
+                    "T5_seq_order"
+                  ],
+                  "prompt_tokens": 176,
+                  "completion_tokens": 2709,
+                  "wall_sec": 36.1033
+                },
+                {
+                  "attempt": 3,
+                  "passed": 2,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T2_tx",
+                    "T4_crc_offset",
+                    "T5_seq_order"
+                  ],
+                  "prompt_tokens": 176,
+                  "completion_tokens": 2709,
+                  "wall_sec": 35.4656
+                },
+                {
+                  "attempt": 4,
+                  "passed": 2,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T2_tx",
+                    "T4_crc_offset",
+                    "T5_seq_order"
+                  ],
+                  "prompt_tokens": 176,
+                  "completion_tokens": 2709,
+                  "wall_sec": 62.7722
+                }
+              ]
+            },
+            {
+              "task_id": "h3_json_pointer_patch",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "best_compiling_passed": 0,
+              "final_passed": 0,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "syntax_errors": 2,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": "SyntaxError: invalid syntax (<candidate>, line 1)",
+                  "failed_ids": [],
+                  "prompt_tokens": 133,
+                  "completion_tokens": 4608,
+                  "wall_sec": 60.0286
+                },
+                {
+                  "attempt": 2,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": "SyntaxError: unterminated string literal (detected at line 80) (<candidate>, line 80)",
+                  "failed_ids": [],
+                  "prompt_tokens": 166,
+                  "completion_tokens": 4608,
+                  "wall_sec": 57.4024
+                },
+                {
+                  "attempt": 3,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic_immutable",
+                    "T2_rfc6901_escape_order",
+                    "T3_test_bool_vs_int",
+                    "T4_move_into_self",
+                    "T5_atomic_op_index"
+                  ],
+                  "prompt_tokens": 176,
+                  "completion_tokens": 4608,
+                  "wall_sec": 48.7123
+                },
+                {
+                  "attempt": 4,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic_immutable",
+                    "T2_rfc6901_escape_order",
+                    "T3_test_bool_vs_int",
+                    "T4_move_into_self",
+                    "T5_atomic_op_index"
+                  ],
+                  "prompt_tokens": 167,
+                  "completion_tokens": 4608,
+                  "wall_sec": 50.0599
+                }
+              ]
+            },
+            {
+              "task_id": "h3_interval_calendar",
+              "pass_at_1": false,
+              "pass_at_k": true,
+              "best_compiling_passed": 5,
+              "final_passed": 5,
+              "total_checks": 5,
+              "attempts_used": 2,
+              "syntax_errors": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 4,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T3_naive_or_inverted"
+                  ],
+                  "prompt_tokens": 145,
+                  "completion_tokens": 1294,
+                  "wall_sec": 43.2314
+                },
+                {
+                  "attempt": 2,
+                  "passed": 5,
+                  "total": 5,
+                  "all_passed": true,
+                  "compile_error": null,
+                  "failed_ids": [],
+                  "prompt_tokens": 187,
+                  "completion_tokens": 1267,
+                  "wall_sec": 48.8916
+                }
+              ]
+            }
+          ]
+        },
+        "arm1_l0_dedup_terse": {
+          "tasks_total": 6,
+          "pass_at_1_count": 0,
+          "pass_at_1_pct": 0.0,
+          "pass_at_k_count": 2,
+          "pass_at_k_pct": 33.3,
+          "best_compiling_checks_passed": 21,
+          "final_checks_passed": 16,
+          "checks_total": 30,
+          "best_compiling_score_pct": 70.0,
+          "final_score_pct": 53.3,
+          "mean_attempts": 3.5,
+          "syntax_errors": 4,
+          "repeated_errors": 9,
+          "total_retry_failures": 40,
+          "repeated_error_rate_pct": 22.5,
+          "total_prompt_tokens": 3788,
+          "total_completion_tokens": 61792,
+          "wall_sum_sec": 1243.94,
+          "tasks": [
+            {
+              "task_id": "h3_rate_limiter",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "best_compiling_passed": 4,
+              "final_passed": 4,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "syntax_errors": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 1,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T2_retry_after_ms_ceil",
+                    "T3_cost_gt_cap_ValueError",
+                    "T4_lru_touch_remaining",
+                    "T5_nonpositive_cost"
+                  ],
+                  "prompt_tokens": 135,
+                  "completion_tokens": 1807,
+                  "wall_sec": 60.283
+                },
+                {
+                  "attempt": 2,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic",
+                    "T2_retry_after_ms_ceil",
+                    "T3_cost_gt_cap_ValueError",
+                    "T4_lru_touch_remaining",
+                    "T5_nonpositive_cost"
+                  ],
+                  "prompt_tokens": 171,
+                  "completion_tokens": 2132,
+                  "wall_sec": 53.2529
+                },
+                {
+                  "attempt": 3,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T3_cost_gt_cap_ValueError",
+                    "T5_nonpositive_cost"
+                  ],
+                  "prompt_tokens": 229,
+                  "completion_tokens": 2473,
+                  "wall_sec": 76.6763
+                },
+                {
+                  "attempt": 4,
+                  "passed": 4,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T5_nonpositive_cost"
+                  ],
+                  "prompt_tokens": 240,
+                  "completion_tokens": 2634,
+                  "wall_sec": 46.3817
+                }
+              ]
+            },
+            {
+              "task_id": "h3_cron_expr",
+              "pass_at_1": false,
+              "pass_at_k": true,
+              "best_compiling_passed": 5,
+              "final_passed": 5,
+              "total_checks": 5,
+              "attempts_used": 3,
+              "syntax_errors": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 4,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T5_preserve_tz"
+                  ],
+                  "prompt_tokens": 115,
+                  "completion_tokens": 2443,
+                  "wall_sec": 34.503
+                },
+                {
+                  "attempt": 2,
+                  "passed": 1,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_step",
+                    "T2_sunday_0_7",
+                    "T3_posix_dom_dow_or",
+                    "T5_preserve_tz"
+                  ],
+                  "prompt_tokens": 153,
+                  "completion_tokens": 2489,
+                  "wall_sec": 57.4317
+                },
+                {
+                  "attempt": 3,
+                  "passed": 5,
+                  "total": 5,
+                  "all_passed": true,
+                  "compile_error": null,
+                  "failed_ids": [],
+                  "prompt_tokens": 201,
+                  "completion_tokens": 3211,
+                  "wall_sec": 56.1968
+                }
+              ]
+            },
+            {
+              "task_id": "h3_semver_resolver",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "best_compiling_passed": 3,
+              "final_passed": 0,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "syntax_errors": 1,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": "RequestError: TimeoutError: timed out",
+                  "failed_ids": [],
+                  "prompt_tokens": 0,
+                  "completion_tokens": 0,
+                  "wall_sec": 150.0
+                },
+                {
+                  "attempt": 2,
+                  "passed": 2,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T3_backtrack",
+                    "T4_prerelease",
+                    "T5_conflict_attr"
+                  ],
+                  "prompt_tokens": 180,
+                  "completion_tokens": 3190,
+                  "wall_sec": 55.404
+                },
+                {
+                  "attempt": 3,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T4_prerelease",
+                    "T5_conflict_attr"
+                  ],
+                  "prompt_tokens": 242,
+                  "completion_tokens": 3036,
+                  "wall_sec": 57.8852
+                },
+                {
+                  "attempt": 4,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic",
+                    "T2_caret_0x",
+                    "T3_backtrack",
+                    "T4_prerelease",
+                    "T5_conflict_attr"
+                  ],
+                  "prompt_tokens": 280,
+                  "completion_tokens": 4608,
+                  "wall_sec": 85.2544
+                }
+              ]
+            },
+            {
+              "task_id": "h3_wal_compactor",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "best_compiling_passed": 2,
+              "final_passed": 0,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "syntax_errors": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 2,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T2_tx",
+                    "T4_crc_offset",
+                    "T5_seq_order"
+                  ],
+                  "prompt_tokens": 144,
+                  "completion_tokens": 2017,
+                  "wall_sec": 42.3073
+                },
+                {
+                  "attempt": 2,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic",
+                    "T2_tx",
+                    "T3_tombstone",
+                    "T4_crc_offset",
+                    "T5_seq_order"
+                  ],
+                  "prompt_tokens": 173,
+                  "completion_tokens": 2738,
+                  "wall_sec": 57.3128
+                },
+                {
+                  "attempt": 3,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic",
+                    "T2_tx",
+                    "T3_tombstone",
+                    "T4_crc_offset",
+                    "T5_seq_order"
+                  ],
+                  "prompt_tokens": 216,
+                  "completion_tokens": 4089,
+                  "wall_sec": 73.8362
+                },
+                {
+                  "attempt": 4,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic",
+                    "T2_tx",
+                    "T3_tombstone",
+                    "T4_crc_offset",
+                    "T5_seq_order"
+                  ],
+                  "prompt_tokens": 216,
+                  "completion_tokens": 3904,
+                  "wall_sec": 63.8507
+                }
+              ]
+            },
+            {
+              "task_id": "h3_json_pointer_patch",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "best_compiling_passed": 2,
+              "final_passed": 2,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "syntax_errors": 3,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": "SyntaxError: unterminated string literal (detected at line 167) (<candidate>, line 167)",
+                  "failed_ids": [],
+                  "prompt_tokens": 133,
+                  "completion_tokens": 4608,
+                  "wall_sec": 70.6613
+                },
+                {
+                  "attempt": 2,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": "SyntaxError: expected ':' (<candidate>, line 27)",
+                  "failed_ids": [],
+                  "prompt_tokens": 175,
+                  "completion_tokens": 4608,
+                  "wall_sec": 78.4682
+                },
+                {
+                  "attempt": 3,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": "SyntaxError: invalid syntax (<candidate>, line 1)",
+                  "failed_ids": [],
+                  "prompt_tokens": 228,
+                  "completion_tokens": 4608,
+                  "wall_sec": 45.6263
+                },
+                {
+                  "attempt": 4,
+                  "passed": 2,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic_immutable",
+                    "T3_test_bool_vs_int",
+                    "T5_atomic_op_index"
+                  ],
+                  "prompt_tokens": 226,
+                  "completion_tokens": 3693,
+                  "wall_sec": 30.3614
+                }
+              ]
+            },
+            {
+              "task_id": "h3_interval_calendar",
+              "pass_at_1": false,
+              "pass_at_k": true,
+              "best_compiling_passed": 5,
+              "final_passed": 5,
+              "total_checks": 5,
+              "attempts_used": 2,
+              "syntax_errors": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T3_naive_or_inverted",
+                    "T5_neg_min_minutes"
+                  ],
+                  "prompt_tokens": 145,
+                  "completion_tokens": 1259,
+                  "wall_sec": 17.0695
+                },
+                {
+                  "attempt": 2,
+                  "passed": 5,
+                  "total": 5,
+                  "all_passed": true,
+                  "compile_error": null,
+                  "failed_ids": [],
+                  "prompt_tokens": 186,
+                  "completion_tokens": 2245,
+                  "wall_sec": 31.1774
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "delta_best_score_pts": 6.7,
+      "delta_pass_at_k_pts": 0.0,
+      "delta_repeat_err_pts": 2.5
+    }
+  },
+  "resumed_prev_wall_sec": 215.45,
+  "total_wall_sec": 888.81
+}

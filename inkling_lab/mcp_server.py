@@ -66,17 +66,25 @@ def _resolve_safe_path(raw_path: str, *, must_exist: bool = False) -> Path:
     return p
 
 
-def _http_post_json(url: str, payload: dict[str, Any], timeout: float = 300.0) -> dict[str, Any]:
+def _http_post_json(
+    url: str,
+    payload: dict[str, Any],
+    timeout: float = 300.0,
+    extra_headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "Authorization": f"Bearer {os.environ.get('OPENAI_API_KEY', 'local')}",
+    }
+    if extra_headers:
+        headers.update(extra_headers)
     req = urllib.request.Request(
         url,
         data=data,
         method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "Authorization": f"Bearer {os.environ.get('OPENAI_API_KEY', 'local')}",
-        },
+        headers=headers,
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -527,6 +535,247 @@ def tool_generate_image(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Pull-Only Memory MCP Tools (/v1/memory/* with LocalMemoryAuth)
+# ---------------------------------------------------------------------------
+
+def _memory_tools_enabled() -> bool:
+    if os.environ.get("APEX_MEMORY_NAMESPACE", "").strip():
+        return True
+    if os.environ.get("APEX_MCP_MEMORY_TOOLS", "").strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    raw_mode = os.environ.get("APEX_MEMORY_MODE", "off").strip().lower()
+    return raw_mode in ("l0", "deterministic")
+
+
+def _resolve_memory_namespace(args: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
+    ns = str(args.get("namespace") or os.environ.get("APEX_MEMORY_NAMESPACE") or "").strip()
+    if not ns:
+        return (
+            None,
+            {
+                "ok": False,
+                "error": "Missing memory namespace: pass explicit 'namespace' argument or set APEX_MEMORY_NAMESPACE.",
+            },
+        )
+    return ns, None
+
+
+def _memory_auth_headers() -> dict[str, str]:
+    from inkling_lab.memory_store import LocalMemoryAuth
+
+    auth = LocalMemoryAuth(auto_create=True)
+    return auth.headers()
+
+
+def _memory_http_post_json(path: str, payload: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
+    url = f"{_proxy_base_url()}{path}"
+    return _http_post_json(url, payload, timeout=timeout, extra_headers=_memory_auth_headers())
+
+
+def tool_memory_recall(args: dict[str, Any]) -> dict[str, Any]:
+    ns, err = _resolve_memory_namespace(args)
+    if err is not None:
+        return err
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return {"ok": False, "error": "query is required"}
+    repo_root = str(args.get("repo_root") or os.environ.get("APEX_WORKSPACE_DIR") or "").strip() or None
+    payload: dict[str, Any] = {
+        "namespace": ns,
+        "query": query,
+        "limit": max(1, min(50, int(args.get("limit") or 8))),
+        "min_score": float(args.get("min_score", 0.15)),
+        "include_episodes": bool(args.get("include_episodes", True)),
+        "include_facts": bool(args.get("include_facts", True)),
+        "include_playbooks": bool(args.get("include_playbooks", True)),
+        "include_stale": bool(args.get("include_stale", True)),
+        "auto_inject": False,
+        "update_hits": False,
+        "max_chars": max(200, min(16000, int(args.get("max_chars") or 2400))),
+    }
+    if repo_root:
+        payload["repo_root"] = repo_root
+    return _memory_http_post_json("/v1/memory/recall", payload)
+
+
+def tool_memory_store(args: dict[str, Any]) -> dict[str, Any]:
+    ns, err = _resolve_memory_namespace(args)
+    if err is not None:
+        return err
+    item_type = str(args.get("item_type") or "episode").strip().lower()
+    content = str(args.get("content") or args.get("claim") or args.get("rule_text") or "").strip()
+    if not content:
+        return {"ok": False, "error": "content (or claim / rule_text) is required"}
+    repo_root = str(args.get("repo_root") or os.environ.get("APEX_WORKSPACE_DIR") or "").strip() or None
+    # Fail-closed trust enforcement: MCP callers may NEVER self-certify verified_oracle or user_explicit.
+    payload: dict[str, Any] = {
+        "namespace": ns,
+        "item_type": item_type,
+        "content": content,
+        "trust_level": "assistant_observed",
+        "verified_by": "",
+    }
+    for opt_k in (
+        "kind",
+        "category",
+        "scope_pattern",
+        "file_anchors",
+        "source_episode_ids",
+        "git_sha",
+        "git_anchor_sha",
+        "session_id",
+        "swarm_id",
+        "confidence",
+        "ttl_seconds",
+    ):
+        if opt_k in args and args[opt_k] is not None:
+            payload[opt_k] = args[opt_k]
+    if repo_root:
+        payload["repo_root"] = repo_root
+    return _memory_http_post_json("/v1/memory/store", payload)
+
+
+def tool_memory_verify_anchor(args: dict[str, Any]) -> dict[str, Any]:
+    ns, err = _resolve_memory_namespace(args)
+    if err is not None:
+        return err
+    item_id = str(args.get("item_id") or "").strip()
+    file_anchors = args.get("file_anchors")
+    if not item_id and file_anchors is None:
+        return {"ok": False, "error": "item_id or file_anchors is required"}
+    repo_root = str(args.get("repo_root") or os.environ.get("APEX_WORKSPACE_DIR") or "").strip() or None
+    payload: dict[str, Any] = {"namespace": ns}
+    if item_id:
+        payload["item_id"] = item_id
+    if file_anchors is not None:
+        payload["file_anchors"] = file_anchors
+    if args.get("git_anchor_sha"):
+        payload["git_anchor_sha"] = str(args["git_anchor_sha"])
+    if "check_git_dirty" in args:
+        payload["check_git_dirty"] = bool(args["check_git_dirty"])
+    if repo_root:
+        payload["repo_root"] = repo_root
+    return _memory_http_post_json("/v1/memory/verify", payload)
+
+
+def tool_memory_list_playbooks(args: dict[str, Any]) -> dict[str, Any]:
+    ns, err = _resolve_memory_namespace(args)
+    if err is not None:
+        return err
+    payload: dict[str, Any] = {
+        "namespace": ns,
+        "status": args.get("status", "active"),
+        "limit": max(1, min(200, int(args.get("limit") or 50))),
+    }
+    return _memory_http_post_json("/v1/memory/playbooks", payload)
+
+
+def tool_memory_forget(args: dict[str, Any]) -> dict[str, Any]:
+    ns, err = _resolve_memory_namespace(args)
+    if err is not None:
+        return err
+    item_id = str(args.get("item_id") or "").strip() or None
+    query = str(args.get("query") or "").strip() or None
+    if not item_id and not query:
+        return {"ok": False, "error": "item_id or query is required"}
+    payload: dict[str, Any] = {"namespace": ns}
+    if item_id:
+        payload["item_id"] = item_id
+    if query:
+        payload["query"] = query
+    if args.get("item_type"):
+        payload["item_type"] = str(args["item_type"])
+    return _memory_http_post_json("/v1/memory/forget", payload)
+
+
+MEMORY_TOOLS_SPEC: list[dict[str, Any]] = [
+    {
+        "name": "memory_recall",
+        "description": (
+            "Pull-only deterministic recall from ApexSwarm workspace memory (FTS5 + ByteEngramIndex + "
+            "read-time <2ms file/git staleness verification). Requires explicit namespace or APEX_MEMORY_NAMESPACE."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query, symbol name, error code, or file path."},
+                "namespace": {"type": "string", "description": "Workspace memory namespace (defaults to APEX_MEMORY_NAMESPACE)."},
+                "limit": {"type": "integer", "default": 8, "minimum": 1, "maximum": 50},
+                "min_score": {"type": "number", "default": 0.15},
+                "include_stale": {"type": "boolean", "default": True},
+                "include_episodes": {"type": "boolean", "default": True},
+                "include_facts": {"type": "boolean", "default": True},
+                "include_playbooks": {"type": "boolean", "default": True},
+                "max_chars": {"type": "integer", "default": 2400},
+                "repo_root": {"type": "string", "description": "Optional repository root for anchor freshness checks."},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "memory_store",
+        "description": (
+            "Store a secret-scrubbed observation episode or anchored semantic fact into ApexSwarm workspace memory. "
+            "MCP writes are always capped at assistant_observed trust (cannot self-certify oracle verification)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "content": {"type": "string", "description": "Verbatim episode text or anchored semantic fact claim."},
+                "item_type": {"type": "string", "enum": ["episode", "fact", "playbook"], "default": "episode"},
+                "namespace": {"type": "string", "description": "Workspace memory namespace (defaults to APEX_MEMORY_NAMESPACE)."},
+                "kind": {"type": "string", "default": "observation"},
+                "category": {"type": "string", "default": "general"},
+                "scope_pattern": {"type": "string", "description": "Optional scope glob/module pattern."},
+                "file_anchors": {"type": "array", "items": {"type": "object"}},
+                "repo_root": {"type": "string"},
+            },
+            "required": ["content"],
+        },
+    },
+    {
+        "name": "memory_verify_anchor",
+        "description": "Verify file/git freshness anchors for a stored memory item_id or explicit file_anchors list (<2ms).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "item_id": {"type": "string", "description": "Stored semantic fact or episode ID to verify."},
+                "file_anchors": {"type": "array", "items": {"type": "object"}},
+                "namespace": {"type": "string", "description": "Workspace memory namespace (defaults to APEX_MEMORY_NAMESPACE)."},
+                "repo_root": {"type": "string"},
+                "git_anchor_sha": {"type": "string"},
+                "check_git_dirty": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "memory_list_playbooks",
+        "description": "List active (or quarantined) ACE procedural playbooks stored for the workspace memory namespace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "namespace": {"type": "string", "description": "Workspace memory namespace (defaults to APEX_MEMORY_NAMESPACE)."},
+                "status": {"type": "string", "default": "active"},
+                "limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200},
+            },
+        },
+    },
+    {
+        "name": "memory_forget",
+        "description": "Delete/invalidate memory entries by item_id or query within a workspace namespace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "item_id": {"type": "string", "description": "Exact episode/fact/playbook ID to forget."},
+                "query": {"type": "string", "description": "Search query matching items to forget."},
+                "item_type": {"type": "string", "enum": ["episode", "fact", "playbook"]},
+                "namespace": {"type": "string", "description": "Workspace memory namespace (defaults to APEX_MEMORY_NAMESPACE)."},
+            },
+        },
+    },
+]
+
 TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "apex_synthesize_artifact",
@@ -611,6 +860,11 @@ _TOOL_HANDLERS = {
     "apex_visual_audit": tool_visual_audit,
     "apex_verify_code": tool_verify_code,
     "apex_generate_image": tool_generate_image,
+    "memory_recall": tool_memory_recall,
+    "memory_store": tool_memory_store,
+    "memory_verify_anchor": tool_memory_verify_anchor,
+    "memory_list_playbooks": tool_memory_list_playbooks,
+    "memory_forget": tool_memory_forget,
 }
 
 
@@ -644,7 +898,8 @@ def handle_rpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:
         return {"jsonrpc": "2.0", "id": msg_id, "result": {}}
 
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": TOOLS_SPEC}}
+        tools_out = list(TOOLS_SPEC) + (list(MEMORY_TOOLS_SPEC) if _memory_tools_enabled() else [])
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": tools_out}}
 
     if method == "resources/list":
         return {"jsonrpc": "2.0", "id": msg_id, "result": {"resources": []}}

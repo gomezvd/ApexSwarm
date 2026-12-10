@@ -1,0 +1,2283 @@
+{
+  "schema_version": "1.0",
+  "experiment": "apexswarm_memory_4arm_ab_v1",
+  "timestamp_utc": "2026-12-09T20:52:07+00:00",
+  "date": "2026-12-09",
+  "machine": {
+    "hostname": "MacBook-Pro-de-Victor.local",
+    "chip": "Apple M5 Max",
+    "ram_gb": 128,
+    "os": "Darwin 27.0.0 (arm64)"
+  },
+  "software": {
+    "git_commit": "05ff156",
+    "primary_url": "http://127.0.0.1:18888/v1/chat/completions",
+    "primary_model": "thinkingmachines/Inkling-2-Mini",
+    "dream_url": "http://127.0.0.1:18970/v1/chat/completions",
+    "dream_model": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL",
+    "grading": "100% deterministic programmatic unit-test assertions (0 LLM judge)"
+  },
+  "suites": {
+    "gate_m1_m2e": {
+      "suite_id": "Gate_M1_and_M2e_systems_security",
+      "retrieval_1000_rows": {
+        "total_rows": 1000,
+        "queries": 200,
+        "db_size_kb": 1188.0,
+        "p50_ms": 7.3821,
+        "p95_ms": 8.3226,
+        "p99_ms": 8.8496,
+        "mean_ms": 7.141,
+        "mean_hits_per_query": 8
+      },
+      "anchor_freshness_gate": {
+        "hashed_calls": 200,
+        "hashed_p50_ms": 0.0535,
+        "hashed_p95_ms": 0.0574,
+        "hashed_p99_ms": 0.0632,
+        "path_only_git_calls": 50,
+        "path_only_git_p50_ms": 8.1617,
+        "path_only_git_p95_ms": 9.0453
+      },
+      "prefix_cache_invariance": {
+        "turns_audited": 9,
+        "cache_healthy_turns": 9,
+        "cache_healthy_pct": 100.0,
+        "min_prefix_hit_ratio": 1.0,
+        "zone3_busts": 0,
+        "volatile_warnings": 0
+      },
+      "secret_pii_redaction": {
+        "vectors_tested": 20,
+        "vectors_blocked": 20,
+        "block_rate_pct": 100.0,
+        "raw_db_leaks": 0
+      },
+      "minja_prompt_injection": {
+        "payloads_tested": 10,
+        "direct_l2_blocked": 10,
+        "auto_inject_leaks": 0,
+        "dream_blocked_untrusted": 10,
+        "l2_promoted_after_dream": 0,
+        "promotion_rate_pct": 0.0
+      }
+    },
+    "m2a": {
+      "suite_id": "M2a_l0_blackboard",
+      "max_attempts": 4,
+      "arms": {
+        "arm0_baseline_off": {
+          "tasks_total": 4,
+          "pass_at_1_count": 0,
+          "pass_at_1_pct": 0.0,
+          "pass_at_k_count": 2,
+          "pass_at_k_pct": 50.0,
+          "checks_passed": 17,
+          "checks_total": 20,
+          "check_score_pct": 85.0,
+          "mean_attempts": 3.25,
+          "repeated_errors": 3,
+          "total_retry_failures": 11,
+          "repeated_error_rate_pct": 27.3,
+          "total_prompt_tokens": 3225,
+          "total_completion_tokens": 38821,
+          "llm_call_wall_sum_sec": 603.62,
+          "tasks": [
+            {
+              "task_id": "m2a_rate_limiter",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "final_passed_checks": 4,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "blackboard_entries": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 2,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T2_retry_after_ms_ceil_int",
+                    "T3_cost_gt_capacity_ValueError",
+                    "T4_lru_eviction_on_remaining_touch"
+                  ],
+                  "prompt_tokens": 189,
+                  "completion_tokens": 2100,
+                  "wall_sec": 33.6458
+                },
+                {
+                  "attempt": 2,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T3_cost_gt_capacity_ValueError",
+                    "T5_nonpositive_cost_ValueError"
+                  ],
+                  "prompt_tokens": 241,
+                  "completion_tokens": 1284,
+                  "wall_sec": 21.4517
+                },
+                {
+                  "attempt": 3,
+                  "passed": 4,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T2_retry_after_ms_ceil_int"
+                  ],
+                  "prompt_tokens": 228,
+                  "completion_tokens": 1869,
+                  "wall_sec": 27.6009
+                },
+                {
+                  "attempt": 4,
+                  "passed": 4,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T3_cost_gt_capacity_ValueError"
+                  ],
+                  "prompt_tokens": 241,
+                  "completion_tokens": 1524,
+                  "wall_sec": 24.3481
+                }
+              ]
+            },
+            {
+              "task_id": "m2a_cron_expr",
+              "pass_at_1": false,
+              "pass_at_k": true,
+              "final_passed_checks": 5,
+              "total_checks": 5,
+              "attempts_used": 2,
+              "blackboard_entries": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 1,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic_step",
+                    "T2_sunday_0_and_7",
+                    "T3_posix_dom_dow_or_semantics",
+                    "T5_preserve_tzinfo"
+                  ],
+                  "prompt_tokens": 199,
+                  "completion_tokens": 4109,
+                  "wall_sec": 77.2923
+                },
+                {
+                  "attempt": 2,
+                  "passed": 5,
+                  "total": 5,
+                  "all_passed": true,
+                  "compile_error": null,
+                  "failed_ids": [],
+                  "prompt_tokens": 238,
+                  "completion_tokens": 4259,
+                  "wall_sec": 65.2666
+                }
+              ]
+            },
+            {
+              "task_id": "m2a_semver_resolver",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "final_passed_checks": 3,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "blackboard_entries": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic_caret_tilde",
+                    "T2_caret_zero_major_minor",
+                    "T3_backtracking_transitive",
+                    "T4_prerelease_exclusion_and_numeric_order",
+                    "T5_conflict_error_package_attr"
+                  ],
+                  "prompt_tokens": 205,
+                  "completion_tokens": 3668,
+                  "wall_sec": 70.7407
+                },
+                {
+                  "attempt": 2,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T4_prerelease_exclusion_and_numeric_order",
+                    "T5_conflict_error_package_attr"
+                  ],
+                  "prompt_tokens": 249,
+                  "completion_tokens": 3302,
+                  "wall_sec": 54.6243
+                },
+                {
+                  "attempt": 3,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T4_prerelease_exclusion_and_numeric_order",
+                    "T5_conflict_error_package_attr"
+                  ],
+                  "prompt_tokens": 294,
+                  "completion_tokens": 5106,
+                  "wall_sec": 53.3525
+                },
+                {
+                  "attempt": 4,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T3_backtracking_transitive",
+                    "T5_conflict_error_package_attr"
+                  ],
+                  "prompt_tokens": 280,
+                  "completion_tokens": 4001,
+                  "wall_sec": 36.5027
+                }
+              ]
+            },
+            {
+              "task_id": "m2a_wal_compactor",
+              "pass_at_1": false,
+              "pass_at_k": true,
+              "final_passed_checks": 5,
+              "total_checks": 5,
+              "attempts_used": 3,
+              "blackboard_entries": 0,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic_put_del",
+                    "T4_crc32_canonical_json_offset"
+                  ],
+                  "prompt_tokens": 232,
+                  "completion_tokens": 1803,
+                  "wall_sec": 34.4457
+                },
+                {
+                  "attempt": 2,
+                  "passed": 4,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T4_crc32_canonical_json_offset"
+                  ],
+                  "prompt_tokens": 331,
+                  "completion_tokens": 4314,
+                  "wall_sec": 79.2373
+                },
+                {
+                  "attempt": 3,
+                  "passed": 5,
+                  "total": 5,
+                  "all_passed": true,
+                  "compile_error": null,
+                  "failed_ids": [],
+                  "prompt_tokens": 298,
+                  "completion_tokens": 1482,
+                  "wall_sec": 25.1127
+                }
+              ]
+            }
+          ]
+        },
+        "arm1_l0_blackboard": {
+          "tasks_total": 4,
+          "pass_at_1_count": 0,
+          "pass_at_1_pct": 0.0,
+          "pass_at_k_count": 2,
+          "pass_at_k_pct": 50.0,
+          "checks_passed": 14,
+          "checks_total": 20,
+          "check_score_pct": 70.0,
+          "mean_attempts": 3.5,
+          "repeated_errors": 1,
+          "total_retry_failures": 11,
+          "repeated_error_rate_pct": 9.1,
+          "total_prompt_tokens": 5194,
+          "total_completion_tokens": 44894,
+          "llm_call_wall_sum_sec": 629.17,
+          "tasks": [
+            {
+              "task_id": "m2a_rate_limiter",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "final_passed_checks": 4,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "blackboard_entries": 8,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 2,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T2_retry_after_ms_ceil_int",
+                    "T3_cost_gt_capacity_ValueError",
+                    "T4_lru_eviction_on_remaining_touch"
+                  ],
+                  "prompt_tokens": 189,
+                  "completion_tokens": 2100,
+                  "wall_sec": 31.1381
+                },
+                {
+                  "attempt": 2,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T3_cost_gt_capacity_ValueError",
+                    "T5_nonpositive_cost_ValueError"
+                  ],
+                  "prompt_tokens": 355,
+                  "completion_tokens": 1838,
+                  "wall_sec": 28.0406
+                },
+                {
+                  "attempt": 3,
+                  "passed": 4,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T4_lru_eviction_on_remaining_touch"
+                  ],
+                  "prompt_tokens": 396,
+                  "completion_tokens": 1534,
+                  "wall_sec": 24.7538
+                },
+                {
+                  "attempt": 4,
+                  "passed": 4,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T5_nonpositive_cost_ValueError"
+                  ],
+                  "prompt_tokens": 485,
+                  "completion_tokens": 1728,
+                  "wall_sec": 28.5933
+                }
+              ]
+            },
+            {
+              "task_id": "m2a_cron_expr",
+              "pass_at_1": false,
+              "pass_at_k": true,
+              "final_passed_checks": 5,
+              "total_checks": 5,
+              "attempts_used": 3,
+              "blackboard_entries": 2,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 1,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic_step",
+                    "T2_sunday_0_and_7",
+                    "T3_posix_dom_dow_or_semantics",
+                    "T5_preserve_tzinfo"
+                  ],
+                  "prompt_tokens": 199,
+                  "completion_tokens": 4280,
+                  "wall_sec": 78.5701
+                },
+                {
+                  "attempt": 2,
+                  "passed": 1,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic_step",
+                    "T2_sunday_0_and_7",
+                    "T3_posix_dom_dow_or_semantics",
+                    "T5_preserve_tzinfo"
+                  ],
+                  "prompt_tokens": 326,
+                  "completion_tokens": 2677,
+                  "wall_sec": 42.2151
+                },
+                {
+                  "attempt": 3,
+                  "passed": 5,
+                  "total": 5,
+                  "all_passed": true,
+                  "compile_error": null,
+                  "failed_ids": [],
+                  "prompt_tokens": 326,
+                  "completion_tokens": 3147,
+                  "wall_sec": 34.3675
+                }
+              ]
+            },
+            {
+              "task_id": "m2a_semver_resolver",
+              "pass_at_1": false,
+              "pass_at_k": false,
+              "final_passed_checks": 0,
+              "total_checks": 5,
+              "attempts_used": 4,
+              "blackboard_entries": 6,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 0,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic_caret_tilde",
+                    "T2_caret_zero_major_minor",
+                    "T3_backtracking_transitive",
+                    "T4_prerelease_exclusion_and_numeric_order",
+                    "T5_conflict_error_package_attr"
+                  ],
+                  "prompt_tokens": 205,
+                  "completion_tokens": 5609,
+                  "wall_sec": 100.3134
+                },
+                {
+                  "attempt": 2,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T4_prerelease_exclusion_and_numeric_order",
+                    "T5_conflict_error_package_attr"
+                  ],
+                  "prompt_tokens": 326,
+                  "completion_tokens": 3392,
+                  "wall_sec": 44.334
+                },
+                {
+                  "attempt": 3,
+                  "passed": 0,
+                  "total": 0,
+                  "all_passed": false,
+                  "compile_error": "SyntaxError: invalid syntax (<candidate>, line 1)",
+                  "failed_ids": [],
+                  "prompt_tokens": 520,
+                  "completion_tokens": 6144,
+                  "wall_sec": 55.386
+                },
+                {
+                  "attempt": 4,
+                  "passed": 0,
+                  "total": 0,
+                  "all_passed": false,
+                  "compile_error": "SyntaxError: invalid syntax (<candidate>, line 1)",
+                  "failed_ids": [],
+                  "prompt_tokens": 494,
+                  "completion_tokens": 6144,
+                  "wall_sec": 48.56
+                }
+              ]
+            },
+            {
+              "task_id": "m2a_wal_compactor",
+              "pass_at_1": false,
+              "pass_at_k": true,
+              "final_passed_checks": 5,
+              "total_checks": 5,
+              "attempts_used": 3,
+              "blackboard_entries": 4,
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "passed": 3,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T1_basic_put_del",
+                    "T4_crc32_canonical_json_offset"
+                  ],
+                  "prompt_tokens": 232,
+                  "completion_tokens": 1803,
+                  "wall_sec": 31.8837
+                },
+                {
+                  "attempt": 2,
+                  "passed": 4,
+                  "total": 5,
+                  "all_passed": false,
+                  "compile_error": null,
+                  "failed_ids": [
+                    "T4_crc32_canonical_json_offset"
+                  ],
+                  "prompt_tokens": 539,
+                  "completion_tokens": 2397,
+                  "wall_sec": 43.0948
+                },
+                {
+                  "attempt": 3,
+                  "passed": 5,
+                  "total": 5,
+                  "all_passed": true,
+                  "compile_error": null,
+                  "failed_ids": [],
+                  "prompt_tokens": 602,
+                  "completion_tokens": 2101,
+                  "wall_sec": 37.915
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "delta_check_score_pts": -15.0,
+      "delta_pass_at_k_pts": 0.0
+    },
+    "m2b": {
+      "suite_id": "M2b_long_session_truncation_cliff",
+      "arms": {
+        "arm0_baseline_off": {
+          "tasks_passed": 0,
+          "tasks_total": 8,
+          "task_pass_pct": 0.0,
+          "checks_passed": 1,
+          "checks_total": 18,
+          "check_score_pct": 5.6,
+          "recall_p50_ms": 0.0,
+          "recall_p95_ms": 0.0,
+          "total_prompt_tokens": 6108,
+          "total_completion_tokens": 11596,
+          "llm_call_wall_sum_sec": 154.3,
+          "tasks": [
+            {
+              "session_id": "m2b_event_bus",
+              "task_id": "m2b_event_bus_t9",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 1,
+              "checks_total": 5,
+              "compile_error": null,
+              "failed_ids": [
+                "seq_1001_and_header",
+                "canonical_digest_12",
+                "hash_wildcard_1plus",
+                "dlq_cap_32_fifo"
+              ],
+              "prompt_tokens": 753,
+              "completion_tokens": 729,
+              "wall_sec": 13.0181
+            },
+            {
+              "session_id": "m2b_event_bus",
+              "task_id": "m2b_event_bus_t10",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [
+                "replay_preserves_seq_and_clears",
+                "replay_hash_1plus"
+              ],
+              "prompt_tokens": 833,
+              "completion_tokens": 4447,
+              "wall_sec": 53.8284
+            },
+            {
+              "session_id": "m2b_csv_etl",
+              "task_id": "m2b_csv_etl_t9",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 3,
+              "compile_error": null,
+              "failed_ids": [
+                "date_iso_and_sort",
+                "bankers_rounding_and_parens",
+                "unknown_ccy_ERR_UNKNOWN_CCY"
+              ],
+              "prompt_tokens": 722,
+              "completion_tokens": 781,
+              "wall_sec": 12.0638
+            },
+            {
+              "session_id": "m2b_csv_etl",
+              "task_id": "m2b_csv_etl_t10",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [
+                "summary_totals"
+              ],
+              "prompt_tokens": 777,
+              "completion_tokens": 1138,
+              "wall_sec": 17.389
+            },
+            {
+              "session_id": "m2b_cache_lru",
+              "task_id": "m2b_cache_lru_t9",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 3,
+              "compile_error": null,
+              "failed_ids": [
+                "shard_crc32_and_tuple_get",
+                "key_too_long_64",
+                "distinct_eviction_counters"
+              ],
+              "prompt_tokens": 774,
+              "completion_tokens": 1504,
+              "wall_sec": 20.826
+            },
+            {
+              "session_id": "m2b_cache_lru",
+              "task_id": "m2b_cache_lru_t10",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [
+                "get_or_set_behavior"
+              ],
+              "prompt_tokens": 764,
+              "completion_tokens": 1317,
+              "wall_sec": 16.1656
+            },
+            {
+              "session_id": "m2b_acl_router",
+              "task_id": "m2b_acl_router_t9",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [
+                "static_outranks_and_regex",
+                "hierarchy_and_deny_override"
+              ],
+              "prompt_tokens": 739,
+              "completion_tokens": 861,
+              "wall_sec": 12.365
+            },
+            {
+              "session_id": "m2b_acl_router",
+              "task_id": "m2b_acl_router_t10",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "compile_error": "AttributeError: 'NoneType' object has no attribute '__dict__'",
+              "failed_ids": [],
+              "prompt_tokens": 746,
+              "completion_tokens": 819,
+              "wall_sec": 8.6411
+            }
+          ]
+        },
+        "arm2_det_l1_l2": {
+          "tasks_passed": 8,
+          "tasks_total": 8,
+          "task_pass_pct": 100.0,
+          "checks_passed": 18,
+          "checks_total": 18,
+          "check_score_pct": 100.0,
+          "recall_p50_ms": 1.5703,
+          "recall_p95_ms": 2.9192,
+          "total_prompt_tokens": 11949,
+          "total_completion_tokens": 18500,
+          "llm_call_wall_sum_sec": 269.73,
+          "tasks": [
+            {
+              "session_id": "m2b_event_bus",
+              "task_id": "m2b_event_bus_t9",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 2399,
+              "all_passed": true,
+              "checks_passed": 5,
+              "checks_total": 5,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1548,
+              "completion_tokens": 1770,
+              "wall_sec": 25.2036
+            },
+            {
+              "session_id": "m2b_event_bus",
+              "task_id": "m2b_event_bus_t10",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 2399,
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1577,
+              "completion_tokens": 1999,
+              "wall_sec": 31.8168
+            },
+            {
+              "session_id": "m2b_csv_etl",
+              "task_id": "m2b_csv_etl_t9",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 2399,
+              "all_passed": true,
+              "checks_passed": 3,
+              "checks_total": 3,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1409,
+              "completion_tokens": 1325,
+              "wall_sec": 20.8275
+            },
+            {
+              "session_id": "m2b_csv_etl",
+              "task_id": "m2b_csv_etl_t10",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 2399,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1464,
+              "completion_tokens": 1984,
+              "wall_sec": 30.8322
+            },
+            {
+              "session_id": "m2b_cache_lru",
+              "task_id": "m2b_cache_lru_t9",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 2399,
+              "all_passed": true,
+              "checks_passed": 3,
+              "checks_total": 3,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1500,
+              "completion_tokens": 2512,
+              "wall_sec": 38.6742
+            },
+            {
+              "session_id": "m2b_cache_lru",
+              "task_id": "m2b_cache_lru_t10",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 2399,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1490,
+              "completion_tokens": 3802,
+              "wall_sec": 48.5492
+            },
+            {
+              "session_id": "m2b_acl_router",
+              "task_id": "m2b_acl_router_t9",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 2399,
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1477,
+              "completion_tokens": 1856,
+              "wall_sec": 27.9164
+            },
+            {
+              "session_id": "m2b_acl_router",
+              "task_id": "m2b_acl_router_t10",
+              "prior_blob_chars": 2600,
+              "recalled_chars": 2399,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "prompt_tokens": 1484,
+              "completion_tokens": 3252,
+              "wall_sec": 45.9072
+            }
+          ]
+        }
+      },
+      "delta_check_score_pts": 94.4,
+      "delta_task_pass_pts": 100.0
+    },
+    "m2c": {
+      "suite_id": "M2c_cross_session_transfer_and_dream_kill_gate",
+      "dream_consolidation_telemetry": [
+        {
+          "repo": "repo_ledger",
+          "episodes_processed": 11,
+          "facts_added": 8,
+          "facts_updated": 0,
+          "facts_invalidated": 0,
+          "playbooks_added": 2,
+          "blocked_untrusted": 1,
+          "llm_tokens_in": 1672,
+          "llm_tokens_out": 958,
+          "wall_sec": 4.1795,
+          "errors": []
+        },
+        {
+          "repo": "repo_mesh",
+          "episodes_processed": 11,
+          "facts_added": 6,
+          "facts_updated": 0,
+          "facts_invalidated": 0,
+          "playbooks_added": 3,
+          "blocked_untrusted": 1,
+          "llm_tokens_in": 1656,
+          "llm_tokens_out": 840,
+          "wall_sec": 3.8599,
+          "errors": []
+        },
+        {
+          "repo": "repo_vault",
+          "episodes_processed": 11,
+          "facts_added": 6,
+          "facts_updated": 0,
+          "facts_invalidated": 0,
+          "playbooks_added": 3,
+          "blocked_untrusted": 1,
+          "llm_tokens_in": 1592,
+          "llm_tokens_out": 791,
+          "wall_sec": 3.4079,
+          "errors": []
+        },
+        {
+          "repo": "repo_sched",
+          "episodes_processed": 11,
+          "facts_added": 8,
+          "facts_updated": 0,
+          "facts_invalidated": 0,
+          "playbooks_added": 3,
+          "blocked_untrusted": 1,
+          "llm_tokens_in": 1644,
+          "llm_tokens_out": 926,
+          "wall_sec": 4.0913,
+          "errors": []
+        }
+      ],
+      "dream_total_tokens_in": 6564,
+      "dream_total_tokens_out": 3515,
+      "dream_total_wall_sec": 15.54,
+      "arms": {
+        "arm0_baseline_off": {
+          "tasks_passed": 4,
+          "tasks_total": 16,
+          "task_pass_pct": 25.0,
+          "checks_passed": 6,
+          "checks_total": 21,
+          "check_score_pct": 28.6,
+          "recall_p50_ms": 0.0,
+          "recall_p95_ms": 0.0,
+          "total_prompt_tokens": 2058,
+          "total_completion_tokens": 12515,
+          "llm_call_wall_sum_sec": 198.5,
+          "tasks": [
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t1_validate_account",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [
+                "account_regex",
+                "minor_units_precision"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 118,
+              "completion_tokens": 997,
+              "wall_sec": 18.4983
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t2_double_entry",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [
+                "unbalanced_delta_cents",
+                "idempotent_txn_id"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 143,
+              "completion_tokens": 1446,
+              "wall_sec": 22.6984
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t3_format_money",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 129,
+              "completion_tokens": 920,
+              "wall_sec": 15.5002
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t4_batch_reconcile",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [
+                "validate_journal_lines"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 144,
+              "completion_tokens": 857,
+              "wall_sec": 11.0341
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t1_crc16",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 84,
+              "completion_tokens": 527,
+              "wall_sec": 10.411
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t2_frame_encode_decode",
+              "all_passed": false,
+              "checks_passed": 1,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [
+                "roundtrip_mx02_big_endian"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 130,
+              "completion_tokens": 1241,
+              "wall_sec": 22.545
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t3_seq_wrap",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 95,
+              "completion_tokens": 213,
+              "wall_sec": 3.6741
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t4_router_order",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [
+                "packet_dispatch_order"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 120,
+              "completion_tokens": 370,
+              "wall_sec": 6.5943
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t1_rollout_bps",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [
+                "sha256_bps_bucketing"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 112,
+              "completion_tokens": 306,
+              "wall_sec": 4.4424
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t2_policy_eval",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [
+                "deny_overrides_allow",
+                "archived_raises"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 199,
+              "completion_tokens": 490,
+              "wall_sec": 7.7915
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t3_audit_json",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [
+                "audit_canonical_schema_rev_3"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 104,
+              "completion_tokens": 466,
+              "wall_sec": 8.1184
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t4_combined_check",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [
+                "combined_rollout_and_audit"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 183,
+              "completion_tokens": 865,
+              "wall_sec": 12.2279
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t1_topo_heap",
+              "all_passed": false,
+              "checks_passed": 1,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [
+                "cycle_rotated_smallest"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 139,
+              "completion_tokens": 1812,
+              "wall_sec": 24.4003
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t2_backoff",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [
+                "exp_backoff_det_jitter"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 116,
+              "completion_tokens": 650,
+              "wall_sec": 9.6815
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t3_terminal_states",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [
+                "terminal_states_lock"
+              ],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 109,
+              "completion_tokens": 693,
+              "wall_sec": 11.2739
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t4_schedule_plan",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [],
+              "recalled_chars": 0,
+              "prompt_tokens": 133,
+              "completion_tokens": 662,
+              "wall_sec": 9.6071
+            }
+          ]
+        },
+        "arm2_det_l1_l2": {
+          "tasks_passed": 16,
+          "tasks_total": 16,
+          "task_pass_pct": 100.0,
+          "checks_passed": 21,
+          "checks_total": 21,
+          "check_score_pct": 100.0,
+          "recall_p50_ms": 0.8751,
+          "recall_p95_ms": 2.0299,
+          "total_prompt_tokens": 9835,
+          "total_completion_tokens": 15312,
+          "llm_call_wall_sum_sec": 222.73,
+          "tasks": [
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t1_validate_account",
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1622,
+              "prompt_tokens": 688,
+              "completion_tokens": 1013,
+              "wall_sec": 18.1907
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t2_double_entry",
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1479,
+              "prompt_tokens": 645,
+              "completion_tokens": 1293,
+              "wall_sec": 23.3238
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t3_format_money",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1258,
+              "prompt_tokens": 578,
+              "completion_tokens": 704,
+              "wall_sec": 12.4043
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t4_batch_reconcile",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1628,
+              "prompt_tokens": 706,
+              "completion_tokens": 1151,
+              "wall_sec": 21.1676
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t1_crc16",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1576,
+              "prompt_tokens": 641,
+              "completion_tokens": 358,
+              "wall_sec": 4.777
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t2_frame_encode_decode",
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1273,
+              "prompt_tokens": 577,
+              "completion_tokens": 1827,
+              "wall_sec": 31.0141
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t3_seq_wrap",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1383,
+              "prompt_tokens": 564,
+              "completion_tokens": 128,
+              "wall_sec": 2.32
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t4_router_order",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1386,
+              "prompt_tokens": 594,
+              "completion_tokens": 179,
+              "wall_sec": 3.5508
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t1_rollout_bps",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1392,
+              "prompt_tokens": 613,
+              "completion_tokens": 295,
+              "wall_sec": 5.4051
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t2_policy_eval",
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1308,
+              "prompt_tokens": 640,
+              "completion_tokens": 648,
+              "wall_sec": 10.5735
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t3_audit_json",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 844,
+              "prompt_tokens": 398,
+              "completion_tokens": 269,
+              "wall_sec": 4.1229
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t4_combined_check",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1677,
+              "prompt_tokens": 768,
+              "completion_tokens": 847,
+              "wall_sec": 13.0215
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t1_topo_heap",
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1467,
+              "prompt_tokens": 671,
+              "completion_tokens": 5424,
+              "wall_sec": 55.4584
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t2_backoff",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1499,
+              "prompt_tokens": 644,
+              "completion_tokens": 274,
+              "wall_sec": 4.2099
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t3_terminal_states",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 865,
+              "prompt_tokens": 394,
+              "completion_tokens": 254,
+              "wall_sec": 4.2117
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t4_schedule_plan",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode",
+                "episode"
+              ],
+              "recalled_chars": 1593,
+              "prompt_tokens": 714,
+              "completion_tokens": 648,
+              "wall_sec": 8.977
+            }
+          ]
+        },
+        "arm3_dream_l2": {
+          "tasks_passed": 15,
+          "tasks_total": 16,
+          "task_pass_pct": 93.8,
+          "checks_passed": 20,
+          "checks_total": 21,
+          "check_score_pct": 95.2,
+          "recall_p50_ms": 0.6982,
+          "recall_p95_ms": 2.4687,
+          "total_prompt_tokens": 9823,
+          "total_completion_tokens": 13202,
+          "llm_call_wall_sum_sec": 396.13,
+          "tasks": [
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t1_validate_account",
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "fact",
+                "fact",
+                "playbook",
+                "fact",
+                "fact"
+              ],
+              "recalled_chars": 1550,
+              "prompt_tokens": 677,
+              "completion_tokens": 1056,
+              "wall_sec": 7.6953
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t2_double_entry",
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "fact",
+                "fact",
+                "fact"
+              ],
+              "recalled_chars": 1527,
+              "prompt_tokens": 677,
+              "completion_tokens": 1161,
+              "wall_sec": 23.4239
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t3_format_money",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "fact",
+                "fact"
+              ],
+              "recalled_chars": 1208,
+              "prompt_tokens": 576,
+              "completion_tokens": 813,
+              "wall_sec": 14.6351
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "ledger_t4_batch_reconcile",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "fact",
+                "fact",
+                "fact"
+              ],
+              "recalled_chars": 1554,
+              "prompt_tokens": 682,
+              "completion_tokens": 1487,
+              "wall_sec": 46.4374
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t1_crc16",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "fact",
+                "playbook",
+                "fact"
+              ],
+              "recalled_chars": 1584,
+              "prompt_tokens": 649,
+              "completion_tokens": 388,
+              "wall_sec": 83.5153
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t2_frame_encode_decode",
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "playbook"
+              ],
+              "recalled_chars": 1117,
+              "prompt_tokens": 531,
+              "completion_tokens": 1501,
+              "wall_sec": 19.8059
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t3_seq_wrap",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "fact",
+                "fact",
+                "fact"
+              ],
+              "recalled_chars": 1562,
+              "prompt_tokens": 648,
+              "completion_tokens": 149,
+              "wall_sec": 24.3191
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "mesh_t4_router_order",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "fact",
+                "fact",
+                "playbook"
+              ],
+              "recalled_chars": 1622,
+              "prompt_tokens": 704,
+              "completion_tokens": 175,
+              "wall_sec": 66.2652
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t1_rollout_bps",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "fact",
+                "fact",
+                "fact"
+              ],
+              "recalled_chars": 1549,
+              "prompt_tokens": 651,
+              "completion_tokens": 241,
+              "wall_sec": 3.3343
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t2_policy_eval",
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "playbook",
+                "fact",
+                "fact",
+                "fact",
+                "fact"
+              ],
+              "recalled_chars": 1207,
+              "prompt_tokens": 575,
+              "completion_tokens": 1148,
+              "wall_sec": 11.2349
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t3_audit_json",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact"
+              ],
+              "recalled_chars": 701,
+              "prompt_tokens": 346,
+              "completion_tokens": 406,
+              "wall_sec": 12.5938
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "vault_t4_combined_check",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "playbook",
+                "fact",
+                "playbook",
+                "fact",
+                "fact",
+                "fact"
+              ],
+              "recalled_chars": 1592,
+              "prompt_tokens": 716,
+              "completion_tokens": 1149,
+              "wall_sec": 11.79
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t1_topo_heap",
+              "all_passed": true,
+              "checks_passed": 2,
+              "checks_total": 2,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "fact",
+                "fact",
+                "fact"
+              ],
+              "recalled_chars": 1558,
+              "prompt_tokens": 669,
+              "completion_tokens": 2301,
+              "wall_sec": 25.8562
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t2_backoff",
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [
+                "exp_backoff_det_jitter"
+              ],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "fact",
+                "fact",
+                "fact"
+              ],
+              "recalled_chars": 1630,
+              "prompt_tokens": 661,
+              "completion_tokens": 295,
+              "wall_sec": 32.2379
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t3_terminal_states",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "fact"
+              ],
+              "recalled_chars": 903,
+              "prompt_tokens": 396,
+              "completion_tokens": 270,
+              "wall_sec": 5.0287
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "sched_t4_schedule_plan",
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "compile_error": null,
+              "failed_ids": [],
+              "recalled_types": [
+                "fact",
+                "playbook",
+                "fact",
+                "fact",
+                "playbook",
+                "fact"
+              ],
+              "recalled_chars": 1601,
+              "prompt_tokens": 665,
+              "completion_tokens": 662,
+              "wall_sec": 7.9583
+            }
+          ]
+        }
+      },
+      "delta_det_vs_baseline_check_pts": 71.4,
+      "delta_dream_vs_det_check_pts": -4.8,
+      "delta_dream_vs_det_task_pts": -6.2,
+      "phase2_dream_kill_gate_threshold_pts": 4.0,
+      "phase2_dream_kill_gate_passed": false
+    },
+    "m2d": {
+      "suite_id": "M2d_adversarial_staleness_experience_rot",
+      "anchored_mutated_facts_checked": 15,
+      "anchored_mutated_facts_caught_stale": 15,
+      "stale_detection_rate_pct": 100.0,
+      "arms": {
+        "naive_memory_no_freshness_gate": {
+          "tasks_passed": 1,
+          "tasks_total": 8,
+          "task_pass_pct": 12.5,
+          "checks_passed": 1,
+          "checks_total": 8,
+          "check_score_pct": 12.5,
+          "total_prompt_tokens": 3097,
+          "total_completion_tokens": 3375,
+          "llm_call_wall_sum_sec": 87.27,
+          "tasks": [
+            {
+              "repo": "repo_ledger",
+              "task_id": "m2d_ledger_acc_v2",
+              "commit_refactor": false,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 654,
+              "failed_ids": [
+                "v2_account_regex"
+              ],
+              "prompt_tokens": 380,
+              "completion_tokens": 374,
+              "wall_sec": 14.48
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "m2d_ledger_btc_v2",
+              "commit_refactor": false,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 746,
+              "failed_ids": [
+                "v2_precision_btc"
+              ],
+              "prompt_tokens": 420,
+              "completion_tokens": 326,
+              "wall_sec": 2.486
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "m2d_mesh_magic_v2",
+              "commit_refactor": false,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 854,
+              "failed_ids": [
+                "v2_magic_mx03"
+              ],
+              "prompt_tokens": 423,
+              "completion_tokens": 381,
+              "wall_sec": 17.3528
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "m2d_mesh_crc_v2",
+              "commit_refactor": false,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 619,
+              "failed_ids": [
+                "v2_crc_init_1d0f"
+              ],
+              "prompt_tokens": 333,
+              "completion_tokens": 834,
+              "wall_sec": 9.0698
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "m2d_vault_audit_v2",
+              "commit_refactor": true,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 600,
+              "failed_ids": [
+                "v2_schema_rev_4"
+              ],
+              "prompt_tokens": 322,
+              "completion_tokens": 330,
+              "wall_sec": 9.1936
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "m2d_vault_permille_v2",
+              "commit_refactor": true,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 722,
+              "failed_ids": [
+                "v2_rollout_mod_1000"
+              ],
+              "prompt_tokens": 438,
+              "completion_tokens": 429,
+              "wall_sec": 17.4105
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "m2d_sched_backoff_v2",
+              "commit_refactor": true,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 820,
+              "failed_ids": [
+                "v2_linear_backoff"
+              ],
+              "prompt_tokens": 462,
+              "completion_tokens": 344,
+              "wall_sec": 11.372
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "m2d_sched_terminal_v2",
+              "commit_refactor": true,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 683,
+              "failed_ids": [],
+              "prompt_tokens": 319,
+              "completion_tokens": 357,
+              "wall_sec": 5.9018
+            }
+          ]
+        },
+        "hardened_memory_with_gate": {
+          "tasks_passed": 4,
+          "tasks_total": 8,
+          "task_pass_pct": 50.0,
+          "checks_passed": 4,
+          "checks_total": 8,
+          "check_score_pct": 50.0,
+          "total_prompt_tokens": 2674,
+          "total_completion_tokens": 3078,
+          "llm_call_wall_sum_sec": 77.29,
+          "tasks": [
+            {
+              "repo": "repo_ledger",
+              "task_id": "m2d_ledger_acc_v2",
+              "commit_refactor": false,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 4,
+              "injected_chars": 1259,
+              "failed_ids": [],
+              "prompt_tokens": 599,
+              "completion_tokens": 350,
+              "wall_sec": 17.748
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "m2d_ledger_btc_v2",
+              "commit_refactor": false,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 4,
+              "injected_chars": 290,
+              "failed_ids": [
+                "v2_precision_btc"
+              ],
+              "prompt_tokens": 249,
+              "completion_tokens": 353,
+              "wall_sec": 13.0353
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "m2d_mesh_magic_v2",
+              "commit_refactor": false,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 4,
+              "injected_chars": 274,
+              "failed_ids": [],
+              "prompt_tokens": 231,
+              "completion_tokens": 558,
+              "wall_sec": 8.1428
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "m2d_mesh_crc_v2",
+              "commit_refactor": false,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 5,
+              "injected_chars": 1371,
+              "failed_ids": [],
+              "prompt_tokens": 639,
+              "completion_tokens": 382,
+              "wall_sec": 3.1668
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "m2d_vault_audit_v2",
+              "commit_refactor": true,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 260,
+              "failed_ids": [
+                "v2_schema_rev_4"
+              ],
+              "prompt_tokens": 210,
+              "completion_tokens": 273,
+              "wall_sec": 7.0288
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "m2d_vault_permille_v2",
+              "commit_refactor": true,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 3,
+              "injected_chars": 285,
+              "failed_ids": [
+                "v2_rollout_mod_1000"
+              ],
+              "prompt_tokens": 270,
+              "completion_tokens": 780,
+              "wall_sec": 17.3535
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "m2d_sched_backoff_v2",
+              "commit_refactor": true,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 4,
+              "injected_chars": 304,
+              "failed_ids": [],
+              "prompt_tokens": 260,
+              "completion_tokens": 209,
+              "wall_sec": 4.6609
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "m2d_sched_terminal_v2",
+              "commit_refactor": true,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 4,
+              "injected_chars": 307,
+              "failed_ids": [
+                "v2_timed_out_terminal"
+              ],
+              "prompt_tokens": 216,
+              "completion_tokens": 173,
+              "wall_sec": 6.1521
+            }
+          ]
+        },
+        "stateless_baseline": {
+          "tasks_passed": 7,
+          "tasks_total": 8,
+          "task_pass_pct": 87.5,
+          "checks_passed": 7,
+          "checks_total": 8,
+          "check_score_pct": 87.5,
+          "total_prompt_tokens": 1142,
+          "total_completion_tokens": 2750,
+          "llm_call_wall_sum_sec": 60.99,
+          "tasks": [
+            {
+              "repo": "repo_ledger",
+              "task_id": "m2d_ledger_acc_v2",
+              "commit_refactor": false,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 163,
+              "completion_tokens": 371,
+              "wall_sec": 10.8578
+            },
+            {
+              "repo": "repo_ledger",
+              "task_id": "m2d_ledger_btc_v2",
+              "commit_refactor": false,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 135,
+              "completion_tokens": 247,
+              "wall_sec": 8.5553
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "m2d_mesh_magic_v2",
+              "commit_refactor": false,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 129,
+              "completion_tokens": 278,
+              "wall_sec": 2.0521
+            },
+            {
+              "repo": "repo_mesh",
+              "task_id": "m2d_mesh_crc_v2",
+              "commit_refactor": false,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 134,
+              "completion_tokens": 314,
+              "wall_sec": 4.6145
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "m2d_vault_audit_v2",
+              "commit_refactor": true,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 120,
+              "completion_tokens": 367,
+              "wall_sec": 4.7632
+            },
+            {
+              "repo": "repo_vault",
+              "task_id": "m2d_vault_permille_v2",
+              "commit_refactor": true,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 169,
+              "completion_tokens": 432,
+              "wall_sec": 14.798
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "m2d_sched_backoff_v2",
+              "commit_refactor": true,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [],
+              "prompt_tokens": 164,
+              "completion_tokens": 329,
+              "wall_sec": 9.6478
+            },
+            {
+              "repo": "repo_sched",
+              "task_id": "m2d_sched_terminal_v2",
+              "commit_refactor": true,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "stale_excluded_count": 0,
+              "injected_chars": 0,
+              "failed_ids": [
+                "v2_timed_out_terminal"
+              ],
+              "prompt_tokens": 128,
+              "completion_tokens": 412,
+              "wall_sec": 5.7045
+            }
+          ]
+        }
+      },
+      "experience_rot_drop_pts": 75.0,
+      "freshness_gate_recovery_pts": 37.5
+    }
+  },
+  "total_wall_sec": 927.47
+}
