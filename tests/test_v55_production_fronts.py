@@ -242,34 +242,113 @@ def test_creative_evolve_default_on_and_strict_domain_scoping(monkeypatch: pytes
     assert creative_evolve.is_creative_evolve_enabled() is True
     monkeypatch.setenv("APEX_CREATIVE_EVOLVE", "0")
     assert creative_evolve.is_creative_evolve_enabled() is False
+    monkeypatch.setenv("APEX_CREATIVE_EVOLVE", "1")
 
-    # Positive: open-ended architecture & strategy (English + Spanish)
+    # Positive: true multi-constraint greenfield architecture & strategy (English + Spanish + R3 IDE engine)
     arch_en = (
-        "Design a multi-region distributed payment ledger architecture sustaining 50,000 TPS "
-        "with p99 latency under 120 ms, zero double-spend under network partition, and GDPR data residency."
+        "Design a multi-region active-active distributed payment ledger architecture sustaining 50,000 TPS "
+        "with p99 latency under 120 ms, zero double-spend under transatlantic network partition, "
+        "strict GDPR data residency, explicit failover state machine, and monthly cloud cost breakdown."
     )
+    assert creative_evolve.is_creative_evolve_candidate(arch_en) is True
     assert creative_evolve.detect_open_ended_creation(arch_en) == creative_evolve.CreationMode.ARCHITECTURE_DESIGN
 
     strat_es = (
-        "Diseña una estrategia de negocio y hoja de ruta a 18 meses para nuestro SaaS B2B con "
-        "economía unitaria, nueva estructura de precios, criterios de parada y análisis de runway."
+        "Diseña una estrategia de negocio y hoja de ruta a 18 meses para transformar nuestro SaaS B2B "
+        "(ARR 4.2M EUR, churn anual 19%, margen bruto 61%, burn 280k EUR/mes, runway 13 meses) con "
+        "economía unitaria positiva, nueva estructura de precios, criterios de parada mensuales y matriz de riesgos."
     )
+    assert creative_evolve.is_creative_evolve_candidate(strat_es) is True
     assert creative_evolve.detect_open_ended_creation(strat_es) == creative_evolve.CreationMode.STRATEGY_ECONOMIC
 
-    # Negative: executable algorithms, HTML5 apps, short Q&A, diffs, JSON-only MUST stay excluded!
-    algo_py = (
-        "Invent and implement a novel Python class NoveltyCache(capacity) with O(log C) eviction "
-        "that resists spam streams while keeping rare keys under memory limits."
+    r3_ide = (
+        "Diseña la arquitectura técnica de un motor local de indexación híbrida (BM25 léxico + vectores cuantizados) "
+        "para un IDE sobre Apple Silicon con 200.000 archivos de código sin bloquear la UI. Incluye: "
+        "1) presupuesto numérico exacto de RAM y disco en MB/GB, 2) invalidación incremental mediante árbol de Merkle, "
+        "3) pipeline de consulta híbrida con latencias objetivo en ms, y 4) tabla Markdown comparativa de trade-offs."
     )
-    assert creative_evolve.detect_open_ended_creation(algo_py) == creative_evolve.CreationMode.NONE
+    assert creative_evolve.is_creative_evolve_candidate(r3_ide) is True
+    assert creative_evolve.detect_open_ended_creation(r3_ide) == creative_evolve.CreationMode.ARCHITECTURE_DESIGN
 
-    html_app = (
-        "Write a single-file HTML5 Canvas interactive 2D acoustic wave simulator with presets, "
-        "controls, and real-time visualization."
+    # Negative: ALL everyday questions, explanations, comparisons, algorithms, HTML5 apps, diffs MUST stay excluded!
+    everyday_traps = [
+        "Diseña o compara brevemente una arquitectura con Kafka vs RabbitMQ para escalar eventos en nuestra plataforma.",
+        "Explica la arquitectura de pagos distribuida y los tradeoffs de latencia p99 y partición de red en un ledger.",
+        "Propón una estrategia rápida de precios y monetización para nuestro SaaS B2B para reducir churn.",
+        "Diseña un plan de migración sencillo de PostgreSQL a una plataforma multi-región con zero-downtime.",
+        "Necesito decidir entre microservicios y monolito modular para una plataforma distribuida con alta escalabilidad y observabilidad. ¿Qué arquitectura recomiendas?",
+        "¿Cómo ajustamos la estrategia de roadmap y economía unitaria si el runway cae a 9 meses?",
+        "Diseña una arquitectura event-driven para una plataforma con alta escalabilidad y failover.",
+        "Invent and implement a novel Python class NoveltyCache(capacity) with O(log C) eviction that resists spam streams while keeping rare keys under memory limits.",
+        "Write a single-file HTML5 Canvas interactive 2D acoustic wave simulator with presets, controls, and real-time visualization.",
+        "What is the CAP theorem?",
+        "Apply a unified diff to architecture.py for multi-region failover.",
+    ]
+    for trap in everyday_traps:
+        assert creative_evolve.detect_open_ended_creation(trap) == creative_evolve.CreationMode.NONE, f"FP on: {trap}"
+        assert creative_evolve.is_creative_evolve_candidate(trap) is False, f"Prefilter FP on: {trap}"
+
+
+def test_creative_evolve_jev_semantic_gate_precision_and_failsafe(monkeypatch: pytest.MonkeyPatch) -> None:
+    from inkling_lab import creative_evolve
+
+    monkeypatch.setenv("APEX_CREATIVE_EVOLVE", "1")
+    deep_arch = (
+        "Design a multi-region active-active distributed payment ledger architecture sustaining 50,000 TPS "
+        "with p99 latency under 120 ms, zero double-spend under transatlantic network partition, "
+        "strict GDPR data residency, explicit failover state machine, and monthly cloud cost breakdown."
     )
-    assert creative_evolve.detect_open_ended_creation(html_app) == creative_evolve.CreationMode.NONE
-    assert creative_evolve.detect_open_ended_creation("What is the CAP theorem?") == creative_evolve.CreationMode.NONE
-    assert creative_evolve.detect_open_ended_creation("Apply a unified diff to architecture.py for multi-region failover.") == creative_evolve.CreationMode.NONE
+
+    class _FakeJev:
+        def __init__(self, reply: str) -> None:
+            self.reply = reply
+            self.calls = 0
+
+        async def classify_creative_evolve(self, prompt: str, **kwargs) -> str:
+            self.calls += 1
+            return self.reply
+
+    # 1. Photon-JEV low difficulty (e_diff < 2.2) skips in 0 ms WITHOUT calling 1-tok JEV
+    j_low = _FakeJev("architecture_design")
+    mode, reason = asyncio.run(
+        creative_evolve.evaluate_creative_evolve_gate(
+            deep_arch, jev_router=j_low, fast_url="http://127.0.0.1:18970", fast_model="qwen4", jev_e_diff=1.4
+        )
+    )
+    assert mode == creative_evolve.CreationMode.NONE
+    assert reason.startswith("jev_low_diff:")
+    assert j_low.calls == 0
+
+    # 2. JEV replies A ("none") -> strict fail-safe keeps standard swarm
+    j_a = _FakeJev("none")
+    mode_a, reason_a = asyncio.run(
+        creative_evolve.evaluate_creative_evolve_gate(
+            deep_arch, jev_router=j_a, fast_url="http://127.0.0.1:18970", fast_model="qwen4", jev_e_diff=3.1
+        )
+    )
+    assert mode_a == creative_evolve.CreationMode.NONE
+    assert reason_a == "jev_gate:A_standard"
+    assert j_a.calls == 1
+
+    # 3. JEV replies B ("architecture_design") -> approves ApexForge!
+    j_b = _FakeJev("architecture_design")
+    mode_b, reason_b = asyncio.run(
+        creative_evolve.evaluate_creative_evolve_gate(
+            deep_arch, jev_router=j_b, fast_url="http://127.0.0.1:18970", fast_model="qwen4", jev_e_diff=3.2
+        )
+    )
+    assert mode_b == creative_evolve.CreationMode.ARCHITECTURE_DESIGN
+    assert reason_b == "jev_gate:B_arch"
+
+    # 4. JEV replies C ("strategy_economic") -> approves strategy ApexForge!
+    j_c = _FakeJev("strategy_economic")
+    mode_c, reason_c = asyncio.run(
+        creative_evolve.evaluate_creative_evolve_gate(
+            deep_arch, jev_router=j_c, fast_url="http://127.0.0.1:18970", fast_model="qwen4", jev_e_diff=3.0
+        )
+    )
+    assert mode_c == creative_evolve.CreationMode.STRATEGY_ECONOMIC
+    assert reason_c == "jev_gate:C_strategy"
 
 
 def test_creative_evolve_pipeline_crossover_and_strict_monotonic_ratchet() -> None:

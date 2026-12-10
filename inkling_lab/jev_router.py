@@ -956,3 +956,111 @@ class JevRouterClient:
             while len(cache) > self.cache_size:
                 cache.popitem(last=False)
         return intent
+
+    def cached_e_diff(self, body: dict[str, Any]) -> float | None:
+        """Return cached e_diff for this request in O(1) without making any network/model call."""
+        try:
+            ck = self._cache_key(build_compact_router_state(body))
+            cached = self._cache_get(ck)
+            return float(cached.e_diff) if cached is not None else None
+        except Exception:
+            return None
+
+    async def classify_creative_evolve(
+        self,
+        prompt: str,
+        *,
+        session: aiohttp.ClientSession | None = None,
+        endpoint_override: str | None = None,
+        model_override: str | None = None,
+        timeout_s: float = 4.0,
+    ) -> str:
+        """1-token JEV semantic gate deciding whether a prompt truly needs ApexForge (~2-3 min compute).
+
+        Returns:
+          - "architecture_design" (only on explicit 'B')
+          - "strategy_economic"   (only on explicit 'C')
+          - "none"                (on 'A', ambiguity, timeout, or error — strict fail-safe!)
+        """
+        txt = (prompt or "").strip()
+        if not txt:
+            return "none"
+        target_ep = (endpoint_override or self.endpoint or "").rstrip("/")
+        if not target_ep:
+            return "none"
+        target_model = (model_override or "").strip() or (
+            os.environ.get("APEXSWARM_INTENT_MODEL") or os.environ.get("APEXSWARM_FAST_MODEL") or self.model
+        )
+        if not target_model or target_model.lower() == "d3":
+            return "none"
+
+        cache: OrderedDict[str, str] = getattr(self, "_ce_cache", None)  # type: ignore[assignment]
+        if cache is None:
+            cache = OrderedDict()
+            self._ce_cache = cache  # type: ignore[attr-defined]
+        ck = hashlib.sha256(f"{target_model}::{txt[:1800]}".encode("utf-8")).hexdigest()
+        cached = cache.get(ck)
+        if cached is not None:
+            cache.move_to_end(ck)
+            return cached
+
+        sys_prompt = "You are a strict compute-budget gatekeeper. Reply with ONLY ONE letter (A, B, or C). No explanation."
+        suffix = (
+            "\n\nDecide whether the user request above truly requires a heavy multi-family 4-stage evolutionary "
+            "design tournament (~2-3 min compute), OR should be answered normally by the standard swarm:\n"
+            "A = STANDARD (DEFAULT — choose A whenever in doubt!):\n"
+            "  - Explanations, summaries, definitions, conceptual Q&A, 'what is', 'how does X work'\n"
+            "  - Brief comparisons ('X vs Y', 'compare briefly', 'which architecture do you recommend?')\n"
+            "  - Simple/single-axis advice, quick follow-up questions, short checklists, moderate tasks\n"
+            "  - Executable code/algorithm implementation, debugging, diffs, math problems, or HTML5/web apps\n"
+            "B = DEEP_ARCHITECTURE_FORGE (ONLY for high-stakes, multi-constraint greenfield systems/architecture design):\n"
+            "  - User explicitly asks to DESIGN/ARCHITECT a complex system, platform, distributed engine, or migration\n"
+            "    under MULTIPLE competing hard constraints (throughput/latency/RAM budgets, partition/failover, residency, sizing/cost).\n"
+            "C = DEEP_STRATEGY_FORGE (ONLY for high-stakes, multi-constraint executive/business/product strategy):\n"
+            "  - User explicitly asks to FORMULATE a comprehensive strategy, turnaround, roadmap, or pricing model\n"
+            "    under MULTIPLE competing economic/operational constraints (unit economics, runway/burn, scenarios, kill-criteria, risk matrix).\n"
+            "When unsure, ALWAYS reply A. Reply with ONE letter (A, B, or C):"
+        )
+        url = (
+            target_ep
+            if target_ep.endswith("/chat/completions")
+            else (f"{target_ep}/chat/completions" if target_ep.endswith("/v1") else f"{target_ep}/v1/chat/completions")
+        )
+        payload = {
+            "model": target_model,
+            "messages": [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": f"User request:\n{txt[:1400]}{suffix}"},
+            ],
+            "max_tokens": 1,
+            "temperature": 0.0,
+            "reasoning_effort": "none",
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        own_sess = session is None
+        sess = session or aiohttp.ClientSession()
+        verdict = "none"
+        try:
+            async with sess.post(
+                url,
+                json=payload,
+                headers={"Connection": "close"},
+                timeout=aiohttp.ClientTimeout(total=timeout_s),
+            ) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    ch0 = (data.get("choices") or [{}])[0]
+                    raw = str((ch0.get("message") or {}).get("content") or "").strip().upper()
+                    letter = raw[0] if raw and (len(raw) == 1 or raw[1] in (".", ")", ":", " ", "\n", "\t")) else ""
+                    verdict = {"B": "architecture_design", "C": "strategy_economic"}.get(letter, "none")
+        except Exception:
+            verdict = "none"
+        finally:
+            if own_sess:
+                await sess.close()
+
+        cache[ck] = verdict
+        cache.move_to_end(ck)
+        while len(cache) > self.cache_size:
+            cache.popitem(last=False)
+        return verdict

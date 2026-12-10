@@ -148,6 +148,40 @@ _OPEN_DESIGN_VERB_RE = re.compile(
     re.I,
 )
 
+_BROAD_SYSTEM_CUES = (
+    r"\bmotor\b",
+    r"\bengine\b",
+    r"\bpipeline\b",
+    r"\bindexaci[oó]n\b",
+    r"\bindexing\b",
+    r"\blatenc(?:y|ia|ias)\b",
+    r"\bthroughput\b",
+    r"\btrade[- ]?offs?\b",
+    r"\bpresupuesto\b",
+    r"\bbudget\b",
+    r"\bsistema\b",
+    r"\bsystem\b",
+    r"\bmodular\b",
+    r"\bmicroservicios\b",
+    r"\bmicroservices\b",
+    r"\bplan\s+estrat[eé]gico\b",
+    r"\bturnaround\b",
+)
+
+_QUANT_OR_STRUCT_CONSTRAINT_RE = re.compile(
+    r"(?:\b\d+(?:[.,]\d+)?\s*(?:tps|qps|rps|ms|mb|gb|tb|mib|gib|eur|usd|€|\$|%|k|m|meses|months|clientes|archivos|files|events?/s|eventos/s)\b|"
+    r"(?:^|\s)[1-4][\).]\s+)",
+    re.I,
+)
+
+_CASUAL_OR_EXPLAIN_RE = re.compile(
+    r"(?:\b(?:explain|summarize|summary|briefly|tl;dr|tldr|what\s+is|how\s+does|compare\s+briefly|"
+    r"which\s+(?:one|architecture)\s+do\s+you\s+recommend|"
+    r"explica|resume|resumen|brevemente|en\s+pocas\s+palabras|qu[eé]\s+es|c[oó]mo\s+funciona|"
+    r"qu[eé]\s+(?:arquitectura\s+)?recomiendas|compara\s+brevemente|estrategia\s+r[aá]pida|plan\s+de\s+migraci[oó]n\s+sencillo)\b)",
+    re.I,
+)
+
 _EXCLUDE_CREATIVE_RE = re.compile(
     r"(?:<<<<<<<\s*SEARCH|diff\s+--git|\bunified\s+diff\b|\bfix\s+this\s+bug\b|"
     r"\bwhat\s+is\s+the\s+output\b|\bcompute\s+the\s+exact\b|\breturn\s+only\s+json\b|"
@@ -160,34 +194,98 @@ _EXCLUDE_CREATIVE_RE = re.compile(
 
 
 def is_creative_evolve_enabled() -> bool:
-    """Default ON for open-ended architecture/strategy synthesis (opt-out with APEX_CREATIVE_EVOLVE=0)."""
+    """Default ON (JEV-gated) for deep open-ended architecture/strategy synthesis (opt-out with APEX_CREATIVE_EVOLVE=0)."""
     return os.environ.get("APEX_CREATIVE_EVOLVE", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
-def detect_open_ended_creation(prompt: str) -> CreationMode:
-    """Classify open-ended ARCHITECTURE_DESIGN and STRATEGY_ECONOMIC prompts in <0.3 ms.
+def is_creative_evolve_candidate(prompt: str) -> bool:
+    """Ultra-fast (<0.2 ms) Stage-0 prefilter before asking the 1-token JEV semantic gate.
 
-    Strictly returns NONE for short Q&A, executable code/algorithm implementations,
-    interactive HTML5 apps, patches/diffs, and strict JSON outputs.
+    Rejects ~95% of everyday traffic (short queries, follow-ups, explanations, quick comparisons,
+    executable code, diffs, JSON, HTML5 apps) with ZERO network/LLM overhead.
     """
-    if not prompt or len(prompt.strip()) < 100:
-        return CreationMode.NONE
-    if _EXCLUDE_CREATIVE_RE.search(prompt):
-        return CreationMode.NONE
-
-    low = prompt.lower()
+    txt = (prompt or "").strip()
+    if len(txt) < 160:
+        return False
+    if _EXCLUDE_CREATIVE_RE.search(txt):
+        return False
+    if _CASUAL_OR_EXPLAIN_RE.search(txt):
+        return False
+    low = txt.lower()
     arch_hits = sum(1 for p in _ARCH_CUES if re.search(p, low))
     strat_hits = sum(1 for p in _STRAT_CUES if re.search(p, low))
-    has_design_verb = bool(_OPEN_DESIGN_VERB_RE.search(low))
+    broad_hits = sum(1 for p in _BROAD_SYSTEM_CUES if re.search(p, low))
+    return (arch_hits + strat_hits >= 1) and (arch_hits + strat_hits + broad_hits >= 2)
 
-    if max(arch_hits, strat_hits) < 2:
-        return CreationMode.NONE
-    if max(arch_hits, strat_hits) == 2 and not has_design_verb:
-        return CreationMode.NONE
 
+def detect_open_ended_creation(prompt: str) -> CreationMode:
+    """Strict offline fallback classifier (used only when no JEV router endpoint is available).
+
+    Requires >=220 chars, explicit creation/design mandate, zero casual/explain/code exclusions,
+    and >=2 quantitative/multi-part complexity constraints so everyday prompts NEVER false-trigger.
+    """
+    txt = (prompt or "").strip()
+    if len(txt) < 220:
+        return CreationMode.NONE
+    if not is_creative_evolve_candidate(txt):
+        return CreationMode.NONE
+    low = txt.lower()
+    if not _OPEN_DESIGN_VERB_RE.search(low):
+        return CreationMode.NONE
+    arch_hits = sum(1 for p in _ARCH_CUES if re.search(p, low))
+    strat_hits = sum(1 for p in _STRAT_CUES if re.search(p, low))
+    broad_hits = sum(1 for p in _BROAD_SYSTEM_CUES if re.search(p, low))
+    quant_hits = len(_QUANT_OR_STRUCT_CONSTRAINT_RE.findall(txt))
+    if (arch_hits + strat_hits + broad_hits) < 3 or quant_hits < 2:
+        return CreationMode.NONE
     if strat_hits > arch_hits:
         return CreationMode.STRATEGY_ECONOMIC
     return CreationMode.ARCHITECTURE_DESIGN
+
+
+async def evaluate_creative_evolve_gate(
+    prompt: str,
+    *,
+    jev_router: Any = None,
+    session: Any = None,
+    fast_url: str | None = None,
+    fast_model: str | None = None,
+    jev_e_diff: float | None = None,
+) -> tuple[CreationMode, str]:
+    """2-Stage JEV Semantic Gate for ApexForge (0.1 ms prefilter -> 1-tok JEV decision).
+
+    Guarantees:
+      1. Everyday short queries, follow-ups, explanations, comparisons, code, and apps skip in <0.2 ms.
+      2. If Photon-JEV already scored low difficulty (e_diff < 2.2), skip in 0.0 ms.
+      3. Otherwise ask JEV's 1-token semantic classifier (A=STANDARD, B=ARCH_FORGE, C=STRAT_FORGE).
+      4. Strict fail-safe: any ambiguity, timeout, or error defaults to NONE (standard fast swarm).
+    """
+    if not is_creative_evolve_enabled():
+        return CreationMode.NONE, "disabled"
+    if not is_creative_evolve_candidate(prompt):
+        return CreationMode.NONE, "prefilter_skip"
+    if jev_e_diff is not None and jev_e_diff < 2.2:
+        return CreationMode.NONE, f"jev_low_diff:{jev_e_diff:.2f}"
+
+    use_jev = os.environ.get("APEX_CREATIVE_EVOLVE_USE_JEV", "1").strip().lower() not in ("0", "false", "no", "off")
+    if use_jev and jev_router is not None and hasattr(jev_router, "classify_creative_evolve"):
+        ep = (fast_url or getattr(jev_router, "endpoint", None) or "").strip()
+        mdl = (fast_model or "").strip()
+        if ep and mdl and mdl.lower() != "d3":
+            verdict = await jev_router.classify_creative_evolve(
+                prompt,
+                session=session,
+                endpoint_override=ep,
+                model_override=mdl,
+            )
+            if verdict == "architecture_design":
+                return CreationMode.ARCHITECTURE_DESIGN, "jev_gate:B_arch"
+            if verdict == "strategy_economic":
+                return CreationMode.STRATEGY_ECONOMIC, "jev_gate:C_strategy"
+            return CreationMode.NONE, "jev_gate:A_standard"
+
+    fallback_mode = detect_open_ended_creation(prompt)
+    return fallback_mode, (f"strict_fallback:{fallback_mode.value}" if fallback_mode != CreationMode.NONE else "strict_fallback:none")
 
 
 def get_orthogonal_bets(mode: CreationMode) -> list[OrthogonalBetSpec]:

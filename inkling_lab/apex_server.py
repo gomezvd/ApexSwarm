@@ -2357,7 +2357,17 @@ class ApexSwarmProxy:
                 try:
                     from inkling_lab import creative_evolve as _ce
                     if _ce.is_creative_evolve_enabled():
-                        _ce_mode = _ce.detect_open_ended_creation(current_request)
+                        _jev_ediff = self.jev_router.cached_e_diff(body) if (self.jev_router and hasattr(self.jev_router, "cached_e_diff")) else None
+                        _ce_gate_url = self.fast_backend_url or self.backend_url
+                        _ce_gate_model = self.fast_backend_model or self.backend_model
+                        _ce_mode, _ce_gate_reason = await _ce.evaluate_creative_evolve_gate(
+                            current_request,
+                            jev_router=self.jev_router,
+                            session=sess,
+                            fast_url=_ce_gate_url,
+                            fast_model=_ce_gate_model,
+                            jev_e_diff=_jev_ediff,
+                        )
                         if _ce_mode in (_ce.CreationMode.ARCHITECTURE_DESIGN, _ce.CreationMode.STRATEGY_ECONOMIC):
                             _ce_has_fast = bool(
                                 self.is_hybrid
@@ -2397,7 +2407,7 @@ class ApexSwarmProxy:
                                         "role": "assistant",
                                         "content": _ce_res.final_content,
                                         "reasoning_content": (
-                                            f"[ApexForge · {_ce_res.mode.value} · {_ce_res.ratchet_verdict} · {_ce_res.wall_sec:.1f}s]"
+                                            f"[ApexForge · {_ce_gate_reason} · {_ce_res.mode.value} · {_ce_res.ratchet_verdict} · {_ce_res.wall_sec:.1f}s]"
                                         ),
                                     },
                                     "stop",
@@ -3071,6 +3081,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                     "formal_invariants": __import__("inkling_lab.sim_verify", fromlist=["is_formal_invariants_enabled"]).is_formal_invariants_enabled(),
                     "parallel_scaffold": __import__("inkling_lab.parallel_scaffold", fromlist=["is_parallel_scaffold_enabled"]).is_parallel_scaffold_enabled(),
                     "creative_evolve": __import__("inkling_lab.creative_evolve", fromlist=["is_creative_evolve_enabled"]).is_creative_evolve_enabled(),
+                    "creative_evolve_jev_gate": True,
                     "moespec_budget": __import__("inkling_lab.moespec", fromlist=["get_default_moespec_budget"]).get_default_moespec_budget(),
                 },
                 "tool_lanes": proxy.default_tool_lanes,
