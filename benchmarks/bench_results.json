@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-10T12:23:45+01:00",
+  "updated_at": "2026-12-10T16:13:37+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -8453,6 +8453,56 @@
         }
       },
       "notes": "Part 1 (L1-L4, A1-A4: 8/8=36/36 in 1432.03s) + Part 2 (A5, B1-B4, S1-S4, M1-M3, T1-T4: 13 pass, 2 part, 1 fail in 5652.2s) resumed cleanly under nohup caffeinate after SSH pipe disconnect."
+    },
+    {
+      "record_id": "v3_m5max-128gb-tb_full_subset-2p_apexswarm-v5-5-1-local-triad-ddw-repair-fix-b2-s1-s3",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10T16:11:33",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v5.5.1",
+        "git_commit": "d1367f7",
+        "engine": "generic"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.5.1 Local-Triad-DDW + Repair-Fix (B2,S1,S3)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "v3.1-extreme",
+        "profile": "full",
+        "scope": "subset-2p",
+        "tasks_count": 3,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 78.1,
+        "max_score": 100.0,
+        "earned_pts": 10.15,
+        "raw_max_pts": 13.0,
+        "tier": "A-Tier (Avanzado)",
+        "speed_tier": "🐢 Lento (<30)",
+        "decode_tok_s": 25.1,
+        "wall_tok_s": 27.14,
+        "ttft_ms": 21.1,
+        "wall_sec": 1311.33,
+        "efficiency_index": 39.51,
+        "pillars": {
+          "A_logic": null,
+          "B_algo": null,
+          "C_debug": 75.0,
+          "D_swe": 80.0,
+          "E_math": null,
+          "F_agentic": null
+        }
+      }
     }
   ],
   "photon_experiments": [

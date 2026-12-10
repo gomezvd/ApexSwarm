@@ -1287,6 +1287,7 @@ class Swarm:
             "repair_clean_room",
             "patch",
         }
+        _repair_stages = {"spec_repair", "repair", "ce_repair", "repair_clean_room"}
         if effort:
             eff = effort
         elif stage in _no_think_stages:
@@ -1295,7 +1296,8 @@ class Swarm:
             eff = "minimal"
         elif (
             stage in {"independent", "direct_high"}
-            or (stage in {"solver", "spec_repair", "repair", "repair_clean_room"} and (budget >= 768 or self.skip_stage_a))
+            or (stage == "solver" and (budget >= 768 or self.skip_stage_a))
+            or (stage in _repair_stages and budget >= 768)
             or (budget >= 1280 and self.lanes > 8)
         ):
             eff = "medium"
@@ -1304,8 +1306,14 @@ class Swarm:
         ks = k_schedule if k_schedule is not None else (FAST_EXPLORE_K_SCHEDULE if stage in FAST_EXPLORE_STAGES else None)
         if stage in {"headroom_solver", "headroom_harvest"}:
             eff_max_tok = int(limit)
+        elif stage in _repair_stages:
+            # Repair stages already see candidate code & failing traces; never inflate to 24K under skip_stage_a!
+            _rep_cap = 12288 if self.parallel_specialist else 8192
+            eff_max_tok = min(max(int(limit), 6144), _rep_cap)
+            if self.max_tokens_cap is not None:
+                eff_max_tok = min(eff_max_tok, int(self.max_tokens_cap))
         else:
-            _deep_floor = 24576 if self.skip_stage_a else 16384
+            _deep_floor = 24576 if (self.skip_stage_a and self.parallel_specialist) else 16384
             eff_max_tok = (
                 max(limit, _deep_floor)
                 if eff in ("medium", "high", "xhigh")
@@ -1320,6 +1328,13 @@ class Swarm:
             and self.fast_transcribe_endpoint
             and self.fast_transcribe_model
         )
+        _strong_local_fast = bool(
+            (not routed_specialist)
+            and (not self.parallel_specialist)
+            and self.fast_endpoint
+            and self.fast_model
+            and not any(tok in (self.fast_model or "").lower() for tok in ("0.5b", "1.5b", "3b", "4b", "7b", "8b", "9b"))
+        )
         use_fast_brain = bool(
             (not routed_specialist)
             and self.fast_endpoint
@@ -1327,6 +1342,7 @@ class Swarm:
             and (
                 stage in {"fast_solver", "fast_program", "fast_tir_repair"}
                 or (stage in {"program", "direct_candidate"} and budget <= 448 and not direct)
+                or (_strong_local_fast and stage in {"blind_test", "diff_probe", "discriminator"})
             )
         )
         routed_accent = bool(use_accent and self.accent_endpoint and self.accent_model)
@@ -1467,7 +1483,7 @@ class Swarm:
                 req["thinking_budget"] = eff_budget
             if is_qwen_target:
                 _q4_force_direct = (
-                    (use_fast_brain and stage in {"fast_solver", "fast_program", "fast_tir_repair"})
+                    (use_fast_brain and stage in {"fast_solver", "fast_program", "fast_tir_repair", "blind_test", "diff_probe", "discriminator"})
                     or eff in ("none", "minimal")
                     or stage == "fast_tir_repair"
                 )
@@ -1479,7 +1495,7 @@ class Swarm:
                     req.pop("reasoning_effort", None)
                     req["thinking_token_budget"] = 0
                     if use_fast_brain and stage in {"fast_solver", "fast_program"}:
-                        req["max_tokens"] = min(int(req["max_tokens"]), 3072)
+                        req["max_tokens"] = min(int(req["max_tokens"]), 5120)
                 else:
                     req["top_p"] = 0.95
                     req["top_k"] = 20
@@ -2892,19 +2908,58 @@ class Swarm:
                 if self.v4_enabled and not js
                 else "Implement the complete requested solution cleanly and thoroughly. Output ONLY the final executable code."
             )
-            clean_direct_coro = self.ask(
-                "solver",
-                _clean_instruction,
-                32768 if _use_anchor else 24576,
-                deep_buds[0],
-                effort="medium" if _use_anchor else _dw_eff,
-                extra_req={"x_apex_anchor": True} if _use_anchor else None,
+            _ddw_local_fast_triad = bool(
+                (not self.parallel_specialist)
+                and (not _is_quant_sim)
+                and (not self.exclusive_swap)
+                and self.fast_endpoint
+                and self.fast_model
+                and not any(tok in (self.fast_model or "").lower() for tok in ("0.5b", "1.5b", "3b", "4b", "7b", "8b", "9b"))
             )
-            d_sol_tasks = [asyncio.create_task(clean_direct_coro)] + [
-                asyncio.create_task(_make_solver_coro(i, deep_buds[i], False, effort_override=_dw_eff))
-                for i in range(1, deep_n)
-            ]
-            d_test_tasks = [asyncio.create_task(_make_test_coro(i)) for i in range(nt_direct)]
+            _fast_ddw_raw = ""
+            if _ddw_local_fast_triad:
+                # Step A (0 UMA contention): fast clean draft + blind tests at 100% fast-brain GPU bandwidth (~15s)
+                _t_fd_draft = asyncio.create_task(
+                    self.ask("fast_solver", _clean_instruction, 5120, 0, effort="none")
+                )
+                d_test_tasks = [asyncio.create_task(_make_test_coro(i)) for i in range(nt_direct)]
+                await asyncio.gather(_t_fd_draft, *d_test_tasks, return_exceptions=True)
+                _fast_ddw_raw = "" if (_t_fd_draft.cancelled() or _t_fd_draft.exception() is not None) else (_t_fd_draft.result() or "")
+                _fast_ddw_code = extract_code_block(_fast_ddw_raw, kind)
+                if js and _fast_ddw_code:
+                    _fast_ddw_code = re.sub(r"^\s*export\s+(?:default\s+)?", "", _fast_ddw_code, flags=re.M)
+                elif _fast_ddw_code:
+                    _fast_ddw_code = _sanitize_cand(_fast_ddw_code)
+                if _fast_ddw_code:
+                    _f_rows = [r for r in self.trace[t0_direct:] if r.get("stage") == "fast_solver"]
+                    _f_trunc = bool(_f_rows and _f_rows[-1].get("finish") == "length")
+                    candidates.append(_fast_ddw_code)
+                    cand_trunc[_fast_ddw_code] = _f_trunc
+                    cand_budget[_fast_ddw_code] = 1024
+                    cand_family[_fast_ddw_code] = fast_family
+                # Step B (0 UMA contention): 1 solo deep Inkling solver at 100% single-stream bandwidth!
+                clean_direct_coro = self.ask(
+                    "solver",
+                    _clean_instruction,
+                    16384,
+                    deep_buds[0],
+                    effort=_dw_eff,
+                )
+                d_sol_tasks = [asyncio.create_task(clean_direct_coro)]
+            else:
+                clean_direct_coro = self.ask(
+                    "solver",
+                    _clean_instruction,
+                    32768 if _use_anchor else (24576 if (self.parallel_specialist or _is_quant_sim) else 16384),
+                    deep_buds[0],
+                    effort="medium" if _use_anchor else _dw_eff,
+                    extra_req={"x_apex_anchor": True} if _use_anchor else None,
+                )
+                d_sol_tasks = [asyncio.create_task(clean_direct_coro)] + [
+                    asyncio.create_task(_make_solver_coro(i, deep_buds[i], False, effort_override=_dw_eff))
+                    for i in range(1, deep_n)
+                ]
+                d_test_tasks = [asyncio.create_task(_make_test_coro(i)) for i in range(nt_direct)]
             d_spec_tasks: list[asyncio.Task] = []
             if _par_ddw_spec:
                 _specialist_sniper_ran = True
@@ -4952,10 +5007,10 @@ class Swarm:
                         ranked = sorted(range(len(candidates)), key=_rank_key, reverse=True)
                         best = ranked[0]
 
-            parents = [best, *(i for i in ranked if i != best)][:3]
+            parents = [best, *(i for i in ranked if i != best)][:2]
             if diff_info is not None and best in diff_info["pair"]:
                 probe_peer = next(i for i in diff_info["pair"] if i != best)
-                parents = [best, probe_peer, *(i for i in ranked if i not in (best, probe_peer))][:3]
+                parents = [best, probe_peer]
             diff_note = probe_note(best, parents[1]) if len(parents) > 1 else ""
             n_u = len(useful)
             failures = [s for s, ok in zip(useful, vectors[best][1 : 1 + n_u]) if not ok]
@@ -4974,7 +5029,7 @@ class Swarm:
             _surg_prompt = (
                 "Synthesize a concise, complete, bug-free implementation (no truncation, no verbose comments) using the contract and these "
                 "alternative implementations. Verified failing/disputed tests must be checked strictly against <problem>. Output only complete code.\n"
-                + "\n\n".join(candidates[i][:14000] for i in parents)
+                + "\n\n".join(candidates[i][:7500] for i in parents)
                 + "\nDisputed/failing tests:\n"
                 + fail_block
                 + diff_note

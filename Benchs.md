@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **152** · Última actualización: `2026-12-10T12:23:45+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **153** · Última actualización: `2026-12-10T16:13:37+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -239,17 +239,18 @@ _Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) �
 | 13 | 2026-12-07 | Apple M5 Max · 128GB | `v5.4` | `quick` (13t · all-6-pillars) | **ApexSwarm v5.4 Triad Wave1A-Turbo (Inkling 8L + Qwen3.8-27B + Qwen4-35B UD-Q4_K_XL 8L)** | **88.8** | 34.4 | 2591.1s | 49.1 |
 | 14 | 2026-12-01 | Apple M4 Pro · 48GB | `v0.3.0 / v5.2` | `quick` (2t · subset-1p) | **ApexSwarm Opt2 Turbo M4Pro-48GB (Splash-Inkling + Qwen3.8-27B + CrossFamilyFastExit)** | **87.5** | 10.2 | 1068.2s | 32.9 |
 | 15 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4` | `quick` (13t · all-6-pillars) | **ApexSwarm v5.4 Eco-48GB Qwen4-35B UD-Q6_K_XL Direct (8L 64K PLE-2G)** | **84.7** | 60.2 | 346.7s | 54.0 |
-| 16 | 2026-12-01 | Apple M4 Pro · 48GB | `v0.3.0 / v5.2` | `quick` (2t · subset-1p) | **ApexSwarm Opt2 CoResident M4Pro-48GB (Inkling + Bonsai-2.5-27B PQ2_0)** | **75.0** | 10.8 | 1374.0s | 28.7 |
-| 17 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `full` (4t · subset-3p) | **Qwen4-35B-A3B UD-Q6_K_XL DFlash2 Direct (Splash 1.7.7)** | **62.2** | 320.6 | 30.1s | 55.7 |
-| 18 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `full` (4t · subset-3p) | **Qwen4-35B-A3B UD-Q6_K_XL Looped-T3 Direct (Splash 1.7.7)** | **54.4** | 153.0 | 65.6s | 42.5 |
-| 19 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `quick` (13t · all-6-pillars) | **Inkling-2-Mini NVFP4 (MLX M5-NAX + DFlash2 + Post-Think LoopCD · 1L)** | **46.4** | 25.8 | 3692.7s | 23.7 |
-| 20 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `full` (4t · subset-3p) | **Qwen4-35B-A3B UD-Q4_K_XL DFlash2 Direct (Splash 1.7.7)** | **44.4** | 305.9 | 38.4s | 39.4 |
-| 21 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `full` (4t · subset-3p) | **Qwen4-35B-A3B UD-Q6_K_XL Looped-T3 EffortLow (Splash 1.7.7)** | **33.3** | 96.7 | 297.1s | 23.7 |
-| 22 | 2026-12-01 | Apple M4 Pro · 48GB | `baseline-solo` | `full` (4t · subset-1p) | **Ternary-Bonsai-2.5-27B PQ2_0 Solo (Splash 1.7.3 + DFlash2, 7.25GB)** | **31.2** | 64.5 | 206.7s | 20.2 |
-| 23 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `full` (4t · subset-3p) | **Qwen4-35B-A3B UD-Q6_K_XL DFlash2 EffortLow (Splash 1.7.7)** | **27.8** | 208.7 | 94.8s | 23.1 |
-| 24 | 2026-12-01 | Apple M4 Pro · 48GB | `baseline-solo` | `full` (4t · subset-1p) | **Qwen3.8-27B Q3_4-G64-LangOnly Solo (TensorFold 1.3.7 + DFlash2)** | **25.0** | 52.6 | 266.0s | 15.4 |
-| 25 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `quick` (13t · all-6-pillars) | **Inkling-2-Mini m64 KL-Healed 12GB (MLX M5-NAX + DFlash2 + Post-Think LoopCD · 1L)** | **20.5** | 71.6 | 1363.3s | 13.6 |
-| 26 | 2026-12-01 | Apple M4 Pro · 48GB | `v0.3.0 / v5.2` | `full` (4t · subset-1p) | **ApexSwarm Opt2 M4Pro-48GB (Inkling-EXL3 + Qwen3.8-27B + Qwen3.5-4B)** | **0.0** | 324.0 | 54.8s | 0.0 |
+| 16 | 2026-12-10 | Apple M5 Max · 128GB | `v5.5.1` | `full` (3t · subset-2p) | **ApexSwarm v5.5.1 Local-Triad-DDW + Repair-Fix (B2,S1,S3)** | **78.1** | 25.1 | 1311.3s | 39.5 |
+| 17 | 2026-12-01 | Apple M4 Pro · 48GB | `v0.3.0 / v5.2` | `quick` (2t · subset-1p) | **ApexSwarm Opt2 CoResident M4Pro-48GB (Inkling + Bonsai-2.5-27B PQ2_0)** | **75.0** | 10.8 | 1374.0s | 28.7 |
+| 18 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `full` (4t · subset-3p) | **Qwen4-35B-A3B UD-Q6_K_XL DFlash2 Direct (Splash 1.7.7)** | **62.2** | 320.6 | 30.1s | 55.7 |
+| 19 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `full` (4t · subset-3p) | **Qwen4-35B-A3B UD-Q6_K_XL Looped-T3 Direct (Splash 1.7.7)** | **54.4** | 153.0 | 65.6s | 42.5 |
+| 20 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `quick` (13t · all-6-pillars) | **Inkling-2-Mini NVFP4 (MLX M5-NAX + DFlash2 + Post-Think LoopCD · 1L)** | **46.4** | 25.8 | 3692.7s | 23.7 |
+| 21 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `full` (4t · subset-3p) | **Qwen4-35B-A3B UD-Q4_K_XL DFlash2 Direct (Splash 1.7.7)** | **44.4** | 305.9 | 38.4s | 39.4 |
+| 22 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `full` (4t · subset-3p) | **Qwen4-35B-A3B UD-Q6_K_XL Looped-T3 EffortLow (Splash 1.7.7)** | **33.3** | 96.7 | 297.1s | 23.7 |
+| 23 | 2026-12-01 | Apple M4 Pro · 48GB | `baseline-solo` | `full` (4t · subset-1p) | **Ternary-Bonsai-2.5-27B PQ2_0 Solo (Splash 1.7.3 + DFlash2, 7.25GB)** | **31.2** | 64.5 | 206.7s | 20.2 |
+| 24 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `full` (4t · subset-3p) | **Qwen4-35B-A3B UD-Q6_K_XL DFlash2 EffortLow (Splash 1.7.7)** | **27.8** | 208.7 | 94.8s | 23.1 |
+| 25 | 2026-12-01 | Apple M4 Pro · 48GB | `baseline-solo` | `full` (4t · subset-1p) | **Qwen3.8-27B Q3_4-G64-LangOnly Solo (TensorFold 1.3.7 + DFlash2)** | **25.0** | 52.6 | 266.0s | 15.4 |
+| 26 | 2026-12-07 | Apple M5 Max · 128GB | `baseline-solo` | `quick` (13t · all-6-pillars) | **Inkling-2-Mini m64 KL-Healed 12GB (MLX M5-NAX + DFlash2 + Post-Think LoopCD · 1L)** | **20.5** | 71.6 | 1363.3s | 13.6 |
+| 27 | 2026-12-01 | Apple M4 Pro · 48GB | `v0.3.0 / v5.2` | `full` (4t · subset-1p) | **ApexSwarm Opt2 M4Pro-48GB (Inkling-EXL3 + Qwen3.8-27B + Qwen3.5-4B)** | **0.0** | 324.0 | 54.8s | 0.0 |
 
 ### C. `ApexBench v5.1-Hardcore` — Oráculo Ciego (`10` tareas `HC1..HC10` · `100 pts` · `Model-IQ` vs `Frontier` vs `Local`)
 

@@ -1,0 +1,47 @@
+[
+  {
+    "suite_version": "v3.1-extreme",
+    "timestamp": "2026-12-10T16:11:33",
+    "run_dir": "/Users/gomezvd/next-lm_v1.0/ApexSwarm/benchmarks/v31_local_triad_fix_2026_12_10/runs/20261210-161133_v3.1-extreme_ApexSwarm_v5_5_1_Local-Triad-DDW_Repair-Fix_B2_S",
+    "label": "ApexSwarm v5.5.1 Local-Triad-DDW + Repair-Fix (B2,S1,S3)",
+    "model": "apex-swarm-auto",
+    "engine": "generic",
+    "endpoint": "http://127.0.0.1:18940/v1/chat/completions",
+    "profile": "full",
+    "thinking": "auto",
+    "tasks_count": 3,
+    "tasks_passed": 1,
+    "tasks_partial": 2,
+    "tasks_failed": 0,
+    "earned_pts": 10.15,
+    "max_pts": 13.0,
+    "intelligence_score": 78.1,
+    "median_decode_tok_s": 25.1,
+    "mean_wall_tok_s": 27.14,
+    "median_ttft_ms": 21.1,
+    "total_completion_tokens": 36759,
+    "total_sec": 1311.33,
+    "iq_tier": "A-Tier (Avanzado)",
+    "speed_tier": "🐢 Lento (<30)",
+    "catalog_badge": "A-Tier · 🐢 Lento (<30)",
+    "efficiency_index": 39.51,
+    "pillars": {
+      "debug": {
+        "name": "Depuración Quirúrgica",
+        "earned": 3.75,
+        "max": 5.0,
+        "pct": 75.0,
+        "passed": 0,
+        "total": 1
+      },
+      "swe": {
+        "name": "Ingeniería y Specs (Py/JS)",
+        "earned": 6.4,
+        "max": 8.0,
+        "pct": 80.0,
+        "passed": 1,
+        "total": 2
+      }
+    }
+  }
+]

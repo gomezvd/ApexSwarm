@@ -450,3 +450,56 @@ def test_creative_evolve_pipeline_crossover_and_strict_monotonic_ratchet() -> No
     assert res_rej.promoted_gen1 is False
     assert "KEEP_SPINE_B" in res_rej.ratchet_verdict
     assert "BET B SYSTEMS SPINE" in res_rej.final_content
+
+
+def test_repair_stages_never_inflate_to_24k_under_skip_stage_a() -> None:
+    import apex_swarm
+
+    seen_reqs: list[dict] = []
+
+    class _FakeResp:
+        status = 200
+        headers = {"Content-Type": "application/json"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def json(self):
+            return {"choices": [{"message": {"content": "```python\ndef ok(): return 1\n```"}, "finish_reason": "stop"}]}
+
+    class _FakeSess:
+        def post(self, url, json=None, **kw):
+            seen_reqs.append(dict(json or {}))
+            return _FakeResp()
+
+    # Local UMA (parallel_specialist=False) with skip_stage_a=True
+    sw_local = apex_swarm.Swarm(
+        _FakeSess(), "http://127.0.0.1:18888", "thinkingmachines/Inkling-2-Mini",
+        apex_swarm.Problem("python", "Build a mini SQL engine."), 8,
+        skip_stage_a=True, parallel_specialist=False,
+    )
+    asyncio.run(sw_local.ask("repair", "Fix failing SQL test", 5632, 640))
+    assert seen_reqs[-1]["reasoning_effort"] == "low"
+    assert seen_reqs[-1]["max_tokens"] <= 8192
+
+    asyncio.run(sw_local.ask("solver", "Implement mini SQL engine", 16384, 1536))
+    assert seen_reqs[-1]["reasoning_effort"] == "medium"
+    assert seen_reqs[-1]["max_tokens"] == 16384
+
+    # Cloud parallel (parallel_specialist=True) still preserves 24576 solver floor while capping repair <=12288
+    sw_cloud = apex_swarm.Swarm(
+        _FakeSess(), "http://127.0.0.1:18944", "muse-spark-open-816b-a42b-nvfp4",
+        apex_swarm.Problem("python", "Build a mini SQL engine."), 8,
+        skip_stage_a=True, parallel_specialist=True,
+    )
+    asyncio.run(sw_cloud.ask("repair", "Fix failing SQL test", 8192, 640))
+    assert seen_reqs[-1]["reasoning_effort"] == "low"
+    assert seen_reqs[-1]["max_tokens"] <= 12288
+
+    asyncio.run(sw_cloud.ask("solver", "Implement mini SQL engine", 24576, 1536))
+    assert seen_reqs[-1]["reasoning_effort"] == "medium"
+    assert seen_reqs[-1]["max_tokens"] == 24576
+
