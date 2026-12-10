@@ -707,7 +707,8 @@ _GDN_REC_LOWREG_SRC = """
     const device float* g_ptr = g + hv;
     const device T* b_ptr = beta + hv;
 
-    for (int t = 0; t < L_TOK; ++t) {
+    const int l_tok = int(l_tok_arr[0]);
+    for (int t = 0; t < l_tok; ++t) {
         float gt = *g_ptr;
         float bt = float(*b_ptr);
         float4 kv_acc = float4(0.0f);
@@ -922,7 +923,7 @@ def _get_kernels() -> dict[str, Any]:
         )
         _GDN_KERNELS["gdn_rec"] = mx.fast.metal_kernel(
             name="apex_v3_gdn_rec_lowreg",
-            input_names=["q", "k", "v", "g", "beta", "state_in"],
+            input_names=["q", "k", "v", "g", "beta", "state_in", "l_tok_arr"],
             output_names=["y", "state_out"],
             source=_GDN_REC_LOWREG_SRC,
             ensure_row_contiguous=True,
@@ -1244,14 +1245,14 @@ def gdn_recurrent_fast_metal(
         nsg = 4 if (L <= 16 and row_groups % 4 == 0) else 1
     ker = _get_kernels()
     out_y_shape = (1, 1, 1, 1) if state_only else (1, L, Hv, Dv)
+    l_tok_arr = mx.array([L], dtype=mx.int32)
     return ker["gdn_rec"](
-        inputs=[q, k, v, g, beta, state_in],
+        inputs=[q, k, v, g, beta, state_in, l_tok_arr],
         template=[
             ("T", q.dtype),
             ("HK", int(Hk)),
             ("HV", Hv),
             ("DV", Dv),
-            ("L_TOK", L),
             ("NSG", nsg),
             ("STATE_ONLY", 1 if state_only else 0),
         ],
@@ -1403,6 +1404,9 @@ def rewind_deltanet_cache(
             c.trim(trimmed)
             kv_trimmed += 1
 
+    _eval_arrs = [c[idx_a] for c in cache if c is not None and not hasattr(c, "trim") for idx_a in (0, 1) if c[idx_a] is not None]
+    if _eval_arrs:
+        mx.eval(*_eval_arrs)
     rewind_buffer.clear()
     return {
         "rewound": True,

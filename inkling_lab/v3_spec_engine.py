@@ -526,6 +526,20 @@ class Qwen36DFlashDrafter(nn.Module):
         self.norm = nn.RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.load_report: DrafterLoadReport | None = None
 
+    def quantize_linears(self, bits: int = 8, group_size: int = 64) -> int:
+        """Quantize linear projections (fc, attn, mlp) to Q8/Q4 in-place for ~2x faster drafting."""
+        if bits not in (4, 8):
+            return 0
+        count = 0
+        def _pred(path: str, module: Any) -> bool:
+            nonlocal count
+            ok = isinstance(module, nn.Linear) and int(module.weight.shape[-1]) % group_size == 0
+            if ok:
+                count += 1
+            return ok
+        nn.quantize(self, group_size=group_size, bits=int(bits), class_predicate=_pred)
+        return count
+
     def make_cache(
         self,
         *,
@@ -1032,10 +1046,11 @@ def _extract_step_state_hook(
 class HybridCacheManager:
     """Bit-exact KV + `GatedDeltaNet` SSM/Conv cache snapshot & rewind manager."""
 
-    def __init__(self, strategy: str = "auto"):
+    def __init__(self, strategy: str = "auto", deltanet_rewind_buffer: Any | None = None):
         if strategy not in ("auto", "step_state", "ssm_replay", "snapshot_recommit"):
             raise ValueError(f"Unsupported rewind strategy: {strategy!r}")
         self.strategy = strategy
+        self._deltanet_rewind_buffer = deltanet_rewind_buffer
         self._kv_offsets: dict[int, int] = {}
         self._ssm_snapshots: dict[int, tuple[mx.array | None, mx.array | None]] = {}
         self._replay_captures: dict[int, dict[str, mx.array]] = {}
@@ -1078,8 +1093,10 @@ class HybridCacheManager:
         if eval_snaps:
             mx.eval(*eval_snaps)
 
+        if self._deltanet_rewind_buffer is not None:
+            self._deltanet_rewind_buffer.clear()
         patched_linear: list[tuple[Any, Any]] = []
-        use_ssm_capture = self.strategy in ("auto", "ssm_replay")
+        use_ssm_capture = (self.strategy in ("auto", "ssm_replay")) and (self._deltanet_rewind_buffer is None)
         if use_ssm_capture:
             import mlx_lm.models.qwen3_5 as q35_mod
             from mlx_lm.models.gated_delta import normalize_qk
@@ -1237,6 +1254,28 @@ class HybridCacheManager:
                 method="kv_trim_only",
                 kv_trimmed=len(self._kv_offsets),
                 ssm_rewound=0,
+                discard_tokens=discard,
+            )
+
+        # Tier 1a: Direct deltanet_metal DeltaNetRewindBuffer (~0.5ms fused SSM rollback, 0 projections)
+        if (
+            self.strategy in ("auto", "step_state")
+            and self._deltanet_rewind_buffer is not None
+            and int(getattr(self._deltanet_rewind_buffer, "last_num_tokens", 0)) > 0
+        ):
+            from .deltanet_metal import rewind_deltanet_cache
+            rewind_deltanet_cache(
+                caches,
+                self._deltanet_rewind_buffer,
+                accepted_keep,
+                trim_kv_cache=True,
+            )
+            self._clear_step_state()
+            return RewindTelemetry(
+                rewind_ms=(time.perf_counter() - t0) * 1000.0,
+                method="deltanet_metal_rewind",
+                kv_trimmed=len(self._kv_offsets),
+                ssm_rewound=len(ssm_indices),
                 discard_tokens=discard,
             )
 
@@ -1486,6 +1525,7 @@ class SpecDecodeEngine:
         self.fast_verify_patcher = fast_verify_patcher
         self.last_metrics: SpecDecodeMetrics | None = None
         self.last_target_cache: list[Any] | None = None
+        self._active_rewind_buffer: Any | None = None
 
     def _encode_prompt(self, prompt: str | list[int]) -> list[int]:
         if isinstance(prompt, (list, tuple)):
@@ -1542,12 +1582,35 @@ class SpecDecodeEngine:
         fast_tel: dict[str, Any] = {}
         moespec_tel: dict[str, Any] = {}
 
-        if self.fast_verify_patcher is not None:
-            res = stack.enter_context(self.fast_verify_patcher(self.target_model))
+        from .moespec_nax import ensure_mlx_lm_gather_qmm_compat
+        ensure_mlx_lm_gather_qmm_compat()
+        self._active_rewind_buffer = None
+        fast_handled_moe = False
+        if self.fast_verify_patcher is not None and cfg.mode != "ar_baseline":
+            import inspect as _inspect
+            _sig = _inspect.signature(self.fast_verify_patcher)
+            if "rewind_buffer" in _sig.parameters:
+                from .deltanet_metal import DeltaNetRewindBuffer, FastVerifyConfig
+                _rbuf = DeltaNetRewindBuffer()
+                _fcfg = FastVerifyConfig(
+                    budget=int(cfg.moespec_budget) if cfg.moespec_budget is not None else 256,
+                    min_tokens=int(cfg.moespec_min_tokens),
+                    ranking=cfg.moespec_ranking,
+                    policy=cfg.moespec_policy,
+                    moe_backend=(cfg.moespec_backend if cfg.moespec_budget is not None else "stock_mlx"),
+                    record_deltanet_rewind=True,
+                )
+                res = stack.enter_context(
+                    self.fast_verify_patcher(self.target_model, _fcfg, rewind_buffer=_rbuf)
+                )
+                self._active_rewind_buffer = _rbuf
+                fast_handled_moe = True
+            else:
+                res = stack.enter_context(self.fast_verify_patcher(self.target_model))
             if isinstance(res, dict):
                 fast_tel = res
 
-        if cfg.moespec_budget is not None and cfg.mode != "ar_baseline":
+        if (not fast_handled_moe) and cfg.moespec_budget is not None and cfg.mode != "ar_baseline":
             from .moespec_nax import MoESpecNAXConfig, patch_qwen_moe_moespec_nax
 
             moe_cfg = MoESpecNAXConfig(
@@ -1678,12 +1741,15 @@ class SpecDecodeEngine:
                     max_context=cfg.draft_max_context,
                     sink_size=cfg.draft_sink_size,
                 )
-                cache_mgr = HybridCacheManager(strategy=cfg.rewind_strategy)
+                cache_mgr = HybridCacheManager(
+                    strategy=cfg.rewind_strategy,
+                    deltanet_rewind_buffer=self._active_rewind_buffer,
+                )
                 anchor_token = first_token
 
                 while len(generated_ids) < cfg.max_tokens:
                     remaining = cfg.max_tokens - len(generated_ids)
-                    cur_block_size = min(block_size, remaining)
+                    cur_block_size = block_size
                     if cur_block_size <= 1:
                         t_v0 = time.perf_counter()
                         step_in = mx.array([[anchor_token]], dtype=mx.int32)
@@ -1759,8 +1825,9 @@ class SpecDecodeEngine:
                     cand_list = [int(x) for x in candidate_block[0].tolist()]
                     post_list = [int(x) for x in posterior.tolist()]
                     n_proposed = cur_block_size - 1
+                    max_match = min(n_proposed, max(0, remaining - 1))
                     n_match = 0
-                    while n_match < n_proposed and post_list[n_match] == cand_list[n_match + 1]:
+                    while n_match < max_match and post_list[n_match] == cand_list[n_match + 1]:
                         n_match += 1
 
                     accepted_keep = n_match + 1

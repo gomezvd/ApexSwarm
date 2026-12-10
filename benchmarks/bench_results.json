@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-10T17:59:00+01:00",
+  "updated_at": "2026-12-10T21:50:00+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -8672,6 +8672,99 @@
           "HC5": 5.14,
           "HC6": 3.63
         }
+      }
+    },
+    {
+      "record_id": "v3_fast_verify_metal4_nax_qwen36_2026-12-10",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10T21:50:00+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v5.6 + Track V3 (Metal 4 NAX + Fused DeltaNet)",
+        "git_commit": "e3c070c+v3-local",
+        "engine": "MLX 0.32.2 + Metal 4 NAX (moespec_nax + deltanet_metal)"
+      },
+      "stack": {
+        "topology": "local-single-stream",
+        "label": "Qwen3.6-35B-A3B-4bit · Full 40L Metal 4 NAX + Fused GatedDeltaNet Verify",
+        "model_id": "qwen3.6-35b-a3b-4bit"
+      },
+      "suite": {
+        "id": "v3-local-fast-verify",
+        "profile": "L8..L32_B16..B32_u4_vs_u2",
+        "scope": "40L-full-verify-ceiling",
+        "tasks_count": 10
+      },
+      "metrics": {
+        "peak_gpu_gb": 20.391,
+        "L16_B20_u4_min_ms": 16.082,
+        "L16_B20_u4_ceil_tps": 994.9,
+        "L16_B24_u4_min_ms": 16.922,
+        "L16_B24_u4_ceil_tps": 945.5,
+        "L16_B24_u4_kl": 0.01626,
+        "L16_B32_u4_min_ms": 17.527,
+        "L16_B32_u4_kl": 0.00462,
+        "L24_B24_u4_min_ms": 19.235,
+        "L24_B24_u4_ceil_tps": 1247.7,
+        "L32_B24_u4_min_ms": 19.97,
+        "L32_B24_u4_ceil_tps": 1602.4,
+        "L32_B24_u4_kl": 0.02764,
+        "L32_B24_u2_min_ms": 19.11,
+        "L32_B24_u2_kl": 0.4879,
+        "u2_verdict": "DISCARDED_NAIVE_AFFINE_KL_COLLAPSE"
+      }
+    },
+    {
+      "record_id": "v3_e2e_visible_tps_qwen36_dflash_2026-12-10",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10T21:50:00+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v5.6 + Track V3 SpecDecodeEngine (DFlash + Metal 4 NAX)",
+        "git_commit": "e3c070c+v3-local",
+        "engine": "MLX 0.32.2 + SpecDecodeEngine + deltanet_metal + moespec_nax"
+      },
+      "stack": {
+        "topology": "local-single-stream",
+        "label": "Qwen3.6-35B-A3B-4bit + DFlash 6L (Single-Stream User-Visible tok/s, 4x256 tok)",
+        "model_id": "qwen3.6-35b-a3b-4bit+dflash-6l"
+      },
+      "suite": {
+        "id": "v3-local-e2e-visible-tps",
+        "profile": "4prompts-256tok-single-stream",
+        "scope": "python,json_toolcall,git_diff,technical_prose",
+        "tasks_count": 4
+      },
+      "metrics": {
+        "ar_baseline_visible_tps": 123.56,
+        "dflash_L16_unbudgeted_visible_tps": 161.84,
+        "dflash_L16_B24_bf16_mean_tps": 208.43,
+        "dflash_L16_B24_bf16_peak_json_tps": 362.27,
+        "dflash_L16_B20_bf16_mean_tps": 207.38,
+        "dflash_L16_B20_bf16_peak_python_tps": 238.31,
+        "dflash_L16_B20_q8_mean_tps": 211.02,
+        "dflash_L16_B20_q8_peak_json_tps": 353.35,
+        "dflash_L16_B32_q8_mean_tps": 204.22,
+        "dflash_L16_B24_q4_mean_tps": 202.88,
+        "dflash_L16_B24_q4_peak_json_tps": 355.08,
+        "dflash_8L_B24_bf16_mean_tps": 184.93,
+        "dflash_tsd_L32_heldout_L16_mean_tps": 190.62,
+        "dflash_tsd_L32_heldout_L24_mean_tps": 163.0,
+        "dflash_tsd_L32_heldout_L32_mean_tps": 162.49,
+        "decode_tok_s": 211.02,
+        "peak_visible_tok_s": 362.27
       }
     }
   ],

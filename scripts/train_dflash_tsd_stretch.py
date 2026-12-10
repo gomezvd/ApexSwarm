@@ -641,6 +641,8 @@ def run_training(args: argparse.Namespace) -> dict[str, Any]:
             top_k = 16
             source_dflash = "synthetic_cpu_dflash"
         else:
+            from inkling_lab.moespec_nax import ensure_mlx_lm_gather_qmm_compat
+            ensure_mlx_lm_gather_qmm_compat()
             from mlx_lm import load as mlx_lm_load
 
             print(f"[train_tsd] Loading target model: {args.target_model}", flush=True)

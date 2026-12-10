@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **157** · Última actualización: `2026-12-10T17:59:00+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **159** · Última actualización: `2026-12-10T21:50:00+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -678,3 +678,34 @@ _Fecha: `2026-12-10` · Máquina: `Apple M5 Max · 128 GB (tb)` · Versión: `Ap
 | **C4 · App HTML5 Acústica 2D FDTD** | `67.1s` · vacío (`0/10`) | `78.2s` · `1` JS error (`uncaught_exception`) | **`155.0s` · `0` JS errors · `119.1 FPS` · `anti_slop 10/10`** | WIN *(1-shot vacío)* | **WIN (`7.0 vs 3.5`)** |
 | **TOTAL (4 Tareas)** | — | `3W-0L-1T` vs 1-shot | **`4W-0L-0T` vs 1-shot · `3W-0L-1T` vs Swarm** | **4–0–0** | **3–0–1** |
 <!-- RD-CREATIVE-EVOLVE-2026-12-10:END -->
+
+<!-- TRACK-V3-LOCAL-SPEED-2026-12-10:START -->
+### Track V3 — Motor 100% Local Single-Stream en Apple M5 Max (`Metal 4 NAX` + `Fused DeltaNet` + `DFlash`)
+
+_Fecha: `2026-12-10` · Máquina: `Apple M5 Max · 128 GB (MacBook-Pro-de-Victor.local, MLX 0.32.2, applegpu_g17s)` · Modelo objetivo: `Qwen3.6-35B-A3B-4bit` (`40` capas: `30` GatedDeltaNet + `10` FullAttn + `256` expertos MoE, `peak ~20.4 GB GPU`) · Tests verificados: **`59/59 PASS`** (`test_deltanet_metal.py`, `test_moespec_nax.py`, `test_tsd_drafter.py`, `test_v3_spec_engine.py`) · Artefactos: `benchmarks/rd_2026_12_10_v3_fast_verify.json`, `benchmarks/rd_2026_12_10_v3_e2e_*.json`._
+
+#### A. Techo de Verificación 40 Capas Completa (`deltanet_metal` + `moespec_nax` Metal 4 NAX)
+
+| Config (`40L` Qwen3.6-35B-A3B) | Stock MLX (`ms`) | **V3 Metal 4 NAX (`ms`)** | Speedup | **Verify Ceiling (`tok/s`)** | Top-1 | KL vs Stock | Veredicto |
+|---|---|---|---|---|---|---|---|
+| `L=16, B=32` (`u4`, near-lossless) | `23.06 ms` | **`17.53 ms`** | `1.31×` | `912.9 tok/s` | `93.8%` | **`0.0046`** | Producción near-lossless |
+| `L=16, B=24` (`u4`, default) | `23.06 ms` | **`16.92 ms`** | `1.36×` | `945.5 tok/s` | `93.8%` | `0.0163` | **Sweet-spot IQ/velocidad** |
+| `L=16, B=20` (`u4`, fast) | `23.06 ms` | **`16.08 ms`** | `1.43×` | `994.9 tok/s` | `93.8%` | `0.0436` | Máxima velocidad `L=16` |
+| `L=24, B=24` (`u4`) | `29.03 ms` | **`19.23 ms`** | `1.50×` | **`1,247.7 tok/s`** | `91.7%` | `0.0130` | Listo para TSD `L=24` |
+| **`L=32, B=24` (`u4`)** | `33.18 ms` | **`19.97 ms`** | **`1.66×`** | **`1,602.4 tok/s`** | `90.6%` | `0.0276` | **Techo verify 4-bit en M5 Max** |
+| `L=32, B=24` (`u2` naive affine) | `33.18 ms` | `19.11 ms` | `1.73×` | `1,674.5 tok/s` | `68.8%` | `0.4879` | **DESCARTADO** (`-0.86 ms` destruye paridad) |
+
+#### B. Velocidad Real E2E Single-Stream Visible al Usuario (`4 prompts × 256 tokens`, 0 paralelismo de batch)
+
+| Modo / Drafter (`Qwen3.6-35B-A3B-4bit`) | Media Visible (`tok/s`) | vs AR | `json_toolcall` | `python_code` | `git_diff` | `prose` | `TPF` | `Draft / Verify / Rewind` |
+|---|---|---|---|---|---|---|---|---|
+| `ar_baseline` (`L=1` stock) | `123.56 tok/s` | `1.00×` | `123.61` | `123.08` | `123.98` | `123.58` | `1.00` | `0.00 / 7.95 / 0.00 ms` |
+| `dflash_L16` (6L BF16, sin MoE-Spec) | `161.84 tok/s` | `1.31×` | `201.51` | `144.29` | `202.13` | `99.45` | `4.85` | `4.47 / 24.54 / 0.92 ms` |
+| `dflash_L16_moespec32` (6L **Q8**, `KL=0.0046`) | `204.22 tok/s` | `1.65×` | `314.09` | `202.43` | `184.01` | `116.36` | `4.74` | `3.71 / 18.68 / 0.74 ms` |
+| **`dflash_L16_moespec24` (6L BF16)** | `208.43 tok/s` | `1.69×` | `362.27` | `174.40` | `183.16` | `113.90` | `4.75` | `4.37 / 17.59 / 0.73 ms` |
+| **`dflash_L16_moespec20` (6L Q8)** | `211.02 tok/s` | `1.71×` | `353.35` | `202.94` | `148.36` | `139.45` | `4.48` | `3.73 / 16.65 / 0.76 ms` |
+| `dflash_L16_moespec20` (6L BF16) | `207.38 tok/s` | `1.68×` | `315.29` | `238.31` | `156.52` | `119.38` | `4.57` | `4.36 / 16.82 / 0.76 ms` |
+| `dflash_L16_moespec24` (6L Q4) | `202.88 tok/s` | `1.64×` | `355.08` | `196.88` | `143.52` | `116.05` | `4.44` | `3.51 / 17.54 / 0.74 ms` |
+| `dflash_L16_moespec24` (8L BF16 `42d3b34`) | `184.93 tok/s` | `1.50×` | `294.29` | `168.23` | `149.61` | `127.58` | `4.45` | `5.50 / 17.69 / 0.76 ms` |
+| `TSD L=32` PoC (`8` trayectorias, held-out `L=32`) | `162.49 tok/s` | `1.32×` | `246.02` | `149.04` | `158.99` | `95.92` | `4.21` | `4.29 / 20.67 / 0.82 ms` |
+<!-- TRACK-V3-LOCAL-SPEED-2026-12-10:END -->

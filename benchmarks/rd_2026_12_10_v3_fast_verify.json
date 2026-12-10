@@ -1,0 +1,207 @@
+{
+  "u4": {
+    "L8_B16": {
+      "unb_ms": 15.399,
+      "unb_min_ms": 15.359,
+      "v3_fast_ms": 14.882,
+      "v3_fast_min_ms": 14.743,
+      "verify_ceil_tps": 542.6,
+      "speedup_vs_unb": 1.035,
+      "top1": 0.75,
+      "kl": 0.02261,
+      "max_diff": 1.8984
+    },
+    "L16_B20": {
+      "unb_ms": 23.062,
+      "unb_min_ms": 22.565,
+      "v3_fast_ms": 16.145,
+      "v3_fast_min_ms": 16.082,
+      "verify_ceil_tps": 994.9,
+      "speedup_vs_unb": 1.428,
+      "top1": 0.9375,
+      "kl": 0.0436,
+      "max_diff": 3.9016
+    },
+    "L16_B24": {
+      "unb_ms": 23.062,
+      "unb_min_ms": 22.565,
+      "v3_fast_ms": 16.985,
+      "v3_fast_min_ms": 16.922,
+      "verify_ceil_tps": 945.5,
+      "speedup_vs_unb": 1.358,
+      "top1": 0.9375,
+      "kl": 0.01626,
+      "max_diff": 2.7773
+    },
+    "L16_B32": {
+      "unb_ms": 23.062,
+      "unb_min_ms": 22.565,
+      "v3_fast_ms": 17.61,
+      "v3_fast_min_ms": 17.527,
+      "verify_ceil_tps": 912.9,
+      "speedup_vs_unb": 1.31,
+      "top1": 0.9375,
+      "kl": 0.00462,
+      "max_diff": 1.1289
+    },
+    "L24_B20": {
+      "unb_ms": 29.027,
+      "unb_min_ms": 28.506,
+      "v3_fast_ms": 18.97,
+      "v3_fast_min_ms": 18.898,
+      "verify_ceil_tps": 1269.9,
+      "speedup_vs_unb": 1.53,
+      "top1": 0.9167,
+      "kl": 0.03783,
+      "max_diff": 4.3008
+    },
+    "L24_B24": {
+      "unb_ms": 29.027,
+      "unb_min_ms": 28.506,
+      "v3_fast_ms": 19.335,
+      "v3_fast_min_ms": 19.235,
+      "verify_ceil_tps": 1247.7,
+      "speedup_vs_unb": 1.501,
+      "top1": 0.9167,
+      "kl": 0.01302,
+      "max_diff": 1.7529
+    },
+    "L24_B32": {
+      "unb_ms": 29.027,
+      "unb_min_ms": 28.506,
+      "v3_fast_ms": 21.396,
+      "v3_fast_min_ms": 21.32,
+      "verify_ceil_tps": 1125.7,
+      "speedup_vs_unb": 1.357,
+      "top1": 0.9167,
+      "kl": 0.01433,
+      "max_diff": 2.0742
+    },
+    "L32_B20": {
+      "unb_ms": 33.183,
+      "unb_min_ms": 32.863,
+      "v3_fast_ms": 19.479,
+      "v3_fast_min_ms": 19.393,
+      "verify_ceil_tps": 1650.1,
+      "speedup_vs_unb": 1.704,
+      "top1": 0.9375,
+      "kl": 0.06965,
+      "max_diff": 4.6875
+    },
+    "L32_B24": {
+      "unb_ms": 33.183,
+      "unb_min_ms": 32.863,
+      "v3_fast_ms": 20.027,
+      "v3_fast_min_ms": 19.97,
+      "verify_ceil_tps": 1602.4,
+      "speedup_vs_unb": 1.657,
+      "top1": 0.9062,
+      "kl": 0.02764,
+      "max_diff": 2.3877
+    },
+    "L32_B32": {
+      "unb_ms": 33.183,
+      "unb_min_ms": 32.863,
+      "v3_fast_ms": 22.408,
+      "v3_fast_min_ms": 22.364,
+      "verify_ceil_tps": 1430.8,
+      "speedup_vs_unb": 1.481,
+      "top1": 0.9375,
+      "kl": 0.02657,
+      "max_diff": 2.2852
+    }
+  },
+  "u2": {
+    "L16_B20": {
+      "unb_ms": 23.062,
+      "v3_u2_ms": 15.336,
+      "v3_u2_min_ms": 15.294,
+      "verify_ceil_tps": 1046.1,
+      "speedup_vs_unb": 1.504,
+      "top1": 0.875,
+      "kl": 0.15029,
+      "max_diff": 5.1641
+    },
+    "L16_B24": {
+      "unb_ms": 23.062,
+      "v3_u2_ms": 16.118,
+      "v3_u2_min_ms": 16.058,
+      "verify_ceil_tps": 996.4,
+      "speedup_vs_unb": 1.431,
+      "top1": 0.875,
+      "kl": 0.18752,
+      "max_diff": 5.5156
+    },
+    "L16_B32": {
+      "unb_ms": 23.062,
+      "v3_u2_ms": 16.52,
+      "v3_u2_min_ms": 16.481,
+      "verify_ceil_tps": 970.8,
+      "speedup_vs_unb": 1.396,
+      "top1": 0.875,
+      "kl": 0.12095,
+      "max_diff": 5.1562
+    },
+    "L24_B20": {
+      "unb_ms": 29.027,
+      "v3_u2_ms": 18.191,
+      "v3_u2_min_ms": 18.141,
+      "verify_ceil_tps": 1322.9,
+      "speedup_vs_unb": 1.596,
+      "top1": 0.75,
+      "kl": 0.31875,
+      "max_diff": 5.3906
+    },
+    "L24_B24": {
+      "unb_ms": 29.027,
+      "v3_u2_ms": 18.635,
+      "v3_u2_min_ms": 18.538,
+      "verify_ceil_tps": 1294.6,
+      "speedup_vs_unb": 1.558,
+      "top1": 0.7083,
+      "kl": 0.3268,
+      "max_diff": 5.5781
+    },
+    "L24_B32": {
+      "unb_ms": 29.027,
+      "v3_u2_ms": 20.681,
+      "v3_u2_min_ms": 20.441,
+      "verify_ceil_tps": 1174.1,
+      "speedup_vs_unb": 1.404,
+      "top1": 0.7083,
+      "kl": 0.34015,
+      "max_diff": 5.6484
+    },
+    "L32_B20": {
+      "unb_ms": 33.183,
+      "v3_u2_ms": 18.787,
+      "v3_u2_min_ms": 18.745,
+      "verify_ceil_tps": 1707.1,
+      "speedup_vs_unb": 1.766,
+      "top1": 0.6875,
+      "kl": 0.48634,
+      "max_diff": 6.125
+    },
+    "L32_B24": {
+      "unb_ms": 33.183,
+      "v3_u2_ms": 19.162,
+      "v3_u2_min_ms": 19.11,
+      "verify_ceil_tps": 1674.5,
+      "speedup_vs_unb": 1.732,
+      "top1": 0.6875,
+      "kl": 0.4879,
+      "max_diff": 6.75
+    },
+    "L32_B32": {
+      "unb_ms": 33.183,
+      "v3_u2_ms": 21.55,
+      "v3_u2_min_ms": 21.492,
+      "verify_ceil_tps": 1489.0,
+      "speedup_vs_unb": 1.54,
+      "top1": 0.6875,
+      "kl": 0.49558,
+      "max_diff": 6.5
+    }
+  },
+  "peak_gpu_gb": 20.391
+}

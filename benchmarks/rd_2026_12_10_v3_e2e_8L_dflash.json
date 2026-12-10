@@ -1,0 +1,851 @@
+{
+  "benchmark": "v3_e2e_single_stream_visible_tps",
+  "hardware": {
+    "timestamp_utc": "2026-12-10T20:40:10.521253+00:00",
+    "hostname": "MacBook-Pro-de-Victor.local",
+    "platform": "macOS-27.0.1-arm64-arm-64bit",
+    "chip": "Apple M5 Max",
+    "ram_gb": 128.0,
+    "python_version": "3.12.15",
+    "mlx_version": "0.32.2",
+    "mlx_default_device": "Device(gpu, 0)",
+    "apexswarm_commit": "e3c070c",
+    "dry_run": false
+  },
+  "config": {
+    "target_model": "/Users/gomezvd/.cache/kapitsa/models/qwen3.6-35b-a3b-4bit",
+    "dflash_model": "/Users/gomezvd/.cache/huggingface/hub/models--z-lab--Qwen3.6-35B-A3B-DFlash/snapshots/42d3b34d588423cdae7ba8f53a8cf7789346a719",
+    "modes": [
+      "dflash_L16",
+      "dflash_L16_moespec24",
+      "dflash_L16_moespec32",
+      "dflash_L16_chained32_moespec24"
+    ],
+    "prompts": [
+      "python_code",
+      "json_toolcall",
+      "git_diff_refactor",
+      "technical_prose"
+    ],
+    "max_tokens": 256,
+    "fast_verify_patcher": "deltanet_metal.patch_qwen_v3_fast_verify",
+    "rewind_strategy": "auto",
+    "chain_mode": "noise_refill",
+    "moespec_backend": "auto",
+    "moespec_min_tokens": 8,
+    "dflash_quant_bits": null
+  },
+  "aggregates": {
+    "dflash_L16": {
+      "base_mode": "dflash_L16",
+      "moespec_budget": null,
+      "mean_visible_tps": 160.924,
+      "mean_e2e_tps": 153.732,
+      "speedup_vs_ar": null,
+      "mean_avg_tpf": 4.926,
+      "mean_accept_rate": 0.2696,
+      "mean_draft_ms": 5.622,
+      "mean_verify_ms": 24.161,
+      "mean_rewind_ms": 0.755,
+      "mean_ttft_ms": 69.297,
+      "all_greedy_parity": null,
+      "all_coherent": true
+    },
+    "dflash_L16_moespec24": {
+      "base_mode": "dflash_L16",
+      "moespec_budget": 24,
+      "mean_visible_tps": 184.926,
+      "mean_e2e_tps": 178.629,
+      "speedup_vs_ar": null,
+      "mean_avg_tpf": 4.449,
+      "mean_accept_rate": 0.2343,
+      "mean_draft_ms": 5.505,
+      "mean_verify_ms": 17.692,
+      "mean_rewind_ms": 0.756,
+      "mean_ttft_ms": 42.671,
+      "all_greedy_parity": null,
+      "all_coherent": true
+    },
+    "dflash_L16_moespec32": {
+      "base_mode": "dflash_L16",
+      "moespec_budget": 32,
+      "mean_visible_tps": 184.83,
+      "mean_e2e_tps": 173.082,
+      "speedup_vs_ar": null,
+      "mean_avg_tpf": 4.704,
+      "mean_accept_rate": 0.25,
+      "mean_draft_ms": 5.521,
+      "mean_verify_ms": 19.081,
+      "mean_rewind_ms": 0.775,
+      "mean_ttft_ms": 81.563,
+      "all_greedy_parity": null,
+      "all_coherent": true
+    },
+    "dflash_L16_chained32_moespec24": {
+      "base_mode": "dflash_L16_chained32",
+      "moespec_budget": 24,
+      "mean_visible_tps": 126.238,
+      "mean_e2e_tps": 123.359,
+      "speedup_vs_ar": null,
+      "mean_avg_tpf": 4.058,
+      "mean_accept_rate": 0.1025,
+      "mean_draft_ms": 10.613,
+      "mean_verify_ms": 20.653,
+      "mean_rewind_ms": 0.819,
+      "mean_ttft_ms": 40.504,
+      "all_greedy_parity": null,
+      "all_coherent": true
+    }
+  },
+  "per_mode": {
+    "dflash_L16": {
+      "python_code": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": null,
+          "prompt_tokens": 74,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 66.5312500204891,
+          "ttft_ms": 66.5312500204891,
+          "total_decode_wall_sec": 1.8125081249745563,
+          "total_wall_sec": 1.8792665000073612,
+          "visible_tps": 141.2407461641551,
+          "e2e_tps": 136.22336161422407,
+          "verify_steps": 58,
+          "avg_tpf": 4.396551724137931,
+          "draft_ms_avg": 5.888011535340599,
+          "verify_ms_avg": 24.30023927269664,
+          "rewind_ms_avg": 0.8466012960556766,
+          "accept_rate": 0.23333333333333334,
+          "max_streak": 15,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 58
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 1740,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 580,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 2320,
+            "lm_head_fast_calls": 116,
+            "moe_backends": {
+              "stock_mlx": 2360
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 1032,
+          "unique_4gram_ratio": 0.9684,
+          "is_coherent": true
+        },
+        "preview": "```python\n\"\"\"AsyncTokenBucketLimiter - A production-grade async token bucket rate limiter.\"\"\"\n\nfrom __future__ import annotations\n\nimport asyncio\nimport time\nfrom dataclasses import dataclass, field\nfrom typing import Any\n\n\n@dataclass\nclass"
+      },
+      "json_toolcall": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": null,
+          "prompt_tokens": 89,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 73.79691599635407,
+          "ttft_ms": 73.79691599635407,
+          "total_decode_wall_sec": 1.3770786250242963,
+          "total_wall_sec": 1.4510693330084905,
+          "visible_tps": 185.9007868889718,
+          "e2e_tps": 176.42161830354254,
+          "verify_steps": 45,
+          "avg_tpf": 5.666666666666667,
+          "draft_ms_avg": 5.548575915034032,
+          "verify_ms_avg": 24.141521242240238,
+          "rewind_ms_avg": 0.7084777565776474,
+          "accept_rate": 0.3333333333333333,
+          "max_streak": 16,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 40,
+            "zero_discard": 5
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 1350,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 450,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 1800,
+            "lm_head_fast_calls": 90,
+            "moe_backends": {
+              "stock_mlx": 1840
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 725,
+          "unique_4gram_ratio": 0.7194,
+          "is_coherent": true
+        },
+        "preview": "{\n  \"plan_id\": \"diag-pytest-suite-001\",\n  \"tool_calls\": [\n    {\n      \"id\": \"call_1\",\n      \"tool_name\": \"search_code\",\n      \"arguments\": {\n        \"query\": \"def test_\",\n        \"language\": \"python\",\n        \"limit\": 10\n      },\n      \"tim"
+      },
+      "git_diff_refactor": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": null,
+          "prompt_tokens": 74,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 65.30454201856628,
+          "ttft_ms": 65.30454201856628,
+          "total_decode_wall_sec": 1.162975125014782,
+          "total_wall_sec": 1.2284692500252277,
+          "visible_tps": 220.12508650754341,
+          "e2e_tps": 208.3894244766345,
+          "verify_steps": 38,
+          "avg_tpf": 6.7105263157894735,
+          "draft_ms_avg": 5.555131578340048,
+          "verify_ms_avg": 24.18327955590365,
+          "rewind_ms_avg": 0.6684089480825749,
+          "accept_rate": 0.38070175438596493,
+          "max_streak": 16,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 32,
+            "zero_discard": 6
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 1140,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 380,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 1520,
+            "lm_head_fast_calls": 76,
+            "moe_backends": {
+              "stock_mlx": 1560
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 905,
+          "unique_4gram_ratio": 0.9289,
+          "is_coherent": true
+        },
+        "preview": "```python\nimport json\nimport logging\nimport os\nimport tempfile\nfrom functools import lru_cache\n\nlogger = logging.getLogger(__name__)\n\n\n@lru_cache(maxsize=128)\ndef fib(n: int) -> int:\n    \"\"\"Compute the nth Fibonacci number using iterative a"
+      },
+      "technical_prose": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": null,
+          "prompt_tokens": 86,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 71.55554200289771,
+          "ttft_ms": 71.55554200289771,
+          "total_decode_wall_sec": 2.65477791702142,
+          "total_wall_sec": 2.7265260420390405,
+          "visible_tps": 96.42991165423895,
+          "e2e_tps": 93.89237295109407,
+          "verify_steps": 87,
+          "avg_tpf": 2.9310344827586206,
+          "draft_ms_avg": 5.497884081580259,
+          "verify_ms_avg": 24.019847712988014,
+          "rewind_ms_avg": 0.7968558434760947,
+          "accept_rate": 0.1310344827586207,
+          "max_streak": 13,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 87
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 2610,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 870,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 3480,
+            "lm_head_fast_calls": 174,
+            "moe_backends": {
+              "stock_mlx": 3520
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 1025,
+          "unique_4gram_ratio": 0.9526,
+          "is_coherent": true
+        },
+        "preview": "**Architecture Note: Speculative Decoding Optimization on Unified Memory Apple Silicon**\n\n**1. Speculative Decoding Depth ($L$)**\n*   **Trade-off:** $L=16$ optimizes for **latency-sensitive** inference (higher acceptance rate per step, lowe"
+      }
+    },
+    "dflash_L16_moespec24": {
+      "python_code": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": 24,
+          "prompt_tokens": 74,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 43.37312502320856,
+          "ttft_ms": 43.37312502320856,
+          "total_decode_wall_sec": 1.5217614580178633,
+          "total_wall_sec": 1.5653137910412624,
+          "visible_tps": 168.22610314592086,
+          "e2e_tps": 163.545482998464,
+          "verify_steps": 63,
+          "avg_tpf": 4.0476190476190474,
+          "draft_ms_avg": 5.487394855461186,
+          "verify_ms_avg": 17.687439030620254,
+          "rewind_ms_avg": 0.7811785557322086,
+          "accept_rate": 0.20423280423280424,
+          "max_streak": 16,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 62,
+            "zero_discard": 1
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 1890,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 630,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 2520,
+            "lm_head_fast_calls": 126,
+            "moe_backends": {
+              "metal4_nax_u4": 2560
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 1037,
+          "unique_4gram_ratio": 0.9289,
+          "is_coherent": true
+        },
+        "preview": "```python\nfrom __future__ import annotations\n\nimport asyncio\nimport time\nfrom typing import Any, AsyncIterator\n\nimport pytest\n\n\nclass AsyncTokenBucketLimiter:\n    \"\"\"Async token-bucket rate limiter with per-key isolation.\n\n    Args:\n       "
+      },
+      "json_toolcall": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": 24,
+          "prompt_tokens": 89,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 44.693458010442555,
+          "ttft_ms": 44.693458010442555,
+          "total_decode_wall_sec": 0.869896208983846,
+          "total_wall_sec": 0.9147691249963827,
+          "visible_tps": 294.2879821249502,
+          "e2e_tps": 279.85203370414615,
+          "verify_steps": 36,
+          "avg_tpf": 7.083333333333333,
+          "draft_ms_avg": 5.569144588662311,
+          "verify_ms_avg": 17.731936333196547,
+          "rewind_ms_avg": 0.6693623080435727,
+          "accept_rate": 0.4222222222222222,
+          "max_streak": 16,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 30,
+            "zero_discard": 6
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 1080,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 360,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 1440,
+            "lm_head_fast_calls": 72,
+            "moe_backends": {
+              "metal4_nax_u4": 1480
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 702,
+          "unique_4gram_ratio": 0.6482,
+          "is_coherent": true
+        },
+        "preview": "```json\n{\n  \"plan_id\": \"diag-pytest-failure-001\",\n  \"tool_calls\": [\n    {\n      \"id\": \"tool-1\",\n      \"tool_name\": \"search_code\",\n      \"arguments\": {\n        \"query\": \"def test_.*\",\n        \"path\": \"./tests\"\n      },\n      \"timeout_ms\": 10"
+      },
+      "git_diff_refactor": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": 24,
+          "prompt_tokens": 74,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 38.77645800821483,
+          "ttft_ms": 38.77645800821483,
+          "total_decode_wall_sec": 1.7110992089728825,
+          "total_wall_sec": 1.750103541999124,
+          "visible_tps": 149.61143027683855,
+          "e2e_tps": 146.27705953190292,
+          "verify_steps": 71,
+          "avg_tpf": 3.591549295774648,
+          "draft_ms_avg": 5.478205984871519,
+          "verify_ms_avg": 17.64361442207739,
+          "rewind_ms_avg": 0.7816314251280166,
+          "accept_rate": 0.1727699530516432,
+          "max_streak": 15,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 71
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 2130,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 710,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 2840,
+            "lm_head_fast_calls": 142,
+            "moe_backends": {
+              "metal4_nax_u4": 2880
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 709,
+          "unique_4gram_ratio": 0.917,
+          "is_coherent": true
+        },
+        "preview": "```diff\n--- a/cache_utils.py\n+++ b/cache_utils.py\n@@ -1,25 +1,45 @@\n-import json\n-import os\n+import json\n+import logging\n+import os\n+import tempfile\n+from functools import lru_cache\n+\n+logger = logging.getLogger(__name__)\n \n-def fib(n):\n-  "
+      },
+      "technical_prose": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": 24,
+          "prompt_tokens": 86,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 43.840124970301986,
+          "ttft_ms": 43.840124970301986,
+          "total_decode_wall_sec": 2.006626167043578,
+          "total_wall_sec": 2.050629334000405,
+          "visible_tps": 127.57732566458675,
+          "e2e_tps": 124.83972395956638,
+          "verify_steps": 83,
+          "avg_tpf": 3.072289156626506,
+          "draft_ms_avg": 5.486034179465419,
+          "verify_ms_avg": 17.70541515602472,
+          "rewind_ms_avg": 0.789865953090365,
+          "accept_rate": 0.13815261044176708,
+          "max_streak": 14,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 83
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 2490,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 830,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 3320,
+            "lm_head_fast_calls": 166,
+            "moe_backends": {
+              "metal4_nax_u4": 3360
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 874,
+          "unique_4gram_ratio": 0.9684,
+          "is_coherent": true
+        },
+        "preview": "# Engineering Architecture Note: Apple Silicon Unified Memory Optimization\n\n**Context:** Apple Silicon (M-series) leverages a unified memory architecture (UMA) where CPU, GPU, and Neural Engine share low-latency access to high-bandwidth mem"
+      }
+    },
+    "dflash_L16_moespec32": {
+      "python_code": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": 32,
+          "prompt_tokens": 74,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 122.19987501157448,
+          "ttft_ms": 122.19987501157448,
+          "total_decode_wall_sec": 1.5153135830187239,
+          "total_wall_sec": 1.6376964580267668,
+          "visible_tps": 168.94192916162672,
+          "e2e_tps": 156.31712381453772,
+          "verify_steps": 59,
+          "avg_tpf": 4.322033898305085,
+          "draft_ms_avg": 5.508913072536431,
+          "verify_ms_avg": 19.168837490231116,
+          "rewind_ms_avg": 0.8014463050038381,
+          "accept_rate": 0.22259887005649717,
+          "max_streak": 14,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 59
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 1770,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 590,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 2360,
+            "lm_head_fast_calls": 118,
+            "moe_backends": {
+              "metal4_nax_u4": 2400
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 1045,
+          "unique_4gram_ratio": 0.917,
+          "is_coherent": true
+        },
+        "preview": "```python\nfrom __future__ import annotations\n\nimport asyncio\nimport time\nfrom typing import Any\n\n\nclass AsyncTokenBucketLimiter:\n    \"\"\"Async token-bucket rate limiter with burst capacity and per-key isolation.\"\"\"\n\n    def __init__(\n       "
+      },
+      "json_toolcall": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": 32,
+          "prompt_tokens": 89,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 80.16383403446525,
+          "ttft_ms": 80.16383403446525,
+          "total_decode_wall_sec": 0.8406891660415567,
+          "total_wall_sec": 0.9210573750315234,
+          "visible_tps": 304.51207216740255,
+          "e2e_tps": 277.9414257350019,
+          "verify_steps": 33,
+          "avg_tpf": 7.7272727272727275,
+          "draft_ms_avg": 5.569568268997087,
+          "verify_ms_avg": 19.03195820826416,
+          "rewind_ms_avg": 0.6820025120043394,
+          "accept_rate": 0.4585858585858586,
+          "max_streak": 16,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 28,
+            "zero_discard": 5
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 990,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 330,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 1320,
+            "lm_head_fast_calls": 66,
+            "moe_backends": {
+              "metal4_nax_u4": 1360
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 721,
+          "unique_4gram_ratio": 0.6522,
+          "is_coherent": true
+        },
+        "preview": "{\n  \"plan_id\": \"diag_search_suite_001\",\n  \"tool_calls\": [\n    {\n      \"id\": \"call_1\",\n      \"tool_name\": \"search_code\",\n      \"arguments\": {\n        \"query\": \"def test_\",\n        \"language\": \"python\"\n      },\n      \"timeout_ms\": 5000,\n     "
+      },
+      "git_diff_refactor": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": 32,
+          "prompt_tokens": 74,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 39.213166979607195,
+          "ttft_ms": 39.213166979607195,
+          "total_decode_wall_sec": 1.755236833007075,
+          "total_wall_sec": 1.7946705420035869,
+          "visible_tps": 145.84926386339578,
+          "e2e_tps": 142.64456567844437,
+          "verify_steps": 69,
+          "avg_tpf": 3.6956521739130435,
+          "draft_ms_avg": 5.480871989688688,
+          "verify_ms_avg": 18.963713174436133,
+          "rewind_ms_avg": 0.7999770172898644,
+          "accept_rate": 0.17971014492753623,
+          "max_streak": 15,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 69
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 2070,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 690,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 2760,
+            "lm_head_fast_calls": 138,
+            "moe_backends": {
+              "metal4_nax_u4": 2800
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 711,
+          "unique_4gram_ratio": 0.9407,
+          "is_coherent": true
+        },
+        "preview": "```diff\n--- a/cache_utils.py\n+++ b/cache_utils.py\n@@ -1, 20 +1, 35 @@\n-import json\n-import os\n+import json\n+import logging\n+import os\n+import tempfile\n+import shutil\n+from functools import lru_cache\n+\n+logger = logging.getLogger(__name__)\n "
+      },
+      "technical_prose": {
+        "metrics": {
+          "mode": "dflash_L16",
+          "moespec_budget": 32,
+          "prompt_tokens": 86,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 84.67574999667704,
+          "ttft_ms": 84.67574999667704,
+          "total_decode_wall_sec": 2.133031708013732,
+          "total_wall_sec": 2.2178979580057785,
+          "visible_tps": 120.01696882339638,
+          "e2e_tps": 115.42460692383803,
+          "verify_steps": 83,
+          "avg_tpf": 3.072289156626506,
+          "draft_ms_avg": 5.5230039982573995,
+          "verify_ms_avg": 19.158688196435527,
+          "rewind_ms_avg": 0.8176460670004319,
+          "accept_rate": 0.1389558232931727,
+          "max_streak": 10,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 83
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 2490,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 830,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 3320,
+            "lm_head_fast_calls": 166,
+            "moe_backends": {
+              "metal4_nax_u4": 3360
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 876,
+          "unique_4gram_ratio": 0.9565,
+          "is_coherent": true
+        },
+        "preview": "# Engineering Architecture Note: Unified-Memory Speculative Decoding on Apple Silicon\n\n**Subject:** Quantitative Trade-offs in Speculative Decoding (SD) and Mixture-of-Experts (MoE) Routing\n**Platform:** Apple Silicon (Unified Memory Archit"
+      }
+    },
+    "dflash_L16_chained32_moespec24": {
+      "python_code": {
+        "metrics": {
+          "mode": "dflash_L16_chained32",
+          "moespec_budget": 24,
+          "prompt_tokens": 74,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 40.11691699270159,
+          "ttft_ms": 40.11691699270159,
+          "total_decode_wall_sec": 2.2594087500474416,
+          "total_wall_sec": 2.299767457996495,
+          "visible_tps": 113.30397830610538,
+          "e2e_tps": 111.31560241443775,
+          "verify_steps": 70,
+          "avg_tpf": 3.642857142857143,
+          "draft_ms_avg": 10.57852434293766,
+          "verify_ms_avg": 20.703528572838486,
+          "rewind_ms_avg": 0.804693389051993,
+          "accept_rate": 0.08755760368663594,
+          "max_streak": 16,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 70
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 2100,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 700,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 2800,
+            "lm_head_fast_calls": 140,
+            "moe_backends": {
+              "metal4_nax_u4": 2840
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 1045,
+          "unique_4gram_ratio": 0.9407,
+          "is_coherent": true
+        },
+        "preview": "```python\nfrom __future__ import annotations\n\nimport asyncio\nimport time\nfrom typing import Any, AsyncIterator\n\nimport pytest\n\n\nclass AsyncTokenBucketLimiter:\n    \"\"\"Async token-bucket rate limiter with per-key isolation and monotonic clock"
+      },
+      "json_toolcall": {
+        "metrics": {
+          "mode": "dflash_L16_chained32",
+          "moespec_budget": 24,
+          "prompt_tokens": 89,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 41.69070802163333,
+          "ttft_ms": 41.69070802163333,
+          "total_decode_wall_sec": 1.2251374999759719,
+          "total_wall_sec": 1.2670381250209175,
+          "visible_tps": 208.95613758049265,
+          "e2e_tps": 202.04601183233828,
+          "verify_steps": 38,
+          "avg_tpf": 6.7105263157894735,
+          "draft_ms_avg": 10.650565815587086,
+          "verify_ms_avg": 20.57484210940617,
+          "rewind_ms_avg": 0.8165176504438645,
+          "accept_rate": 0.1960950764006791,
+          "max_streak": 17,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 38
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 1140,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 380,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 1520,
+            "lm_head_fast_calls": 76,
+            "moe_backends": {
+              "metal4_nax_u4": 1560
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 725,
+          "unique_4gram_ratio": 0.664,
+          "is_coherent": true
+        },
+        "preview": "```json\n{\n  \"plan_id\": \"debug_pytest_suite_001\",\n  \"tool_calls\": [\n    {\n      \"id\": \"tool_call_1\",\n      \"tool_name\": \"search_code\",\n      \"arguments\": {\n        \"query\": \"def test_.*\",\n        \"path\": \"tests/\",\n        \"recursive\": true\n "
+      },
+      "git_diff_refactor": {
+        "metrics": {
+          "mode": "dflash_L16_chained32",
+          "moespec_budget": 24,
+          "prompt_tokens": 74,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 38.85949996765703,
+          "ttft_ms": 38.85949996765703,
+          "total_decode_wall_sec": 2.4562920419848524,
+          "total_wall_sec": 2.495322208967991,
+          "visible_tps": 104.22213467464334,
+          "e2e_tps": 102.59196150298995,
+          "verify_steps": 76,
+          "avg_tpf": 3.3552631578947367,
+          "draft_ms_avg": 10.583626637909267,
+          "verify_ms_avg": 20.700362906178558,
+          "rewind_ms_avg": 0.8290114867697028,
+          "accept_rate": 0.07724957555178268,
+          "max_streak": 11,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 76
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 2280,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 760,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 3040,
+            "lm_head_fast_calls": 152,
+            "moe_backends": {
+              "metal4_nax_u4": 3080
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 738,
+          "unique_4gram_ratio": 0.9526,
+          "is_coherent": true
+        },
+        "preview": "```diff\n--- a/cache_utils.py\n+++ b/cache_utils.py\n@@ -1,15 +1,22 @@\n-import json\n-import os\n+import json\n+import logging\n+import os\n+import tempfile\n+from functools import lru_cache\n+\n+logger = logging.getLogger(__name__)\n \n-def fib(n):\n-  "
+      },
+      "technical_prose": {
+        "metrics": {
+          "mode": "dflash_L16_chained32",
+          "moespec_budget": 24,
+          "prompt_tokens": 86,
+          "generated_visible_tokens": 256,
+          "prefill_ms": 41.34716704720631,
+          "ttft_ms": 41.34716704720631,
+          "total_decode_wall_sec": 3.262377250008285,
+          "total_wall_sec": 3.303910000016913,
+          "visible_tps": 78.47038536065989,
+          "e2e_tps": 77.48395083361518,
+          "verify_steps": 101,
+          "avg_tpf": 2.5247524752475248,
+          "draft_ms_avg": 10.641068881170105,
+          "verify_ms_avg": 20.631853056527525,
+          "rewind_ms_avg": 0.8277269668121001,
+          "accept_rate": 0.04918556371766209,
+          "max_streak": 13,
+          "rewind_methods": {
+            "deltanet_metal_rewind": 101
+          },
+          "fast_verify_telemetry": {
+            "layers_patched": 40,
+            "gdn_fast_calls": 3030,
+            "gdn_fallback_calls": 30,
+            "fa_fast_calls": 1010,
+            "fa_fallback_calls": 10,
+            "shared_fast_calls": 4040,
+            "lm_head_fast_calls": 202,
+            "moe_backends": {
+              "metal4_nax_u4": 4080
+            }
+          },
+          "moespec_telemetry": {},
+          "greedy_parity_vs_ar": null,
+          "parity_first_mismatch_idx": null
+        },
+        "coherence": {
+          "non_empty": true,
+          "char_len": 949,
+          "unique_4gram_ratio": 0.9328,
+          "is_coherent": true
+        },
+        "preview": "# Engineering Architecture Note: Speculative Decoding on Apple Silicon Unified Memory\n\n**Context:** Apple Silicon (e.g., M3/M4 Max) features high-bandwidth unified memory (~1TB/s) and specialized Neural Engine (ANE) units. Speculative decod"
+      }
+    }
+  }
+}
