@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **151** · Última actualización: `2026-12-10T12:23:45+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **152** · Última actualización: `2026-12-10T12:23:45+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -186,38 +186,39 @@ _Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) �
 | 3 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4` (`f73b9af`) | **ApexSwarm v5.4 Default Triad (M5 Max 128GB)** | generic | **96.4** | 100% | 92% | 100% | 90% | 100% | 100% | 29.4 | 8487.3s | 51.0 |
 | 4 | 2026-12-07 | Apple M5 Max · 128GB | `v5.3.2` (`f3f2193`) | **ApexSwarm v5.3.2 Frontier (Splash 1.7.3 + 1.7.7 ANE M5Max Turbo)** | Splash 1.7.3 + 1.7.7 ANE M5Max Turbo | **95.0** | 100% | 79% | 100% | 100% | 100% | 100% | 33.9 | 6003.2s | 52.3 |
 | 5 | 2026-11-28 | Apple M5 Max · 128GB | `v5.1` (`03c80a2`) | **ApexSwarm v5.1 Hybrid-Jev Unified (Inkling + Qwen3.5-4B)** | strata | **93.8** | 100% | 79% | 93% | 100% | 100% | 100% | 29.6 | 4609.9s | 49.8 |
-| 6 | 2026-12-01 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **ApexSwarm (TensorFold PR5610 EXL3 2.50bpw · 8L)** | TensorFold PR5610 EXL3 2.50bpw · 8L | **88.8** | 100% | 83% | 93% | 62% | 100% | 100% | 31.0 | 5965.1s | 47.8 |
-| 7 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini SQ-20 (Strata 0.2.19)** | Strata 0.2.19 | **88.0** | 75% | 83% | 100% | 100% | 67% | 100% | 62.9 | 2394.6s | 56.7 |
-| 8 | 2026-12-02 | Apple M4 Pro · 48GB | `v5.2` (`03c80a2`) | **ApexSwarm v5.2 Dual-Splash ANE M4Pro-48GB (Turbo)** | splash | **87.4** | 82% | 100% | 100% | 82% | 83% | 64% | 14.9 | 5702.8s | 37.5 |
-| 9 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4` (`e6dd206`) | **ApexSwarm v5.4 Qwen4-35B Primary + Qwen3.8-27B Specialist (8L)** | generic | **84.4** | 100% | 62% | 100% | 90% | 83% | 79% | 33.9 | 1715.4s | 46.5 |
-| 10 | 2026-12-01 | Apple M4 Pro · 48GB | `v5.2` (`03c80a2`) | **ApexSwarm v5.2 Dual-Splash ANE M4Pro-48GB (Max IQ)** | splash | **83.2** | 82% | 96% | 100% | 62% | 83% | 64% | 13.0 | 6212.3s | 34.0 |
-| 11 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB Qwen4-35B UD-Q6_K_XL Selective-Think (8L 64K PLE-2G)** | generic | **82.5** | 75% | 69% | 94% | 69% | 100% | 100% | 72.2 | 1131.8s | 55.0 |
-| 12 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini SQ-20 (Strata 0.2.21)** | Strata 0.2.21 | **81.5** | 76% | 100% | 93% | 88% | 39% | 71% | 56.0 | 3217.4s | 51.1 |
-| 13 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini UD-Q8_K_XL DFlash2 (Splash 1.7.2)** | Splash 1.7.2 | **80.7** | 72% | 79% | 83% | 90% | 56% | 100% | 92.1 | 1394.7s | 56.8 |
-| 14 | 2026-11-25 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini Lab-MLX (Tiered-Hadamard + DSpark-Top256)** | strata | **79.5** | 77% | 66% | 89% | 90% | 58% | 100% | 72.4 | 2103.0s | 53.0 |
-| 15 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini NVFP4+MXFP8 DFlash2 (Splash 1.7.2)** | Splash 1.7.2 | **76.0** | 74% | 70% | 100% | 68% | 39% | 100% | 112.0 | 1092.1s | 55.7 |
-| 16 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4` (`e6dd206`) | **ApexSwarm v5.4 Mono-Primary Qwen4-35B-A3B UD-Q4_K_XL Direct (8L · Clean)** | generic | **75.0** | 70% | 53% | 89% | 75% | 100% | 79% | 60.5 | 737.5s | 47.9 |
-| 17 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 Flash Next 4bpw MTP (Kapitsa 0.2.39)** | Kapitsa 0.2.39 | **75.0** | 75% | 79% | 89% | 75% | 50% | 71% | 61.1 | 1849.3s | 48.0 |
-| 18 | 2026-11-25 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini Lab-MLX v2 (MXFP8-Coda + k8v4-Hadamard + DSpark)** | strata | **74.2** | 58% | 75% | 94% | 72% | 36% | 100% | 73.6 | 1989.0s | 49.6 |
-| 19 | 2026-11-25 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini Lab-MLX Pro (16GB Tiered-Hadamard + DSpark)** | strata | **73.7** | 75% | 50% | 89% | 84% | 78% | 79% | 73.3 | 2128.3s | 49.2 |
-| 20 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 Flash Next GGUF IQ3_S DFlash2 (Strata 0.1.59)** | Strata 0.1.59 | **71.7** | 54% | 74% | 89% | 75% | 36% | 93% | 106.8 | 613.4s | 52.0 |
-| 21 | 2026-11-23 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 Flash Next EXL3 4bpw MTP (Sushi)** | Sushi | **71.4** | 52% | 79% | 89% | 75% | 17% | 100% | 105.1 | 770.0s | 51.7 |
-| 22 | 2026-12-01 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini EXL3 2.50bpw DFlash2 (TensorFold PR5610)** | TensorFold PR5610 | **70.4** | 54% | 79% | 100% | 31% | 47% | 100% | 144.1 | 973.2s | 54.4 |
-| 23 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 Flash Next STQ 2.75bpw MTP (Sushi)** | Sushi | **70.2** | 40% | 66% | 83% | 75% | 58% | 100% | 93.1 | 954.0s | 49.5 |
-| 24 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 27B Q4/G64 DFlash2 (TensorFold 1.2.8)** | TensorFold 1.2.8 | **69.6** | 54% | 79% | 89% | 81% | 25% | 71% | 124.2 | 1202.6s | 52.1 |
-| 25 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **GLM-5.3-Flash EXL3 2.4bpw DFlash2 (Sushi)** | Sushi | **69.0** | 28% | 85% | 100% | 32% | 58% | 100% | 27.3 | 3316.2s | 35.8 |
-| 26 | 2026-11-23 | Apple M5 Max · 128GB | `baseline-solo` | **DeepSeek V4.1 Flash STQ 1.75bpw (Sushi)** | Sushi | **68.0** | 50% | 62% | 89% | 75% | 58% | 71% | 49.5 | 2159.0s | 41.4 |
-| 27 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 Flash Next T6 EXL3 5bit DFlash2 (Ijah 0.2.1)** | Ijah 0.2.1 | **67.4** | 58% | 79% | 89% | 51% | 17% | 93% | 127.0 | 794.5s | 50.7 |
-| 28 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **GLM-5.3-Flash EXL3 3.05bpw SSD (mlx-serve 26.10.3)** | mlx-serve 26.10.3 | **64.3** | 52% | 49% | 83% | 40% | 81% | 93% | 22.2 | 3086.8s | 31.3 |
-| 29 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini UD-Q4_K_M DFlash2 (Splash 1.7.2)** | Splash 1.7.2 | **61.0** | 50% | 62% | 89% | 50% | 0% | 100% | 108.6 | 1478.2s | 44.4 |
-| 30 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Hy4-flash 4bit (Kapitsa 0.2.39)** | Kapitsa 0.2.39 | **60.8** | 50% | 70% | 89% | 56% | 42% | 43% | 31.1 | 3147.9s | 32.7 |
-| 31 | 2026-11-23 | Apple M5 Max · 128GB | `baseline-solo` | **GLM-5.3-Flash EXL3 2.4bpw DFlash2 (mlx-serve 26.11.1)** | mlx-serve 26.11.1 | **58.4** | 52% | 75% | 72% | 44% | 67% | 29% | 35.4 | 1785.4s | 32.6 |
-| 32 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **DaisyRose 27B MLX4 DFlash2 (Kapitsa 0.2.39)** | Kapitsa 0.2.39 | **57.2** | 25% | 62% | 89% | 70% | 33% | 50% | 90.6 | 1716.2s | 40.1 |
-| 33 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.6 35B-A3B Heretic MLX 4bit (MLX-LM)** | MLX-LM | **42.2** | 11% | 42% | 83% | 46% | 8% | 50% | 78.7 | 1698.6s | 28.7 |
-| 34 | 2026-11-28 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **ApexSwarm v5 Hybrid-Jev Unified (Inkling + Qwen3.5-4B)** | strata | **41.0** | 100% | 5% | 21% | 6% | 67% | 79% | 488.8 | 1480.5s | 39.4 |
-| 35 | 2026-11-23 | Apple M5 Max · 128GB | `baseline-solo` | **Clover-35B-A3B Turbo DFlash2 (Kapitsa)** | Kapitsa | **40.2** | 8% | 58% | 67% | 12% | 8% | 71% | 263.7 | 511.3s | 34.8 |
-| 36 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 40B Heretic MLX 6bit MTP (Kapitsa 0.2.39)** | Kapitsa 0.2.39 | **37.2** | 32% | 21% | 28% | 25% | 33% | 100% | 31.7 | 3825.2s | 20.1 |
-| 37 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **DeepSeek V4 Pro Qwen3.5 9B Heretic 4bit DFlash (Kapitsa 0.2.39)** | Kapitsa 0.2.39 | **11.7** | 0% | 0% | 37% | 6% | 0% | 29% | 257.3 | 626.6s | 10.1 |
+| 6 | 2026-12-10 | Apple M5 Max · 128GB | `v0.5.2-v5.5+apexforge-jevgate` (`8dde48f`) | **ApexSwarm v5.5 + ApexForge JEV-Gate (M5 Max 128GB)** | Splash 1.7.8 (Inkling-2-Mini + Qwen4-35B-A3B) + TensorFold 1.3.10 (Qwen3.8-27B DFlash2) | **92.8** | 100% | 100% | 93% | 62% | 100% | 100% | 31.4 | 7084.3s | 48.5 |
+| 7 | 2026-12-01 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **ApexSwarm (TensorFold PR5610 EXL3 2.50bpw · 8L)** | TensorFold PR5610 EXL3 2.50bpw · 8L | **88.8** | 100% | 83% | 93% | 62% | 100% | 100% | 31.0 | 5965.1s | 47.8 |
+| 8 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini SQ-20 (Strata 0.2.19)** | Strata 0.2.19 | **88.0** | 75% | 83% | 100% | 100% | 67% | 100% | 62.9 | 2394.6s | 56.7 |
+| 9 | 2026-12-02 | Apple M4 Pro · 48GB | `v5.2` (`03c80a2`) | **ApexSwarm v5.2 Dual-Splash ANE M4Pro-48GB (Turbo)** | splash | **87.4** | 82% | 100% | 100% | 82% | 83% | 64% | 14.9 | 5702.8s | 37.5 |
+| 10 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4` (`e6dd206`) | **ApexSwarm v5.4 Qwen4-35B Primary + Qwen3.8-27B Specialist (8L)** | generic | **84.4** | 100% | 62% | 100% | 90% | 83% | 79% | 33.9 | 1715.4s | 46.5 |
+| 11 | 2026-12-01 | Apple M4 Pro · 48GB | `v5.2` (`03c80a2`) | **ApexSwarm v5.2 Dual-Splash ANE M4Pro-48GB (Max IQ)** | splash | **83.2** | 82% | 96% | 100% | 62% | 83% | 64% | 13.0 | 6212.3s | 34.0 |
+| 12 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB Qwen4-35B UD-Q6_K_XL Selective-Think (8L 64K PLE-2G)** | generic | **82.5** | 75% | 69% | 94% | 69% | 100% | 100% | 72.2 | 1131.8s | 55.0 |
+| 13 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini SQ-20 (Strata 0.2.21)** | Strata 0.2.21 | **81.5** | 76% | 100% | 93% | 88% | 39% | 71% | 56.0 | 3217.4s | 51.1 |
+| 14 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini UD-Q8_K_XL DFlash2 (Splash 1.7.2)** | Splash 1.7.2 | **80.7** | 72% | 79% | 83% | 90% | 56% | 100% | 92.1 | 1394.7s | 56.8 |
+| 15 | 2026-11-25 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini Lab-MLX (Tiered-Hadamard + DSpark-Top256)** | strata | **79.5** | 77% | 66% | 89% | 90% | 58% | 100% | 72.4 | 2103.0s | 53.0 |
+| 16 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini NVFP4+MXFP8 DFlash2 (Splash 1.7.2)** | Splash 1.7.2 | **76.0** | 74% | 70% | 100% | 68% | 39% | 100% | 112.0 | 1092.1s | 55.7 |
+| 17 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4` (`e6dd206`) | **ApexSwarm v5.4 Mono-Primary Qwen4-35B-A3B UD-Q4_K_XL Direct (8L · Clean)** | generic | **75.0** | 70% | 53% | 89% | 75% | 100% | 79% | 60.5 | 737.5s | 47.9 |
+| 18 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 Flash Next 4bpw MTP (Kapitsa 0.2.39)** | Kapitsa 0.2.39 | **75.0** | 75% | 79% | 89% | 75% | 50% | 71% | 61.1 | 1849.3s | 48.0 |
+| 19 | 2026-11-25 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini Lab-MLX v2 (MXFP8-Coda + k8v4-Hadamard + DSpark)** | strata | **74.2** | 58% | 75% | 94% | 72% | 36% | 100% | 73.6 | 1989.0s | 49.6 |
+| 20 | 2026-11-25 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini Lab-MLX Pro (16GB Tiered-Hadamard + DSpark)** | strata | **73.7** | 75% | 50% | 89% | 84% | 78% | 79% | 73.3 | 2128.3s | 49.2 |
+| 21 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 Flash Next GGUF IQ3_S DFlash2 (Strata 0.1.59)** | Strata 0.1.59 | **71.7** | 54% | 74% | 89% | 75% | 36% | 93% | 106.8 | 613.4s | 52.0 |
+| 22 | 2026-11-23 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 Flash Next EXL3 4bpw MTP (Sushi)** | Sushi | **71.4** | 52% | 79% | 89% | 75% | 17% | 100% | 105.1 | 770.0s | 51.7 |
+| 23 | 2026-12-01 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini EXL3 2.50bpw DFlash2 (TensorFold PR5610)** | TensorFold PR5610 | **70.4** | 54% | 79% | 100% | 31% | 47% | 100% | 144.1 | 973.2s | 54.4 |
+| 24 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 Flash Next STQ 2.75bpw MTP (Sushi)** | Sushi | **70.2** | 40% | 66% | 83% | 75% | 58% | 100% | 93.1 | 954.0s | 49.5 |
+| 25 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 27B Q4/G64 DFlash2 (TensorFold 1.2.8)** | TensorFold 1.2.8 | **69.6** | 54% | 79% | 89% | 81% | 25% | 71% | 124.2 | 1202.6s | 52.1 |
+| 26 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **GLM-5.3-Flash EXL3 2.4bpw DFlash2 (Sushi)** | Sushi | **69.0** | 28% | 85% | 100% | 32% | 58% | 100% | 27.3 | 3316.2s | 35.8 |
+| 27 | 2026-11-23 | Apple M5 Max · 128GB | `baseline-solo` | **DeepSeek V4.1 Flash STQ 1.75bpw (Sushi)** | Sushi | **68.0** | 50% | 62% | 89% | 75% | 58% | 71% | 49.5 | 2159.0s | 41.4 |
+| 28 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 Flash Next T6 EXL3 5bit DFlash2 (Ijah 0.2.1)** | Ijah 0.2.1 | **67.4** | 58% | 79% | 89% | 51% | 17% | 93% | 127.0 | 794.5s | 50.7 |
+| 29 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **GLM-5.3-Flash EXL3 3.05bpw SSD (mlx-serve 26.10.3)** | mlx-serve 26.10.3 | **64.3** | 52% | 49% | 83% | 40% | 81% | 93% | 22.2 | 3086.8s | 31.3 |
+| 30 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Inkling-2-Mini UD-Q4_K_M DFlash2 (Splash 1.7.2)** | Splash 1.7.2 | **61.0** | 50% | 62% | 89% | 50% | 0% | 100% | 108.6 | 1478.2s | 44.4 |
+| 31 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Hy4-flash 4bit (Kapitsa 0.2.39)** | Kapitsa 0.2.39 | **60.8** | 50% | 70% | 89% | 56% | 42% | 43% | 31.1 | 3147.9s | 32.7 |
+| 32 | 2026-11-23 | Apple M5 Max · 128GB | `baseline-solo` | **GLM-5.3-Flash EXL3 2.4bpw DFlash2 (mlx-serve 26.11.1)** | mlx-serve 26.11.1 | **58.4** | 52% | 75% | 72% | 44% | 67% | 29% | 35.4 | 1785.4s | 32.6 |
+| 33 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **DaisyRose 27B MLX4 DFlash2 (Kapitsa 0.2.39)** | Kapitsa 0.2.39 | **57.2** | 25% | 62% | 89% | 70% | 33% | 50% | 90.6 | 1716.2s | 40.1 |
+| 34 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.6 35B-A3B Heretic MLX 4bit (MLX-LM)** | MLX-LM | **42.2** | 11% | 42% | 83% | 46% | 8% | 50% | 78.7 | 1698.6s | 28.7 |
+| 35 | 2026-11-28 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **ApexSwarm v5 Hybrid-Jev Unified (Inkling + Qwen3.5-4B)** | strata | **41.0** | 100% | 5% | 21% | 6% | 67% | 79% | 488.8 | 1480.5s | 39.4 |
+| 36 | 2026-11-23 | Apple M5 Max · 128GB | `baseline-solo` | **Clover-35B-A3B Turbo DFlash2 (Kapitsa)** | Kapitsa | **40.2** | 8% | 58% | 67% | 12% | 8% | 71% | 263.7 | 511.3s | 34.8 |
+| 37 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **Qwen3.8 40B Heretic MLX 6bit MTP (Kapitsa 0.2.39)** | Kapitsa 0.2.39 | **37.2** | 32% | 21% | 28% | 25% | 33% | 100% | 31.7 | 3825.2s | 20.1 |
+| 38 | 2026-11-24 | Apple M5 Max · 128GB | `baseline-solo` | **DeepSeek V4 Pro Qwen3.5 9B Heretic 4bit DFlash (Kapitsa 0.2.39)** | Kapitsa 0.2.39 | **11.7** | 0% | 0% | 37% | 6% | 0% | 29% | 257.3 | 626.6s | 10.1 |
 
 ### B. Evaluaciones `v3.1-extreme` Perfil `quick` (13 tareas · 6 pilares) y Ablaciones Focalizadas (`48 GB` / `128 GB`)
 

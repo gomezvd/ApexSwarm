@@ -1,0 +1,28 @@
+{
+  "suite_version": "v3.1-extreme",
+  "profile": "full",
+  "tasks_count": 24,
+  "tasks_passed": 21,
+  "tasks_partial": 2,
+  "tasks_failed": 1,
+  "earned_pts": 92.75,
+  "max_pts": 100.0,
+  "intelligence_score": 92.8,
+  "part1_8tasks_pts": 36.0,
+  "part1_sec": 1432.03,
+  "part2_16tasks_pts": 56.75,
+  "part2_sec": 5652.25,
+  "total_sec": 7084.28,
+  "median_decode_tok_s": 31.39,
+  "mean_wall_tok_s": 35.01,
+  "median_ttft_ms": 16.9,
+  "pillars": {
+    "A_logic": 100.0,
+    "B_algo": 100.0,
+    "C_debug": 93.1,
+    "D_swe": 62.5,
+    "E_math": 100.0,
+    "F_agentic": 100.0
+  },
+  "note": "Part 1 (L1-L4, A1-A4: 8/8=36/36 in 1432.03s) + Part 2 (A5, B1-B4, S1-S4, M1-M3, T1-T4: 13 pass, 2 part, 1 fail in 5652.2s) resumed cleanly under nohup caffeinate after SSH pipe disconnect."
+}

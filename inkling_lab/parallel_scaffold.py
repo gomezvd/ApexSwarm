@@ -1,6 +1,6 @@
 """Multi-File Parallel Code Scaffolding with Symbol Contracts & AST/Import Audit.
 
-Empirically scoped production module for ApexSwarm & ApexSwarm_Acc:
+Empirically scoped production module for ApexSwarm:
   - Triggers ONLY on explicit multi-file source code scaffolding requests
     (3 <= N <= 6 named source files).
   - NEVER triggers on prose, essays, quantitative reports, patches/diffs,

@@ -1,6 +1,6 @@
 """Domain-agnostic Behavioral Micro-Simulator, Archetype Guard & Formal Invariants.
 
-Production module for ApexSwarm & ApexSwarm_Acc (zero task hardcoding):
+Production module for ApexSwarm (zero task hardcoding):
   1. Structural Prompt Archetype Classifier & Component-Swarm Bypass:
      Detects tightly coupled stateful protocols, closed-loop controllers, and
      state machines so monolithic stateful designs are not sliced into broken
