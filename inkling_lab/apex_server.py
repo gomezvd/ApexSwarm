@@ -273,7 +273,8 @@ def main():
             if lang and lang not in ("auto", "detect"):
                 kwargs["language"] = lang
             out = model.generate(conv_path, **kwargs)
-            text = (getattr(out, "text", None) or str(out)).strip()
+            raw_text = getattr(out, "text", None)
+            text = (raw_text if isinstance(raw_text, str) else str(out)).strip()
             dt_ms = round((time.perf_counter() - t1) * 1000.0, 1)
             sys.stdout.write(json.dumps({
                 "ok": True,
