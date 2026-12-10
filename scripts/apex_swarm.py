@@ -4774,31 +4774,46 @@ class Swarm:
 
             async def _ask_sim(sim_prompt: str, angle_idx: int) -> str:
                 if angle_idx == 1 and self.specialist_endpoint and self.specialist_model:
-                    return await self.ask(
-                        "sim_verify_gen",
-                        sim_prompt,
-                        2048,
-                        0,
-                        effort="none",
-                        use_specialist=True,
+                    return await asyncio.wait_for(
+                        self.ask(
+                            "sim_verify_gen",
+                            sim_prompt,
+                            1800,
+                            0,
+                            effort="none",
+                            use_specialist=True,
+                        ),
+                        timeout=25.0,
                     )
                 use_fast = bool(angle_idx == 0 and self.fast_endpoint and self.fast_model)
-                return await self.ask(
-                    "sim_verify_gen",
-                    sim_prompt,
-                    2048,
-                    0,
-                    effort="minimal",
-                    use_fast=use_fast,
+                return await asyncio.wait_for(
+                    self.ask(
+                        "sim_verify_gen",
+                        sim_prompt,
+                        1800,
+                        0,
+                        effort="minimal",
+                        use_fast=use_fast,
+                    ),
+                    timeout=25.0,
                 )
 
             async def _ask_repair(rep_prompt: str) -> str:
-                return await self.ask(
-                    "sim_verify_repair",
-                    rep_prompt,
-                    6144,
-                    1536,
-                    effort="medium",
+                _use_spec = bool(
+                    _arch != _sim_verify.PromptArchetype.DISTRIBUTED_PROTOCOL
+                    and self.specialist_endpoint
+                    and self.specialist_model
+                )
+                return await asyncio.wait_for(
+                    self.ask(
+                        "sim_verify_repair",
+                        rep_prompt,
+                        3072,
+                        512,
+                        effort="none" if _use_spec else "low",
+                        use_specialist=_use_spec,
+                    ),
+                    timeout=45.0,
                 )
 
             async def _verify_static(cand_src: str) -> bool:
