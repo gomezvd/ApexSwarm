@@ -142,7 +142,25 @@ final class StackController: ObservableObject {
     @Published var isRunningSandbox: Bool = false
     @Published var statusToast: String? = nil
     @Published var pendingImages: [String] = []
+    @Published var pendingDocuments: [ChatDocumentAttachment] = []
+    @Published var extractingDocumentsCount: Int = 0
+    var isExtractingDocument: Bool { extractingDocumentsCount > 0 }
     @Published var isCapturingSnapshot: Bool = false
+
+    // First-Class Projects & Zero-Config Memory
+    @Published var projects: [ApexProject] = []
+    @Published var activeProjectId: String? = UserDefaults.standard.string(forKey: "apex_active_project_id") {
+        didSet {
+            if let v = activeProjectId, !v.isEmpty {
+                UserDefaults.standard.set(v, forKey: "apex_active_project_id")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "apex_active_project_id")
+            }
+        }
+    }
+    @Published var activeProjectMemories: [ProjectMemoryCard] = []
+    @Published var lastCapturedMemories: [CapturedMemoryToast] = []
+    @Published var projectsError: String? = nil
 
     // Portable First-Run Setup Wizard
     @Published var setupStatus: SetupStatus? = nil
@@ -240,6 +258,7 @@ final class StackController: ObservableObject {
         swarmCoordinator.stackController = self
         swarmCoordinator.refreshSwarmList()
         startTelemetryLoop()
+        refreshProjects()
         checkSetupStatus(openWizardIfMissing: true)
     }
 
@@ -350,7 +369,7 @@ final class StackController: ObservableObject {
     // MARK: - Session Management
 
     func newSession() {
-        let s = ControlSession(title: L("Nueva sesión", "New session"))
+        let s = ControlSession(title: L("Nueva sesión", "New session"), projectId: activeProjectId)
         sessions.insert(s, at: 0)
         currentSessionId = s.id
         selectedArtifactId = nil
@@ -788,17 +807,7 @@ final class StackController: ObservableObject {
     }
 
     func pickImagesFromPanel() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.image, .png, .jpeg, .webP, .heic]
-        panel.prompt = "Adjuntar"
-        if panel.runModal() == .OK {
-            for url in panel.urls {
-                addImage(from: url)
-            }
-        }
+        pickAttachmentsFromPanel()
     }
 
     func addImage(from url: URL) {
@@ -879,10 +888,19 @@ final class StackController: ObservableObject {
     }
 
     func sendPrompt(_ rawPrompt: String, extraImages: [String] = [], forceAttachArtifact: Bool = false, isAutoRepair: Bool = false) {
+        if !isAutoRepair && isExtractingDocument {
+            showToast(L("Espera un momento mientras se procesan los documentos adjuntos...", "Please wait while attached documents are being extracted..."))
+            return
+        }
         let attachedImages = (isAutoRepair ? [] : pendingImages) + extraImages
+        let attachedDocuments = isAutoRepair ? [] : pendingDocuments
         var trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty && !attachedImages.isEmpty {
-            trimmed = "Analiza esta imagen en detalle."
+        if trimmed.isEmpty && !attachedDocuments.isEmpty {
+            trimmed = attachedDocuments.count == 1
+                ? L("Analiza y resume este documento.", "Analyze and summarize this document.")
+                : L("Analiza y resume estos documentos.", "Analyze and summarize these documents.")
+        } else if trimmed.isEmpty && !attachedImages.isEmpty {
+            trimmed = L("Analiza esta imagen en detalle.", "Analyze this image in detail.")
         }
         guard !trimmed.isEmpty, !isGenerating else { return }
         guard let sIdx = currentSessionIndex else { return }
@@ -921,6 +939,7 @@ final class StackController: ObservableObject {
         }
         if !isAutoRepair {
             pendingImages = []
+            pendingDocuments = []
             visualQABadge = nil
         }
         let sessionId = sessions[sIdx].id
@@ -928,7 +947,7 @@ final class StackController: ObservableObject {
         if sessions[sIdx].messages.isEmpty {
             sessions[sIdx].title = String(trimmed.prefix(46))
         }
-        let userMsg = ChatMessage(role: "user", content: trimmed, imageDataURLs: attachedImages)
+        let userMsg = ChatMessage(role: "user", content: trimmed, imageDataURLs: attachedImages, documents: attachedDocuments)
         sessions[sIdx].messages.append(userMsg)
 
         let assistantMsg = ChatMessage(role: "assistant", content: "")
@@ -963,6 +982,7 @@ final class StackController: ObservableObject {
                 backend: harnessBackend,
                 prompt: trimmed,
                 attachedImages: attachedImages,
+                attachedDocuments: attachedDocuments,
                 sessionId: sessionId,
                 msgId: msgId,
                 mode: mode,
@@ -979,7 +999,14 @@ final class StackController: ObservableObject {
         let prior = Array(sessions[sIdx].messages.dropLast().suffix(6))
         for (idx, m) in prior.enumerated() {
             let isCurrent = (idx == prior.count - 1)
-            let textContent = isCurrent ? m.content : Self.compactHistoryMessage(m.content, role: m.role)
+            var textContent = isCurrent ? m.content : Self.compactHistoryMessage(m.content, role: m.role)
+            if m.role == "user" && !m.documents.isEmpty {
+                let docLimit = isCurrent ? 120_000 : 12_000
+                let docBlock = Self.formatAttachedDocumentsBlock(m.documents, perDocLimit: docLimit)
+                if !docBlock.isEmpty {
+                    textContent = textContent.isEmpty ? docBlock : "\(textContent)\n\n\(docBlock)"
+                }
+            }
             if !m.imageDataURLs.isEmpty {
                 var parts: [[String: Any]] = [["type": "text", "text": textContent]]
                 for imgURL in m.imageDataURLs {
@@ -1001,6 +1028,10 @@ final class StackController: ObservableObject {
                 var req = URLRequest(url: url)
                 req.httpMethod = "POST"
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.setValue(sessionId.uuidString, forHTTPHeaderField: "X-Apex-Session-Id")
+                if let pid = self.activeProjectId, !pid.isEmpty {
+                    req.setValue(pid, forHTTPHeaderField: "X-Apex-Project-Id")
+                }
                 req.timeoutInterval = 900
                 var payload: [String: Any] = [
                     "model": mode.rawValue,
@@ -1032,8 +1063,11 @@ final class StackController: ObservableObject {
                 req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
                 let (bytes, resp) = try await URLSession.shared.bytes(for: req)
-                if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
-                    throw NSError(domain: "ApexSwarm", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+                if let http = resp as? HTTPURLResponse {
+                    if http.statusCode != 200 {
+                        throw NSError(domain: "ApexSwarm", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+                    }
+                    self.handleCapturedMemoryHeader(http.value(forHTTPHeaderField: "X-Apex-Memory-Captured"))
                 }
 
                 var accContent = ""

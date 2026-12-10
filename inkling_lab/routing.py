@@ -996,7 +996,12 @@ def classify_turn(
     messages = body.get("messages") or []
     tools = body.get("tools") or []
     max_tokens = int(body.get("max_tokens") or body.get("max_completion_tokens") or 4096)
-    last_user = _last_user_text(messages).strip()
+    last_user_raw = _last_user_text(messages).strip()
+    try:
+        from inkling_lab.document_parser import strip_attached_documents as _strip_docs  # noqa: PLC0415
+        last_user = _strip_docs(last_user_raw) or last_user_raw
+    except Exception:
+        last_user = last_user_raw
     sys_text = "\n".join(_text_of(m.get("content")) for m in messages if m.get("role") in ("system", "developer"))
     effort = str(body.get("reasoning_effort") or "").strip().lower()
 

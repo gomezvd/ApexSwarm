@@ -32,6 +32,7 @@ from collections import Counter, OrderedDict, deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -317,14 +318,23 @@ class _LocalAudioTranscriber:
         env_py = os.environ.get("APEX_AUDIO_PYTHON", "").strip()
         if env_py:
             candidates.append(Path(env_py).expanduser())
+        home = Path.home()
         candidates.extend([
             _REPO_ROOT / ".venv-audio" / "bin" / "python",
             _REPO_ROOT.parent / ".venv-audio" / "bin" / "python",
             _REPO_ROOT / "output" / "rd_apps_eval" / "audio" / ".venv-audio" / "bin" / "python",
+            home / "Library" / "Application Support" / "ApexSwarm" / ".venv-audio" / "bin" / "python",
+            home / "Documents" / "next-lm_v1.0" / ".venv-audio" / "bin" / "python",
+            home / "next-lm_v1.0" / ".venv-audio" / "bin" / "python",
+            home / "next-lm_v1.0" / "ApexSwarm" / "output" / "rd_apps_eval" / "audio" / ".venv-audio" / "bin" / "python",
         ])
         for c in candidates:
             if c.is_file() and os.access(c, os.X_OK):
                 return c
+        if importlib.util.find_spec("mlx_audio") is not None:
+            cur_py = Path(sys.executable)
+            if cur_py.is_file() and os.access(cur_py, os.X_OK):
+                return cur_py
         return None
 
     def status(self) -> dict[str, Any]:
@@ -422,7 +432,13 @@ class _LocalAudioTranscriber:
             or ("/" not in eff_model and low.startswith("cohere-transcribe"))
         ):
             eff_model = self.default_model
-        tmp_dir = _REPO_ROOT / ".tmp" / "stt"
+        if sys.platform == "darwin":
+            tmp_dir = Path.home() / "Library" / "Application Support" / "ApexSwarm" / "stt_tmp"
+        elif sys.platform == "win32":
+            lad = os.environ.get("LOCALAPPDATA", "").strip()
+            tmp_dir = (Path(lad) if lad else (Path.home() / "AppData" / "Local")) / "ApexSwarm" / "stt_tmp"
+        else:
+            tmp_dir = Path.home() / ".local" / "share" / "ApexSwarm" / "stt_tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
         head = audio_bytes[:16]
         if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
@@ -4957,6 +4973,36 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 "data": [item],
             }
         )
+
+    @app.post("/v1/documents/extract")
+    async def extract_document_endpoint(request: Request):
+        """Extract clean UTF-8 text from uploaded base64 documents (PDF, DOCX, XLSX, PPTX, ODF, RTF, code/text)."""
+        from inkling_lab import document_parser
+
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"ok": False, "error": "Invalid JSON body"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "error": "JSON object required"}, status_code=400)
+        filename = str(body.get("filename") or body.get("name") or "documento.txt").strip()
+        mime_type = str(body.get("mime_type") or body.get("content_type") or "").strip()
+        data_b64 = str(body.get("data_base64") or body.get("content_base64") or body.get("data_url") or "").strip()
+        try:
+            max_chars = int(body.get("max_chars") or document_parser.DEFAULT_MAX_EXTRACTED_CHARS)
+        except Exception:
+            max_chars = document_parser.DEFAULT_MAX_EXTRACTED_CHARS
+        max_chars = max(1000, min(max_chars, 240_000))
+        if not data_b64:
+            return JSONResponse({"ok": False, "filename": filename, "error": "Falta contenido del documento (data_base64)."}, status_code=400)
+        res = await asyncio.to_thread(
+            document_parser.extract_document_base64,
+            data_b64,
+            filename,
+            mime_type=mime_type,
+            max_chars=max_chars,
+        )
+        return JSONResponse(res, status_code=200 if res.get("ok") else 422)
 
     @app.post("/v1/audio/transcriptions")
     async def audio_transcriptions(request: Request):

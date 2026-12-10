@@ -699,10 +699,10 @@
               <input class="inp" id="workspaceInput" type="text" placeholder="Workspace (opcional)" style="width:175px;font-size:11px;padding:3px 8px;font-family:var(--mono);" />
             </div>
             <div class="composer-row">
-              <input type="file" id="imgFileInput" accept="image/*" multiple style="display:none;" />
-              <button class="btn" id="imgBtn" title="Adjuntar una o varias imágenes (o arrastra y suelta)">+ Imagen</button>
+              <input type="file" id="imgFileInput" accept="image/*,.pdf,.docx,.doc,.xlsx,.xlsm,.xls,.pptx,.ppt,.odt,.ods,.odp,.rtf,.epub,.csv,.tsv,.txt,.md,.markdown,.json,.jsonl,.yaml,.yml,.xml,.html,.htm,.css,.js,.jsx,.ts,.tsx,.py,.ipynb,.java,.kt,.cs,.go,.rs,.c,.cpp,.h,.swift,.sql,.sh,.ps1,.bat,.log,.ini,.toml,.cfg,.tex,.eml" multiple style="display:none;" />
+              <button class="btn" id="imgBtn" title="Adjuntar documentos (PDF, Word, Excel, PowerPoint, código, texto) o imágenes (arrastra y suelta)">+ Archivo</button>
               <button type="button" class="btn" id="micBtn" title="Dictado local bilingüe ES/EN (Cohere Transcribe 2 Nano /v1/audio/transcriptions)">Mic</button>
-              <textarea id="promptInput" rows="1" placeholder="Escribe un prompt, arrastra imágenes o usa /swarm, /research, /fast…"></textarea>
+              <textarea id="promptInput" rows="1" placeholder="Escribe un prompt, adjunta documentos/imágenes o usa /swarm, /research, /fast…"></textarea>
               <button class="btn danger" id="stopBtn" style="display:none;">■ Detener</button>
               <button class="btn primary" id="sendBtn">Enviar</button>
             </div>
@@ -1607,6 +1607,9 @@
     'Transcribiendo…': 'Transcribing…',
     'Almacenamiento local lleno: algunas sesiones antiguas no pudieron guardarse.': 'Local storage full: older sessions could not be saved.',
     '+ Imagen': '+ Image',
+    '+ Archivo': '+ File',
+    'Extrayendo documento…': 'Extracting document…',
+    'Analiza y resume los documentos adjuntos.': 'Analyze and summarize the attached documents.',
     '■ Detener': '■ Stop',
     'Enviar': 'Send',
     '⚡ Pulir / Reparar': '⚡ Polish / Fix',
@@ -1987,6 +1990,8 @@
     showArtPane: true,
     viewport: 'desktop',
     pendingImages: [],
+    pendingDocuments: [],
+    extractingDocsCount: 0,
     consoleEntries: [],
     iframeErrors: [],
     artifactVersions: [],
@@ -3590,9 +3595,14 @@
         const imgs = Array.isArray(m.images) && m.images.length
           ? '<div class="msg-imgs">' + m.images.map((im) => `<img src="${esc(im.dataUrl)}" alt="${esc(im.name || 'imagen')}" />`).join('') + '</div>'
           : '';
+        const docs = Array.isArray(m.documents) && m.documents.length
+          ? '<div class="img-bar" style="margin-bottom:6px;padding:0;border:0;background:transparent;">' + m.documents.map((d) =>
+              `<div class="img-chip"><span>📄 ${esc(d.filename || 'doc')}</span><span style="color:var(--t3);font-size:10px;">${esc((d.ext || d.kind || 'DOC').toUpperCase())}</span></div>`
+            ).join('') + '</div>'
+          : '';
         return (
           `<div class="msg user">` +
-            `<div class="msg-bubble">${imgs}${esc(m.content || '')}</div>` +
+            `<div class="msg-bubble">${imgs}${docs}${esc(m.content || '')}</div>` +
           `</div>`
         );
       }
@@ -3618,33 +3628,118 @@
   function renderPendingImages() {
     const bar = $('imgPreviewBar');
     if (!bar) return;
-    if (!state.pendingImages.length) {
+    if (!state.pendingImages.length && !state.pendingDocuments.length && !state.extractingDocsCount) {
       bar.classList.add('hidden');
       bar.innerHTML = '';
       return;
     }
     bar.classList.remove('hidden');
-    bar.innerHTML = state.pendingImages.map((im, idx) =>
+    const imgHtml = state.pendingImages.map((im, idx) =>
       `<div class="img-chip">` +
         `<img src="${esc(im.dataUrl)}" alt="${esc(im.name)}" />` +
         `<span>${esc(im.name)}</span>` +
         `<button type="button" class="sess-del" data-rm-img="${idx}" title="Quitar imagen">×</button>` +
       `</div>`
     ).join('');
+    const docHtml = state.pendingDocuments.map((d, idx) =>
+      `<div class="img-chip">` +
+        `<span>📄 ${esc(d.filename)}</span>` +
+        `<span style="color:var(--t3);font-size:10px;">${esc((d.ext || d.kind || 'DOC').toUpperCase())}${d.page_count ? ' · ' + d.page_count + 'p' : ''}</span>` +
+        `<button type="button" class="sess-del" data-rm-doc="${idx}" title="Quitar documento">×</button>` +
+      `</div>`
+    ).join('');
+    const spinHtml = state.extractingDocsCount > 0
+      ? `<div class="img-chip"><span>⏳ ${esc(tr('Extrayendo documento…'))}</span></div>`
+      : '';
+    bar.innerHTML = imgHtml + docHtml + spinHtml;
+  }
+
+  function formatAttachedDocsBlock(docs) {
+    if (!Array.isArray(docs) || !docs.length) return '';
+    const parts = docs.map((d) => {
+      const safeName = String(d.filename || 'document.txt').replace(/"/g, "'");
+      const attrs = [`name="${safeName}"`, `type="${d.kind || 'text'}"`];
+      if (d.page_count) attrs.push(`pages="${d.page_count}"`);
+      if (d.sheet_count) attrs.push(`sheets="${d.sheet_count}"`);
+      if (d.slide_count) attrs.push(`slides="${d.slide_count}"`);
+      const body = String(d.text || '').trim() || (d.warning ? `[${d.warning}]` : '');
+      return `<attached_document ${attrs.join(' ')}>\n${body}\n</attached_document>`;
+    });
+    return `<attached_documents>\n${parts.join('\n\n')}\n</attached_documents>`;
+  }
+
+  async function extractAndAttachDocument(file) {
+    if (!file) return;
+    if (state.pendingDocuments.length >= 8) {
+      showToast(t('Máximo 8 documentos por mensaje', 'Maximum 8 documents per message'));
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      showToast(t('El archivo supera el límite de 25 MB', 'File exceeds 25 MB limit'));
+      return;
+    }
+    state.extractingDocsCount += 1;
+    renderPendingImages();
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Read error'));
+        reader.readAsDataURL(file);
+      });
+      const resp = await fetch('/v1/documents/extract', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: file.name || 'document.txt',
+          mime_type: file.type || '',
+          data_base64: dataUrl,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        showToast(data.error || t('No se pudo extraer texto del documento', 'Could not extract text from document'));
+        return;
+      }
+      state.pendingDocuments.push({
+        filename: data.filename || file.name,
+        ext: data.ext || '',
+        kind: data.kind || 'text',
+        size_bytes: data.size_bytes || file.size || 0,
+        page_count: data.page_count || 0,
+        sheet_count: data.sheet_count || 0,
+        slide_count: data.slide_count || 0,
+        truncated: !!data.truncated,
+        warning: data.warning || '',
+        text: String(data.text || ''),
+      });
+      if (data.warning) showToast(`${data.filename || file.name}: ${data.warning}`);
+    } catch (err) {
+      showToast(t('Error procesando el documento adjunto', 'Error processing attached document'));
+    } finally {
+      state.extractingDocsCount = Math.max(0, state.extractingDocsCount - 1);
+      renderPendingImages();
+    }
   }
 
   function addImageFiles(fileList) {
-    const files = Array.from(fileList || []).filter((f) => f && /^image\//i.test(f.type));
+    const files = Array.from(fileList || []).filter(Boolean);
     if (!files.length) return;
-    files.slice(0, 6).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          state.pendingImages.push({ name: file.name || 'imagen.png', dataUrl: reader.result });
-          renderPendingImages();
-        }
-      };
-      reader.readAsDataURL(file);
+    files.slice(0, 8).forEach((file) => {
+      const isImg = /^image\//i.test(file.type || '') || /\.(png|jpe?g|webp|gif|heic|bmp)$/i.test(file.name || '');
+      if (isImg) {
+        if (state.pendingImages.length >= 6) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            state.pendingImages.push({ name: file.name || 'imagen.png', dataUrl: reader.result });
+            renderPendingImages();
+          }
+        };
+        reader.readAsDataURL(file);
+      } else {
+        extractAndAttachDocument(file);
+      }
     });
   }
 
@@ -3709,8 +3804,12 @@
   async function sendPrompt() {
     if (state.generating) return;
     const inp = $('promptInput');
+    if (state.extractingDocsCount > 0) {
+      showToast(tr('Extrayendo documento…'));
+      return;
+    }
     const raw = (inp ? inp.value : '').trim();
-    if (!raw && !state.pendingImages.length) return;
+    if (!raw && !state.pendingImages.length && !state.pendingDocuments.length) return;
 
     const lower = raw.toLowerCase();
     if (lower === '/swarm' || lower.startsWith('/swarm ')) {
@@ -3738,15 +3837,20 @@
 
     const sess = currentSession();
     const imgs = state.pendingImages.slice();
+    const docs = state.pendingDocuments.slice();
     state.pendingImages = [];
+    state.pendingDocuments = [];
     renderPendingImages();
+    if (!promptText && docs.length) {
+      promptText = tr('Analiza y resume los documentos adjuntos.');
+    }
     if (inp) { inp.value = ''; inp.style.height = 'auto'; }
     updateSlashPopup();
 
     if (!sess.messages.length && promptText) {
       sess.title = promptText.replace(/^\/(research|investiga)\s+/i, '').slice(0, 48);
     }
-    sess.messages.push({ role: 'user', content: promptText, images: imgs });
+    sess.messages.push({ role: 'user', content: promptText, images: imgs, documents: docs });
     const asstMsg = { role: 'assistant', content: '', reasoning: '', streaming: true, artifactIndices: [] };
     sess.messages.push(asstMsg);
     sess.updatedAt = new Date().toISOString();
@@ -3761,13 +3865,17 @@
     const t0 = Date.now();
     try {
       const apiMessages = sess.messages.slice(0, -1).map((m) => {
+        const docsBlock = (m.role === 'user' && Array.isArray(m.documents) && m.documents.length)
+          ? formatAttachedDocsBlock(m.documents)
+          : '';
+        const mergedText = docsBlock ? ((m.content ? m.content + '\n\n' : '') + docsBlock) : (m.content || '');
         if (m.role === 'user' && Array.isArray(m.images) && m.images.length) {
           const parts = [];
-          if (m.content) parts.push({ type: 'text', text: m.content });
+          if (mergedText) parts.push({ type: 'text', text: mergedText });
           m.images.forEach((im) => parts.push({ type: 'image_url', image_url: { url: im.dataUrl } }));
           return { role: 'user', content: parts };
         }
-        return { role: m.role, content: m.content || '' };
+        return { role: m.role, content: mergedText };
       });
 
       const modeVal = state.selectedModel || (state.computeDepth === 'fast' ? 'apex-swarm-fast' : (state.computeDepth === 'ultra' ? 'apex-swarm-max' : 'apex-swarm-auto'));
@@ -6315,6 +6423,11 @@ print(resp.choices[0].message.content)`;
         const rm = e.target.closest('[data-rm-img]');
         if (rm) {
           state.pendingImages.splice(Number(rm.dataset.rmImg), 1);
+          renderPendingImages();
+        }
+        const rmDoc = e.target.closest('[data-rm-doc]');
+        if (rmDoc) {
+          state.pendingDocuments.splice(Number(rmDoc.dataset.rmDoc), 1);
           renderPendingImages();
         }
       });

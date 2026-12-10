@@ -882,6 +882,14 @@ class JevRouterClient:
                 if not msgs:
                     return None
                 try:
+                    from inkling_lab.document_parser import has_attached_documents, strip_attached_documents  # noqa: PLC0415
+                    last_txt = _extract_text(msgs[-1].get("content"))
+                    if has_attached_documents(last_txt):
+                        stripped_u = strip_attached_documents(last_txt) or "Analiza el documento adjunto."
+                        msgs = list(msgs[:-1]) + [dict(msgs[-1], content=f"{stripped_u}\n[attached document]")]
+                except Exception:
+                    pass
+                try:
                     out = clf.classify_messages(msgs, body)
                     intent = str(out.get("intent") or "general")
                     ip = out.get("intent_probs") or {}
@@ -905,6 +913,11 @@ class JevRouterClient:
         if not msgs:
             return None
         last_u = _extract_text(msgs[-1].get("content")).strip()
+        try:
+            from inkling_lab.document_parser import strip_attached_documents  # noqa: PLC0415
+            last_u = strip_attached_documents(last_u) or last_u
+        except Exception:
+            pass
         if not last_u or len(last_u) > 1500:
             return None
 

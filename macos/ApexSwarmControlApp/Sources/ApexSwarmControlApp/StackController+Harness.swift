@@ -345,6 +345,7 @@ extension StackController {
         backend: HarnessBackendKind,
         prompt: String,
         attachedImages: [String],
+        attachedDocuments: [ChatDocumentAttachment] = [],
         sessionId: UUID,
         msgId: UUID,
         mode: ApexModelMode,
@@ -357,6 +358,21 @@ extension StackController {
         try? (mode == .fast ? "balanced" : computeDepth.apexComputeLevel)
             .write(to: tierFileURL, atomically: true, encoding: .utf8)
         let activeFileURL = ensureActiveArtifactOnWorkspaceDisk(sessionId: sessionId, artifact: activeArtifact)
+        var workspaceDocRelPaths: [UUID: String] = [:]
+        if !attachedDocuments.isEmpty {
+            let attachDir = wsURL.appendingPathComponent("attachments", isDirectory: true)
+            try? FileManager.default.createDirectory(at: attachDir, withIntermediateDirectories: true)
+            for doc in attachedDocuments {
+                let safeBase = doc.filename.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "..", with: "_")
+                let dst = attachDir.appendingPathComponent(safeBase)
+                if let srcPath = doc.sourcePath, FileManager.default.fileExists(atPath: srcPath) {
+                    try? FileManager.default.removeItem(at: dst)
+                    if (try? FileManager.default.copyItem(at: URL(fileURLWithPath: srcPath), to: dst)) != nil {
+                        workspaceDocRelPaths[doc.id] = "attachments/\(safeBase)"
+                    }
+                }
+            }
+        }
         activateWorkspaceWatcher(for: sessionId)
 
         let liveErrors = consoleEntries
@@ -371,6 +387,12 @@ extension StackController {
             contextualizedPrompt = "\(prompt)\n\n[Archivo activo: \(fileURL.lastPathComponent) | Errores JS en vivo: \(liveErrors.joined(separator: " | "))]"
         } else if isResearchRequest {
             contextualizedPrompt = "/research \(prompt)"
+        }
+        if !attachedDocuments.isEmpty {
+            let docBlock = Self.formatAttachedDocumentsBlock(attachedDocuments, perDocLimit: 60_000, workspaceRelPaths: workspaceDocRelPaths)
+            if !docBlock.isEmpty {
+                contextualizedPrompt = "\(contextualizedPrompt)\n\n\(docBlock)"
+            }
         }
 
         let promptImages = attachedImages.compactMap { HarnessPromptImage.fromDataURL($0) }

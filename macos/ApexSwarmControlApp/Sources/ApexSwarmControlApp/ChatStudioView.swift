@@ -14,6 +14,8 @@ struct ChatStudioView: View {
     @ObservedObject private var l10n = AppLocalization.shared
     @State private var draftPrompt: String = ""
     @State private var showSessionsDrawer: Bool = false
+    @State private var showProjectsSheet: Bool = false
+    @StateObject private var voiceDictation = VoiceDictationManager()
     @State private var stickToBottom: Bool = true
     @State private var waitBus = BlandibluInteractionBus()
 
@@ -75,6 +77,9 @@ struct ChatStudioView: View {
             }
         }
         .background(ApexTheme.surface0)
+        .sheet(isPresented: $showProjectsSheet) {
+            ProjectsSheetView(controller: controller)
+        }
     }
 
     // MARK: - Unified Telemetry Strip (Single-System View)
@@ -100,6 +105,26 @@ struct ChatStudioView: View {
             .controlSize(.small)
             .disabled(controller.isGenerating)
             .help(L("Iniciar nueva conversación sin contexto anterior", "Start a new conversation without prior context"))
+
+            Button(action: { showProjectsSheet = true }) {
+                HStack(spacing: 5) {
+                    if let proj = controller.activeProject {
+                        Circle()
+                            .fill(Color(apexHex: proj.color))
+                            .frame(width: 8, height: 8)
+                        Text(proj.name)
+                            .lineLimit(1)
+                    } else {
+                        Image(systemName: "folder")
+                        Text(L("Proyectos", "Projects"))
+                    }
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(controller.activeProject != nil ? ApexTheme.accentBright : ApexTheme.textSecondary)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help(L("Seleccionar proyecto o gestionar notas del proyecto", "Select project or manage project notes"))
 
             ChatTelemetryRibbon(telemetry: controller.telemetry, isGenerating: controller.isGenerating)
 
@@ -261,6 +286,34 @@ struct ChatStudioView: View {
                     }
                     .background(BlandibluAnchorView(slot: .chatViewport, bus: waitBus))
                 }
+                if let firstCap = controller.lastCapturedMemories.first {
+                    HStack(spacing: 8) {
+                        Text("🧠")
+                            .font(.system(size: 12))
+                        Text(L("Recordado:", "Remembered:"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(ApexTheme.accentBright)
+                        Text(firstCap.text)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(ApexTheme.textPrimary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button(L("Deshacer", "Undo")) {
+                            controller.undoCapturedMemory(firstCap)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        Button(action: { controller.lastCapturedMemories = [] }) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10))
+                                .foregroundColor(ApexTheme.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(ApexTheme.surface2)
+                }
                 Divider().background(ApexTheme.hairline)
                 composerBar
             }
@@ -312,9 +365,51 @@ struct ChatStudioView: View {
             .padding(.horizontal, 10)
             .padding(.top, 10)
 
+            if !controller.projects.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button(action: { controller.selectProject(nil) }) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "tray.full")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(ApexTheme.textMuted)
+                            Text(L("Todos", "All"))
+                                .font(.system(size: 11.5, weight: controller.activeProjectId == nil ? .semibold : .regular))
+                                .foregroundColor(controller.activeProjectId == nil ? ApexTheme.textPrimary : ApexTheme.textSecondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(controller.activeProjectId == nil ? ApexTheme.accentSoft : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 6)
+
+                    ForEach(controller.projects) { proj in
+                        Button(action: { controller.selectProject(proj.id) }) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(Color(apexHex: proj.color))
+                                    .frame(width: 8, height: 8)
+                                Text(proj.name)
+                                    .font(.system(size: 11.5, weight: controller.activeProjectId == proj.id ? .semibold : .regular))
+                                    .foregroundColor(controller.activeProjectId == proj.id ? ApexTheme.textPrimary : ApexTheme.textSecondary)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(controller.activeProjectId == proj.id ? ApexTheme.accentSoft : Color.clear))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 6)
+                    }
+                    Divider().background(ApexTheme.hairline).padding(.vertical, 4)
+                }
+            }
+
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(controller.sessions) { s in
+                    ForEach(controller.filteredSessions) { s in
                         HStack(spacing: 4) {
                             Button(action: {
                                 controller.selectSession(s.id)
@@ -512,7 +607,7 @@ struct ChatStudioView: View {
                 }
             }
 
-            if !controller.pendingImages.isEmpty {
+            if !controller.pendingImages.isEmpty || !controller.pendingDocuments.isEmpty || controller.isExtractingDocument {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(controller.pendingImages.enumerated()), id: \.offset) { idx, dataURL in
@@ -534,6 +629,47 @@ struct ChatStudioView: View {
                                 .buttonStyle(.plain)
                                 .offset(x: 4, y: -4)
                             }
+                        }
+                        ForEach(Array(controller.pendingDocuments.enumerated()), id: \.element.id) { idx, doc in
+                            HStack(spacing: 7) {
+                                Image(systemName: doc.sfSymbolName)
+                                    .font(.system(size: 14))
+                                    .foregroundColor(doc.kind == "pdf" ? ApexTheme.err : (doc.kind == "spreadsheet" ? ApexTheme.ok : (doc.kind == "presentation" ? ApexTheme.warn : ApexTheme.accent)))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(doc.filename)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(ApexTheme.textPrimary)
+                                        .lineLimit(1)
+                                    Text([doc.badgeLabel, doc.metaSummary].filter { !$0.isEmpty }.joined(separator: " · "))
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundColor(ApexTheme.textMuted)
+                                        .lineLimit(1)
+                                }
+                                Button(action: { controller.removePendingDocument(at: idx) }) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(ApexTheme.textMuted)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(ApexTheme.surface2)
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(ApexTheme.accentBorder, lineWidth: 1))
+                            )
+                        }
+                        if controller.isExtractingDocument {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text(L("Extrayendo...", "Extracting..."))
+                                    .font(.system(size: 11))
+                                    .foregroundColor(ApexTheme.textSecondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(ApexTheme.surface2))
                         }
                     }
                     .padding(.vertical, 2)
@@ -595,10 +731,10 @@ struct ChatStudioView: View {
             }
 
             HStack(alignment: .bottom, spacing: 10) {
-                Button(action: { controller.pickImagesFromPanel() }) {
-                    Image(systemName: "photo.badge.plus")
-                        .font(.system(size: 16))
-                        .foregroundColor(controller.pendingImages.isEmpty ? ApexTheme.textSecondary : ApexTheme.accent)
+                Button(action: { controller.pickAttachmentsFromPanel() }) {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor((controller.pendingImages.isEmpty && controller.pendingDocuments.isEmpty) ? ApexTheme.textSecondary : ApexTheme.accent)
                         .frame(width: 34, height: 34)
                         .background(
                             RoundedRectangle(cornerRadius: 9)
@@ -608,9 +744,54 @@ struct ChatStudioView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(controller.isGenerating)
-                .help(L("Adjuntar imagen o captura para visión", "Attach image or screenshot for vision"))
+                .help(L("Adjuntar documentos (PDF, Word, Excel, PowerPoint, código, texto) o imágenes", "Attach documents (PDF, Word, Excel, PowerPoint, code, text) or images"))
 
-                TextField(L("Describe una aplicación, juego, algoritmo o adjunta una imagen...", "Describe an app, game, algorithm, or attach an image..."), text: $draftPrompt, axis: .vertical)
+                Button(action: {
+                    voiceDictation.toggle(
+                        proxyBaseURL: controller.proxyBaseURL,
+                        scratchDir: controller.dataDir.appendingPathComponent("stt_tmp", isDirectory: true),
+                        onTranscript: { text in
+                            let existing = draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                            draftPrompt = existing.isEmpty ? text : "\(existing) \(text)"
+                        },
+                        onError: { msg in
+                            controller.showToast(msg)
+                        }
+                    )
+                }) {
+                    HStack(spacing: 4) {
+                        if voiceDictation.isTranscribing {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: voiceDictation.isRecording ? "stop.circle.fill" : "mic.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(voiceDictation.isRecording ? ApexTheme.err : ApexTheme.textSecondary)
+                        }
+                        if voiceDictation.isRecording {
+                            Text(voiceDictation.formattedElapsed)
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundColor(ApexTheme.err)
+                        }
+                    }
+                    .padding(.horizontal, voiceDictation.isRecording ? 8 : 0)
+                    .frame(minWidth: 34, minHeight: 34)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9)
+                            .fill(voiceDictation.isRecording ? ApexTheme.err.opacity(0.16) : ApexTheme.surface3)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9)
+                                    .stroke(voiceDictation.isRecording ? ApexTheme.err.opacity(0.65) : ApexTheme.hairline, lineWidth: 1)
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(controller.isGenerating || voiceDictation.isTranscribing)
+                .help(voiceDictation.isRecording
+                    ? L("Detener grabación y transcribir", "Stop recording and transcribe")
+                    : L("Dictado por voz local ES/EN (Cohere Transcribe 2 Nano)", "Local ES/EN voice dictation (Cohere Transcribe 2 Nano)"))
+
+                TextField(L("Describe una aplicación, juego, algoritmo o adjunta documentos/imágenes...", "Describe an app, game, algorithm, or attach documents/images..."), text: $draftPrompt, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .foregroundColor(ApexTheme.textPrimary)
@@ -622,8 +803,8 @@ struct ChatStudioView: View {
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(ApexTheme.hairline, lineWidth: 1))
                     )
                     .onSubmit {
-                        let canSend = !draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !controller.pendingImages.isEmpty
-                        if canSend && !controller.isGenerating {
+                        let canSend = !draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !controller.pendingImages.isEmpty || !controller.pendingDocuments.isEmpty
+                        if canSend && !controller.isGenerating && !controller.isExtractingDocument {
                             let p = draftPrompt
                             draftPrompt = ""
                             controller.sendPrompt(p)
@@ -648,7 +829,7 @@ struct ChatStudioView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(ApexTheme.accent)
-                    .disabled(draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && controller.pendingImages.isEmpty)
+                    .disabled((draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && controller.pendingImages.isEmpty && controller.pendingDocuments.isEmpty) || controller.isExtractingDocument)
                 }
             }
         }
@@ -659,9 +840,9 @@ struct ChatStudioView: View {
                 if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                     provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
                         if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                            Task { @MainActor in controller.addImage(from: url) }
+                            Task { @MainActor in controller.addAttachment(from: url) }
                         } else if let url = item as? URL {
-                            Task { @MainActor in controller.addImage(from: url) }
+                            Task { @MainActor in controller.addAttachment(from: url) }
                         }
                     }
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
@@ -882,6 +1063,33 @@ private struct ChatMessageCard: View {
                                 .buttonStyle(.plain)
                             }
                         }
+                    }
+                }
+            }
+
+            if !msg.documents.isEmpty {
+                HStack(spacing: 6) {
+                    if msg.role == "user" { Spacer() }
+                    ForEach(msg.documents) { doc in
+                        HStack(spacing: 5) {
+                            Image(systemName: doc.sfSymbolName)
+                                .font(.system(size: 11))
+                                .foregroundColor(ApexTheme.accent)
+                            Text(doc.filename)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(ApexTheme.textPrimary)
+                                .lineLimit(1)
+                            Text(doc.badgeLabel)
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .foregroundColor(ApexTheme.textMuted)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7)
+                                .fill(ApexTheme.surface2)
+                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(ApexTheme.hairlineStrong, lineWidth: 1))
+                        )
                     }
                 }
             }

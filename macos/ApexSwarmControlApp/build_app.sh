@@ -41,7 +41,7 @@ export SWIFT_MODULECACHE_PATH="$MODULE_CACHE_DIR"
 
 echo "[build] Compiling ApexSwarmControlApp with swiftc (SDK=$SDKROOT)..."
 swiftc -sdk "$SDKROOT" -target arm64-apple-macosx14.0 -O -parse-as-library \
-  -framework SwiftUI -framework AppKit -framework Foundation -framework WebKit -framework ImageIO -framework UniformTypeIdentifiers \
+  -framework SwiftUI -framework AppKit -framework Foundation -framework WebKit -framework ImageIO -framework UniformTypeIdentifiers -framework PDFKit -framework AVFoundation \
   "$REPO_ROOT"/macos/Packages/LocalHarnessKit/Sources/LocalHarnessKit/*.swift \
   "$ROOT_DIR"/Sources/ApexSwarmControlApp/*.swift \
   -o "$BUILD_DIR/ApexSwarmControlApp"

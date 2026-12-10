@@ -264,6 +264,59 @@ struct DeliberationStep: Identifiable, Codable, Equatable {
     var kind: String // route | progress | gate | done
 }
 
+struct ChatDocumentAttachment: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var filename: String
+    var fileExtension: String
+    var kind: String // pdf | word | spreadsheet | presentation | code | markdown | text
+    var sizeBytes: Int = 0
+    var extractedText: String = ""
+    var charCount: Int = 0
+    var pageCount: Int = 0
+    var sheetCount: Int = 0
+    var slideCount: Int = 0
+    var truncated: Bool = false
+    var warning: String? = nil
+    var sourcePath: String? = nil
+
+    var sfSymbolName: String {
+        switch kind {
+        case "pdf": return "doc.richtext.fill"
+        case "word": return "doc.text.fill"
+        case "spreadsheet": return "tablecells.fill"
+        case "presentation": return "play.rectangle.fill"
+        case "code": return "chevron.left.forwardslash.chevron.right"
+        case "markdown": return "doc.plaintext.fill"
+        default: return "doc.fill"
+        }
+    }
+
+    var badgeLabel: String {
+        let ext = fileExtension.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String((ext.isEmpty ? kind : ext).uppercased().prefix(5))
+    }
+
+    var formattedSize: String {
+        if sizeBytes <= 0 { return "" }
+        if sizeBytes < 1024 { return "\(sizeBytes) B" }
+        if sizeBytes < 1024 * 1024 { return String(format: "%.1f KB", Double(sizeBytes) / 1024.0) }
+        return String(format: "%.1f MB", Double(sizeBytes) / (1024.0 * 1024.0))
+    }
+
+    var metaSummary: String {
+        var bits: [String] = []
+        if pageCount > 0 {
+            bits.append("\(pageCount) \(pageCount == 1 ? L("pág", "pg") : L("págs", "pgs"))")
+        } else if slideCount > 0 {
+            bits.append("\(slideCount) \(L("diap.", "slides"))")
+        } else if sheetCount > 0 {
+            bits.append("\(sheetCount) \(sheetCount == 1 ? L("hoja", "sheet") : L("hojas", "sheets"))")
+        }
+        if !formattedSize.isEmpty { bits.append(formattedSize) }
+        return bits.joined(separator: " · ")
+    }
+}
+
 struct ChatMessage: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
     var role: String // "user" | "assistant"
@@ -272,6 +325,7 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     var deliberation: [DeliberationStep] = []
     var artifactId: UUID? = nil
     var imageDataURLs: [String] = []
+    var documents: [ChatDocumentAttachment] = []
     var wallSeconds: Double? = nil
     var totalTokens: Int? = nil
     var tierBadge: String? = nil
@@ -279,7 +333,7 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     var createdAt: Date = Date()
 
     enum CodingKeys: String, CodingKey {
-        case id, role, content, reasoning, deliberation, artifactId, imageDataURLs, wallSeconds, totalTokens, tierBadge, finishReason, createdAt
+        case id, role, content, reasoning, deliberation, artifactId, imageDataURLs, documents, wallSeconds, totalTokens, tierBadge, finishReason, createdAt
     }
 
     init(
@@ -290,6 +344,7 @@ struct ChatMessage: Identifiable, Codable, Equatable {
         deliberation: [DeliberationStep] = [],
         artifactId: UUID? = nil,
         imageDataURLs: [String] = [],
+        documents: [ChatDocumentAttachment] = [],
         wallSeconds: Double? = nil,
         totalTokens: Int? = nil,
         tierBadge: String? = nil,
@@ -302,6 +357,7 @@ struct ChatMessage: Identifiable, Codable, Equatable {
         self.deliberation = deliberation
         self.artifactId = artifactId
         self.imageDataURLs = imageDataURLs
+        self.documents = documents
         self.wallSeconds = wallSeconds
         self.totalTokens = totalTokens
         self.tierBadge = tierBadge
@@ -317,6 +373,7 @@ struct ChatMessage: Identifiable, Codable, Equatable {
         deliberation = try c.decodeIfPresent([DeliberationStep].self, forKey: .deliberation) ?? []
         artifactId = try c.decodeIfPresent(UUID.self, forKey: .artifactId)
         imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
+        documents = try c.decodeIfPresent([ChatDocumentAttachment].self, forKey: .documents) ?? []
         wallSeconds = try c.decodeIfPresent(Double.self, forKey: .wallSeconds)
         totalTokens = try c.decodeIfPresent(Int.self, forKey: .totalTokens)
         tierBadge = try c.decodeIfPresent(String.self, forKey: .tierBadge)
@@ -328,10 +385,89 @@ struct ChatMessage: Identifiable, Codable, Equatable {
 struct ControlSession: Identifiable, Codable {
     var id: UUID = UUID()
     var title: String
+    var projectId: String? = nil
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
     var messages: [ChatMessage] = []
     var artifacts: [ArtifactVersion] = []
+}
+
+struct ApexProject: Identifiable, Codable, Equatable, Hashable {
+    var id: String
+    var name: String
+    var clientName: String = ""
+    var description: String = ""
+    var instructions: String = ""
+    var namespace: String = ""
+    var color: String = "#6366f1"
+    var memoryCount: Int = 0
+    var hasMemory: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, description, instructions, namespace, color
+        case clientName = "client_name"
+        case memoryCount = "memory_count"
+        case hasMemory = "has_memory"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        clientName = try c.decodeIfPresent(String.self, forKey: .clientName) ?? ""
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        instructions = try c.decodeIfPresent(String.self, forKey: .instructions) ?? ""
+        namespace = try c.decodeIfPresent(String.self, forKey: .namespace) ?? ""
+        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "#6366f1"
+        memoryCount = try c.decodeIfPresent(Int.self, forKey: .memoryCount) ?? 0
+        hasMemory = try c.decodeIfPresent(Bool.self, forKey: .hasMemory) ?? false
+    }
+}
+
+struct ProjectMemoryCard: Identifiable, Codable, Equatable {
+    var id: String
+    var text: String
+    var kindLabel: String = "Nota"
+    var category: String = "project_note"
+    var fresh: Bool = true
+
+    enum CodingKeys: String, CodingKey {
+        case id, text, category, fresh
+        case kindLabel = "kind_label"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        text = try c.decode(String.self, forKey: .text)
+        kindLabel = try c.decodeIfPresent(String.self, forKey: .kindLabel) ?? "Nota"
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "project_note"
+        fresh = try c.decodeIfPresent(Bool.self, forKey: .fresh) ?? true
+    }
+}
+
+struct CapturedMemoryToast: Identifiable, Codable, Equatable {
+    var id: String
+    var text: String
+    var category: String = "project_fact"
+    var action: String = "saved"
+    var namespace: String = ""
+    var projectId: String = ""
+
+    enum CodingKeys: String, CodingKey {
+        case id, text, category, action, namespace
+        case projectId = "project_id"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        text = try c.decode(String.self, forKey: .text)
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "project_fact"
+        action = try c.decodeIfPresent(String.self, forKey: .action) ?? "saved"
+        namespace = try c.decodeIfPresent(String.self, forKey: .namespace) ?? ""
+        projectId = try c.decodeIfPresent(String.self, forKey: .projectId) ?? ""
+    }
 }
 
 struct ConsoleEntry: Identifiable, Equatable {
