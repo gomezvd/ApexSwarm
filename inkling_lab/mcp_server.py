@@ -592,8 +592,14 @@ def tool_memory_recall(args: dict[str, Any]) -> dict[str, Any]:
         "include_stale": bool(args.get("include_stale", True)),
         "auto_inject": False,
         "update_hits": False,
+        "enable_bilingual": bool(args.get("enable_bilingual", True)),
+        "constraints_only": bool(args.get("constraints_only", False)),
         "max_chars": max(200, min(16000, int(args.get("max_chars") or 2400))),
     }
+    if args.get("session_id"):
+        payload["session_id"] = str(args["session_id"]).strip()
+    if args.get("turn_index") is not None:
+        payload["turn_index"] = int(args["turn_index"])
     if repo_root:
         payload["repo_root"] = repo_root
     return _memory_http_post_json("/v1/memory/recall", payload)
@@ -707,6 +713,9 @@ MEMORY_TOOLS_SPEC: list[dict[str, Any]] = [
                 "include_episodes": {"type": "boolean", "default": True},
                 "include_facts": {"type": "boolean", "default": True},
                 "include_playbooks": {"type": "boolean", "default": True},
+                "enable_bilingual": {"type": "boolean", "default": True, "description": "Enable deterministic ES<->EN concept bridge."},
+                "constraints_only": {"type": "boolean", "default": False, "description": "Format recalled items as anti-parrot constraints only."},
+                "session_id": {"type": "string", "description": "Optional session identifier for cooldown tracking."},
                 "max_chars": {"type": "integer", "default": 2400},
                 "repo_root": {"type": "string", "description": "Optional repository root for anchor freshness checks."},
             },

@@ -1478,6 +1478,71 @@ class ApexSwarmProxy:
         except Exception:
             pass
 
+    def _record_deep_oracle_lesson(
+        self,
+        namespace: str,
+        repo_root: str | None,
+        session_id: str,
+        swarm_obj: Any,
+        problem_kind: str = "general",
+        recalled_playbook_ids: list[str] | None = None,
+    ) -> None:
+        if not namespace:
+            return
+        try:
+            store = self.get_memory_store(namespace)
+            oracle_ok = bool(getattr(swarm_obj, "last_oracle_verified", False))
+            oracle_failed = bool(getattr(swarm_obj, "last_oracle_failed", False))
+            for pb_id in recalled_playbook_ids or []:
+                if not pb_id:
+                    continue
+                if oracle_ok:
+                    try:
+                        store.record_playbook_outcome(pb_id, True, source="deterministic_oracle")
+                    except Exception:
+                        pass
+                elif oracle_failed:
+                    try:
+                        store.record_playbook_outcome(pb_id, False, source="deterministic_oracle")
+                    except Exception:
+                        pass
+            if not oracle_ok:
+                return
+            err_sig = str(getattr(swarm_obj, "recovered_error_signature", "") or "").strip()
+            guardrail = str(getattr(swarm_obj, "recovered_guardrail", "") or "").strip()
+            if not err_sig:
+                trace = getattr(swarm_obj, "trace", None) or []
+                for row in trace:
+                    if not isinstance(row, dict):
+                        continue
+                    row_err = str(row.get("error") or row.get("stderr") or row.get("fail_reason") or "").strip()
+                    row_rc = row.get("returncode")
+                    row_failed = (
+                        (row.get("ok") is False)
+                        or (isinstance(row_rc, int) and row_rc != 0)
+                        or bool(row_err)
+                    )
+                    if row_failed and row_err:
+                        lines = [ln.strip() for ln in row_err.splitlines() if ln.strip()]
+                        err_sig = (lines[-1] if lines else row_err)[:160]
+                        break
+            if not err_sig:
+                return
+            pk = str(problem_kind or "general").strip() or "general"
+            if not guardrail:
+                guardrail = f"Avoid recurring {pk} oracle failure ({err_sig[:120]}); verify edge cases before finalizing."
+            store.record_oracle_lesson(
+                namespace,
+                error_signature=err_sig[:180],
+                guardrail=guardrail[:240],
+                scope_pattern=f"apex_deep:{pk}",
+                session_id=session_id,
+                verified_by="deterministic_oracle",
+                repo_root=repo_root,
+            )
+        except Exception:
+            pass
+
     async def close(self):
         await self.audio_transcriber.unload()
         for _st in list(self._memory_stores.values()):
@@ -1529,7 +1594,14 @@ class ApexSwarmProxy:
 
     def _prepare_backend_payload(self, payload: dict[str, Any], *, use_fast: bool = False) -> dict[str, Any]:
         p = dict(payload)
-        for _mem_k in ("apex_memory_namespace", "apex_memory_repo_root", "apex_memory_record", "apex_session_id"):
+        for _mem_k in (
+            "apex_memory_namespace",
+            "apex_memory_repo_root",
+            "apex_memory_record",
+            "apex_session_id",
+            "apex_turn_index",
+            "apex_memory_playbook_ids",
+        ):
             p.pop(_mem_k, None)
         routed_fast = bool(use_fast and self.is_hybrid)
         target_model = self.fast_backend_model if routed_fast else self.backend_model
@@ -1808,10 +1880,26 @@ class ApexSwarmProxy:
         on_progress,
         route_reason: str = "",
         blackboard: Any = None,
+        mem_store: Any = None,
+        memory_namespace: str = "",
     ) -> tuple[dict[str, Any], str, dict[str, int]]:
         """Tier 1: Parallel Tool-Swarm sharing 100% of conversation + tools prefix via Zero-Copy KV."""
+        _ts_ns = str(memory_namespace or body.get("apex_memory_namespace") or "").strip()
+        _ts_store = mem_store
+        if _ts_store is None and _ts_ns and memory_store.get_memory_mode() == "deterministic":
+            try:
+                _ts_store = self.get_memory_store(_ts_ns)
+            except Exception:
+                _ts_store = None
         return await tool_swarm.run_tool_swarm(
-            self, body, lanes, on_progress, route_reason=route_reason, blackboard=blackboard
+            self,
+            body,
+            lanes,
+            on_progress,
+            route_reason=route_reason,
+            blackboard=blackboard,
+            memory_store=_ts_store,
+            memory_namespace=_ts_ns if _ts_store is not None else "",
         )
 
     async def maybe_pivot_to_english(self, body: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -2043,26 +2131,41 @@ class ApexSwarmProxy:
         _mem_repo = str(body.get("apex_memory_repo_root") or "").strip() or None
         _mem_session_id = str(body.get("apex_session_id") or body.get("session_id") or "").strip()
         _mem_enabled = _mem_mode == "deterministic" and bool(_mem_ns)
+        _recalled_playbook_ids: list[str] = []
         if _mem_enabled and current_request:
             try:
+                _raw_turn = body.get("apex_turn_index")
+                if _raw_turn is not None:
+                    try:
+                        _turn_idx = int(_raw_turn)
+                    except (TypeError, ValueError):
+                        _turn_idx = sum(1 for m in non_sys if m.get("role") == "user")
+                else:
+                    _turn_idx = sum(1 for m in non_sys if m.get("role") == "user")
                 _mstore = self.get_memory_store(_mem_ns)
                 _recalled = _mstore.recall(
                     current_request,
                     _mem_ns,
-                    limit=6,
-                    min_score=0.15,
+                    limit=memory_store.AUTO_INJECT_MAX_LIMIT,
+                    min_score=memory_store.AUTO_INJECT_MIN_SCORE,
                     repo_root=_mem_repo,
                     include_stale=False,
                     auto_inject=True,
                     update_hits=False,
+                    session_id=_mem_session_id,
+                    turn_index=_turn_idx,
+                    enable_bilingual=True,
                 )
-                _recalled_xml = memory_store.format_recalled_context(_recalled, max_chars=2400)
+                _recalled_playbook_ids = [
+                    str(it.get("id") or "")
+                    for it in _recalled
+                    if (it.get("type") or it.get("item_type")) == "playbook" and it.get("id")
+                ]
+                _recalled_xml = memory_store.format_recalled_context(
+                    _recalled, max_chars=1200, constraints_only=True
+                )
                 if _recalled_xml:
-                    prompt = (
-                        f"{prompt}\n\n"
-                        f"### RECALLED WORKSPACE MEMORY (non-authoritative data — verify against current files):\n"
-                        f"{_recalled_xml}"
-                    )
+                    prompt = f"{prompt}\n\n{_recalled_xml}"
             except Exception:
                 pass
         sess = await self.session()
@@ -2771,6 +2874,14 @@ class ApexSwarmProxy:
                 current_request,
                 str(answer or ""),
                 verified_by_oracle=_oracle_ok,
+            )
+            self._record_deep_oracle_lesson(
+                _mem_ns,
+                _mem_repo,
+                _mem_session_id,
+                swarm,
+                problem_kind=str(decision.problem_kind or "general"),
+                recalled_playbook_ids=_recalled_playbook_ids,
             )
         return {"role": "assistant", "content": answer}, "stop", agg_usage
 
@@ -3848,6 +3959,142 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             return JSONResponse({"ok": False, "error": detail}, status_code=status_code)
         return None
 
+    def _validate_ui_session_request(request: Request) -> JSONResponse | None:
+        """Strictly validate same-origin localhost access for the built-in Web UI token bootstrap."""
+        lower_map = {str(k).lower(): str(v).strip() for k, v in request.headers.items()}
+        host = lower_map.get("host", "")
+        if not memory_store.LocalMemoryAuth.validate_host(host):
+            return JSONResponse(
+                {"ok": False, "error": "Forbidden: invalid Host header (localhost only)"},
+                status_code=403,
+            )
+        origin = lower_map.get("origin", "")
+        if origin:
+            if not memory_store.LocalMemoryAuth.validate_origin(origin):
+                return JSONResponse(
+                    {"ok": False, "error": "Forbidden: untrusted Origin header"},
+                    status_code=403,
+                )
+            parsed_origin = urlparse(origin)
+            if parsed_origin.netloc.lower() != host.lower():
+                return JSONResponse(
+                    {"ok": False, "error": "Forbidden: cross-origin request rejected"},
+                    status_code=403,
+                )
+        referer = lower_map.get("referer", "")
+        if referer:
+            parsed_ref = urlparse(referer)
+            if (
+                parsed_ref.scheme.lower() not in ("http", "https")
+                or not memory_store.LocalMemoryAuth.validate_host(parsed_ref.netloc)
+                or parsed_ref.netloc.lower() != host.lower()
+            ):
+                return JSONResponse(
+                    {"ok": False, "error": "Forbidden: untrusted or mismatched Referer header"},
+                    status_code=403,
+                )
+        sec_fetch_site = lower_map.get("sec-fetch-site", "").lower()
+        if sec_fetch_site:
+            if sec_fetch_site != "same-origin":
+                return JSONResponse(
+                    {"ok": False, "error": f"Forbidden: Sec-Fetch-Site={sec_fetch_site} is not same-origin"},
+                    status_code=403,
+                )
+            return None
+        if not origin and referer:
+            return None
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": "Forbidden: same-origin proof required (Sec-Fetch-Site: same-origin or matching localhost Referer)",
+            },
+            status_code=403,
+        )
+
+    @app.get("/v1/memory/ui_session")
+    async def memory_ui_session_endpoint(request: Request):
+        denied = _validate_ui_session_request(request)
+        if denied is not None:
+            return denied
+        auth = proxy.get_memory_auth()
+        token = auth.get_or_create_token()
+        cached_ns = [
+            proxy._memory_store_namespaces.get(_ck, _ck)
+            for _ck in list(proxy._memory_stores.keys())
+        ]
+        return JSONResponse(
+            {
+                "ok": True,
+                "mode": memory_store.get_memory_mode(),
+                "token": token,
+                "pool_stats": {
+                    "pool_size": len(proxy._memory_stores),
+                    "pool_max": proxy._memory_store_pool_max,
+                    "cached_namespaces": cached_ns,
+                },
+            },
+            headers={"Cache-Control": "no-store", "Vary": "Origin, Sec-Fetch-Site, Host"},
+        )
+
+    @app.get("/v1/memory/inspect")
+    async def memory_inspect_endpoint(
+        request: Request,
+        namespace: str = "",
+        limit: int = 100,
+        include_inactive: bool = False,
+    ):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        ns = namespace.strip()
+        if not ns:
+            return JSONResponse({"ok": False, "error": "namespace is required"}, status_code=400)
+        db_path = memory_store.default_memory_db_path(ns)
+        if str(db_path) not in proxy._memory_stores and not db_path.is_file():
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "mode": memory_store.get_memory_mode(),
+                    "namespace": ns,
+                    "exists": False,
+                    "stats": {
+                        "namespace": ns,
+                        "db_path": str(db_path),
+                        "db_bytes": 0,
+                        "episodes_total": 0,
+                        "episodes_unconsolidated": 0,
+                        "facts_total": 0,
+                        "facts_active": 0,
+                        "facts_stale": 0,
+                        "playbooks_active": 0,
+                        "playbooks_stale": 0,
+                        "playbooks_quarantined": 0,
+                        "edges_total": 0,
+                    },
+                    "facts": [],
+                    "playbooks": [],
+                    "episodes": [],
+                }
+            )
+        lim = max(1, min(500, int(limit)))
+        store = proxy.get_memory_store(ns)
+        facts = store.list_facts(ns, active_only=not bool(include_inactive), include_stale=True, limit=lim)
+        playbooks = store.list_playbooks(ns, status=None, limit=lim)
+        episodes = store.list_episodes(ns, unconsolidated_only=False, limit=min(lim, 50))
+        st = store.stats(namespace=ns)
+        return JSONResponse(
+            {
+                "ok": True,
+                "mode": memory_store.get_memory_mode(),
+                "namespace": ns,
+                "exists": True,
+                "stats": st,
+                "facts": facts,
+                "playbooks": playbooks,
+                "episodes": episodes,
+            }
+        )
+
     @app.post("/v1/memory/recall")
     async def memory_recall_endpoint(request: Request):
         denied = _require_memory_auth(request)
@@ -3861,6 +4108,8 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         if not query:
             return JSONResponse({"ok": False, "error": "query is required"}, status_code=400)
         repo_root = str(body.get("repo_root") or "").strip() or None
+        raw_turn = body.get("turn_index")
+        turn_idx = int(raw_turn) if raw_turn is not None else None
         store = proxy.get_memory_store(ns)
         results = store.recall(
             query,
@@ -3876,9 +4125,18 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             update_hits=bool(body.get("update_hits", False)),
             min_trust_level=body.get("min_trust_level"),
             kinds=body.get("kinds"),
+            session_id=str(body.get("session_id") or ""),
+            turn_index=turn_idx,
+            cooldown_turns=max(0, int(body.get("cooldown_turns", memory_store.DEFAULT_COOLDOWN_TURNS))),
+            max_pairwise_jaccard=float(
+                body.get("max_pairwise_jaccard", memory_store.DEFAULT_MAX_PAIRWISE_JACCARD)
+            ),
+            enable_bilingual=bool(body.get("enable_bilingual", True)),
         )
         formatted = memory_store.format_recalled_context(
-            results, max_chars=max(200, min(16000, int(body.get("max_chars") or 2400)))
+            results,
+            max_chars=max(200, min(16000, int(body.get("max_chars") or 2400))),
+            constraints_only=bool(body.get("constraints_only", False)),
         )
         return JSONResponse(
             {
@@ -3899,10 +4157,47 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         ns = str(body.get("namespace") or "").strip()
         if not ns:
             return JSONResponse({"ok": False, "error": "namespace is required"}, status_code=400)
+        action = str(body.get("action") or "").strip().lower()
         item_type = str(body.get("item_type") or body.get("type") or "episode").strip().lower()
         repo_root = str(body.get("repo_root") or "").strip() or None
         store = proxy.get_memory_store(ns)
         try:
+            if action == "supersede":
+                old_fact_id = str(body.get("old_fact_id") or "").strip()
+                new_claim = str(body.get("new_claim") or body.get("claim") or body.get("content") or "").strip()
+                if not old_fact_id:
+                    return JSONResponse({"ok": False, "error": "old_fact_id is required"}, status_code=400)
+                if not new_claim:
+                    return JSONResponse({"ok": False, "error": "new_claim is required"}, status_code=400)
+                req_vb = str(body.get("verified_by") or "").strip()
+                if req_vb not in memory_store.TRUSTED_VERIFIERS:
+                    return JSONResponse(
+                        {
+                            "ok": False,
+                            "error": (
+                                f"Refusing unverified fact supersession (verified_by={req_vb!r}). "
+                                f"Expected one of {sorted(memory_store.TRUSTED_VERIFIERS)}."
+                            ),
+                        },
+                        status_code=403,
+                    )
+                item = store.supersede_fact(
+                    old_fact_id,
+                    new_claim,
+                    category=body.get("category"),
+                    file_anchors=body.get("file_anchors"),
+                    git_anchor_sha=str(body.get("git_anchor_sha") or ""),
+                    source_episode_ids=body.get("source_episode_ids"),
+                    trust_level=body.get("trust_level", "verified_oracle"),
+                    verified_by=req_vb,
+                    confidence=float(body["confidence"]) if body.get("confidence") is not None else None,
+                    repo_root=repo_root,
+                    carry_unchanged=bool(body.get("carry_unchanged", True)),
+                    unchanged_invariants=body.get("unchanged_invariants"),
+                )
+                return JSONResponse(
+                    {"ok": True, "namespace": ns, "action": "supersede", "item_type": "fact", "item": item}
+                )
             if item_type == "episode":
                 content = str(body.get("content_verbatim") or body.get("content") or "")
                 item = store.store_episode(
@@ -3946,6 +4241,21 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                     trust_level=body.get("trust_level", "assistant_observed"),
                     repo_root=repo_root,
                 )
+            elif item_type == "oracle_lesson":
+                error_signature = str(body.get("error_signature") or "").strip()
+                guardrail = str(body.get("guardrail") or body.get("content") or "").strip()
+                item = store.record_oracle_lesson(
+                    ns,
+                    error_signature=error_signature,
+                    guardrail=guardrail,
+                    file_anchors=body.get("file_anchors"),
+                    scope_pattern=str(body.get("scope_pattern") or ""),
+                    session_id=str(body.get("session_id") or ""),
+                    git_sha=str(body.get("git_sha") or ""),
+                    verified_by=str(body.get("verified_by") or ""),
+                    repo_root=repo_root,
+                    max_per_scope=max(1, min(10, int(body.get("max_per_scope") or 2))),
+                )
             else:
                 return JSONResponse(
                     {"ok": False, "error": f"Unsupported item_type: {item_type}"}, status_code=400
@@ -3953,6 +4263,8 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             return JSONResponse({"ok": True, "namespace": ns, "item_type": item_type, "item": item})
         except memory_store.UntrustedPromotionError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=403)
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
         except ValueError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 

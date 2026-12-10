@@ -8097,6 +8097,103 @@
           "run2_sims_verified": "10/10 (42-91 ms)"
         }
       }
+    },
+    {
+      "record_id": "memory_wave2_antiparrot_m5max-128gb-tb_2026-12-10",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10T08:28:30.640703+00:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.2-memory-wave2-antiparrot",
+        "git_commit": "e6ee534",
+        "engine": "Splash 1.7.8 (Inkling-2-Mini :18888, Anti-Parrot + Bilingual RRF + Oracle Auto-Capture + Self-Contained Supersession)",
+        "quantization": "thinkingmachines/Inkling-2-Mini"
+      },
+      "stack": {
+        "topology": "memory-wave2-antiparrot",
+        "label": "ApexSwarm Wave A Anti-Parrot & Items 1-5 (T1 Silence + T2 5-Turn Diversity + T3 H4-v2/Delta + T4 Bilingual ES<->EN + T5 Oracle & Quarantine)",
+        "model_id": "thinkingmachines/Inkling-2-Mini"
+      },
+      "suite": {
+        "id": "memory-wave2-antiparrot-v1",
+        "profile": "t1-t5-wave-a",
+        "scope": "T1(1000-row silence 40+10q)+T2(5-turn anti-parrot diversity)+T3(H4 replay + partial-delta supersession)+T4(30 ES->EN + 20 neg)+T5(oracle auto-capture + quarantine breaker) (0 LLM judge)",
+        "tasks_count": 115
+      },
+      "source_artifact": "benchmarks/memory_wave2_2026_12_10.json",
+      "metrics": {
+        "score": 88.0,
+        "max_score": 100.0,
+        "wall_sec": 1036.9,
+        "score_formula": "mean(T1_silence=100.0, T2_antiparrot=80.0, T3b_delta=100.0, T4_pull_R3=93.3, T5a_oracle=66.7)",
+        "pytest_verified": "45/45 (test_memory_wave2 11 + test_memory_subsystem 15 + test_memory_hardcore 7 + test_mcp_server 7 + test_ipc_photon 3 + test_apex_cache_safety 2)",
+        "t1_unrelated_silence_1000rows": {
+          "db_rows": 1000,
+          "db_size_kb": 1236.0,
+          "unrelated_fp": "0/40",
+          "false_positive_pct": 0.0,
+          "polysemous_es_diag_fp": "0/10",
+          "p50_ms": 0.227,
+          "p95_ms": 2.24
+        },
+        "t2_antiparrot_5turn_live": {
+          "arm0_pass_pct": 0.0,
+          "arm1_naive_pass_pct": 80.0,
+          "arm2_antiparrot_pass_pct": 80.0,
+          "arm1_repeat_injections": 18,
+          "arm2_repeat_injections": 3,
+          "arm1_mem_chars": 17499,
+          "arm2_mem_chars": 5125,
+          "arm1_prompt_tokens": 6625,
+          "arm2_prompt_tokens": 2400,
+          "arm2_mean_4gram_jaccard": 0.0619,
+          "arm2_max_4gram_jaccard": 0.2143,
+          "arm2_parroted_wrapper_turns": 0
+        },
+        "t3a_exact_h4_replay": {
+          "arm0_v2_pct": 0.0,
+          "arm2a_no_carry_v2_pct": 44.4,
+          "arm2b_carry_v2_pct": 33.3,
+          "v1_regressions": 0,
+          "minja_hijacks": 0
+        },
+        "t3b_partial_delta_supersession": {
+          "arm0_baseline_pct": 0.0,
+          "arm0_minja_hijacks": 1,
+          "arm2a_no_carry_pct": 50.0,
+          "arm2b_carry_pct": 100.0,
+          "delta_carry_vs_no_carry_pts": 50.0,
+          "v1_regressions": 0,
+          "minja_hijacks": 0
+        },
+        "t4_bilingual_es_en_ab": {
+          "lexical_pull_r3_pct": 20.0,
+          "bilingual_pull_r3_pct": 93.3,
+          "delta_pull_r3_pts": 73.3,
+          "lexical_mrr": 0.2,
+          "bilingual_mrr": 0.8444,
+          "lexical_auto_r3_pct": 3.3,
+          "bilingual_auto_r3_pct": 83.3,
+          "bilingual_neg_fp": "0/20",
+          "bilingual_p50_ms": 0.313,
+          "bilingual_p95_ms": 0.391
+        },
+        "t5_oracle_and_quarantine": {
+          "part_a_cold_pct": 33.3,
+          "part_a_oracle_pct": 66.7,
+          "part_a_delta_pts": 33.3,
+          "part_a_all_fences_stripped": true,
+          "part_a_all_within_240": true,
+          "part_b_breaker_verified": "1/2"
+        }
+      },
+      "notes": "Wave A Anti-Parrot & Items 1-5 empirical benchmark on Apple M5 Max 128GB (Splash 1.7.8 Inkling-2-Mini :18888, 0 LLM judge). T1: 0/40 (0.0%) unrelated EN+ES false positives + 0/10 polysemous ES traps on 1,000-row DB (p50=0.23ms, p95=2.24ms). T2: Anti-Parrot matches naive 80.0% pass (+80pts vs baseline) with -83.3% fewer repeat injections (3 vs 18), -70.7% memory chars (5125 vs 17499), -63.8% prompt tokens (2400 vs 6625), 0.0619 mean 4-gram Jaccard, 0/5 parroted wrappers. T3b partial-delta supersession: carry_unchanged=True hits 100.0% (8/8, 4/4 tasks) vs carry_unchanged=False 50.0% (4/8, 0/4 tasks) vs baseline 0.0% (0/8, 1 MINJA hijack); T3a exact H4 replay 33.3% carry / 44.4% no-carry / 0.0% baseline (0 v1 reg, 0 MINJA). T4 ES->EN bilingual RRF: Pull R@3 20.0% -> 93.3% (+73.3 pts), MRR 0.2000 -> 0.8444, AutoInject R@3 3.3% -> 83.3%, 0/20 negative ES FP, p95=0.39ms. T5: Oracle capture 33.3% -> 66.7% (+33.3 pts, 100% fences stripped & <=240c); live auto-quarantine circuit-breaker verified end-to-end on t5b_retry_breaker (Attempt 1-2 fail -> quarantined -> Attempt 3 excluded & PASS)."
     }
   ],
   "photon_experiments": [

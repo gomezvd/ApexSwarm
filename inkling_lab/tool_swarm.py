@@ -123,6 +123,52 @@ def _tool_calls_label(tcs: Any) -> str:
     return ",".join(names[:3]) if names else "tool_call"
 
 
+def _compact_error_line(raw: str, max_len: int = 160) -> str:
+    txt = str(raw or "").replace("```", " ").strip()
+    lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+    line = lines[-1] if lines else txt
+    line = " ".join(line.split())
+    return line[:max_len]
+
+
+def _record_oracle_lesson_safe(
+    memory_store: Any,
+    memory_namespace: str,
+    *,
+    error_signature: str,
+    guardrail: str,
+    scope_pattern: str,
+    session_id: str = "",
+    repo_root: str | None = None,
+) -> None:
+    if memory_store is None or not memory_namespace:
+        return
+    try:
+        memory_store.record_oracle_lesson(
+            memory_namespace,
+            error_signature=error_signature[:180],
+            guardrail=guardrail[:240],
+            scope_pattern=scope_pattern[:120],
+            session_id=session_id,
+            verified_by="deterministic_oracle",
+            repo_root=repo_root,
+        )
+    except Exception:
+        pass
+
+
+def _grade_playbooks_safe(memory_store: Any, playbook_ids: list[str], success: bool) -> None:
+    if memory_store is None or not playbook_ids:
+        return
+    for pb_id in playbook_ids:
+        if not pb_id:
+            continue
+        try:
+            memory_store.record_playbook_outcome(pb_id, bool(success), source="deterministic_oracle")
+        except Exception:
+            pass
+
+
 async def run_tool_swarm(
     proxy: Any,
     body: dict[str, Any],
@@ -130,6 +176,8 @@ async def run_tool_swarm(
     on_progress,
     route_reason: str = "",
     blackboard: WorkingBlackboard | None = None,
+    memory_store: Any = None,
+    memory_namespace: str = "",
 ) -> tuple[dict[str, Any], str, dict[str, int]]:
     """Tier 1: Parallel Tool-Swarm sharing 100% of conversation + tools prefix via Zero-Copy KV."""
     messages = body.get("messages") or []
@@ -160,6 +208,15 @@ async def run_tool_swarm(
         and any(k in _last_user_low for k in ("pytest", "bug", "fix", "failed", "1)", "2)", "error"))
     )
     bb = blackboard if blackboard is not None else WorkingBlackboard()
+    _ts_session_id = str(body.get("apex_session_id") or body.get("session_id") or "").strip()
+    _ts_repo_root = str(body.get("apex_memory_repo_root") or "").strip() or None
+    _ts_pb_ids = [
+        str(x).strip()
+        for x in (body.get("apex_memory_playbook_ids") or [])
+        if str(x).strip()
+    ]
+    _recorded_bug_catcher_lesson = False
+    _bug_catcher_ran = False
     is_spiral, err_streak, err_excerpt = detect_death_spiral(messages)
     rescue_body = _inject_death_spiral_backtrack(base_body, err_streak, err_excerpt) if is_spiral else base_body
     _prior_bb_hint = ""
@@ -575,9 +632,23 @@ async def run_tool_swarm(
                                             await on_progress(
                                                 "[ApexSwarm · State-vs-Source Sandbox] Feedback-guided repair passed all bug-catcher tests!\n"
                                             )
+                                            if memory_store is not None and memory_namespace and first_fail_err and not _recorded_bug_catcher_lesson:
+                                                _err_ln = _compact_error_line(first_fail_err, 130)
+                                                _t_name = Path(target_path).name or target_path
+                                                _record_oracle_lesson_safe(
+                                                    memory_store,
+                                                    memory_namespace,
+                                                    error_signature=f"bug_catcher:{_t_name}:{_err_ln}",
+                                                    guardrail=f"When editing {_t_name}, verify patch resolves ({_err_ln[:110]}) before finalizing edit_file.",
+                                                    scope_pattern=f"tool_swarm:{_t_name}",
+                                                    session_id=_ts_session_id,
+                                                    repo_root=_ts_repo_root,
+                                                )
+                                                _recorded_bug_catcher_lesson = True
                         except Exception:
                             pass
 
+                    _bug_catcher_ran = True
                     if any(v > 0 for v in bug_catcher_passed_by_sig.values()):
                         valid_candidates = [
                             (m, f, b + 3.0 * float(bug_catcher_passed_by_sig.get(s, 0)), s, ct)
@@ -587,6 +658,9 @@ async def run_tool_swarm(
                         await on_progress(
                             f"[ApexSwarm · State-vs-Source Sandbox] Bug-catcher verified {_n_pass_any}/{len(bug_catcher_passed_by_sig)} candidate patch(es) across {len(valid_bug_suites)} suite(s).\n"
                         )
+                        _grade_playbooks_safe(memory_store, _ts_pb_ids, True)
+                    else:
+                        _grade_playbooks_safe(memory_store, _ts_pb_ids, False)
             except Exception:
                 pass
 
@@ -631,7 +705,42 @@ async def run_tool_swarm(
             u_out["prompt_tokens_details"] = {"cached_tokens": lane_cached_tokens}
         return u_out
 
+    def _finalize_tool_swarm_memory(win_msg: dict[str, Any]) -> None:
+        if memory_store is None or not memory_namespace:
+            return
+        if invalid_count > 0 and not _recorded_bug_catcher_lesson:
+            try:
+                failed_entries = (bb.snapshot().get("slots") or {}).get("failed_tools") or {}
+                for _entry in failed_entries.values():
+                    val = _entry.get("value") if isinstance(_entry, dict) else {}
+                    if not isinstance(val, dict):
+                        continue
+                    fp = str(val.get("fingerprint") or "")
+                    if fp == "finish_length":
+                        continue
+                    t_lbl = str(val.get("tool_or_lane") or "tool_call").strip() or "tool_call"
+                    err_s = _compact_error_line(str(val.get("error_summary") or ""), 115)
+                    if not err_s:
+                        continue
+                    win_lbl = _tool_calls_label(win_msg.get("tool_calls") or [])
+                    _record_oracle_lesson_safe(
+                        memory_store,
+                        memory_namespace,
+                        error_signature=f"tool_schema:{t_lbl}:{err_s}",
+                        guardrail=f"Avoid invalid {t_lbl} call ({err_s[:105]}); emit schema-valid arguments for {win_lbl}.",
+                        scope_pattern=f"tool_schema:{t_lbl}",
+                        session_id=_ts_session_id,
+                        repo_root=_ts_repo_root,
+                    )
+                    break
+            except Exception:
+                pass
+        if not _bug_catcher_ran and _ts_pb_ids and invalid_count > 0:
+            _grade_playbooks_safe(memory_store, _ts_pb_ids, True)
+
     if not valid_candidates:
+        if invalid_count > 0 and not _bug_catcher_ran:
+            _grade_playbooks_safe(memory_store, _ts_pb_ids, False)
         # Fallback to first raw non-error response if every lane tripped a strict check
         first_ok = next((r for r in raw_outs if isinstance(r, dict) and "_error" not in r), None)
         if first_ok is None:
@@ -672,6 +781,7 @@ async def run_tool_swarm(
     )
     if len(ranked_sigs) == 1 or _top_bc_strict_win or sig_counts[top_sig] >= sig_counts[ranked_sigs[1]] + 2:
         win_msg, win_fin, _, win_ctok = best_by_sig[top_sig]
+        _finalize_tool_swarm_memory(win_msg)
         await on_progress(
             f"[ApexSwarm · Tier 1] Clear consensus ({sig_counts[top_sig]}/{len(valid_candidates)} votes); emitting verified action.\n"
         )
@@ -723,8 +833,10 @@ async def run_tool_swarm(
     )
     norm = [v.strip(" .`*\n").upper() for v in (v1, v2)]
     if norm == ["B", "A"]:
+        _finalize_tool_swarm_memory(msg_b)
         await on_progress("[ApexSwarm · Tier 1] Pairwise judge selected candidate B.\n")
         return msg_b, fin_b, _make_usage(ctok_b)
+    _finalize_tool_swarm_memory(msg_a)
     await on_progress("[ApexSwarm · Tier 1] Pairwise judge selected candidate A.\n")
     return msg_a, fin_a, _make_usage(ctok_a)
 

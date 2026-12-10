@@ -503,6 +503,28 @@
   .lang-btn:hover { color: var(--t1); }
   .lang-btn.active { background: var(--accent); color: #fff; font-weight: 700; }
 
+  /* Memory Inspector Tab */
+  .mem-table-wrap { width: 100%; overflow-x: auto; border-radius: 9px; border: 1px solid var(--line); background: var(--s0); }
+  .mem-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .mem-table th, .mem-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  .mem-table th { background: var(--s2); color: var(--t3); font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+  .mem-table tr:last-child td { border-bottom: none; }
+  .mem-table tr:hover td { background: rgba(255,255,255,0.02); }
+  .mem-actions { display: flex; gap: 5px; flex-wrap: nowrap; align-items: center; }
+  .mem-chip {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+    background: var(--s3); border: 1px solid var(--line-strong); font-family: var(--mono); font-size: 10.5px; color: var(--t2);
+  }
+  .mem-chip.concept { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-bright); }
+  .mem-chip.clickable { cursor: pointer; }
+  .mem-chip.clickable:hover { border-color: var(--accent); color: var(--t1); }
+  .mem-recall-item {
+    padding: 9px 11px; border-radius: 9px; background: var(--s0); border: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .mem-recall-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; font-family: var(--mono); }
+  .mem-recall-text { font-size: 12px; color: var(--t1); line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+
   @media (max-width: 1024px) {
     .kpi-grid { grid-template-columns: repeat(2, 1fr); }
     .grid-3 { grid-template-columns: 1fr; }
@@ -554,6 +576,10 @@
     <button class="nav-btn" data-tab="settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       <span>Motor y Ajustes</span>
+    </button>
+    <button class="nav-btn" data-tab="memory">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+      <span>Memoria</span>
     </button>
 
     <div class="rail-footer-wrap">
@@ -1164,6 +1190,124 @@
         </div>
       </div>
     </section>
+
+    <!-- TAB 6: MEMORY INSPECTOR -->
+    <section class="tab" id="tab-memory">
+      <div class="scroll-page">
+        <div class="page-head">
+          <div>
+            <h2>Inspector de Memoria</h2>
+            <p>Inspección determinista por namespace (sin mutar configuración global): hechos anclados, playbooks con cuarentena automática y prueba de recall bilingüe ES↔EN.</p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span class="pill soft" id="memModePill"><span class="dot" id="memModeDot"></span><span id="memModeText">Modo: …</span></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">NAMESPACE EXPLÍCITO (POR PESTAÑA)</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px;">
+            <input class="inp" id="memNamespaceInp" placeholder="Introduce un namespace (ej. mi-workspace)" style="flex:1;min-width:220px;" />
+            <button class="btn primary" id="memLoadBtn">Cargar</button>
+            <button class="btn" id="memHygieneBtn">Higiene</button>
+          </div>
+          <div id="memCachedNsWrap" style="display:none;margin-top:6px;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="kpi-sub">Namespaces en caché:</span>
+            <div id="memCachedNsChips" style="display:inline-flex;gap:6px;flex-wrap:wrap;"></div>
+          </div>
+          <div class="banner hidden" id="memStatusBanner" style="margin-top:8px;"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;" id="memStatsBar">
+            <span class="pill">Hechos activos: <strong id="memStatFactsActive">0</strong></span>
+            <span class="pill warn">Hechos obsoletos: <strong id="memStatFactsStale">0</strong></span>
+            <span class="pill ok">Playbooks activos: <strong id="memStatPbActive">0</strong></span>
+            <span class="pill err">En cuarentena: <strong id="memStatPbQuar">0</strong></span>
+            <span class="pill">Episodios: <strong id="memStatEpisodes">0</strong></span>
+            <span class="pill" style="font-family:var(--mono);">DB: <strong id="memStatBytes">0 B</strong></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">PRUEBA RÁPIDA DE RECALL (FTS5 + ENGRAM + PUENTE BILINGÜE ES↔EN)</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px;">
+            <input class="inp" id="memQueryInp" placeholder="Consulta en español o inglés (ej. puerto de autenticación o retry policy)…" style="flex:1;min-width:220px;" />
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--t2);cursor:pointer;">
+              <input type="checkbox" id="memConstraintsOnlyChk" />
+              <span>Solo restricciones</span>
+            </label>
+            <button class="btn primary" id="memRecallBtn">Probar Recall</button>
+          </div>
+          <div id="memRecallResults" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+            <div class="kpi-sub">Carga un namespace y lanza una consulta para inspeccionar puntuaciones, obsolescencia y conceptos bilingües.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div class="card-kicker">HECHOS SEMÁNTICOS (L2)</div>
+            <span class="kpi-sub" id="memFactsCountLabel">0 registros</span>
+          </div>
+          <div class="mem-table-wrap" style="margin-top:6px;">
+            <table class="mem-table">
+              <thead>
+                <tr>
+                  <th>Estado</th>
+                  <th>Afirmación / Anclas</th>
+                  <th>Confianza</th>
+                  <th>Vigente desde</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody id="memFactsBody">
+                <tr><td colspan="5" class="kpi-sub">Sin datos cargados.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div class="card-kicker">PLAYBOOKS PROCEDURALES (L2 · AUTO-CUARENTENA)</div>
+            <span class="kpi-sub" id="memPlaybooksCountLabel">0 registros</span>
+          </div>
+          <div class="mem-table-wrap" style="margin-top:6px;">
+            <table class="mem-table">
+              <thead>
+                <tr>
+                  <th>Estado</th>
+                  <th>Alcance y Regla</th>
+                  <th>Señal (Útil / Dañino / Fallos)</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="memPlaybooksBody">
+                <tr><td colspan="4" class="kpi-sub">Sin datos cargados.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <details class="disclosure" style="background:var(--s1);">
+            <summary>Episodios recientes (L1 · <span id="memEpisodesCountLabel">0</span>)</summary>
+            <div class="mem-table-wrap" style="margin-top:8px;">
+              <table class="mem-table">
+                <thead>
+                  <tr>
+                    <th>Tipo</th>
+                    <th>Confianza</th>
+                    <th>Contenido</th>
+                    <th>Acción</th>
+                  </tr>
+                </thead>
+                <tbody id="memEpisodesBody">
+                  <tr><td colspan="4" class="kpi-sub">Sin datos cargados.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -1333,6 +1477,13 @@
     'Telemetría': 'Telemetry',
     'Integraciones': 'Integrations',
     'Motor y Ajustes': 'Engine & Settings',
+    'Memoria': 'Memory',
+    'Inspector de Memoria': 'Memory Inspector',
+    'Cargar': 'Load',
+    'Higiene': 'Hygiene',
+    'Probar Recall': 'Test Recall',
+    'Solo restricciones': 'Constraints only',
+    'Olvidar': 'Forget',
     'HARNESS ACTIVO': 'ACTIVE HARNESS',
     'API Directo SSE': 'Direct SSE API',
     'Conectando…': 'Connecting…',
@@ -5349,6 +5500,367 @@ print(resp.choices[0].message.content)`;
     }
   }
 
+  // ---- MEMORY INSPECTOR TAB (Same-Origin Token Bootstrap + Per-Tab Namespace) ----
+  const memoryUiState = {
+    token: '',
+    mode: 'off',
+    poolStats: null,
+    namespace: '',
+    lastInspect: null,
+  };
+
+  function _memFmtTs(ts) {
+    if (!ts || !Number.isFinite(Number(ts))) return '—';
+    try {
+      const d = new Date(Number(ts) * 1000);
+      return d.toISOString().replace('T', ' ').slice(0, 16);
+    } catch {
+      return String(ts);
+    }
+  }
+
+  function _memFmtBytes(n) {
+    const v = Number(n) || 0;
+    if (v < 1024) return v + ' B';
+    if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB';
+    return (v / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function _memSetBanner(msg, isError = false) {
+    const el = $('memStatusBanner');
+    if (!el) return;
+    if (!msg) {
+      el.classList.add('hidden');
+      el.textContent = '';
+      return;
+    }
+    el.classList.remove('hidden');
+    el.style.borderColor = isError ? 'rgba(240,97,107,0.45)' : 'var(--accent-border)';
+    el.style.background = isError ? 'var(--err-soft)' : 'var(--accent-soft)';
+    el.textContent = msg;
+  }
+
+  function _renderMemorySessionMeta() {
+    const mode = String(memoryUiState.mode || 'off');
+    if ($('memModeText')) $('memModeText').textContent = t('Modo: ', 'Mode: ') + mode;
+    if ($('memModeDot')) {
+      $('memModeDot').style.background =
+        mode === 'deterministic' ? 'var(--ok)' : (mode === 'l0' ? 'var(--warn)' : 'var(--t3)');
+    }
+    const cached = (memoryUiState.poolStats && Array.isArray(memoryUiState.poolStats.cached_namespaces))
+      ? memoryUiState.poolStats.cached_namespaces
+      : [];
+    const wrap = $('memCachedNsWrap');
+    const chips = $('memCachedNsChips');
+    if (wrap && chips) {
+      if (cached.length > 0) {
+        wrap.style.display = 'flex';
+        chips.innerHTML = cached
+          .map((ns) => '<button type="button" class="mem-chip clickable" data-mem-pick-ns="' + esc(ns) + '">' + esc(ns) + '</button>')
+          .join('');
+      } else {
+        wrap.style.display = 'none';
+        chips.innerHTML = '';
+      }
+    }
+  }
+
+  async function ensureMemoryUiSession(force = false) {
+    if (!force && memoryUiState.token) return memoryUiState.token;
+    const res = await fetch('/v1/memory/ui_session', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok || !data.token) {
+      throw new Error(data.error || ('HTTP ' + res.status));
+    }
+    memoryUiState.token = String(data.token || '');
+    memoryUiState.mode = String(data.mode || 'off');
+    memoryUiState.poolStats = data.pool_stats || null;
+    _renderMemorySessionMeta();
+    return memoryUiState.token;
+  }
+
+  async function memoryFetchJson(path, options = {}, _retried = false) {
+    const tok = await ensureMemoryUiSession(false);
+    const hdrs = Object.assign({}, options.headers || {}, {
+      'X-Apex-Local-Token': tok,
+    });
+    if (options.body && !hdrs['Content-Type']) {
+      hdrs['Content-Type'] = 'application/json';
+    }
+    const res = await fetch(path, Object.assign({}, options, {
+      credentials: 'same-origin',
+      headers: hdrs,
+    }));
+    if (res.status === 401 && !_retried) {
+      memoryUiState.token = '';
+      await ensureMemoryUiSession(true);
+      return memoryFetchJson(path, options, true);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || ('HTTP ' + res.status));
+    }
+    return data;
+  }
+
+  function _renderMemoryInspect(data) {
+    memoryUiState.lastInspect = data;
+    if (data.mode) {
+      memoryUiState.mode = String(data.mode);
+      _renderMemorySessionMeta();
+    }
+    const st = data.stats || {};
+    if ($('memStatFactsActive')) $('memStatFactsActive').textContent = String(st.facts_active || 0);
+    if ($('memStatFactsStale')) $('memStatFactsStale').textContent = String(st.facts_stale || 0);
+    if ($('memStatPbActive')) $('memStatPbActive').textContent = String(st.playbooks_active || 0);
+    if ($('memStatPbQuar')) $('memStatPbQuar').textContent = String(st.playbooks_quarantined || 0);
+    if ($('memStatEpisodes')) $('memStatEpisodes').textContent = String(st.episodes_total || 0);
+    if ($('memStatBytes')) $('memStatBytes').textContent = _memFmtBytes(st.db_bytes || 0);
+
+    const facts = Array.isArray(data.facts) ? data.facts : [];
+    if ($('memFactsCountLabel')) $('memFactsCountLabel').textContent = facts.length + ' ' + t('registros', 'records');
+    const fb = $('memFactsBody');
+    if (fb) {
+      if (!facts.length) {
+        fb.innerHTML = '<tr><td colspan="5" class="kpi-sub">' + esc(t('Sin hechos activos en este namespace.', 'No active facts in this namespace.')) + '</td></tr>';
+      } else {
+        fb.innerHTML = facts.map((f) => {
+          const isStale = Number(f.stale_flag || 0) !== 0;
+          const badge = isStale
+            ? '<span class="pill warn">[STALE]</span>'
+            : '<span class="pill ok">[FRESH]</span>';
+          const ancs = Array.isArray(f.file_anchors) ? f.file_anchors : [];
+          const ancHtml = ancs.length
+            ? '<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap;">' + ancs.map((a) => '<span class="mem-chip">' + esc(a.path || a) + '</span>').join('') + '</div>'
+            : '';
+          const catHtml = f.category ? '<span class="mem-chip" style="margin-right:6px;">' + esc(f.category) + '</span>' : '';
+          return '<tr>'
+            + '<td>' + badge + '</td>'
+            + '<td><div>' + catHtml + esc(f.claim || '') + '</div>' + ancHtml + '</td>'
+            + '<td><span class="mem-chip">' + esc(f.trust_level || 'assistant_observed') + '</span></td>'
+            + '<td style="font-family:var(--mono);font-size:11px;white-space:nowrap;">' + esc(_memFmtTs(f.valid_from)) + '</td>'
+            + '<td><div class="mem-actions"><button type="button" class="btn xs danger" data-mem-forget-id="' + esc(f.id) + '" data-mem-forget-type="fact">' + esc(t('Olvidar', 'Forget')) + '</button></div></td>'
+            + '</tr>';
+        }).join('');
+      }
+    }
+
+    const pbs = Array.isArray(data.playbooks) ? data.playbooks : [];
+    if ($('memPlaybooksCountLabel')) $('memPlaybooksCountLabel').textContent = pbs.length + ' ' + t('registros', 'records');
+    const pbBody = $('memPlaybooksBody');
+    if (pbBody) {
+      if (!pbs.length) {
+        pbBody.innerHTML = '<tr><td colspan="4" class="kpi-sub">' + esc(t('Sin playbooks en este namespace.', 'No playbooks in this namespace.')) + '</td></tr>';
+      } else {
+        pbBody.innerHTML = pbs.map((pb) => {
+          const status = String(pb.status || 'active');
+          const statusCls = status === 'active' ? 'ok' : (status === 'quarantined' ? 'err' : 'warn');
+          const staleBadge = Number(pb.stale_flag || 0) !== 0 ? ' <span class="pill warn">[STALE]</span>' : '';
+          const helpful = Number(pb.helpful_count || 0);
+          const harmful = Number(pb.harmful_count || 0);
+          const cfail = Number(pb.consecutive_failures || 0);
+          return '<tr>'
+            + '<td style="white-space:nowrap;"><span class="pill ' + statusCls + '">' + esc(status) + '</span>' + staleBadge + '</td>'
+            + '<td><div><span class="mem-chip" style="margin-right:6px;">' + esc(pb.scope_pattern || '*') + '</span>' + esc(pb.rule_text || '') + '</div></td>'
+            + '<td style="font-family:var(--mono);font-size:11px;white-space:nowrap;">👍 ' + helpful + ' · 👎 ' + harmful + ' · ⚠ ' + cfail + '</td>'
+            + '<td><div class="mem-actions">'
+              + '<button type="button" class="btn xs ok-toggle" data-mem-grade-id="' + esc(pb.id) + '" data-mem-grade-ok="1">👍 ' + esc(t('Útil', 'Helpful')) + '</button>'
+              + '<button type="button" class="btn xs danger" data-mem-grade-id="' + esc(pb.id) + '" data-mem-grade-ok="0">👎 ' + esc(t('Dañino', 'Harmful')) + '</button>'
+              + '<button type="button" class="btn xs" data-mem-forget-id="' + esc(pb.id) + '" data-mem-forget-type="playbook">' + esc(t('Olvidar', 'Forget')) + '</button>'
+            + '</div></td>'
+            + '</tr>';
+        }).join('');
+      }
+    }
+
+    const eps = Array.isArray(data.episodes) ? data.episodes : [];
+    if ($('memEpisodesCountLabel')) $('memEpisodesCountLabel').textContent = String(eps.length);
+    const epBody = $('memEpisodesBody');
+    if (epBody) {
+      if (!eps.length) {
+        epBody.innerHTML = '<tr><td colspan="4" class="kpi-sub">' + esc(t('Sin episodios recientes.', 'No recent episodes.')) + '</td></tr>';
+      } else {
+        epBody.innerHTML = eps.map((ep) => {
+          const snippet = String(ep.content_verbatim || '').slice(0, 260);
+          return '<tr>'
+            + '<td><span class="mem-chip">' + esc(ep.kind || 'observation') + '</span></td>'
+            + '<td><span class="mem-chip">' + esc(ep.trust_level || 'assistant_observed') + '</span></td>'
+            + '<td style="font-size:11.5px;color:var(--t2);word-break:break-word;">' + esc(snippet) + '</td>'
+            + '<td><button type="button" class="btn xs danger" data-mem-forget-id="' + esc(ep.id) + '" data-mem-forget-type="episode">' + esc(t('Olvidar', 'Forget')) + '</button></td>'
+            + '</tr>';
+        }).join('');
+      }
+    }
+  }
+
+  async function loadMemoryTab() {
+    _memSetBanner('');
+    try {
+      await ensureMemoryUiSession(false);
+      const inp = $('memNamespaceInp');
+      const ns = (inp && inp.value.trim()) || memoryUiState.namespace || '';
+      if (ns) {
+        if (inp && !inp.value.trim()) inp.value = ns;
+        await inspectMemoryNamespace(ns);
+      }
+    } catch (err) {
+      _memSetBanner(t('No se pudo inicializar sesión de memoria: ', 'Could not initialize memory session: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  async function inspectMemoryNamespace(nsOverride = '') {
+    const inp = $('memNamespaceInp');
+    const ns = String(nsOverride || (inp ? inp.value : '') || '').trim();
+    if (!ns) {
+      _memSetBanner(t('Introduce un namespace explícito para inspeccionar.', 'Enter an explicit namespace to inspect.'), true);
+      return null;
+    }
+    if (inp && inp.value.trim() !== ns) inp.value = ns;
+    memoryUiState.namespace = ns;
+    _memSetBanner('');
+    try {
+      const data = await memoryFetchJson('/v1/memory/inspect?namespace=' + encodeURIComponent(ns) + '&limit=100', { method: 'GET' });
+      _renderMemoryInspect(data);
+      if (!data.exists) {
+        _memSetBanner(t('El namespace aún no existe en disco (sin efecto secundario; 0 bases creadas).', 'Namespace does not exist on disk yet (zero side effects; 0 DBs created).'));
+      }
+      return data;
+    } catch (err) {
+      _memSetBanner(t('Error inspeccionando memoria: ', 'Error inspecting memory: ') + (err && err.message ? err.message : String(err)), true);
+      return null;
+    }
+  }
+
+  async function runMemoryHygiene() {
+    const ns = String(($('memNamespaceInp') && $('memNamespaceInp').value) || memoryUiState.namespace || '').trim();
+    if (!ns) {
+      _memSetBanner(t('Introduce un namespace antes de ejecutar higiene.', 'Enter a namespace before running hygiene.'), true);
+      return;
+    }
+    try {
+      const res = await memoryFetchJson('/v1/memory/hygiene', {
+        method: 'POST',
+        body: JSON.stringify({ namespace: ns }),
+      });
+      showToast(t('Higiene ejecutada', 'Hygiene completed') + ' (stale: ' + Number(res.facts_marked_stale || 0) + ', purged: ' + Number(res.episodes_expired_purged || 0) + ')');
+      await inspectMemoryNamespace(ns);
+    } catch (err) {
+      _memSetBanner(t('Error en higiene: ', 'Hygiene error: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  async function gradeMemoryPlaybook(playbookId, success) {
+    const ns = String(($('memNamespaceInp') && $('memNamespaceInp').value) || memoryUiState.namespace || '').trim();
+    if (!ns || !playbookId) return;
+    try {
+      const res = await memoryFetchJson('/v1/memory/playbooks', {
+        method: 'POST',
+        body: JSON.stringify({
+          namespace: ns,
+          action: 'record_outcome',
+          playbook_id: playbookId,
+          success: Boolean(success),
+          source: 'user_explicit',
+        }),
+      });
+      const st = (res.playbook && res.playbook.status) || 'active';
+      showToast(success ? t('Playbook marcado como útil', 'Playbook marked helpful') : (t('Playbook marcado como dañino', 'Playbook marked harmful') + ' (' + st + ')'));
+      await inspectMemoryNamespace(ns);
+    } catch (err) {
+      _memSetBanner(t('Error calificando playbook: ', 'Error grading playbook: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  async function forgetMemoryItem(itemId, itemType) {
+    const ns = String(($('memNamespaceInp') && $('memNamespaceInp').value) || memoryUiState.namespace || '').trim();
+    if (!ns || !itemId) return;
+    try {
+      await memoryFetchJson('/v1/memory/forget', {
+        method: 'POST',
+        body: JSON.stringify({
+          namespace: ns,
+          item_id: itemId,
+          item_type: itemType || undefined,
+          actor: 'user_explicit',
+        }),
+      });
+      showToast(t('Elemento eliminado de la memoria', 'Memory item forgotten'));
+      await inspectMemoryNamespace(ns);
+    } catch (err) {
+      _memSetBanner(t('Error al olvidar elemento: ', 'Error forgetting item: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  async function runMemoryTestRecall() {
+    const ns = String(($('memNamespaceInp') && $('memNamespaceInp').value) || memoryUiState.namespace || '').trim();
+    const query = String(($('memQueryInp') && $('memQueryInp').value) || '').trim();
+    const out = $('memRecallResults');
+    if (!ns) {
+      _memSetBanner(t('Introduce un namespace antes de probar recall.', 'Enter a namespace before testing recall.'), true);
+      return;
+    }
+    if (!query) {
+      _memSetBanner(t('Escribe una consulta para probar recall.', 'Enter a query to test recall.'), true);
+      return;
+    }
+    _memSetBanner('');
+    const constraintsOnly = Boolean($('memConstraintsOnlyChk') && $('memConstraintsOnlyChk').checked);
+    try {
+      const res = await memoryFetchJson('/v1/memory/recall', {
+        method: 'POST',
+        body: JSON.stringify({
+          namespace: ns,
+          query,
+          limit: 8,
+          min_score: 0.12,
+          include_stale: true,
+          enable_bilingual: true,
+          constraints_only: constraintsOnly,
+          auto_inject: false,
+          update_hits: false,
+        }),
+      });
+      const items = Array.isArray(res.results) ? res.results : [];
+      if (!out) return;
+      if (!items.length) {
+        out.innerHTML = '<div class="kpi-sub">' + esc(t('Sin coincidencias para esta consulta (silencio determinista).', 'No matches for this query (deterministic silence).')) + '</div>';
+        return;
+      }
+      const rowsHtml = items.map((it) => {
+        const score = Number(it.score || 0).toFixed(3);
+        const biScore = Number(it.bilingual_score || 0);
+        const stale = Boolean(it.stale || it.stale_flag);
+        const stalePill = stale ? '<span class="pill warn">[STALE]</span>' : '<span class="pill ok">[FRESH]</span>';
+        const concepts = Array.isArray(it.bilingual_concepts) ? it.bilingual_concepts : [];
+        const conceptChips = concepts.length
+          ? '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:2px;">' + concepts.map((c) => '<span class="mem-chip concept">ES↔EN: ' + esc(c) + '</span>').join('') + '</div>'
+          : '';
+        const text = String(it.text || it.claim || it.rule_text || it.content_verbatim || '').slice(0, 420);
+        return '<div class="mem-recall-item">'
+          + '<div class="mem-recall-head">'
+            + stalePill
+            + '<span class="mem-chip">' + esc(it.type || it.item_type || 'item') + '</span>'
+            + '<span class="mem-chip">score=' + esc(score) + '</span>'
+            + (biScore > 0 ? '<span class="mem-chip concept">bilingual=' + esc(biScore.toFixed(3)) + '</span>' : '')
+            + '<span class="mem-chip">' + esc(it.trust_level || 'assistant_observed') + '</span>'
+          + '</div>'
+          + '<div class="mem-recall-text">' + esc(text) + '</div>'
+          + conceptChips
+        + '</div>';
+      }).join('');
+      const fmtHtml = constraintsOnly && res.formatted
+        ? '<details class="disclosure" style="background:var(--s1);"><summary>' + esc(t('Bloque constraints_only generado', 'Generated constraints_only block')) + '</summary><pre class="log-pre">' + esc(res.formatted) + '</pre></details>'
+        : '';
+      out.innerHTML = rowsHtml + fmtHtml;
+    } catch (err) {
+      _memSetBanner(t('Error en recall: ', 'Recall error: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
   // ---- TAB NAVIGATION ----
   function switchTab(tabId) {
     state.activeTab = tabId;
@@ -5357,6 +5869,7 @@ print(resp.choices[0].message.content)`;
     if (tabId === 'swarm') refreshSwarmList();
     if (tabId === 'settings') { loadSystem(); loadConfig(); refreshLogs(); }
     if (tabId === 'integrations') { loadSystem(); populateIntegrations(); }
+    if (tabId === 'memory') loadMemoryTab();
   }
 
   // ---- EVENT WIRING ----
@@ -5807,6 +6320,36 @@ print(resp.choices[0].message.content)`;
     if ($('wizardRecheckBtn')) $('wizardRecheckBtn').addEventListener('click', openSetupWizard);
     if ($('selfTestBtn')) $('selfTestBtn').addEventListener('click', runSelfTest);
 
+    // Memory Inspector events
+    if ($('memLoadBtn')) $('memLoadBtn').addEventListener('click', () => inspectMemoryNamespace());
+    if ($('memHygieneBtn')) $('memHygieneBtn').addEventListener('click', runMemoryHygiene);
+    if ($('memRecallBtn')) $('memRecallBtn').addEventListener('click', runMemoryTestRecall);
+    if ($('memNamespaceInp')) $('memNamespaceInp').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); inspectMemoryNamespace(); }
+    });
+    if ($('memQueryInp')) $('memQueryInp').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); runMemoryTestRecall(); }
+    });
+    if ($('memCachedNsChips')) $('memCachedNsChips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mem-pick-ns]');
+      if (btn) inspectMemoryNamespace(btn.dataset.memPickNs);
+    });
+    ['memFactsBody', 'memPlaybooksBody', 'memEpisodesBody'].forEach((tbodyId) => {
+      const tbody = $(tbodyId);
+      if (!tbody) return;
+      tbody.addEventListener('click', (e) => {
+        const gradeBtn = e.target.closest('[data-mem-grade-id]');
+        if (gradeBtn) {
+          gradeMemoryPlaybook(gradeBtn.dataset.memGradeId, gradeBtn.dataset.memGradeOk === '1');
+          return;
+        }
+        const forgetBtn = e.target.closest('[data-mem-forget-id]');
+        if (forgetBtn) {
+          forgetMemoryItem(forgetBtn.dataset.memForgetId, forgetBtn.dataset.memForgetType || '');
+        }
+      });
+    });
+
     // Language switcher buttons (sidebar + setup wizard)
     document.querySelectorAll('.lang-btn[data-lang]').forEach((b) => {
       b.addEventListener('click', () => setLanguage(b.dataset.lang));
@@ -5883,6 +6426,10 @@ print(resp.choices[0].message.content)`;
     refreshLogs,
     openSetupWizard,
     runSelfTest,
+    loadMemoryTab,
+    inspectMemoryNamespace,
+    runMemoryHygiene,
+    runMemoryTestRecall,
   };
 
   // Init

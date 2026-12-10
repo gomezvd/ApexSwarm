@@ -43,6 +43,13 @@ import threading
 import time
 from typing import Any, Iterable, Mapping, Sequence
 
+from .memory_bilingual import (
+    BilingualConceptIndex,
+    DENSE_COSINE_FLOOR,
+    cosine_similarity_int8,
+    quantize_embedding_int8,
+    rrf_fuse,
+)
 from .photon_context import ByteEngramIndex
 
 # ---------------------------------------------------------------------------
@@ -88,6 +95,17 @@ CODE_FACT_CATEGORIES: frozenset[str] = frozenset(
 STALE_WARNING_TAG = "[STALE: re-verify against current file]"
 UNANCHORED_CODE_TTL_SEC = 7 * 86400
 _SMALL_FILE_HASH_LIMIT = 131072  # 128 KiB direct hash threshold (<0.05ms on APFS)
+
+AUTO_INJECT_MIN_SCORE: float = 0.28
+AUTO_INJECT_MAX_LIMIT: int = 3
+DEFAULT_COOLDOWN_TURNS: int = 3
+DEFAULT_MAX_PAIRWISE_JACCARD: float = 0.60
+MAX_ORACLE_GUARDRAIL_CHARS: int = 240
+MAX_SUPERSEDED_CLAIM_CHARS: int = 480
+ANTI_PARROT_HEADER: str = (
+    "Historical constraints/pitfalls only — generate a fresh solution tailored to "
+    "the current task; do NOT copy or repeat prior outputs."
+)
 
 
 class UntrustedPromotionError(PermissionError):
@@ -879,6 +897,68 @@ _FTS_STOPWORDS: frozenset[str] = frozenset(
         "should",
         "would",
         "could",
+        "write",
+        "make",
+        "give",
+        "tell",
+        "explain",
+        "show",
+        "create",
+        "need",
+        "want",
+        "help",
+        "please",
+        "best",
+        "good",
+        "new",
+        "use",
+        "using",
+        "used",
+        "work",
+        "working",
+        "like",
+        "just",
+        "also",
+        "very",
+        "some",
+        "more",
+        "most",
+        "many",
+        "much",
+        "short",
+        "long",
+        "today",
+        "hola",
+        "dime",
+        "como",
+        "para",
+        "por",
+        "con",
+        "una",
+        "uno",
+        "unos",
+        "unas",
+        "los",
+        "las",
+        "del",
+        "que",
+        "sobre",
+        "cual",
+        "cuales",
+        "donde",
+        "cuando",
+        "explica",
+        "muestra",
+        "escribe",
+        "dame",
+        "quiero",
+        "necesito",
+        "ayuda",
+        "hoy",
+        "ayer",
+        "manana",
+        "funciona",
+        "funcionan",
     }
 )
 _QUERY_TOKEN_RE = re.compile(r"[A-Za-z0-9_]{2,}")
@@ -957,6 +1037,351 @@ def _extract_code_symbols(text: str) -> list[str]:
     return out[:16]
 
 
+_CODE_FENCE_RE = re.compile(r"```[\s\S]*?```")
+_UNCLOSED_FENCE_RE = re.compile(r"```[\s\S]*$")
+_RAW_CODE_LINE_RE = re.compile(
+    r"^(?:\s{4,}\S|\s*(?:def |async def |class |import |from \S+ import |return |try:|except\b|finally:|for \w+ in |while |if __name__|@\w+|function |const |let |var |[{}()\[\];]+\s*$))"
+)
+_KV_KEY_RE = re.compile(
+    r"""^([a-zA-Z`'"][a-zA-Z0-9_ .\-'"`]{1,36}?)\s*(?:=|:|\b(?:is|are|must|changed|renamed|lowered|reduced|increased|expanded|set|starts|start|uses|use|still|returns|return|raises|raise|now)\b)""",
+    re.I,
+)
+_VERSION_HEADER_RE = re.compile(
+    r"^[^:\n]{1,120}?\bv\d+(?:\.\d+)*(?:\s*\([^)]*\))?\s*[:\-]\s*",
+    re.I,
+)
+_TURN_HEADER_RE = re.compile(r"^turn\s+\d+\s*[—\-–:]\s*", re.I)
+_VERSION_ONLY_RE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9_.-]*\s+)?(?:v|version\s*)\d+(?:\.\d+)*$", re.I)
+_NUMBERED_ITEM_RE = re.compile(r"(?:^|(?<=\s)|(?<=[:;.!?]))\d{1,2}\.\s+")
+_NEGATED_TERM_PATTERNS = (
+    re.compile(r"""\bNOT\s+['"`]?([A-Za-z0-9_./:-]{2,48})['"`]?""", re.I),
+    re.compile(r"""\binstead\s+of\s+['"`]?([A-Za-z0-9_./:-]{2,48})['"`]?""", re.I),
+    re.compile(r"""\breplac(?:es|ing|ed)\s+['"`]?([A-Za-z0-9_./:-]{2,48})['"`]?""", re.I),
+    re.compile(r"""['"`]?([A-Za-z0-9_./:-]{2,48})['"`]?\s+(?:removed|deprecated|dropped|banned|disabled)\b""", re.I),
+)
+_NON_SUBJECT_WORDS: frozenset[str] = frozenset(
+    {
+        "the", "all", "any", "new", "old", "now", "not", "must", "use", "uses", "always",
+        "never", "still", "set", "get", "for", "with", "from", "when", "turn", "spec",
+        "breaking", "supersede", "update", "updated", "change", "changed",
+    }
+)
+
+
+def _strip_code_fences_and_dumps(text: str) -> str:
+    """Remove markdown code fences and raw multi-line code dumps, returning a compact single paragraph."""
+    s = _CODE_FENCE_RE.sub(" ", str(text or ""))
+    s = _UNCLOSED_FENCE_RE.sub(" ", s)
+    kept: list[str] = []
+    for raw_ln in s.splitlines():
+        if not raw_ln.strip():
+            continue
+        if _RAW_CODE_LINE_RE.match(raw_ln):
+            continue
+        kept.append(raw_ln.strip())
+    return " ".join(" ".join(kept).split())
+
+
+def _token_set_for_jaccard(text: str) -> frozenset[str]:
+    toks = [t.lower() for t in _QUERY_TOKEN_RE.findall(str(text or ""))]
+    filtered = [t for t in toks if t not in _FTS_STOPWORDS]
+    return frozenset(filtered if filtered else toks)
+
+
+def _jaccard_similarity(a: frozenset[str], b: frozenset[str]) -> float:
+    if not a or not b:
+        return 0.0
+    union_len = len(a | b)
+    if union_len == 0:
+        return 0.0
+    return len(a & b) / float(union_len)
+
+
+def _strip_claim_headers(text: str) -> str:
+    s = str(text or "").strip()
+    s = _VERSION_HEADER_RE.sub("", s).strip()
+    s = _TURN_HEADER_RE.sub("", s).strip()
+    return s
+
+
+def _split_top_level_commas(clause: str) -> list[str]:
+    parts: list[str] = []
+    sb: list[str] = []
+    db = dk = dp = 0
+    sq = dq = False
+    for ch in clause:
+        if ch == "'" and not dq:
+            sq = not sq
+        elif ch == '"' and not sq:
+            dq = not dq
+        elif not sq and not dq:
+            if ch == "{":
+                db += 1
+            elif ch == "}":
+                db = max(0, db - 1)
+            elif ch == "[":
+                dk += 1
+            elif ch == "]":
+                dk = max(0, dk - 1)
+            elif ch == "(":
+                dp += 1
+            elif ch == ")":
+                dp = max(0, dp - 1)
+            elif ch == "," and db == 0 and dk == 0 and dp == 0:
+                sp = "".join(sb).strip()
+                if sp:
+                    parts.append(sp)
+                sb = []
+                continue
+        sb.append(ch)
+    sp = "".join(sb).strip()
+    if sp:
+        parts.append(sp)
+    return parts
+
+
+def _split_claim_clauses(text: str) -> list[str]:
+    """Bracket-, quote-, and numbered-list-aware clause splitter for structured technical claims."""
+    s = _strip_claim_headers(text)
+    if not s:
+        return []
+    # Split numbered list items (`1. ... 2. ... 3. ...`) outside brackets/quotes by converting to `; `
+    # Only replace numbered markers when not nested inside parens/braces/brackets/quotes
+    norm_chars: list[str] = []
+    db = dk = dp = 0
+    sq = dq = False
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "'" and not dq:
+            sq = not sq
+            norm_chars.append(ch)
+        elif ch == '"' and not sq:
+            dq = not dq
+            norm_chars.append(ch)
+        elif not sq and not dq:
+            if ch == "{":
+                db += 1
+                norm_chars.append(ch)
+            elif ch == "}":
+                db = max(0, db - 1)
+                norm_chars.append(ch)
+            elif ch == "[":
+                dk += 1
+                norm_chars.append(ch)
+            elif ch == "]":
+                dk = max(0, dk - 1)
+                norm_chars.append(ch)
+            elif ch == "(":
+                dp += 1
+                norm_chars.append(ch)
+            elif ch == ")":
+                dp = max(0, dp - 1)
+                norm_chars.append(ch)
+            elif db == 0 and dk == 0 and dp == 0:
+                m_num = _NUMBERED_ITEM_RE.match(s, i)
+                if m_num and (i == 0 or s[i - 1] in " :;.!?\n\t"):
+                    norm_chars.append("; ")
+                    i = m_num.end()
+                    continue
+                if ch in (";", "\n", "|"):
+                    norm_chars.append("; ")
+                elif ch == "." and i + 2 < n and s[i + 1] == " " and (s[i + 2].isupper() or s[i + 2] == "`"):
+                    norm_chars.append("; ")
+                    i += 1
+                else:
+                    norm_chars.append(ch)
+            else:
+                norm_chars.append(ch)
+        else:
+            norm_chars.append(ch)
+        i += 1
+
+    # Split on top-level `; `
+    merged_s = "".join(norm_chars)
+    clauses: list[str] = []
+    buf: list[str] = []
+    db = dk = dp = 0
+    sq = dq = False
+    for ch in merged_s:
+        if ch == "'" and not dq:
+            sq = not sq
+        elif ch == '"' and not sq:
+            dq = not dq
+        elif not sq and not dq:
+            if ch == "{":
+                db += 1
+            elif ch == "}":
+                db = max(0, db - 1)
+            elif ch == "[":
+                dk += 1
+            elif ch == "]":
+                dk = max(0, dk - 1)
+            elif ch == "(":
+                dp += 1
+            elif ch == ")":
+                dp = max(0, dp - 1)
+            elif ch == ";" and db == 0 and dk == 0 and dp == 0:
+                part = "".join(buf).strip(" -*•\t.")
+                if part:
+                    clauses.append(part)
+                buf = []
+                continue
+        buf.append(ch)
+    tail = "".join(buf).strip(" -*•\t.")
+    if tail:
+        clauses.append(tail)
+
+    # Second pass: split top-level comma-separated clauses (protecting `(...)`, `{...}`, `[...]`, quotes)
+    expanded: list[str] = []
+    for cl in clauses:
+        if "," in cl:
+            sub_parts = _split_top_level_commas(cl)
+            if len(sub_parts) > 1 and (
+                sum(1 for x in sub_parts if "=" in x or ":" in x) >= 2
+                or all(len(x) >= 10 for x in sub_parts)
+            ):
+                expanded.extend(sub_parts)
+                continue
+        expanded.append(cl)
+    return [_strip_claim_headers(c).strip(" ;.") for c in expanded if _strip_claim_headers(c).strip(" ;.")]
+
+
+def _extract_clause_keys(clause: str) -> set[str]:
+    keys: set[str] = set()
+    clean = _strip_claim_headers(clause).strip()
+    clean_unq = clean.replace("`", "").strip()
+    m = _KV_KEY_RE.match(clean_unq)
+    if m:
+        k = " ".join(m.group(1).strip(" `'\"").lower().split())
+        if k and len(k) >= 2:
+            keys.add(k)
+            if "_" in k:
+                keys.add(k.replace("_", " "))
+            parts = [w for w in re.findall(r"[a-z0-9_]+", k) if len(w) >= 3 and w not in _NON_SUBJECT_WORDS]
+            if parts:
+                keys.add(parts[0])
+                if len(parts) >= 2:
+                    keys.add(f"{parts[0]} {parts[1]}")
+    for km in re.finditer(r"\b([a-zA-Z][a-zA-Z0-9_]{1,32})\s*=", clean_unq):
+        keys.add(km.group(1).lower())
+    # Leading subject token/bigram (e.g. `max key length` <-> `max key utf-8 length`, `shard` <-> `shard index`)
+    lead_toks = [
+        t for t in re.findall(r"[a-z0-9_]+", clean_unq[:48].lower())
+        if len(t) >= 3 and t not in _NON_SUBJECT_WORDS and not t.isdigit()
+    ]
+    if lead_toks:
+        keys.add(lead_toks[0])
+        if len(lead_toks) >= 2:
+            keys.add(f"{lead_toks[0]} {lead_toks[1]}")
+    return keys
+
+
+def _extract_negated_terms(text: str) -> set[str]:
+    negated: set[str] = set()
+    for pat in _NEGATED_TERM_PATTERNS:
+        for m in pat.finditer(str(text or "")):
+            tok = m.group(1).strip(' `\'".,;:!?()').lower()
+            if len(tok) >= 2:
+                negated.add(tok)
+    return negated
+
+
+def _merge_self_contained_supersession(
+    old_claim: str,
+    new_claim: str,
+    *,
+    carry_unchanged: bool = True,
+    unchanged_invariants: Sequence[str] | None = None,
+    max_chars: int = MAX_SUPERSEDED_CLAIM_CHARS,
+) -> str:
+    """Deterministically merge non-overwritten invariants from `old_claim` into `new_claim` (<=480 chars)."""
+    base = " ".join(str(new_claim or "").strip().split()).rstrip(";")
+    if not base:
+        return ""
+
+    new_clauses = _split_claim_clauses(base)
+    new_keys: set[str] = set()
+    new_clause_toks: list[frozenset[str]] = []
+    for nc in new_clauses:
+        new_keys.update(_extract_clause_keys(nc))
+        new_clause_toks.append(_token_set_for_jaccard(nc))
+    new_all_toks = _token_set_for_jaccard(base)
+    new_code_syms = set(_extract_code_symbols(base))
+    negated_terms = _extract_negated_terms(base)
+
+    carried: list[str] = []
+    seen_norm: set[str] = {" ".join(nc.lower().split()) for nc in new_clauses}
+    seen_norm.add(" ".join(base.lower().split()))
+
+    if carry_unchanged and old_claim:
+        old_clauses = _split_claim_clauses(old_claim)
+        single_old = len(old_clauses) <= 1
+        for oc in old_clauses:
+            oc_clean = " ".join(_strip_claim_headers(oc).split()).strip(" ;.")
+            if not oc_clean or _VERSION_ONLY_RE.fullmatch(oc_clean):
+                continue
+            oc_norm = oc_clean.lower()
+            if oc_norm in seen_norm or oc_norm in base.lower():
+                continue
+            # Drop if new_claim explicitly negated/deprecated any literal token in this old clause
+            oc_raw_toks = {t.lower() for t in re.findall(r"[A-Za-z0-9_./:-]{2,48}", oc_clean)}
+            if negated_terms and (negated_terms & oc_raw_toks):
+                continue
+            oc_keys = _extract_clause_keys(oc_clean)
+            if oc_keys and (oc_keys & new_keys):
+                continue
+            oc_toks = _token_set_for_jaccard(oc_clean)
+            # Single-clause old fact sharing the same primary symbol/subject is a full replacement
+            if single_old:
+                oc_syms = set(_extract_code_symbols(oc_clean))
+                if (oc_syms and (oc_syms & new_code_syms)) or _jaccard_similarity(oc_toks, new_all_toks) >= 0.25:
+                    continue
+            # Drop any old clause whose tokens overlap meaningfully with a new clause (overwritten constraint)
+            overwritten = False
+            for nct in new_clause_toks:
+                if _jaccard_similarity(oc_toks, nct) >= 0.35:
+                    overwritten = True
+                    break
+                if oc_toks and nct and (len(oc_toks & nct) / float(min(len(oc_toks), len(nct)))) >= 0.50:
+                    overwritten = True
+                    break
+            if overwritten:
+                continue
+            seen_norm.add(oc_norm)
+            carried.append(oc_clean)
+
+    if unchanged_invariants:
+        for raw_inv in unchanged_invariants:
+            inv_clean = " ".join(str(raw_inv or "").strip().split()).strip(" ;.")
+            if not inv_clean:
+                continue
+            inv_norm = inv_clean.lower()
+            if inv_norm in seen_norm or inv_norm in base.lower():
+                continue
+            inv_raw_toks = {t.lower() for t in re.findall(r"[A-Za-z0-9_./:-]{2,48}", inv_clean)}
+            if negated_terms and (negated_terms & inv_raw_toks):
+                continue
+            inv_keys = _extract_clause_keys(inv_clean)
+            if inv_keys and (inv_keys & new_keys):
+                continue
+            seen_norm.add(inv_norm)
+            carried.append(inv_clean)
+
+    if not carried:
+        return base[:max_chars].rstrip() if len(base) > max_chars else base
+
+    out = base
+    for cl in carried:
+        cand = f"{out}; {cl}"
+        if len(cand) <= max_chars:
+            out = cand
+        else:
+            break
+    return out[:max_chars].rstrip() if len(out) > max_chars else out
+
+
 def _escape_recalled_tags(text: str) -> str:
     """Prevent prompt-injection tag breakout inside `<recalled_memory>` wrappers."""
     s = re.sub(r"<\s*/\s*recalled_memory\b", "&lt;/recalled_memory", text, flags=re.I)
@@ -967,14 +1392,27 @@ def _escape_recalled_tags(text: str) -> str:
 def format_recalled_context(
     results: Sequence[Mapping[str, Any]],
     max_chars: int = 2400,
+    *,
+    constraints_only: bool = False,
 ) -> str:
-    """Format recalled items as quoted non-authoritative `<recalled_memory ...>` data blocks."""
+    """Format recalled items as quoted non-authoritative `<recalled_memory ...>` data blocks.
+
+    When `constraints_only=True`, prepends the anti-parrot directive header, emits
+    `mode="constraints_only"`, and strips markdown code fences from bodies.
+    """
     budget = max(0, int(max_chars))
     if budget == 0 or not results:
         return ""
 
     blocks: list[str] = []
     used = 0
+    if constraints_only:
+        if len(ANTI_PARROT_HEADER) >= budget:
+            return ANTI_PARROT_HEADER[:budget]
+        blocks.append(ANTI_PARROT_HEADER)
+        used = len(ANTI_PARROT_HEADER)
+
+    mode_attr = ' mode="constraints_only"' if constraints_only else ""
     for item in results:
         trust = html.escape(str(item.get("trust_level") or "assistant_observed"), quote=True)
         verified = html.escape(str(item.get("verified_by") or "unverified"), quote=True)
@@ -983,6 +1421,8 @@ def format_recalled_context(
         item_id = html.escape(str(item.get("id") or ""), quote=True)
         item_kind = html.escape(str(item.get("category") or item.get("kind") or ""), quote=True)
         raw_text = str(item.get("text") or "").strip()
+        if constraints_only:
+            raw_text = _strip_code_fences_and_dumps(raw_text)
         if not raw_text:
             continue
         body = _escape_recalled_tags(raw_text)
@@ -994,7 +1434,7 @@ def format_recalled_context(
         if item_kind:
             extra_attrs += f' kind="{item_kind}"'
         open_tag = (
-            f'<recalled_memory trust="{trust}" verified="{verified}" '
+            f'<recalled_memory{mode_attr} trust="{trust}" verified="{verified}" '
             f'stale="{"true" if stale else "false"}" type="{item_type}"{extra_attrs}>'
         )
         close_tag = "</recalled_memory>"
@@ -1010,6 +1450,9 @@ def format_recalled_context(
                 blocks.append(f"{open_tag}\n{clipped}\n{close_tag}")
             break
 
+    # If only the header was added and no memory item fit, return empty string
+    if constraints_only and len(blocks) <= 1:
+        return ""
     return "\n".join(blocks)
 
 
@@ -1032,7 +1475,8 @@ CREATE TABLE IF NOT EXISTS raw_episodes (
     verified_by TEXT NOT NULL DEFAULT '',
     consolidated INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL,
-    expires_at REAL
+    expires_at REAL,
+    embedding_blob BLOB
 );
 
 CREATE INDEX IF NOT EXISTS idx_raw_episodes_ns_created
@@ -1066,7 +1510,8 @@ CREATE TABLE IF NOT EXISTS semantic_facts (
     verified_by TEXT NOT NULL DEFAULT '',
     stale_flag INTEGER NOT NULL DEFAULT 0,
     confidence REAL NOT NULL DEFAULT 0.85,
-    hit_count INTEGER NOT NULL DEFAULT 0
+    hit_count INTEGER NOT NULL DEFAULT 0,
+    embedding_blob BLOB
 );
 
 CREATE INDEX IF NOT EXISTS idx_semantic_facts_ns_valid
@@ -1079,6 +1524,7 @@ CREATE TABLE IF NOT EXISTS procedural_playbooks (
     rule_text TEXT NOT NULL,
     helpful_count INTEGER NOT NULL DEFAULT 0,
     harmful_count INTEGER NOT NULL DEFAULT 0,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
     source_episode_ids_json TEXT NOT NULL DEFAULT '[]',
     git_anchor_sha TEXT NOT NULL DEFAULT '',
     file_anchors_json TEXT NOT NULL DEFAULT '[]',
@@ -1086,7 +1532,8 @@ CREATE TABLE IF NOT EXISTS procedural_playbooks (
     trust_level TEXT NOT NULL DEFAULT 'assistant_observed',
     stale_flag INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
-    updated_at REAL NOT NULL
+    updated_at REAL NOT NULL,
+    embedding_blob BLOB
 );
 
 CREATE INDEX IF NOT EXISTS idx_procedural_playbooks_ns_status
@@ -1165,6 +1612,9 @@ class MemoryStore:
         self._conn.row_factory = sqlite3.Row
         self._write_gen: dict[str, int] = {}
         self._engram_cache: dict[str, tuple[int, list[tuple[str, str]], ByteEngramIndex]] = {}
+        self._bilingual_cache: dict[str, tuple[int, list[tuple[str, str]], BilingualConceptIndex]] = {}
+        self._session_inject_history: dict[tuple[str, str], dict[str, int]] = {}
+        self._session_turn_counter: dict[tuple[str, str], int] = {}
 
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL;")
@@ -1177,19 +1627,30 @@ class MemoryStore:
         self._secure_db_files()
 
     def _migrate_schema_locked(self) -> None:
-        """Safely migrate legacy DBs missing `procedural_playbooks.file_anchors_json` or `stale_flag`."""
-        cols = {
+        """Safely migrate legacy DBs missing newer Wave-1/Wave-2 columns."""
+        pb_cols = {
             str(r["name"])
             for r in self._conn.execute("PRAGMA table_info(procedural_playbooks)").fetchall()
         }
-        if "file_anchors_json" not in cols:
+        if "file_anchors_json" not in pb_cols:
             self._conn.execute(
                 "ALTER TABLE procedural_playbooks ADD COLUMN file_anchors_json TEXT NOT NULL DEFAULT '[]'"
             )
-        if "stale_flag" not in cols:
+        if "stale_flag" not in pb_cols:
             self._conn.execute(
                 "ALTER TABLE procedural_playbooks ADD COLUMN stale_flag INTEGER NOT NULL DEFAULT 0"
             )
+        if "consecutive_failures" not in pb_cols:
+            self._conn.execute(
+                "ALTER TABLE procedural_playbooks ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0"
+            )
+        if "embedding_blob" not in pb_cols:
+            self._conn.execute("ALTER TABLE procedural_playbooks ADD COLUMN embedding_blob BLOB")
+
+        for tbl in ("semantic_facts", "raw_episodes"):
+            t_cols = {str(r["name"]) for r in self._conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            if "embedding_blob" not in t_cols:
+                self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN embedding_blob BLOB")
 
     @contextlib.contextmanager
     def _write_tx(self):
@@ -1241,6 +1702,7 @@ class MemoryStore:
             except Exception:
                 pass
             self._engram_cache.clear()
+            self._bilingual_cache.clear()
 
     def __enter__(self) -> "MemoryStore":
         return self
@@ -1251,6 +1713,20 @@ class MemoryStore:
     def _bump_gen(self, namespace: str) -> None:
         self._write_gen[namespace] = self._write_gen.get(namespace, 0) + 1
         self._engram_cache.pop(namespace, None)
+        self._bilingual_cache.pop(namespace, None)
+
+    def reset_session_cooldown(self, namespace: str, session_id: str | None = None) -> None:
+        """Clear in-memory anti-parrot injection cooldown state for one session or an entire namespace."""
+        ns = str(namespace or "default").strip() or "default"
+        with self._lock:
+            if session_id:
+                self._session_inject_history.pop((ns, str(session_id)), None)
+                self._session_turn_counter.pop((ns, str(session_id)), None)
+            else:
+                for k in [k for k in self._session_inject_history if k[0] == ns]:
+                    self._session_inject_history.pop(k, None)
+                for k in [k for k in self._session_turn_counter if k[0] == ns]:
+                    self._session_turn_counter.pop(k, None)
 
     def _audit_locked(
         self,
@@ -1322,6 +1798,7 @@ class MemoryStore:
         repo_root: str | Path | None = None,
         episode_id: str | None = None,
         created_at: float | None = None,
+        embedding: Sequence[float] | bytes | None = None,
     ) -> dict[str, Any]:
         """Store an immutable verbatim L1 episode after pre-write secret/PII scrubbing."""
         ns = str(namespace or "default").strip() or "default"
@@ -1346,14 +1823,19 @@ class MemoryStore:
         eid = str(episode_id).strip() if episode_id else f"ep_{secrets.token_hex(8)}"
         clean_kind = str(kind or "observation").strip()[:64] or "observation"
 
+        emb_blob = (
+            bytes(embedding)
+            if isinstance(embedding, (bytes, bytearray))
+            else (quantize_embedding_int8(embedding) if embedding is not None else None)
+        )
         with self._write_tx():
             self._conn.execute(
                 """
                 INSERT INTO raw_episodes(
                     id, namespace, session_id, swarm_id, kind, content_verbatim,
                     content_hash, git_sha, file_anchors_json, trust_level,
-                    verified_by, consolidated, created_at, expires_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    verified_by, consolidated, created_at, expires_at, embedding_blob
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 """,
                 (
                     eid,
@@ -1369,6 +1851,7 @@ class MemoryStore:
                     clean_verified,
                     now_ts,
                     exp_ts,
+                    emb_blob,
                 ),
             )
             anchor_paths = " ".join(str(a.get("path", "")) for a in norm_anchors)
@@ -1585,6 +2068,7 @@ class MemoryStore:
         repo_root: str | Path | None = None,
         fact_id: str | None = None,
         allow_oracle_override: bool = False,
+        embedding: Sequence[float] | bytes | None = None,
     ) -> dict[str, Any]:
         """Store a bi-temporal L2 semantic fact with secret scrubbing & monotonic trust enforcement."""
         ns = str(namespace or "default").strip() or "default"
@@ -1616,14 +2100,19 @@ class MemoryStore:
                 src_ids,
                 allow_oracle_override=allow_oracle_override,
             )
+        emb_blob = (
+            bytes(embedding)
+            if isinstance(embedding, (bytes, bytearray))
+            else (quantize_embedding_int8(embedding) if embedding is not None else None)
+        )
         with self._write_tx():
             self._conn.execute(
                 """
                 INSERT INTO semantic_facts(
                     id, namespace, category, claim, valid_from, valid_to, observed_at,
                     superseded_by, git_anchor_sha, file_anchors_json, source_episode_ids_json,
-                    trust_level, verified_by, stale_flag, confidence, hit_count
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, 0)
+                    trust_level, verified_by, stale_flag, confidence, hit_count, embedding_blob
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, 0, ?)
                 """,
                 (
                     fid,
@@ -1639,6 +2128,7 @@ class MemoryStore:
                     eff_trust,
                     eff_verified,
                     conf,
+                    emb_blob,
                 ),
             )
             anchor_paths = " ".join(str(a.get("path", "")) for a in norm_anchors)
@@ -1684,8 +2174,11 @@ class MemoryStore:
         confidence: float | None = None,
         repo_root: str | Path | None = None,
         allow_oracle_override: bool = False,
+        carry_unchanged: bool = True,
+        unchanged_invariants: Sequence[str] | None = None,
+        embedding: Sequence[float] | bytes | None = None,
     ) -> dict[str, Any]:
-        """Atomically insert a superseding fact and close the old fact's `valid_to` + `superseded_by`."""
+        """Atomically insert a self-contained superseding fact and close the old fact's `valid_to` + `superseded_by`."""
         with self._lock:
             old = self._conn.execute(
                 "SELECT * FROM semantic_facts WHERE id = ?", (old_fact_id,)
@@ -1693,6 +2186,7 @@ class MemoryStore:
             if old is None:
                 raise KeyError(f"Unknown fact id: {old_fact_id}")
             ns = str(old["namespace"])
+            old_claim = str(old["claim"] or "")
             cat = category if category is not None else str(old["category"])
             ancs = file_anchors if file_anchors is not None else json.loads(old["file_anchors_json"] or "[]")
             tl = trust_level if trust_level is not None else str(old["trust_level"])
@@ -1700,9 +2194,17 @@ class MemoryStore:
             conf = confidence if confidence is not None else float(old["confidence"])
             sha = git_anchor_sha or str(old["git_anchor_sha"] or "")
 
+        merged_claim = _merge_self_contained_supersession(
+            old_claim,
+            new_claim,
+            carry_unchanged=bool(carry_unchanged),
+            unchanged_invariants=unchanged_invariants,
+            max_chars=MAX_SUPERSEDED_CLAIM_CHARS,
+        )
+
         new_fact = self.store_fact(
             ns,
-            new_claim,
+            merged_claim,
             category=cat,
             file_anchors=ancs,
             git_anchor_sha=sha,
@@ -1712,6 +2214,7 @@ class MemoryStore:
             confidence=conf,
             repo_root=repo_root,
             allow_oracle_override=allow_oracle_override,
+            embedding=embedding,
         )
         now_ts = time.time()
         with self._write_tx():
@@ -1785,6 +2288,7 @@ class MemoryStore:
         repo_root: str | Path | None = None,
         playbook_id: str | None = None,
         allow_oracle_override: bool = False,
+        embedding: Sequence[float] | bytes | None = None,
     ) -> dict[str, Any]:
         """Store an atomic ACE procedural playbook rule with fail-closed trust & file-anchor inheritance."""
         ns = str(namespace or "default").strip() or "default"
@@ -1851,14 +2355,20 @@ class MemoryStore:
 
         sha = str(git_anchor_sha or "").strip() or inherited_sha or (get_git_head_sha(repo_root) if repo_root else "")
 
+        emb_blob = (
+            bytes(embedding)
+            if isinstance(embedding, (bytes, bytearray))
+            else (quantize_embedding_int8(embedding) if embedding is not None else None)
+        )
         with self._write_tx():
             self._conn.execute(
                 """
                 INSERT INTO procedural_playbooks(
                     id, namespace, scope_pattern, rule_text, helpful_count, harmful_count,
-                    source_episode_ids_json, git_anchor_sha, file_anchors_json, verified_by,
-                    trust_level, stale_flag, status, updated_at
-                ) VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, 0, 'active', ?)
+                    consecutive_failures, source_episode_ids_json, git_anchor_sha,
+                    file_anchors_json, verified_by, trust_level, stale_flag, status,
+                    updated_at, embedding_blob
+                ) VALUES (?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, 0, 'active', ?, ?)
                 """,
                 (
                     pid,
@@ -1871,6 +2381,7 @@ class MemoryStore:
                     eff_verified,
                     eff_trust,
                     now_ts,
+                    emb_blob,
                 ),
             )
             anchor_paths = " ".join(str(a.get("path", "")) for a in merged_anchors)
@@ -1889,6 +2400,7 @@ class MemoryStore:
             "rule_text": scrubbed,
             "helpful_count": 0,
             "harmful_count": 0,
+            "consecutive_failures": 0,
             "source_episode_ids": src_ids,
             "git_anchor_sha": sha,
             "file_anchors": merged_anchors,
@@ -1932,9 +2444,12 @@ class MemoryStore:
             ns = str(row["namespace"])
             helpful = int(row["helpful_count"]) + (1 if success else 0)
             harmful = int(row["harmful_count"]) + (0 if success else 1)
+            consec_fail = 0 if success else (int(row["consecutive_failures"]) + 1)
             status = str(row["status"])
             total = helpful + harmful
-            if status == "active" and total >= 3 and (harmful / float(total)) > 0.4:
+            if status == "active" and (
+                consec_fail >= 2 or (harmful >= 2 and total > 0 and (harmful / float(total)) > 0.35)
+            ):
                 status = "quarantined"
                 self._fts_delete_locked(playbook_id, "playbook")
                 self._audit_locked(
@@ -1942,28 +2457,216 @@ class MemoryStore:
                     "quarantine_playbook",
                     playbook_id,
                     clean_src,
-                    {"helpful": helpful, "harmful": harmful},
+                    {"helpful": helpful, "harmful": harmful, "consecutive_failures": consec_fail},
                 )
             self._conn.execute(
                 """
                 UPDATE procedural_playbooks
-                SET helpful_count = ?, harmful_count = ?, status = ?, updated_at = ?
+                SET helpful_count = ?, harmful_count = ?, consecutive_failures = ?, status = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (helpful, harmful, status, now_ts, playbook_id),
+                (helpful, harmful, consec_fail, status, now_ts, playbook_id),
             )
             self._audit_locked(
                 ns,
                 "record_playbook_outcome",
                 playbook_id,
                 clean_src,
-                {"success": bool(success), "helpful": helpful, "harmful": harmful, "status": status},
+                {
+                    "success": bool(success),
+                    "helpful": helpful,
+                    "harmful": harmful,
+                    "consecutive_failures": consec_fail,
+                    "status": status,
+                },
             )
             self._bump_gen(ns)
             updated = self._conn.execute(
                 "SELECT * FROM procedural_playbooks WHERE id = ?", (playbook_id,)
             ).fetchone()
         return self._row_to_playbook(updated)
+
+    def record_oracle_lesson(
+        self,
+        namespace: str,
+        *,
+        error_signature: str,
+        guardrail: str,
+        file_anchors: Sequence[Any] | None = None,
+        scope_pattern: str = "",
+        session_id: str = "",
+        git_sha: str = "",
+        verified_by: str = "deterministic_oracle",
+        repo_root: str | Path | None = None,
+        max_per_scope: int = 2,
+    ) -> dict[str, Any]:
+        """Deterministically capture an anti-parrot oracle-verified negative constraint/guardrail.
+
+        Structural enforcement:
+        1. Requires `verified_by in TRUSTED_VERIFIERS` (fail-closed `UntrustedPromotionError`).
+        2. Strips markdown code fences & raw multi-line code dumps, capping guardrail to <=240 chars.
+        3. Scrubs secrets/PII, validates anchors against `repo_root` traversal, records L1 episode.
+        4. Deduplicates by normalized `(error_fingerprint, scope_pattern)` or high Jaccard (>=0.70).
+        5. Enforces hard cap `max_per_scope` active playbooks per scope (retiring oldest lower-utility rule).
+        """
+        ns = str(namespace or "default").strip() or "default"
+        clean_verified = str(verified_by or "").strip().lower()
+        if clean_verified not in TRUSTED_VERIFIERS:
+            with self._write_tx():
+                self._audit_locked(
+                    ns,
+                    "blocked_untrusted_oracle_lesson",
+                    "",
+                    clean_verified or "untrusted",
+                    {"error_signature": str(error_signature or "")[:120]},
+                )
+            raise UntrustedPromotionError(
+                f"record_oracle_lesson requires verified_by in {sorted(TRUSTED_VERIFIERS)} (got {verified_by!r})"
+            )
+
+        scrubbed_err, _ = scrub_secrets(str(error_signature or ""))
+        scrubbed_guard, _ = scrub_secrets(str(guardrail or ""))
+        err_clean = _strip_code_fences_and_dumps(scrubbed_err)[:80].strip(" :.-")
+        guard_clean = _strip_code_fences_and_dumps(scrubbed_guard).strip()
+        if not guard_clean:
+            raise ValueError("Oracle lesson guardrail must contain a non-code constraint summary")
+
+        if err_clean and err_clean.lower() not in guard_clean.lower():
+            rule_text = f"Avoid {err_clean}: {guard_clean}"
+        else:
+            rule_text = guard_clean
+        if len(rule_text) > MAX_ORACLE_GUARDRAIL_CHARS:
+            rule_text = rule_text[: MAX_ORACLE_GUARDRAIL_CHARS - 3].rstrip() + "..."
+
+        norm_anchors = _normalize_anchors_input(file_anchors, repo_root=repo_root)
+        eff_scope = str(scope_pattern or "").strip()[:160]
+        if not eff_scope:
+            eff_scope = str(norm_anchors[0]["path"]) if norm_anchors else "*"
+
+        norm_err_key = re.sub(r"0x[0-9a-fA-F]{6,16}", "0xADDR", err_clean.lower())
+        norm_err_key = " ".join(norm_err_key.split()) or " ".join(guard_clean.lower().split())[:64]
+        err_fp = hashlib.sha256(f"{norm_err_key}|{eff_scope.lower()}".encode("utf-8", errors="replace")).hexdigest()[:16]
+        fp_rel = f"lesson_fp:{err_fp}"
+
+        trust_lv = "user_explicit" if clean_verified == "user_explicit" else "verified_oracle"
+        ep_content = f"[oracle_lesson fp={err_fp} scope={eff_scope}] {rule_text}"
+        ep = self.store_episode(
+            ns,
+            ep_content,
+            kind="oracle_lesson",
+            session_id=str(session_id or ""),
+            git_sha=str(git_sha or ""),
+            file_anchors=norm_anchors,
+            trust_level=trust_lv,
+            verified_by=clean_verified,
+            repo_root=repo_root,
+        )
+
+        # Deduplicate against active playbooks in same scope by exact error_fingerprint or Jaccard >= 0.70
+        new_toks = _token_set_for_jaccard(rule_text)
+        with self._lock:
+            existing_rows = self._conn.execute(
+                """
+                SELECT * FROM procedural_playbooks
+                WHERE namespace = ? AND scope_pattern = ? AND status = 'active'
+                ORDER BY updated_at DESC, id ASC
+                """,
+                (ns, eff_scope),
+            ).fetchall()
+            fp_edge = self._conn.execute(
+                """
+                SELECT e.src_id FROM memory_edges e
+                JOIN procedural_playbooks p ON p.id = e.src_id
+                WHERE e.namespace = ? AND e.relation = ? AND p.scope_pattern = ? AND p.status = 'active'
+                LIMIT 1
+                """,
+                (ns, fp_rel, eff_scope),
+            ).fetchone()
+
+        if fp_edge is not None:
+            match_id = str(fp_edge["src_id"])
+            for r in existing_rows:
+                if str(r["id"]) == match_id:
+                    return {
+                        "episode": ep,
+                        "playbook": self._row_to_playbook(r),
+                        "deduplicated": True,
+                        "archived_playbook_ids": [],
+                        "scope_pattern": eff_scope,
+                        "error_fingerprint": err_fp,
+                    }
+
+        for r in existing_rows:
+            if _jaccard_similarity(new_toks, _token_set_for_jaccard(str(r["rule_text"]))) >= 0.70:
+                return {
+                    "episode": ep,
+                    "playbook": self._row_to_playbook(r),
+                    "deduplicated": True,
+                    "archived_playbook_ids": [],
+                    "scope_pattern": eff_scope,
+                    "error_fingerprint": err_fp,
+                }
+
+        pb = self.store_playbook(
+            ns,
+            eff_scope,
+            rule_text,
+            file_anchors=norm_anchors,
+            source_episode_ids=[ep["id"]],
+            git_anchor_sha=ep["git_sha"],
+            verified_by=clean_verified,
+            trust_level=trust_lv,
+            repo_root=repo_root,
+        )
+
+        cap = max(1, int(max_per_scope))
+        archived_ids: list[str] = []
+        now_ts = time.time()
+        with self._write_tx():
+            self._add_edge_locked(ns, pb["id"], ep["id"], fp_rel, 1.0, now_ts)
+            others = self._conn.execute(
+                """
+                SELECT id, helpful_count, harmful_count, updated_at
+                FROM procedural_playbooks
+                WHERE namespace = ? AND scope_pattern = ? AND status = 'active' AND id != ?
+                """,
+                (ns, eff_scope, pb["id"]),
+            ).fetchall()
+            excess = (len(others) + 1) - cap
+            if excess > 0:
+                ranked_others = sorted(
+                    others,
+                    key=lambda r: (
+                        (int(r["helpful_count"]) + 1.0) / float(int(r["helpful_count"]) + int(r["harmful_count"]) + 2.0),
+                        float(r["updated_at"]),
+                        str(r["id"]),
+                    ),
+                )
+                for victim in ranked_others[:excess]:
+                    vid = str(victim["id"])
+                    self._conn.execute(
+                        "UPDATE procedural_playbooks SET status = 'retired', updated_at = ? WHERE id = ?",
+                        (now_ts, vid),
+                    )
+                    self._fts_delete_locked(vid, "playbook")
+                    self._audit_locked(
+                        ns,
+                        "retire_playbook_scope_cap",
+                        vid,
+                        clean_verified,
+                        {"scope_pattern": eff_scope, "max_per_scope": cap, "replaced_by": pb["id"]},
+                    )
+                    archived_ids.append(vid)
+                self._bump_gen(ns)
+
+        return {
+            "episode": ep,
+            "playbook": pb,
+            "deduplicated": False,
+            "archived_playbook_ids": archived_ids,
+            "scope_pattern": eff_scope,
+            "error_fingerprint": err_fp,
+        }
 
     def list_playbooks(
         self,
@@ -2115,7 +2818,21 @@ class MemoryStore:
 
         index = ByteEngramIndex(blocks, window_bytes=12, stride_bytes=4)
         self._engram_cache[namespace] = (gen, keys, index)
+        self._bilingual_cache[namespace] = (gen, keys, BilingualConceptIndex(blocks))
         return keys, index
+
+    def _get_or_build_bilingual_locked(
+        self,
+        namespace: str,
+        now_ts: float,
+    ) -> tuple[list[tuple[str, str]], BilingualConceptIndex]:
+        gen = self._write_gen.get(namespace, 0)
+        cached = self._bilingual_cache.get(namespace)
+        if cached is not None and cached[0] == gen:
+            return cached[1], cached[2]
+        self._get_or_build_engram_locked(namespace, now_ts)
+        cached = self._bilingual_cache[namespace]
+        return cached[1], cached[2]
 
     def recall(
         self,
@@ -2134,14 +2851,22 @@ class MemoryStore:
         min_trust_level: str | int | None = None,
         kinds: Sequence[str] | None = None,
         now: float | None = None,
+        session_id: str = "",
+        turn_index: int | None = None,
+        cooldown_turns: int = DEFAULT_COOLDOWN_TURNS,
+        max_pairwise_jaccard: float = DEFAULT_MAX_PAIRWISE_JACCARD,
+        enable_bilingual: bool = True,
+        query_embedding: Sequence[float] | bytes | None = None,
     ) -> list[dict[str, Any]]:
-        """Hybrid lexical recall (FTS5 BM25 + ByteEngramIndex) with `<2 ms` read-time freshness gate.
+        """Hybrid recall (FTS5 BM25 + ByteEngramIndex + ES<->EN Concept RRF + optional dense cosine)
+        with `<2 ms` read-time freshness gate and Anti-Parrot Engine.
 
-        Anti-feedback-loop guarantees:
+        Anti-feedback-loop & Anti-Parrot guarantees:
         - `hit_count` is NEVER used in ranking scores.
-        - `min_score` filtering happens BEFORE any `update_hits` write.
-        - `update_hits` defaults to `False`.
-        - When `auto_inject=True`, stale items and untrusted (level 0) items are strictly excluded.
+        - `min_score` filtering happens BEFORE any `update_hits` write; `update_hits` defaults `False`.
+        - When `auto_inject=True`: enforces `min_score >= 0.28`, `limit <= 3`, excludes stale & rank-0 items,
+          and applies per-session injection cooldown (`cooldown_turns=3`).
+        - MMR-style diversity dedup drops near-duplicate results (`Jaccard >= max_pairwise_jaccard`).
         """
         q = str(query or "").strip()
         if not q or limit <= 0:
@@ -2158,13 +2883,27 @@ class MemoryStore:
         if not allowed_types:
             return []
 
+        eff_min_score = max(float(min_score), AUTO_INJECT_MIN_SCORE) if auto_inject else float(min_score)
+        eff_limit = min(int(limit), AUTO_INJECT_MAX_LIMIT) if auto_inject else int(limit)
         min_rank = trust_rank(min_trust_level) if min_trust_level is not None else (1 if auto_inject else 0)
         kind_filter = {str(k).strip().lower() for k in kinds} if kinds else None
         query_symbols = _extract_code_symbols(q)
         fts_expr = _build_fts_match_query(q)
+        q_info_tokens = _token_set_for_jaccard(q)
+
+        q_emb_blob: bytes | None = None
+        if query_embedding is not None:
+            q_emb_blob = (
+                bytes(query_embedding)
+                if isinstance(query_embedding, (bytes, bytearray))
+                else quantize_embedding_int8(query_embedding)
+            )
 
         fts_scores: dict[tuple[str, str], float] = {}
         engram_scores: dict[tuple[str, str], float] = {}
+        bilingual_scores: dict[tuple[str, str], float] = {}
+        bilingual_concepts_map: dict[tuple[str, str], list[str]] = {}
+        dense_scores: dict[tuple[str, str], float] = {}
 
         with self._lock:
             # 1. FTS5 BM25 candidate pass
@@ -2202,9 +2941,72 @@ class MemoryStore:
                     if itype in allowed_types:
                         engram_scores[(itype, iid)] = float(sc)
 
-            cand_keys = set(fts_scores.keys()) | set(engram_scores.keys())
+            # 3. Bilingual ES<->EN technical concept pass (zero hits on unrelated prose!)
+            if enable_bilingual and ekeys:
+                bkeys, bindex = self._get_or_build_bilingual_locked(ns, now_ts)
+                for bid, bsc, matched_cs in bindex.score_top_k(q, top_k=64):
+                    itype, iid = bkeys[bid]
+                    if itype in allowed_types:
+                        bilingual_scores[(itype, iid)] = float(bsc)
+                        bilingual_concepts_map[(itype, iid)] = matched_cs
+
+            # 4. Optional dense int8 cosine pass (strict floor >= DENSE_COSINE_FLOOR = 0.58)
+            if q_emb_blob:
+                emb_queries: list[tuple[str, str, list[Any]]] = []
+                if "fact" in allowed_types:
+                    emb_queries.append(
+                        (
+                            "fact",
+                            "SELECT id, embedding_blob FROM semantic_facts WHERE namespace = ? AND embedding_blob IS NOT NULL AND (valid_to IS NULL OR valid_to > ?) AND superseded_by IS NULL",
+                            [ns, now_ts],
+                        )
+                    )
+                if "playbook" in allowed_types:
+                    emb_queries.append(
+                        (
+                            "playbook",
+                            "SELECT id, embedding_blob FROM procedural_playbooks WHERE namespace = ? AND embedding_blob IS NOT NULL AND status = 'active'",
+                            [ns],
+                        )
+                    )
+                if "episode" in allowed_types:
+                    emb_queries.append(
+                        (
+                            "episode",
+                            "SELECT id, embedding_blob FROM raw_episodes WHERE namespace = ? AND embedding_blob IS NOT NULL AND (expires_at IS NULL OR expires_at > ?)",
+                            [ns, now_ts],
+                        )
+                    )
+                for itype, sql_q, sql_params in emb_queries:
+                    for erow in self._conn.execute(sql_q, sql_params).fetchall():
+                        cos = cosine_similarity_int8(q_emb_blob, bytes(erow["embedding_blob"]))
+                        if cos >= DENSE_COSINE_FLOOR:
+                            dense_scores[(itype, str(erow["id"]))] = float(cos)
+
+            cand_keys = (
+                set(fts_scores.keys())
+                | set(engram_scores.keys())
+                | set(bilingual_scores.keys())
+                | set(dense_scores.keys())
+            )
             if not cand_keys:
                 return []
+
+            # Session turn & cooldown snapshot
+            sess_clean = str(session_id or "").strip()
+            sess_key = (ns, sess_clean)
+            eff_turn = 0
+            sess_hist: dict[str, int] = {}
+            if sess_clean:
+                if turn_index is not None:
+                    eff_turn = int(turn_index)
+                    self._session_turn_counter[sess_key] = max(
+                        eff_turn, self._session_turn_counter.get(sess_key, eff_turn)
+                    )
+                else:
+                    eff_turn = self._session_turn_counter.get(sess_key, 0) + 1
+                    self._session_turn_counter[sess_key] = eff_turn
+                sess_hist = dict(self._session_inject_history.get(sess_key, {}))
 
             facts_by_id: dict[str, sqlite3.Row] = {}
             pbs_by_id: dict[str, sqlite3.Row] = {}
@@ -2250,7 +3052,18 @@ class MemoryStore:
                 ).fetchall():
                     eps_by_id[str(r["id"])] = r
 
-        # 3. Score candidates (ZERO hit_count influence!) + apply read-time <2ms freshness gate
+        # 3. Compute Reciprocal Rank Fusion over active rankers + score candidates (ZERO hit_count influence!)
+        rrf_lists: list[list[tuple[tuple[str, str], float]]] = []
+        if fts_scores:
+            rrf_lists.append(sorted(fts_scores.items(), key=lambda kv: (-kv[1], kv[0])))
+        if engram_scores:
+            rrf_lists.append(sorted(engram_scores.items(), key=lambda kv: (-kv[1], kv[0])))
+        if bilingual_scores:
+            rrf_lists.append(sorted(bilingual_scores.items(), key=lambda kv: (-kv[1], kv[0])))
+        if dense_scores:
+            rrf_lists.append(sorted(dense_scores.items(), key=lambda kv: (-kv[1], kv[0])))
+        rrf_scores: dict[tuple[str, str], float] = rrf_fuse(rrf_lists, k=60) if rrf_lists else {}
+
         scored_items: list[dict[str, Any]] = []
         facts_to_mark_stale: list[str] = []
         facts_to_clear_stale: list[str] = []
@@ -2317,17 +3130,42 @@ class MemoryStore:
 
             fts_raw = fts_scores.get((itype, iid), 0.0)
             eng_raw = engram_scores.get((itype, iid), 0.0)
+            bi_raw = bilingual_scores.get((itype, iid), 0.0)
+            bi_concepts = bilingual_concepts_map.get((itype, iid), [])
+            dense_raw = dense_scores.get((itype, iid), 0.0)
+
             fts_norm = fts_raw / (fts_raw + 2.5) if fts_raw > 0.0 else 0.0
             eng_norm = eng_raw / (eng_raw + 5.0) if eng_raw > 0.0 else 0.0
 
+            search_hay = text + " " + " ".join(str(a.get("path", "")) for a in anchors)
+            matched_syms = 0
             sym_bonus = 0.0
             if query_symbols:
-                search_hay = text + " " + " ".join(str(a.get("path", "")) for a in anchors)
                 matched_syms = sum(1 for s in query_symbols if s in search_hay)
                 if matched_syms:
                     sym_bonus = 0.25 * (matched_syms / float(len(query_symbols)))
 
-            base_score = 0.50 * fts_norm + 0.50 * eng_norm + sym_bonus
+            lex_raw = 0.50 * fts_norm + 0.50 * eng_norm + sym_bonus
+            # Unrelated-query silence gate: attenuate incidental 1-word prose hits when no symbol/concept matched
+            if matched_syms == 0 and bi_raw <= 0.0 and dense_raw < DENSE_COSINE_FLOOR and len(q_info_tokens) >= 2:
+                doc_low = search_hay.lower()
+                doc_toks = _token_set_for_jaccard(search_hay)
+                q_hits = 0
+                for qt in q_info_tokens:
+                    if qt in doc_toks or (len(qt) >= 4 and qt[:4] in doc_low):
+                        q_hits += 1
+                q_tok_cov = q_hits / float(len(q_info_tokens))
+                lex_gated = lex_raw * (q_tok_cov ** 0.85) if q_tok_cov > 0.0 else 0.0
+            else:
+                lex_gated = lex_raw
+
+            bi_contrib = 0.68 * bi_raw if bi_raw > 0.0 else 0.0
+            dense_contrib = 0.65 * dense_raw if dense_raw >= DENSE_COSINE_FLOOR else 0.0
+            primary = max(lex_gated, bi_contrib, dense_contrib)
+            secondary = 0.20 * (lex_gated + bi_contrib + dense_contrib - primary)
+            rrf_val = rrf_scores.get((itype, iid), 0.0)
+            rrf_bonus = 0.08 * min(1.0, rrf_val * 30.0)
+            base_score = primary + secondary + rrf_bonus
             if base_score <= 0.0:
                 continue
 
@@ -2342,8 +3180,8 @@ class MemoryStore:
             else:
                 final_score = base_score * (0.90 + 0.10 * conf) * 1.05
 
-            # Filter strictly by min_score BEFORE any hit update!
-            if final_score < float(min_score):
+            # Filter strictly by effective min_score BEFORE any hit/cooldown update!
+            if final_score < eff_min_score:
                 continue
 
             # Read-time <2ms freshness gate on every recall()
@@ -2370,6 +3208,15 @@ class MemoryStore:
                 if auto_inject or not include_stale:
                     continue
 
+            # Session Injection Cooldown check (suppresses repeat auto-injections for `cooldown_turns`)
+            in_cooldown = False
+            if sess_clean and cooldown_turns > 0:
+                last_t = sess_hist.get(iid)
+                if last_t is not None and 0 <= (eff_turn - last_t) <= int(cooldown_turns):
+                    in_cooldown = True
+                    if auto_inject:
+                        continue
+
             scored_items.append(
                 {
                     "id": iid,
@@ -2380,6 +3227,10 @@ class MemoryStore:
                     "score": round(final_score, 6),
                     "fts_score": round(fts_raw, 6),
                     "engram_score": round(eng_raw, 6),
+                    "bilingual_score": round(bi_raw, 6),
+                    "bilingual_concepts": bi_concepts,
+                    "dense_score": round(dense_raw, 6),
+                    "recently_shown": in_cooldown,
                     "trust_level": trust_lv,
                     "verified_by": ver_by,
                     "stale": stale,
@@ -2397,7 +3248,35 @@ class MemoryStore:
             )
 
         scored_items.sort(key=lambda x: (-x["score"], x["id"]))
-        top_results = scored_items[: int(limit)]
+
+        # MMR-style greedy diversity dedup (`max_pairwise_jaccard`, default 0.60)
+        j_cap = float(max_pairwise_jaccard)
+        top_results: list[dict[str, Any]] = []
+        selected_tok_sets: list[frozenset[str]] = []
+        for item in scored_items:
+            if len(top_results) >= eff_limit:
+                break
+            toks = _token_set_for_jaccard(item["text"])
+            if 0.0 < j_cap < 1.0 and toks:
+                if any(_jaccard_similarity(toks, prev) >= j_cap for prev in selected_tok_sets):
+                    continue
+            top_results.append(item)
+            selected_tok_sets.append(toks)
+
+        # Record injected items into per-session cooldown ring when auto_inject=True
+        if auto_inject and sess_clean and top_results:
+            with self._lock:
+                if len(self._session_inject_history) >= 256 and sess_key not in self._session_inject_history:
+                    oldest_k = next(iter(self._session_inject_history))
+                    self._session_inject_history.pop(oldest_k, None)
+                    self._session_turn_counter.pop(oldest_k, None)
+                hist = self._session_inject_history.setdefault(sess_key, {})
+                for item in top_results:
+                    hist[item["id"]] = eff_turn
+                if len(hist) > 128:
+                    # Keep most recent 96 entries per session
+                    keep = sorted(hist.items(), key=lambda kv: kv[1])[-96:]
+                    self._session_inject_history[sess_key] = dict(keep)
 
         if (
             facts_to_mark_stale
@@ -2652,7 +3531,7 @@ class MemoryStore:
 
             pbs = self._conn.execute(
                 """
-                SELECT id, helpful_count, harmful_count
+                SELECT id, helpful_count, harmful_count, consecutive_failures
                 FROM procedural_playbooks
                 WHERE namespace = ? AND status = 'active'
                 """,
@@ -2661,8 +3540,9 @@ class MemoryStore:
             for pb in pbs:
                 helpful = int(pb["helpful_count"])
                 harmful = int(pb["harmful_count"])
+                consec_fail = int(pb["consecutive_failures"])
                 total = helpful + harmful
-                if total >= 3 and (harmful / float(total)) > 0.4:
+                if consec_fail >= 2 or (harmful >= 2 and total > 0 and (harmful / float(total)) > 0.35):
                     pid = str(pb["id"])
                     self._conn.execute(
                         "UPDATE procedural_playbooks SET status = 'quarantined', updated_at = ? WHERE id = ?",
@@ -3029,6 +3909,7 @@ class MemoryStore:
             "rule_text": str(r["rule_text"]),
             "helpful_count": int(r["helpful_count"]),
             "harmful_count": int(r["harmful_count"]),
+            "consecutive_failures": int(r["consecutive_failures"]) if "consecutive_failures" in r.keys() else 0,
             "source_episode_ids": json.loads(r["source_episode_ids_json"] or "[]"),
             "git_anchor_sha": str(r["git_anchor_sha"]),
             "file_anchors": json.loads(r["file_anchors_json"] or "[]"),
@@ -3041,7 +3922,14 @@ class MemoryStore:
 
 
 __all__ = [
+    "ANTI_PARROT_HEADER",
+    "AUTO_INJECT_MAX_LIMIT",
+    "AUTO_INJECT_MIN_SCORE",
     "CODE_FACT_CATEGORIES",
+    "DEFAULT_COOLDOWN_TURNS",
+    "DEFAULT_MAX_PAIRWISE_JACCARD",
+    "MAX_ORACLE_GUARDRAIL_CHARS",
+    "MAX_SUPERSEDED_CLAIM_CHARS",
     "INELIGIBLE_PROMOTION_KINDS",
     "LocalMemoryAuth",
     "MemoryStore",

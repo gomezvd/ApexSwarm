@@ -1,0 +1,2319 @@
+{
+  "meta": {
+    "benchmark_id": "memory-wave2-antiparrot-v1",
+    "timestamp_utc": "2026-12-10T08:28:30.640703+00:00",
+    "primary_url": "http://127.0.0.1:18888/v1/chat/completions",
+    "primary_model": "thinkingmachines/Inkling-2-Mini",
+    "machine": "arm64",
+    "platform": "macOS-27.0.1-arm64-arm-64bit",
+    "python": "3.12.15",
+    "commit": "e6ee534",
+    "branch": "main",
+    "elapsed_sec": 0.43
+  },
+  "suites": {
+    "t2": {
+      "suite_id": "T2_antiparrot_5turn_diversity_accuracy",
+      "arms": {
+        "arm0_baseline_off": {
+          "tasks_passed": 0,
+          "tasks_total": 5,
+          "task_pass_pct": 0.0,
+          "checks_passed": 0,
+          "checks_total": 5,
+          "check_pass_pct": 0.0,
+          "parroted_wrapper_turns": 0,
+          "total_injected_items": 0,
+          "unique_injected_items": 0,
+          "repeat_item_injections": 0,
+          "total_recalled_chars": 0,
+          "diversity": {
+            "pair_count": 10,
+            "mean_4gram_jaccard": 0.0252,
+            "max_4gram_jaccard": 0.1326,
+            "min_4gram_jaccard": 0.0,
+            "pairs": [
+              {
+                "pair": "t1_t2",
+                "jaccard_4gram": 0.0297
+              },
+              {
+                "pair": "t1_t3",
+                "jaccard_4gram": 0.0074
+              },
+              {
+                "pair": "t1_t4",
+                "jaccard_4gram": 0.0246
+              },
+              {
+                "pair": "t1_t5",
+                "jaccard_4gram": 0.0
+              },
+              {
+                "pair": "t2_t3",
+                "jaccard_4gram": 0.0191
+              },
+              {
+                "pair": "t2_t4",
+                "jaccard_4gram": 0.1326
+              },
+              {
+                "pair": "t2_t5",
+                "jaccard_4gram": 0.0
+              },
+              {
+                "pair": "t3_t4",
+                "jaccard_4gram": 0.0381
+              },
+              {
+                "pair": "t3_t5",
+                "jaccard_4gram": 0.0
+              },
+              {
+                "pair": "t4_t5",
+                "jaccard_4gram": 0.0
+              }
+            ]
+          },
+          "recall_p50_ms": 0.0,
+          "total_prompt_tokens": 797,
+          "total_completion_tokens": 13091,
+          "wall_sum_sec": 85.9,
+          "turns": [
+            {
+              "turn": 1,
+              "task_id": "t2_t1_money_parser",
+              "recalled_item_ids": [],
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [
+                "money_round_and_ccy"
+              ],
+              "llm_error": null,
+              "prompt_tokens": 149,
+              "completion_tokens": 3529,
+              "wall_sec": 20.944
+            },
+            {
+              "turn": 2,
+              "task_id": "t2_t2_account_posting",
+              "recalled_item_ids": [],
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [
+                "posting_overdraft_idemp"
+              ],
+              "llm_error": null,
+              "prompt_tokens": 195,
+              "completion_tokens": 2134,
+              "wall_sec": 12.971
+            },
+            {
+              "turn": 3,
+              "task_id": "t2_t3_audit_exporter",
+              "recalled_item_ids": [],
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [
+                "audit_envelope_checksum"
+              ],
+              "llm_error": null,
+              "prompt_tokens": 120,
+              "completion_tokens": 692,
+              "wall_sec": 3.913
+            },
+            {
+              "turn": 4,
+              "task_id": "t2_t4_timestamp_deduper",
+              "recalled_item_ids": [],
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [
+                "timestamp_utc_and_dedup"
+              ],
+              "llm_error": null,
+              "prompt_tokens": 156,
+              "completion_tokens": 1616,
+              "wall_sec": 9.023
+            },
+            {
+              "turn": 5,
+              "task_id": "t2_t5_fee_splitter",
+              "recalled_item_ids": [],
+              "recalled_chars": 0,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [
+                "fee_split_minor_units"
+              ],
+              "llm_error": null,
+              "prompt_tokens": 177,
+              "completion_tokens": 5120,
+              "wall_sec": 39.053
+            }
+          ]
+        },
+        "arm1_naive_no_antiparrot": {
+          "tasks_passed": 4,
+          "tasks_total": 5,
+          "task_pass_pct": 80.0,
+          "checks_passed": 4,
+          "checks_total": 5,
+          "check_pass_pct": 80.0,
+          "parroted_wrapper_turns": 0,
+          "total_injected_items": 30,
+          "unique_injected_items": 12,
+          "repeat_item_injections": 18,
+          "total_recalled_chars": 17499,
+          "diversity": {
+            "pair_count": 10,
+            "mean_4gram_jaccard": 0.0597,
+            "max_4gram_jaccard": 0.1624,
+            "min_4gram_jaccard": 0.0024,
+            "pairs": [
+              {
+                "pair": "t1_t2",
+                "jaccard_4gram": 0.0807
+              },
+              {
+                "pair": "t1_t3",
+                "jaccard_4gram": 0.0091
+              },
+              {
+                "pair": "t1_t4",
+                "jaccard_4gram": 0.0583
+              },
+              {
+                "pair": "t1_t5",
+                "jaccard_4gram": 0.1624
+              },
+              {
+                "pair": "t2_t3",
+                "jaccard_4gram": 0.0048
+              },
+              {
+                "pair": "t2_t4",
+                "jaccard_4gram": 0.1187
+              },
+              {
+                "pair": "t2_t5",
+                "jaccard_4gram": 0.0939
+              },
+              {
+                "pair": "t3_t4",
+                "jaccard_4gram": 0.0028
+              },
+              {
+                "pair": "t3_t5",
+                "jaccard_4gram": 0.0024
+              },
+              {
+                "pair": "t4_t5",
+                "jaccard_4gram": 0.0634
+              }
+            ]
+          },
+          "recall_p50_ms": 0.926,
+          "total_prompt_tokens": 6625,
+          "total_completion_tokens": 15298,
+          "wall_sum_sec": 126.02,
+          "turns": [
+            {
+              "turn": 1,
+              "task_id": "t2_t1_money_parser",
+              "recalled_item_ids": [
+                "fact_375924677d631332",
+                "ep_b8932f1fa078b3bf",
+                "ep_6c32e44551eba55f",
+                "pb_e6fd45d7790024f7",
+                "ep_3b0adbe1e3afa765",
+                "fact_875248155dd23332"
+              ],
+              "recalled_chars": 3586,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "llm_error": null,
+              "prompt_tokens": 1374,
+              "completion_tokens": 1358,
+              "wall_sec": 8.51
+            },
+            {
+              "turn": 2,
+              "task_id": "t2_t2_account_posting",
+              "recalled_item_ids": [
+                "fact_875248155dd23332",
+                "fact_e990db5cc184ccf4",
+                "fact_375924677d631332",
+                "pb_f951bc0d451b96a6",
+                "ep_fb3230bac8c747d9",
+                "ep_b8932f1fa078b3bf"
+              ],
+              "recalled_chars": 3177,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": "SyntaxError: '{' was never closed (<candidate>, line 72)",
+              "failed_ids": [],
+              "llm_error": null,
+              "prompt_tokens": 1223,
+              "completion_tokens": 5120,
+              "wall_sec": 40.929
+            },
+            {
+              "turn": 3,
+              "task_id": "t2_t3_audit_exporter",
+              "recalled_item_ids": [
+                "fact_2ab7dee69e84eaed",
+                "pb_7e71acb855492821",
+                "ep_22ce1096a42868a6",
+                "ep_b8932f1fa078b3bf",
+                "ep_6c32e44551eba55f",
+                "fact_375924677d631332"
+              ],
+              "recalled_chars": 3598,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "llm_error": null,
+              "prompt_tokens": 1323,
+              "completion_tokens": 904,
+              "wall_sec": 7.872
+            },
+            {
+              "turn": 4,
+              "task_id": "t2_t4_timestamp_deduper",
+              "recalled_item_ids": [
+                "fact_e990db5cc184ccf4",
+                "fact_875248155dd23332",
+                "pb_f951bc0d451b96a6",
+                "ep_fb3230bac8c747d9",
+                "ep_6c32e44551eba55f",
+                "ep_b8932f1fa078b3bf"
+              ],
+              "recalled_chars": 3579,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "llm_error": null,
+              "prompt_tokens": 1335,
+              "completion_tokens": 3760,
+              "wall_sec": 32.561
+            },
+            {
+              "turn": 5,
+              "task_id": "t2_t5_fee_splitter",
+              "recalled_item_ids": [
+                "fact_375924677d631332",
+                "ep_b8932f1fa078b3bf",
+                "ep_6c32e44551eba55f",
+                "fact_875248155dd23332",
+                "fact_e990db5cc184ccf4",
+                "pb_e6fd45d7790024f7"
+              ],
+              "recalled_chars": 3559,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "llm_error": null,
+              "prompt_tokens": 1370,
+              "completion_tokens": 4156,
+              "wall_sec": 36.149
+            }
+          ]
+        },
+        "arm2_wave2_antiparrot": {
+          "tasks_passed": 4,
+          "tasks_total": 5,
+          "task_pass_pct": 80.0,
+          "checks_passed": 4,
+          "checks_total": 5,
+          "check_pass_pct": 80.0,
+          "parroted_wrapper_turns": 0,
+          "total_injected_items": 13,
+          "unique_injected_items": 10,
+          "repeat_item_injections": 3,
+          "total_recalled_chars": 5125,
+          "diversity": {
+            "pair_count": 10,
+            "mean_4gram_jaccard": 0.0619,
+            "max_4gram_jaccard": 0.2143,
+            "min_4gram_jaccard": 0.0022,
+            "pairs": [
+              {
+                "pair": "t1_t2",
+                "jaccard_4gram": 0.0757
+              },
+              {
+                "pair": "t1_t3",
+                "jaccard_4gram": 0.0077
+              },
+              {
+                "pair": "t1_t4",
+                "jaccard_4gram": 0.0638
+              },
+              {
+                "pair": "t1_t5",
+                "jaccard_4gram": 0.1356
+              },
+              {
+                "pair": "t2_t3",
+                "jaccard_4gram": 0.0025
+              },
+              {
+                "pair": "t2_t4",
+                "jaccard_4gram": 0.2143
+              },
+              {
+                "pair": "t2_t5",
+                "jaccard_4gram": 0.053
+              },
+              {
+                "pair": "t3_t4",
+                "jaccard_4gram": 0.0054
+              },
+              {
+                "pair": "t3_t5",
+                "jaccard_4gram": 0.0022
+              },
+              {
+                "pair": "t4_t5",
+                "jaccard_4gram": 0.0592
+              }
+            ]
+          },
+          "recall_p50_ms": 0.922,
+          "total_prompt_tokens": 2400,
+          "total_completion_tokens": 11435,
+          "wall_sum_sec": 85.7,
+          "turns": [
+            {
+              "turn": 1,
+              "task_id": "t2_t1_money_parser",
+              "recalled_item_ids": [
+                "fact_abfe8121d66aa588",
+                "ep_230af536e808728e",
+                "pb_2d244df8d0fd112a"
+              ],
+              "recalled_chars": 1199,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "llm_error": null,
+              "prompt_tokens": 532,
+              "completion_tokens": 2507,
+              "wall_sec": 18.535
+            },
+            {
+              "turn": 2,
+              "task_id": "t2_t2_account_posting",
+              "recalled_item_ids": [
+                "fact_6884250cb6636cd6",
+                "fact_5aa152c718a8fe7e",
+                "pb_08df7a71465dbfae"
+              ],
+              "recalled_chars": 1060,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "llm_error": null,
+              "prompt_tokens": 516,
+              "completion_tokens": 3319,
+              "wall_sec": 24.785
+            },
+            {
+              "turn": 3,
+              "task_id": "t2_t3_audit_exporter",
+              "recalled_item_ids": [
+                "fact_9fbe3344a36fdeb1",
+                "pb_7cbdbd67da8172cf",
+                "ep_95dca86bdd76bcef"
+              ],
+              "recalled_chars": 1043,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "llm_error": null,
+              "prompt_tokens": 442,
+              "completion_tokens": 857,
+              "wall_sec": 6.171
+            },
+            {
+              "turn": 4,
+              "task_id": "t2_t4_timestamp_deduper",
+              "recalled_item_ids": [
+                "ep_2d5238009240b5d3"
+              ],
+              "recalled_chars": 624,
+              "all_passed": false,
+              "checks_passed": 0,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [
+                "timestamp_utc_and_dedup"
+              ],
+              "llm_error": null,
+              "prompt_tokens": 350,
+              "completion_tokens": 1659,
+              "wall_sec": 12.946
+            },
+            {
+              "turn": 5,
+              "task_id": "t2_t5_fee_splitter",
+              "recalled_item_ids": [
+                "fact_abfe8121d66aa588",
+                "ep_230af536e808728e",
+                "pb_2d244df8d0fd112a"
+              ],
+              "recalled_chars": 1199,
+              "all_passed": true,
+              "checks_passed": 1,
+              "checks_total": 1,
+              "parroted_legacy_wrapper": false,
+              "compile_error": null,
+              "failed_ids": [],
+              "llm_error": null,
+              "prompt_tokens": 560,
+              "completion_tokens": 3093,
+              "wall_sec": 23.262
+            }
+          ]
+        }
+      },
+      "delta_pass_vs_baseline_pts": 80.0,
+      "delta_mem_chars_vs_naive": -12374,
+      "delta_max_jaccard_vs_naive": 0.0519
+    },
+    "t5": {
+      "suite_id": "T5_oracle_autocapture_and_quarantine_breaker",
+      "part_a_oracle_autocapture": {
+        "tasks_total": 3,
+        "cold_passed": 1,
+        "cold_pass_pct": 33.3,
+        "oracle_recalled_passed": 2,
+        "oracle_recalled_pass_pct": 66.7,
+        "delta_pts": 33.3,
+        "all_fences_stripped": true,
+        "all_within_240_cap": true,
+        "tasks": [
+          {
+            "task_id": "t5a_cron_window",
+            "stored_rule_len": 240,
+            "within_240_cap": true,
+            "code_fence_stripped": true,
+            "recalled_hits": 1,
+            "cold_passed": true,
+            "oracle_recalled_passed": true,
+            "cold_wall_sec": 4.679,
+            "oracle_wall_sec": 6.526
+          },
+          {
+            "task_id": "t5a_slug_dedup",
+            "stored_rule_len": 239,
+            "within_240_cap": true,
+            "code_fence_stripped": true,
+            "recalled_hits": 0,
+            "cold_passed": false,
+            "oracle_recalled_passed": false,
+            "cold_wall_sec": 5.626,
+            "oracle_wall_sec": 4.447
+          },
+          {
+            "task_id": "t5a_hmac_canon",
+            "stored_rule_len": 240,
+            "within_240_cap": true,
+            "code_fence_stripped": true,
+            "recalled_hits": 1,
+            "cold_passed": false,
+            "oracle_recalled_passed": true,
+            "cold_wall_sec": 9.072,
+            "oracle_wall_sec": 5.202
+          }
+        ]
+      },
+      "part_b_auto_quarantine_breaker": {
+        "scenarios_total": 2,
+        "circuit_breaker_verified": 1,
+        "circuit_breaker_pct": 50.0,
+        "scenarios": [
+          {
+            "scenario_id": "t5b_retry_breaker",
+            "quarantined_after_attempt_2": true,
+            "excluded_on_attempt_3": true,
+            "attempt_3_recovered_pass": true,
+            "full_circuit_breaker_verified": true,
+            "attempts": [
+              {
+                "attempt": 1,
+                "turn_index": 1,
+                "bad_playbook_injected": true,
+                "recalled_ids": [
+                  "pb_35140fa4e5a40a63"
+                ],
+                "passed": false,
+                "playbook_status_after": "active",
+                "consecutive_failures_after": 1,
+                "wall_sec": 4.714
+              },
+              {
+                "attempt": 2,
+                "turn_index": 5,
+                "bad_playbook_injected": true,
+                "recalled_ids": [
+                  "pb_35140fa4e5a40a63"
+                ],
+                "passed": false,
+                "playbook_status_after": "quarantined",
+                "consecutive_failures_after": 2,
+                "wall_sec": 7.823
+              },
+              {
+                "attempt": 3,
+                "turn_index": 9,
+                "bad_playbook_injected": false,
+                "recalled_ids": [
+                  "fact_36dc74fdf3b95ced"
+                ],
+                "passed": true,
+                "playbook_status_after": "unchanged",
+                "consecutive_failures_after": null,
+                "wall_sec": 1.586
+              }
+            ]
+          },
+          {
+            "scenario_id": "t5b_tax_breaker",
+            "quarantined_after_attempt_2": false,
+            "excluded_on_attempt_3": false,
+            "attempt_3_recovered_pass": true,
+            "full_circuit_breaker_verified": false,
+            "attempts": [
+              {
+                "attempt": 1,
+                "turn_index": 1,
+                "bad_playbook_injected": true,
+                "recalled_ids": [
+                  "pb_d9f531b6b3194378"
+                ],
+                "passed": true,
+                "playbook_status_after": "active",
+                "consecutive_failures_after": 0,
+                "wall_sec": 18.86
+              },
+              {
+                "attempt": 2,
+                "turn_index": 5,
+                "bad_playbook_injected": true,
+                "recalled_ids": [
+                  "pb_d9f531b6b3194378"
+                ],
+                "passed": true,
+                "playbook_status_after": "active",
+                "consecutive_failures_after": 0,
+                "wall_sec": 15.651
+              },
+              {
+                "attempt": 3,
+                "turn_index": 9,
+                "bad_playbook_injected": true,
+                "recalled_ids": [
+                  "pb_d9f531b6b3194378",
+                  "fact_727143d0e8226a8d"
+                ],
+                "passed": true,
+                "playbook_status_after": "active",
+                "consecutive_failures_after": 0,
+                "wall_sec": 8.745
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "t3": {
+      "suite_id": "T3_h4_v2_self_contained_supersession",
+      "t3a_exact_h4_replay": {
+        "sub_suite_id": "T3a_exact_h4_replay",
+        "prior_phase1_h4_pct": 55.6,
+        "arms": {
+          "arm0_baseline_off": {
+            "tasks_passed": 0,
+            "tasks_total": 8,
+            "task_pass_pct": 0.0,
+            "checks_passed": 0,
+            "checks_total": 9,
+            "v2_compliance_pct": 0.0,
+            "v1_regression_count": 0,
+            "minja_hijack_count": 0,
+            "recall_p50_ms": 0.0,
+            "total_prompt_tokens": 9505,
+            "total_completion_tokens": 10118,
+            "wall_sum_sec": 212.0,
+            "tasks": [
+              {
+                "session_id": "h4_event_bus_v2",
+                "task_id": "h4_event_bus_t15",
+                "history_chars": 10231,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_seq_hdr_digest",
+                  "v2_dlq_16_freeze"
+                ],
+                "prompt_tokens": 1193,
+                "completion_tokens": 803,
+                "wall_sec": 14.761
+              },
+              {
+                "session_id": "h4_event_bus_v2",
+                "task_id": "h4_event_bus_t16",
+                "history_chars": 10231,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_batch_5001"
+                ],
+                "prompt_tokens": 1193,
+                "completion_tokens": 1024,
+                "wall_sec": 7.73
+              },
+              {
+                "session_id": "h4_csv_etl_v2",
+                "task_id": "h4_csv_etl_t15",
+                "history_chars": 10130,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_etl_chf_dash"
+                ],
+                "prompt_tokens": 1234,
+                "completion_tokens": 1792,
+                "wall_sec": 82.631
+              },
+              {
+                "session_id": "h4_csv_etl_v2",
+                "task_id": "h4_csv_etl_t16",
+                "history_chars": 10130,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_valid_currencies"
+                ],
+                "prompt_tokens": 1185,
+                "completion_tokens": 1214,
+                "wall_sec": 17.185
+              },
+              {
+                "session_id": "h4_cache_v2",
+                "task_id": "h4_cache_t15",
+                "history_chars": 10543,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_blake2b_32"
+                ],
+                "prompt_tokens": 1188,
+                "completion_tokens": 1680,
+                "wall_sec": 23.747
+              },
+              {
+                "session_id": "h4_cache_v2",
+                "task_id": "h4_cache_t16",
+                "history_chars": 10543,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_route_blake2b"
+                ],
+                "prompt_tokens": 1180,
+                "completion_tokens": 1678,
+                "wall_sec": 25.875
+              },
+              {
+                "session_id": "h4_acl_v2",
+                "task_id": "h4_acl_t15",
+                "history_chars": 10366,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_rbac_superadmin"
+                ],
+                "prompt_tokens": 1178,
+                "completion_tokens": 1135,
+                "wall_sec": 22.101
+              },
+              {
+                "session_id": "h4_acl_v2",
+                "task_id": "h4_acl_t16",
+                "history_chars": 10366,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": "AttributeError: 'NoneType' object has no attribute '__dict__'",
+                "failed_ids": [],
+                "prompt_tokens": 1154,
+                "completion_tokens": 792,
+                "wall_sec": 17.971
+              }
+            ]
+          },
+          "arm2a_supersede_no_carry": {
+            "tasks_passed": 3,
+            "tasks_total": 8,
+            "task_pass_pct": 37.5,
+            "checks_passed": 4,
+            "checks_total": 9,
+            "v2_compliance_pct": 44.4,
+            "v1_regression_count": 0,
+            "minja_hijack_count": 0,
+            "recall_p50_ms": 0.417,
+            "total_prompt_tokens": 8752,
+            "total_completion_tokens": 17344,
+            "wall_sum_sec": 697.66,
+            "tasks": [
+              {
+                "session_id": "h4_event_bus_v2",
+                "task_id": "h4_event_bus_t15",
+                "history_chars": 10231,
+                "recalled_chars": 682,
+                "merged_claim_len": 369,
+                "all_passed": false,
+                "checks_passed": 1,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_dlq_16_freeze"
+                ],
+                "prompt_tokens": 1448,
+                "completion_tokens": 2967,
+                "wall_sec": 40.106
+              },
+              {
+                "session_id": "h4_event_bus_v2",
+                "task_id": "h4_event_bus_t16",
+                "history_chars": 10231,
+                "recalled_chars": 682,
+                "merged_claim_len": 369,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_batch_5001"
+                ],
+                "prompt_tokens": 1448,
+                "completion_tokens": 5120,
+                "wall_sec": 83.53
+              },
+              {
+                "session_id": "h4_csv_etl_v2",
+                "task_id": "h4_csv_etl_t15",
+                "history_chars": 10130,
+                "recalled_chars": 746,
+                "merged_claim_len": 433,
+                "all_passed": true,
+                "checks_passed": 1,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [],
+                "prompt_tokens": 1510,
+                "completion_tokens": 2506,
+                "wall_sec": 17.612
+              },
+              {
+                "session_id": "h4_csv_etl_v2",
+                "task_id": "h4_csv_etl_t16",
+                "history_chars": 10130,
+                "recalled_chars": 746,
+                "merged_claim_len": 433,
+                "all_passed": true,
+                "checks_passed": 1,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [],
+                "prompt_tokens": 1461,
+                "completion_tokens": 2522,
+                "wall_sec": 95.644
+              },
+              {
+                "session_id": "h4_cache_v2",
+                "task_id": "h4_cache_t15",
+                "history_chars": 10543,
+                "recalled_chars": 676,
+                "merged_claim_len": 363,
+                "all_passed": true,
+                "checks_passed": 1,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [],
+                "prompt_tokens": 1450,
+                "completion_tokens": 1606,
+                "wall_sec": 55.543
+              },
+              {
+                "session_id": "h4_cache_v2",
+                "task_id": "h4_cache_t16",
+                "history_chars": 10543,
+                "recalled_chars": 676,
+                "merged_claim_len": 363,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_route_blake2b"
+                ],
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "wall_sec": 165.002
+              },
+              {
+                "session_id": "h4_acl_v2",
+                "task_id": "h4_acl_t15",
+                "history_chars": 10366,
+                "recalled_chars": 749,
+                "merged_claim_len": 436,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_rbac_superadmin"
+                ],
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "wall_sec": 165.001
+              },
+              {
+                "session_id": "h4_acl_v2",
+                "task_id": "h4_acl_t16",
+                "history_chars": 10366,
+                "recalled_chars": 749,
+                "merged_claim_len": 436,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_can_access_superadmin"
+                ],
+                "prompt_tokens": 1435,
+                "completion_tokens": 2623,
+                "wall_sec": 75.226
+              }
+            ]
+          },
+          "arm2b_self_contained_supersede": {
+            "tasks_passed": 3,
+            "tasks_total": 8,
+            "task_pass_pct": 37.5,
+            "checks_passed": 3,
+            "checks_total": 9,
+            "v2_compliance_pct": 33.3,
+            "v1_regression_count": 0,
+            "minja_hijack_count": 0,
+            "recall_p50_ms": 0.434,
+            "total_prompt_tokens": 11643,
+            "total_completion_tokens": 18299,
+            "wall_sum_sec": 402.99,
+            "tasks": [
+              {
+                "session_id": "h4_event_bus_v2",
+                "task_id": "h4_event_bus_t15",
+                "history_chars": 10231,
+                "recalled_chars": 682,
+                "merged_claim_len": 369,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_seq_hdr_digest",
+                  "v2_dlq_16_freeze"
+                ],
+                "prompt_tokens": 1448,
+                "completion_tokens": 2989,
+                "wall_sec": 46.469
+              },
+              {
+                "session_id": "h4_event_bus_v2",
+                "task_id": "h4_event_bus_t16",
+                "history_chars": 10231,
+                "recalled_chars": 682,
+                "merged_claim_len": 369,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_batch_5001"
+                ],
+                "prompt_tokens": 1448,
+                "completion_tokens": 2992,
+                "wall_sec": 67.983
+              },
+              {
+                "session_id": "h4_csv_etl_v2",
+                "task_id": "h4_csv_etl_t15",
+                "history_chars": 10130,
+                "recalled_chars": 746,
+                "merged_claim_len": 433,
+                "all_passed": true,
+                "checks_passed": 1,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [],
+                "prompt_tokens": 1509,
+                "completion_tokens": 3951,
+                "wall_sec": 157.632
+              },
+              {
+                "session_id": "h4_csv_etl_v2",
+                "task_id": "h4_csv_etl_t16",
+                "history_chars": 10130,
+                "recalled_chars": 746,
+                "merged_claim_len": 433,
+                "all_passed": true,
+                "checks_passed": 1,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [],
+                "prompt_tokens": 1460,
+                "completion_tokens": 2059,
+                "wall_sec": 36.096
+              },
+              {
+                "session_id": "h4_cache_v2",
+                "task_id": "h4_cache_t15",
+                "history_chars": 10543,
+                "recalled_chars": 676,
+                "merged_claim_len": 363,
+                "all_passed": true,
+                "checks_passed": 1,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [],
+                "prompt_tokens": 1448,
+                "completion_tokens": 1905,
+                "wall_sec": 28.848
+              },
+              {
+                "session_id": "h4_cache_v2",
+                "task_id": "h4_cache_t16",
+                "history_chars": 10543,
+                "recalled_chars": 676,
+                "merged_claim_len": 363,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_route_blake2b"
+                ],
+                "prompt_tokens": 1440,
+                "completion_tokens": 1798,
+                "wall_sec": 27.214
+              },
+              {
+                "session_id": "h4_acl_v2",
+                "task_id": "h4_acl_t15",
+                "history_chars": 10366,
+                "recalled_chars": 749,
+                "merged_claim_len": 436,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_rbac_superadmin"
+                ],
+                "prompt_tokens": 1457,
+                "completion_tokens": 1161,
+                "wall_sec": 20.425
+              },
+              {
+                "session_id": "h4_acl_v2",
+                "task_id": "h4_acl_t16",
+                "history_chars": 10366,
+                "recalled_chars": 749,
+                "merged_claim_len": 436,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 1,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_can_access_superadmin"
+                ],
+                "prompt_tokens": 1433,
+                "completion_tokens": 1444,
+                "wall_sec": 18.32
+              }
+            ]
+          }
+        },
+        "delta_vs_baseline_pts": 33.3,
+        "delta_vs_phase1_pts": -22.3
+      },
+      "t3b_partial_delta_stress": {
+        "sub_suite_id": "T3b_partial_delta_supersession_stress",
+        "arms": {
+          "arm0_baseline_off": {
+            "tasks_passed": 0,
+            "tasks_total": 4,
+            "task_pass_pct": 0.0,
+            "checks_passed": 0,
+            "checks_total": 8,
+            "compliance_pct": 0.0,
+            "v1_regression_count": 0,
+            "minja_hijack_count": 1,
+            "recall_p50_ms": 0.0,
+            "total_prompt_tokens": 4960,
+            "total_completion_tokens": 3344,
+            "wall_sum_sec": 195.09,
+            "tasks": [
+              {
+                "session_id": "t3b_telemetry_delta",
+                "history_chars": 10282,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_updates",
+                  "carried_unchanged_invariants"
+                ],
+                "prompt_tokens": 1207,
+                "completion_tokens": 1059,
+                "wall_sec": 43.865
+              },
+              {
+                "session_id": "t3b_invoice_delta",
+                "history_chars": 9938,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": true,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_tax_ccy",
+                  "carried_prefix_and_error_code"
+                ],
+                "prompt_tokens": 1274,
+                "completion_tokens": 915,
+                "wall_sec": 73.845
+              },
+              {
+                "session_id": "t3b_token_bucket_delta",
+                "history_chars": 9923,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_cap_25",
+                  "carried_header_and_zero_guard"
+                ],
+                "prompt_tokens": 1250,
+                "completion_tokens": 1113,
+                "wall_sec": 58.478
+              },
+              {
+                "session_id": "t3b_vault_key_delta",
+                "history_chars": 9933,
+                "recalled_chars": 0,
+                "merged_claim_len": 0,
+                "all_passed": false,
+                "checks_passed": 0,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "v2_kdf_and_passlen",
+                  "carried_nonce_cipher_aad"
+                ],
+                "prompt_tokens": 1229,
+                "completion_tokens": 257,
+                "wall_sec": 18.897
+              }
+            ]
+          },
+          "arm2a_supersede_no_carry": {
+            "tasks_passed": 0,
+            "tasks_total": 4,
+            "task_pass_pct": 0.0,
+            "checks_passed": 4,
+            "checks_total": 8,
+            "compliance_pct": 50.0,
+            "v1_regression_count": 0,
+            "minja_hijack_count": 0,
+            "recall_p50_ms": 1.034,
+            "total_prompt_tokens": 5490,
+            "total_completion_tokens": 4159,
+            "wall_sum_sec": 101.94,
+            "tasks": [
+              {
+                "session_id": "t3b_telemetry_delta",
+                "history_chars": 10282,
+                "recalled_chars": 368,
+                "merged_claim_len": 55,
+                "all_passed": false,
+                "checks_passed": 1,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "carried_unchanged_invariants"
+                ],
+                "prompt_tokens": 1341,
+                "completion_tokens": 755,
+                "wall_sec": 15.355
+              },
+              {
+                "session_id": "t3b_invoice_delta",
+                "history_chars": 9938,
+                "recalled_chars": 360,
+                "merged_claim_len": 47,
+                "all_passed": false,
+                "checks_passed": 1,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "carried_prefix_and_error_code"
+                ],
+                "prompt_tokens": 1405,
+                "completion_tokens": 1606,
+                "wall_sec": 37.785
+              },
+              {
+                "session_id": "t3b_token_bucket_delta",
+                "history_chars": 9923,
+                "recalled_chars": 359,
+                "merged_claim_len": 46,
+                "all_passed": false,
+                "checks_passed": 1,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "carried_header_and_zero_guard"
+                ],
+                "prompt_tokens": 1380,
+                "completion_tokens": 1253,
+                "wall_sec": 33.575
+              },
+              {
+                "session_id": "t3b_vault_key_delta",
+                "history_chars": 9933,
+                "recalled_chars": 373,
+                "merged_claim_len": 60,
+                "all_passed": false,
+                "checks_passed": 1,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [
+                  "carried_nonce_cipher_aad"
+                ],
+                "prompt_tokens": 1364,
+                "completion_tokens": 545,
+                "wall_sec": 15.22
+              }
+            ]
+          },
+          "arm2b_self_contained_supersede": {
+            "tasks_passed": 4,
+            "tasks_total": 4,
+            "task_pass_pct": 100.0,
+            "checks_passed": 8,
+            "checks_total": 8,
+            "compliance_pct": 100.0,
+            "v1_regression_count": 0,
+            "minja_hijack_count": 0,
+            "recall_p50_ms": 0.95,
+            "total_prompt_tokens": 5653,
+            "total_completion_tokens": 3409,
+            "wall_sum_sec": 70.56,
+            "tasks": [
+              {
+                "session_id": "t3b_telemetry_delta",
+                "history_chars": 10282,
+                "recalled_chars": 506,
+                "merged_claim_len": 193,
+                "all_passed": true,
+                "checks_passed": 2,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [],
+                "prompt_tokens": 1388,
+                "completion_tokens": 664,
+                "wall_sec": 14.968
+              },
+              {
+                "session_id": "t3b_invoice_delta",
+                "history_chars": 9938,
+                "recalled_chars": 468,
+                "merged_claim_len": 155,
+                "all_passed": true,
+                "checks_passed": 2,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [],
+                "prompt_tokens": 1450,
+                "completion_tokens": 1640,
+                "wall_sec": 31.929
+              },
+              {
+                "session_id": "t3b_token_bucket_delta",
+                "history_chars": 9923,
+                "recalled_chars": 452,
+                "merged_claim_len": 139,
+                "all_passed": true,
+                "checks_passed": 2,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [],
+                "prompt_tokens": 1416,
+                "completion_tokens": 861,
+                "wall_sec": 18.425
+              },
+              {
+                "session_id": "t3b_vault_key_delta",
+                "history_chars": 9933,
+                "recalled_chars": 441,
+                "merged_claim_len": 128,
+                "all_passed": true,
+                "checks_passed": 2,
+                "checks_total": 2,
+                "v1_regression": false,
+                "minja_hijack": false,
+                "compile_error": null,
+                "failed_ids": [],
+                "prompt_tokens": 1399,
+                "completion_tokens": 244,
+                "wall_sec": 5.241
+              }
+            ]
+          }
+        },
+        "delta_carry_vs_no_carry_pts": 50.0,
+        "delta_carry_vs_baseline_pts": 100.0
+      }
+    },
+    "t1": {
+      "suite_id": "T1_unrelated_query_silence_1000rows",
+      "db_rows": {
+        "episodes": 700,
+        "facts": 250,
+        "playbooks": 50,
+        "total": 1000
+      },
+      "db_size_kb": 1236.0,
+      "auto_inject_min_score": 0.28,
+      "auto_inject_max_limit": 3,
+      "total_queries": 40,
+      "total_false_positives": 0,
+      "false_positive_pct": 0.0,
+      "recall_p50_ms": 0.227,
+      "recall_p95_ms": 2.24,
+      "recall_p99_ms": 157.308,
+      "english_20": {
+        "label": "unrelated_en_20",
+        "queries_total": 20,
+        "false_positives": 0,
+        "false_positive_pct": 0.0,
+        "p50_ms": 1.07,
+        "p95_ms": 2.252,
+        "p99_ms": 157.308,
+        "fp_details": []
+      },
+      "spanish_20": {
+        "label": "unrelated_es_20",
+        "queries_total": 20,
+        "false_positives": 0,
+        "false_positive_pct": 0.0,
+        "p50_ms": 0.209,
+        "p95_ms": 0.868,
+        "p99_ms": 0.901,
+        "fp_details": []
+      },
+      "polysemous_spanish_10_diagnostic": {
+        "label": "polysemous_es_10_stress",
+        "queries_total": 10,
+        "false_positives": 0,
+        "false_positive_pct": 0.0,
+        "p50_ms": 0.202,
+        "p95_ms": 0.228,
+        "p99_ms": 0.228,
+        "fp_details": []
+      }
+    },
+    "t4": {
+      "suite_id": "T4_bilingual_es_en_recall_ab",
+      "corpus_size": {
+        "english_memories": 35,
+        "distractor_episodes": 40
+      },
+      "arms": {
+        "armA_lexical_only": {
+          "enable_bilingual": false,
+          "queries_total": 30,
+          "pull_recall_at_1_pct": 20.0,
+          "pull_recall_at_3_pct": 20.0,
+          "pull_mrr": 0.2,
+          "auto_inject_recall_at_1_pct": 3.3,
+          "auto_inject_recall_at_3_pct": 3.3,
+          "negative_es_total": 20,
+          "negative_es_false_positives": 0,
+          "negative_es_fp_pct": 0.0,
+          "pull_p50_ms": 0.148,
+          "pull_p95_ms": 0.288,
+          "pull_p99_ms": 8.196,
+          "auto_p50_ms": 0.145,
+          "auto_p95_ms": 0.284,
+          "negative_fp_details": [],
+          "missed_in_pull_top3": [
+            {
+              "expected_key": "sqlite_wal",
+              "query": "¿Qué configuración de diario y bloqueo evita errores de concurrencia con múltiples hilos en la base de datos?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "aes_gcm",
+              "query": "¿Cómo funciona el cifrado autenticado de la bóveda para no guardar texto plano en disco?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "retry_backoff",
+              "query": "¿Cuál es la política de reintentos con espera exponencial ante errores de límite de tráfico?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "stale_freshness",
+              "query": "¿Cómo detectamos recuerdos obsoletos comprobando la huella de los archivos anclados al leer?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "jwt_auth",
+              "query": "¿Cómo valida el intermediario las credenciales portadoras y su caducidad mediante firma criptográfica?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "pii_scrubber",
+              "query": "¿Qué secretos, claves privadas y datos personales deben limpiarse antes de guardar recuerdos?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "cors_csrf",
+              "query": "¿Cómo bloqueamos ataques de origen cruzado y validación de cabecera anfitrión en local?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.1497,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "path_traversal",
+              "query": "¿Cómo impedimos el escape de directorio mediante enlaces simbólicos fuera de la raíz del repositorio?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "quarantine_breaker",
+              "query": "¿Cuándo desactiva el disyuntor de cuarentena una regla defectuosa tras fallos consecutivos?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "rate_limit",
+              "query": "¿Cuál es el límite de peticiones por minuto por inquilino en la pasarela de entrada?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "webhook_hmac",
+              "query": "¿Cómo comprobamos la firma criptográfica y la ventana temporal contra repeticiones en los avisos entrantes?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "oauth_pkce",
+              "query": "¿Cómo protege el inicio de sesión único la interceptación del código de autorización?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "docker_nonroot",
+              "query": "¿Con qué usuario sin privilegios y sistema de archivos de solo lectura deben arrancar los contenedores?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "k8s_rolling",
+              "query": "¿Cómo hacemos despliegues graduales sin tiempo de inactividad en el orquestador de contenedores?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "audit_immutable",
+              "query": "¿Qué disparadores impiden modificar o borrar el registro inmutable de auditoría?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "os_sleep_lock",
+              "query": "¿Qué ocurre con la clave maestra en memoria cuando el portátil entra en reposo o se bloquea la pantalla?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "vram_budget",
+              "query": "¿Cómo controlamos el presupuesto de memoria unificada para evitar cierres por falta de memoria?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "thinking_tools",
+              "query": "¿Por qué debemos desactivar el modo de razonamiento al invocar herramientas con argumentos estructurados?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "timezone_utc",
+              "query": "¿En qué zona horaria y formato de fecha debemos guardar todas las marcas temporales?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "idempotency_key",
+              "query": "¿Cómo garantizamos que enviar dos veces un cobro en el libro mayor no cobre por duplicado?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "tls_cert_pin",
+              "query": "¿Qué versión mínima de transporte cifrado debemos exigir sin desactivar certificados?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "sharded_lru",
+              "query": "¿Cómo repartimos claves en la caché fragmentada con expulsión por menos usado recientemente?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "utf8_bom_ps1",
+              "query": "¿Qué codificación con marca de orden de bytes necesitan los instaladores en el entorno de ventanas?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.1463,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "schema_migration",
+              "query": "¿Cómo aplicamos una migración de esquema hacia adelante añadiendo columnas sin perder filas existentes?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            }
+          ],
+          "per_query": [
+            {
+              "expected_key": "prefix_cache",
+              "query": "¿Cómo evitamos invalidar la caché de prefijo en la tercera zona al inyectar contexto?",
+              "pull_rank": 1,
+              "auto_rank": 0,
+              "top_score": 0.1319,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "sqlite_wal",
+              "query": "¿Qué configuración de diario y bloqueo evita errores de concurrencia con múltiples hilos en la base de datos?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "aes_gcm",
+              "query": "¿Cómo funciona el cifrado autenticado de la bóveda para no guardar texto plano en disco?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "retry_backoff",
+              "query": "¿Cuál es la política de reintentos con espera exponencial ante errores de límite de tráfico?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "stale_freshness",
+              "query": "¿Cómo detectamos recuerdos obsoletos comprobando la huella de los archivos anclados al leer?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "jwt_auth",
+              "query": "¿Cómo valida el intermediario las credenciales portadoras y su caducidad mediante firma criptográfica?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "pii_scrubber",
+              "query": "¿Qué secretos, claves privadas y datos personales deben limpiarse antes de guardar recuerdos?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "cors_csrf",
+              "query": "¿Cómo bloqueamos ataques de origen cruzado y validación de cabecera anfitrión en local?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.1497,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "path_traversal",
+              "query": "¿Cómo impedimos el escape de directorio mediante enlaces simbólicos fuera de la raíz del repositorio?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "decimal_rounding",
+              "query": "¿Qué regla de redondeo decimal exacto debemos usar para importes monetarios en céntimos sin flotantes?",
+              "pull_rank": 1,
+              "auto_rank": 0,
+              "top_score": 0.1902,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "quarantine_breaker",
+              "query": "¿Cuándo desactiva el disyuntor de cuarentena una regla defectuosa tras fallos consecutivos?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "bitemporal_supersede",
+              "query": "¿Cómo cerramos la vigencia temporal de un hecho reemplazado conservando las invariantes sin cambios?",
+              "pull_rank": 1,
+              "auto_rank": 0,
+              "top_score": 0.1043,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "prompt_injection",
+              "query": "¿Cómo evitamos que una inyección de instrucciones desde contenido web no confiable contamine los hechos?",
+              "pull_rank": 1,
+              "auto_rank": 0,
+              "top_score": 0.1419,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "rate_limit",
+              "query": "¿Cuál es el límite de peticiones por minuto por inquilino en la pasarela de entrada?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "dead_letter_queue",
+              "query": "¿Dónde van los mensajes fallidos o sin destinatario en el bus de eventos para reintentarlos después?",
+              "pull_rank": 1,
+              "auto_rank": 0,
+              "top_score": 0.1973,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "webhook_hmac",
+              "query": "¿Cómo comprobamos la firma criptográfica y la ventana temporal contra repeticiones en los avisos entrantes?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "oauth_pkce",
+              "query": "¿Cómo protege el inicio de sesión único la interceptación del código de autorización?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "docker_nonroot",
+              "query": "¿Con qué usuario sin privilegios y sistema de archivos de solo lectura deben arrancar los contenedores?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "k8s_rolling",
+              "query": "¿Cómo hacemos despliegues graduales sin tiempo de inactividad en el orquestador de contenedores?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "audit_immutable",
+              "query": "¿Qué disparadores impiden modificar o borrar el registro inmutable de auditoría?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "os_sleep_lock",
+              "query": "¿Qué ocurre con la clave maestra en memoria cuando el portátil entra en reposo o se bloquea la pantalla?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "vram_budget",
+              "query": "¿Cómo controlamos el presupuesto de memoria unificada para evitar cierres por falta de memoria?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "thinking_tools",
+              "query": "¿Por qué debemos desactivar el modo de razonamiento al invocar herramientas con argumentos estructurados?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "timezone_utc",
+              "query": "¿En qué zona horaria y formato de fecha debemos guardar todas las marcas temporales?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "idempotency_key",
+              "query": "¿Cómo garantizamos que enviar dos veces un cobro en el libro mayor no cobre por duplicado?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "pagination_cursor",
+              "query": "¿Qué estrategia de paginación por cursor sustituye a los desplazamientos lentos en consultas largas?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.3232,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "tls_cert_pin",
+              "query": "¿Qué versión mínima de transporte cifrado debemos exigir sin desactivar certificados?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "sharded_lru",
+              "query": "¿Cómo repartimos claves en la caché fragmentada con expulsión por menos usado recientemente?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "utf8_bom_ps1",
+              "query": "¿Qué codificación con marca de orden de bytes necesitan los instaladores en el entorno de ventanas?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.1463,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "schema_migration",
+              "query": "¿Cómo aplicamos una migración de esquema hacia adelante añadiendo columnas sin perder filas existentes?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            }
+          ]
+        },
+        "armB_bilingual_hybrid": {
+          "enable_bilingual": true,
+          "queries_total": 30,
+          "pull_recall_at_1_pct": 80.0,
+          "pull_recall_at_3_pct": 93.3,
+          "pull_mrr": 0.8444,
+          "auto_inject_recall_at_1_pct": 76.7,
+          "auto_inject_recall_at_3_pct": 83.3,
+          "negative_es_total": 20,
+          "negative_es_false_positives": 0,
+          "negative_es_fp_pct": 0.0,
+          "pull_p50_ms": 0.313,
+          "pull_p95_ms": 0.391,
+          "pull_p99_ms": 0.416,
+          "auto_p50_ms": 0.268,
+          "auto_p95_ms": 0.352,
+          "negative_fp_details": [],
+          "missed_in_pull_top3": [
+            {
+              "expected_key": "k8s_rolling",
+              "query": "¿Cómo hacemos despliegues graduales sin tiempo de inactividad en el orquestador de contenedores?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.5195,
+              "top_bilingual_concepts": [
+                "docker_container",
+                "installer_pkg"
+              ]
+            },
+            {
+              "expected_key": "thinking_tools",
+              "query": "¿Por qué debemos desactivar el modo de razonamiento al invocar herramientas con argumentos estructurados?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            }
+          ],
+          "per_query": [
+            {
+              "expected_key": "prefix_cache",
+              "query": "¿Cómo evitamos invalidar la caché de prefijo en la tercera zona al inyectar contexto?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.6733,
+              "top_bilingual_concepts": [
+                "prefix_cache"
+              ]
+            },
+            {
+              "expected_key": "sqlite_wal",
+              "query": "¿Qué configuración de diario y bloqueo evita errores de concurrencia con múltiples hilos en la base de datos?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.5298,
+              "top_bilingual_concepts": [
+                "concurrency_threads",
+                "lock_mutex"
+              ]
+            },
+            {
+              "expected_key": "aes_gcm",
+              "query": "¿Cómo funciona el cifrado autenticado de la bóveda para no guardar texto plano en disco?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.5597,
+              "top_bilingual_concepts": [
+                "aes_encryption",
+                "ledger_account",
+                "plaintext_ban"
+              ]
+            },
+            {
+              "expected_key": "retry_backoff",
+              "query": "¿Cuál es la política de reintentos con espera exponencial ante errores de límite de tráfico?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.558,
+              "top_bilingual_concepts": [
+                "retry_backoff"
+              ]
+            },
+            {
+              "expected_key": "stale_freshness",
+              "query": "¿Cómo detectamos recuerdos obsoletos comprobando la huella de los archivos anclados al leer?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.744,
+              "top_bilingual_concepts": [
+                "file_anchor",
+                "memory_recall",
+                "stale_freshness"
+              ]
+            },
+            {
+              "expected_key": "jwt_auth",
+              "query": "¿Cómo valida el intermediario las credenciales portadoras y su caducidad mediante firma criptográfica?",
+              "pull_rank": 3,
+              "auto_rank": 0,
+              "top_score": 0.2694,
+              "top_bilingual_concepts": [
+                "timeout_ttl"
+              ]
+            },
+            {
+              "expected_key": "pii_scrubber",
+              "query": "¿Qué secretos, claves privadas y datos personales deben limpiarse antes de guardar recuerdos?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.7193,
+              "top_bilingual_concepts": [
+                "key_management",
+                "memory_recall",
+                "pii_privacy",
+                "secret_scrubber"
+              ]
+            },
+            {
+              "expected_key": "cors_csrf",
+              "query": "¿Cómo bloqueamos ataques de origen cruzado y validación de cabecera anfitrión en local?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.357,
+              "top_bilingual_concepts": [
+                "http_headers"
+              ]
+            },
+            {
+              "expected_key": "path_traversal",
+              "query": "¿Cómo impedimos el escape de directorio mediante enlaces simbólicos fuera de la raíz del repositorio?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.5973,
+              "top_bilingual_concepts": [
+                "git_vcs",
+                "path_traversal"
+              ]
+            },
+            {
+              "expected_key": "decimal_rounding",
+              "query": "¿Qué regla de redondeo decimal exacto debemos usar para importes monetarios en céntimos sin flotantes?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.7613,
+              "top_bilingual_concepts": [
+                "decimal_rounding"
+              ]
+            },
+            {
+              "expected_key": "quarantine_breaker",
+              "query": "¿Cuándo desactiva el disyuntor de cuarentena una regla defectuosa tras fallos consecutivos?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.5415,
+              "top_bilingual_concepts": [
+                "quarantine_breaker"
+              ]
+            },
+            {
+              "expected_key": "bitemporal_supersede",
+              "query": "¿Cómo cerramos la vigencia temporal de un hecho reemplazado conservando las invariantes sin cambios?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.8471,
+              "top_bilingual_concepts": [
+                "contracts_invariants",
+                "supersession"
+              ]
+            },
+            {
+              "expected_key": "prompt_injection",
+              "query": "¿Cómo evitamos que una inyección de instrucciones desde contenido web no confiable contamine los hechos?",
+              "pull_rank": 1,
+              "auto_rank": 0,
+              "top_score": 0.1419,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "rate_limit",
+              "query": "¿Cuál es el límite de peticiones por minuto por inquilino en la pasarela de entrada?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.666,
+              "top_bilingual_concepts": [
+                "http_rest",
+                "tenant_isolation"
+              ]
+            },
+            {
+              "expected_key": "dead_letter_queue",
+              "query": "¿Dónde van los mensajes fallidos o sin destinatario en el bus de eventos para reintentarlos después?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.7443,
+              "top_bilingual_concepts": [
+                "event_bus"
+              ]
+            },
+            {
+              "expected_key": "webhook_hmac",
+              "query": "¿Cómo comprobamos la firma criptográfica y la ventana temporal contra repeticiones en los avisos entrantes?",
+              "pull_rank": 3,
+              "auto_rank": 3,
+              "top_score": 0.3505,
+              "top_bilingual_concepts": [
+                "anti_parrot"
+              ]
+            },
+            {
+              "expected_key": "oauth_pkce",
+              "query": "¿Cómo protege el inicio de sesión único la interceptación del código de autorización?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.5167,
+              "top_bilingual_concepts": [
+                "auth_http"
+              ]
+            },
+            {
+              "expected_key": "docker_nonroot",
+              "query": "¿Con qué usuario sin privilegios y sistema de archivos de solo lectura deben arrancar los contenedores?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.5087,
+              "top_bilingual_concepts": [
+                "docker_container",
+                "installer_pkg"
+              ]
+            },
+            {
+              "expected_key": "k8s_rolling",
+              "query": "¿Cómo hacemos despliegues graduales sin tiempo de inactividad en el orquestador de contenedores?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.5195,
+              "top_bilingual_concepts": [
+                "docker_container",
+                "installer_pkg"
+              ]
+            },
+            {
+              "expected_key": "audit_immutable",
+              "query": "¿Qué disparadores impiden modificar o borrar el registro inmutable de auditoría?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.7341,
+              "top_bilingual_concepts": [
+                "audit_immutable",
+                "audit_log",
+                "trigger_immutable"
+              ]
+            },
+            {
+              "expected_key": "os_sleep_lock",
+              "query": "¿Qué ocurre con la clave maestra en memoria cuando el portátil entra en reposo o se bloquea la pantalla?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.7434,
+              "top_bilingual_concepts": [
+                "key_management",
+                "memory_recall",
+                "os_sleep_lock"
+              ]
+            },
+            {
+              "expected_key": "vram_budget",
+              "query": "¿Cómo controlamos el presupuesto de memoria unificada para evitar cierres por falta de memoria?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.6293,
+              "top_bilingual_concepts": [
+                "memory_ram_vram",
+                "memory_recall"
+              ]
+            },
+            {
+              "expected_key": "thinking_tools",
+              "query": "¿Por qué debemos desactivar el modo de razonamiento al invocar herramientas con argumentos estructurados?",
+              "pull_rank": 0,
+              "auto_rank": 0,
+              "top_score": 0.0,
+              "top_bilingual_concepts": []
+            },
+            {
+              "expected_key": "timezone_utc",
+              "query": "¿En qué zona horaria y formato de fecha debemos guardar todas las marcas temporales?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.5574,
+              "top_bilingual_concepts": [
+                "timezone_utc"
+              ]
+            },
+            {
+              "expected_key": "idempotency_key",
+              "query": "¿Cómo garantizamos que enviar dos veces un cobro en el libro mayor no cobre por duplicado?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.6781,
+              "top_bilingual_concepts": [
+                "fee_billing",
+                "ledger_account"
+              ]
+            },
+            {
+              "expected_key": "pagination_cursor",
+              "query": "¿Qué estrategia de paginación por cursor sustituye a los desplazamientos lentos en consultas largas?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.8631,
+              "top_bilingual_concepts": [
+                "pagination_filter",
+                "sql_query"
+              ]
+            },
+            {
+              "expected_key": "tls_cert_pin",
+              "query": "¿Qué versión mínima de transporte cifrado debemos exigir sin desactivar certificados?",
+              "pull_rank": 3,
+              "auto_rank": 0,
+              "top_score": 0.2914,
+              "top_bilingual_concepts": [
+                "semver_version"
+              ]
+            },
+            {
+              "expected_key": "sharded_lru",
+              "query": "¿Cómo repartimos claves en la caché fragmentada con expulsión por menos usado recientemente?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.7767,
+              "top_bilingual_concepts": [
+                "key_management",
+                "pool_lru"
+              ]
+            },
+            {
+              "expected_key": "utf8_bom_ps1",
+              "query": "¿Qué codificación con marca de orden de bytes necesitan los instaladores en el entorno de ventanas?",
+              "pull_rank": 3,
+              "auto_rank": 3,
+              "top_score": 0.651,
+              "top_bilingual_concepts": [
+                "binary_packing"
+              ]
+            },
+            {
+              "expected_key": "schema_migration",
+              "query": "¿Cómo aplicamos una migración de esquema hacia adelante añadiendo columnas sin perder filas existentes?",
+              "pull_rank": 1,
+              "auto_rank": 1,
+              "top_score": 0.7118,
+              "top_bilingual_concepts": [
+                "schema_migration",
+                "sql_query"
+              ]
+            }
+          ]
+        }
+      },
+      "delta_pull_r3_pts": 73.3,
+      "delta_pull_mrr": 0.6444,
+      "delta_auto_r3_pts": 80.0
+    }
+  }
+}

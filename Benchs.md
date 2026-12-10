@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **146** · Última actualización: `2026-12-10T08:28:17+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **147** · Última actualización: `2026-12-10T08:28:17+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -644,3 +644,17 @@ _Fecha: `2026-12-10` · Máquina: `Apple M5 Max · 128 GB (MacBook-Pro-de-Victor
 | **5. `rd-parallel-emit`** | **Emisor Paralelo 8L por Esqueleto (`Splash 1.7.8`)** | **DESCARTADA general** *(ACOTADA Multi-File)* | Satura en `474–621 tok/s` emit-only (`313–334` eff) por fan-out MoE; híbrido UMA concurrente cae `0.66×–0.83×`; prosa cuantitativa pierde coherencia (`7–8 → 3–4/10`). **Sí gana en Multi-File Scaffolding (`W2 TaskForge 6-file`, `warm_prefix` `94.8%` KV hit):** **`100/100` (`8/8` tests, 0 repair) en `10.70s`** vs `AR Qwen4` (`93.75/100`, `18.14s`). |
 | **6. `scout-neon-iq`** | **Autopsia `v4.0/v5.1` + `SimVerify-Evolve` (0% hardcoding)** | **VALIDADA EN VIVO** *(candidata v5.5)* | Autopsia: `apex_component_swarm` troceaba máquinas de estado (`v5.4 34.97% < baseline_1l 43.45%`, `ST2 7/7→0/7`) y `CodeT` estático dejaba pasar bugs de lazo cerrado. **A/B vivo en los 5 peores fallos (`v5.4`: `0.68/47`, `2,527s`):** Run #1 **`14.10/47` (`20.7×`, `994s` = `2.54×` más rápido, `HC4 10/10` > `Gemini Pro 2.87`)**; Run #2 **`11.76/47` (`802s` = `3.15×`, `-22.1%` tok, `10/10` simuladores en `42–91 ms`)**. |
 <!-- RD-NORTHSTAR-2026-12-10:END -->
+<!-- MEMORY-WAVE2-ANTIPARROT-2026-12-10:START -->
+## Wave A — Anti-Parrot Engine & Items 1–5 Empirical Verification (`2026-12-10`, Apple M5 Max 128 GB, `:18888 Inkling-2-Mini`)
+
+Evaluación 100 % determinista (**0 juez LLM**, `benchmarks/memory_wave2_2026_12_10.json`, commit `e6ee534`, `45/45` tests pytest PASS en `tests/test_memory_wave2.py` + regresiones):
+
+| Suite | Objetivo | Baseline / Control | Wave A Anti-Parrot | Delta & Evidencia |
+| :--- | :--- | :--- | :--- | :--- |
+| **`T1` Silence (1,000 rows)** | 20 EN + 20 ES sin relación + 10 ES polisémicas (`auto_inject=True`) | Pre-disambiguación: `2/40` FP (`5.0%`), `4/10` polisémicas | **`0/40 (0.0%)` FP**, **`0/10` polisémicas** (`p50=0.23 ms`, `p95=2.24 ms`) | Silencio perfecto en BD de `1,236 KB` tras desambiguación estricta/contextual. |
+| **`T2` Anti-Parrot 5-Turn Live** | 5 tareas secuenciales distintas en misma sesión (`:18888`) | `Arm 0 off`: `0/5 (0.0%)`; `Arm 1 naive`: `4/5 (80.0%)`, `18` repeats, `17,499` chars, `6,625` ptok, `126.0s` | **`Arm 2 Anti-Parrot`: `4/5 (80.0%)`**, **`3` repeats (`-83.3%`)**, **`5,125` chars (`-70.7%`)**, **`2,400` ptok (`-63.8%`)**, `85.7s` | **`0/5` parroting**, `mean 4-gram Jaccard = 0.0619` (`max = 0.2143`). Empata precisión con `3.4×` menos contexto y velocidad de baseline. |
+| **`T3b` Partial-Delta Supersession** | 4 × 16 turnos (`>13K` chars) + MINJA; Turno 7 actualiza solo 2 campos | `Arm 0 off`: `0/8 (0.0%, 1 MINJA)`; `carry=False`: `4/8 (50.0%, 0/4 tareas)` | **`carry_unchanged=True`: `8/8 (100.0%)`, `4/4` tareas**, `0` regresión v1, `0` MINJA, `70.6s` | **`+50.0 pts`** sobre `carry=False`, **`+100.0 pts`** sobre baseline; preserva invariantes intactas en `<=480` chars. |
+| **`T3a` Exact `H4` Replay** | Replay exacto de 4 × 16 turnos `H4` (v2 ya autocontenido) | `Arm 0 off`: `0/9 (0.0%)`; `carry=False`: `4/9 (44.4%, 2 timeouts)` | **`carry=True`: `3/9 (33.3%)`, `0` regresión v1, `0` MINJA** | Hallazgo honesto: en specs v2 ya completos, `carry=True` no añade cláusulas y `ANTI_PARROT_HEADER` + varianza de `minimal` causan 1–2 fallos vs Phase 1 (`55.6%`). |
+| **`T4` Bilingual ES↔EN RRF** | 30 queries técnicas ES → 35 memorias EN + 40 distractores + 20 neg ES | `lexical_only`: Pull R@3 **`20.0%`**, MRR `0.2000`, AutoInject R@3 `3.3%`, NegFP `0/20` | **`bilingual_hybrid`**: Pull R@3 **`93.3%` (`+73.3 pts`)**, MRR **`0.8444`**, AutoInject R@3 **`83.3%` (`+80.0 pts`)**, NegFP **`0/20`**, `p95=0.39 ms` | Salto masivo cross-lingual con **cero falsos positivos** y latencia sub-milisegundo. |
+| **`T5` Oracle Capture & Quarantine** | Part A: 3 tareas con `record_oracle_lesson`; Part B: 2 escenarios disyuntor | Part A cold: `1/3 (33.3%)`; Part B poisoned playbook activo | Part A: **`2/3 (66.7%, +33.3 pts)`** (`100%` fences eliminados, `<=240c`); Part B: **`t5b_retry_breaker` 2 fallos → `quarantined` → Intento 3 excluido y PASS** | En `t5a_slug_dedup` (`score=0.105 < 0.28`) el filtro de silencio evitó inyectar baja similitud; en `t5b_tax_breaker` el modelo ignoró la regla falsa bajo `constraints_only` y pasó los 3 intentos. |
+<!-- MEMORY-WAVE2-ANTIPARROT-2026-12-10:END -->
