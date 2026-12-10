@@ -1,0 +1,42 @@
+[
+  {
+    "label": "ApexSwarm v5.5 + ApexForge (M5 Max 128GB)",
+    "score": 98.5,
+    "total_sec": 407.23,
+    "ts": "2026-12-10 11:36:10",
+    "tasks": [
+      {
+        "id": "R4_fast_dev_turn",
+        "pts": 13.5,
+        "max": 15.0,
+        "sec": 2.76,
+        "toks": 230,
+        "notes": "dt=2.76s"
+      },
+      {
+        "id": "R2_tool_bugfix",
+        "pts": 30.0,
+        "max": 30.0,
+        "sec": 198.46,
+        "toks": 433,
+        "notes": "schema+match_ok, unit=3/3"
+      },
+      {
+        "id": "R3_arch_synthesis_es",
+        "pts": 25.0,
+        "max": 25.0,
+        "sec": 166.65,
+        "toks": 6373,
+        "notes": "checks=5/5, ttr=0.97, chars=7933"
+      },
+      {
+        "id": "R1_webapp_orbital_sim",
+        "pts": 30.0,
+        "max": 30.0,
+        "sec": 39.23,
+        "toks": 2877,
+        "notes": "complete_html, smoke_ok(bonus=1.0), controls=6"
+      }
+    ]
+  }
+]

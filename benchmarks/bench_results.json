@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-10T09:50:50+01:00",
+  "updated_at": "2026-12-10T11:37:14+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -10,7 +10,7 @@
       "chip": "Apple M5 Max",
       "ram_gb": 128,
       "os": "Darwin 27.0.0 (arm64)",
-      "gpu_features": "Gen 17 NAX Tensor Units"
+      "gpu_features": "Metal Unified Memory"
     },
     "m4pro-48gb-local": {
       "id": "m4pro-48gb-local",
@@ -8281,6 +8281,66 @@
         "wall_sec": 166.25
       },
       "notes": "Fair v0.2 proves ApexForge decisively breaks max_i IQ_i on open-ended ARCHITECTURE_DESIGN and STRATEGY_ECONOMIC (both promoted Gen 1 9.0 vs 5.0 and beat both Inkling 1-shot and current_swarm across dual swapped-order blind judges), while honestly excluding NOVEL_ALGORITHM and CREATIVE_APP."
+    },
+    {
+      "record_id": "realwork_m5max-128gb-tb_apexswarm-v5-5-apexforge-m5-max-128gb",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10 11:36:10",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.2-v5.5+apexforge",
+        "git_commit": "5acfb9c",
+        "engine": "ApexSwarm Hybrid/Council"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.5 + ApexForge (M5 Max 128GB)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "real-work-v1",
+        "profile": "full",
+        "scope": "4-daily-workflows",
+        "tasks_count": 4,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 98.5,
+        "max_score": 100.0,
+        "wall_sec": 407.23,
+        "subtasks": {
+          "R4_fast_dev_turn": {
+            "pts": 13.5,
+            "max": 15.0,
+            "sec": 2.76,
+            "notes": "dt=2.76s"
+          },
+          "R2_tool_bugfix": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 198.46,
+            "notes": "schema+match_ok, unit=3/3"
+          },
+          "R3_arch_synthesis_es": {
+            "pts": 25.0,
+            "max": 25.0,
+            "sec": 166.65,
+            "notes": "checks=5/5, ttr=0.97, chars=7933"
+          },
+          "R1_webapp_orbital_sim": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 39.23,
+            "notes": "complete_html, smoke_ok(bonus=1.0), controls=6"
+          }
+        }
+      }
     }
   ],
   "photon_experiments": [

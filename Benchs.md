@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **149** · Última actualización: `2026-12-10T09:50:50+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **150** · Última actualización: `2026-12-10T11:37:14+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -311,23 +311,24 @@ _Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) �
 |---:|---|---|---|---|---:|---:|---:|---:|---:|---:|
 | 1 | 2026-12-09 | Apple M5 Max · 128GB | `v0.5.0 / v5.4-rd2612d` (`f812926`) | **ApexSwarm v5.4-rd2612d Default Triad (Splash 1.7.8 + StateTier + Full Fixes, M5 Max 128GB)** | **100.0** | 30.0 (30s) | 30.0 (94.5s) | 25.0 (124s) | 15.0 (1.64s) | 250.7s |
 | 2 | 2026-12-07 | Apple M5 Max · 128GB | `v5.4-default-triad` (`f73b9af`) | **ApexSwarm v5.4 Default Triad (M5 Max 128GB)** | **98.5** | 30.0 (29s) | 30.0 (25.0s) | 25.0 (152s) | 13.5 (2.78s) | 209.0s |
-| 3 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Mono-Primary Qwen4-35B UD-Q4_K_XL Direct (8L)** | **90.0** | 30.0 (77s) | 20.0 (2.0s) | 25.0 (105s) | 15.0 (1.69s) | 186.3s |
-| 4 | 2026-12-09 | Apple M5 Max · 128GB | `v0.5.0 / v5.4-rd2612` (`f812926`) | **ApexSwarm v5.4-rd2612 Default Triad (Splash 1.7.8 + StateTier + TTC, M5 Max 128GB)** | **90.0** | 30.0 (35s) | 20.0 (25.4s) | 25.0 (153s) | 15.0 (1.26s) | 215.7s |
-| 5 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB Qwen4-35B UD-Q6_K_XL Selective-Think (8L 64K PLE-2G)** | **90.0** | 30.0 (131s) | 20.0 (1.6s) | 25.0 (192s) | 15.0 (2.06s) | 326.3s |
-| 6 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB Qwen4-35B UD-Q6_K_XL Direct (8L 64K PLE-2G)** | **88.5** | 30.0 (59s) | 20.0 (1.4s) | 25.0 (74s) | 13.5 (2.74s) | 137.1s |
-| 7 | 2026-12-07 | Apple M5 Max · 128GB | `v5.4-triad-optin` (`f4051eb`) | **ApexSwarm v5.4 Triad (Inkling 8L + Qwen3.8-27B + Qwen4-35B UD-Q4_K_XL 8L)** | **88.5** | 30.0 (31s) | 20.0 (10.7s) | 25.0 (157s) | 13.5 (5.53s) | 204.2s |
-| 8 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB XSwap (Qwen4-35B Q6 + Inkling Spec, Smart-Skip)** | **88.5** | 30.0 (123s) | 20.0 (1.4s) | 25.0 (238s) | 13.5 (2.88s) | 365.0s |
-| 9 | 2026-12-07 | Apple M5 Max · 128GB | `v0.3.2 / v5.3.3-frontier` (`f3f2193`) | **ApexSwarm v5.3.3 Frontier (Splash 1.7.3 + 1.7.7 ANE M5Max Turbo)** | **88.5** | 30.0 (298s) | 20.0 (33.1s) | 25.0 (224s) | 13.5 (5.18s) | 560.8s |
-| 10 | 2026-12-02 | Apple M4 Pro · 48GB | `v0.3.0 / v5.2` (`03c80a2`) | **ApexSwarm v5.2 Dual-Splash ANE M4Pro-48GB (Turbo)** | **83.5** | 30.0 (384s) | 15.0 (79.9s) | 25.0 (281s) | 13.5 (3.08s) | 747.9s |
-| 11 | 2026-12-07 | Apple M5 Max · 128GB | `v0.3.2 / v5.3.2-frontier` (`f3f2193`) | **ApexSwarm v5.3.2 Frontier (Splash 1.7.3 + 1.7.7 ANE M5Max Turbo)** | **83.0** | 13.0 (124s) | 30.0 (29.3s) | 25.0 (103s) | 15.0 (1.36s) | 257.3s |
-| 12 | 2026-12-02 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **Opt4 · Council 4-Modelos (Inkling + Qwen3.8-27B + Flash-Next 125B + Qwen3.5-9B)** | **78.0** | 18.0 (118s) | 30.0 (110.8s) | 25.0 (249s) | 5.0 (2.34s) | 479.9s |
-| 13 | 2026-12-08 | Apple M4 Pro · 48GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB Mono-Inkling (4L 64K PHOTON-JEV)** | **75.0** | 30.0 (70s) | 8.0 (23.4s) | 25.0 (183s) | 12.0 (8.77s) | 285.1s |
-| 14 | 2026-12-08 | Apple M4 Pro · 48GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB Mono-Inkling (3L 49K Eco48-Cascade)** | **75.0** | 30.0 (91s) | 8.0 (30.1s) | 25.0 (229s) | 12.0 (8.45s) | 358.6s |
-| 15 | 2026-12-07 | Apple M5 Max · 128GB | `v0.3.2 / v5.3` (`f3f2193`) | **ApexSwarm v0.3.2 (v5.3) · MLX Post-Think LoopCD + Qwen3.8-27B + Qwen3.5-9B** | **75.0** | 30.0 (651s) | 8.0 (19.6s) | 25.0 (297s) | 12.0 (6.53s) | 974.0s |
-| 16 | 2026-12-01 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **Opt2 · M5-NAX EXL3-2.5b 8L + Qwen3.8-27B + Qwen3.5-9B (Turbo)** | **73.0** | 18.0 (117s) | 20.0 (110.8s) | 25.0 (232s) | 10.0 (54.33s) | 514.5s |
-| 17 | 2026-12-01 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **Opt1 · Splash-Inkling 8L + Qwen3.8-27B + Qwen3.5-9B** | **66.0** | 18.0 (139s) | 8.0 (89.1s) | 25.0 (212s) | 15.0 (2.21s) | 442.4s |
-| 18 | 2026-12-02 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **Opt3 · Splash-Inkling 8L + Qwen3.8-Flash-Next 125B + Qwen3.5-9B** | **64.5** | 18.0 (149s) | 8.0 (173.1s) | 25.0 (203s) | 13.5 (3.41s) | 528.2s |
-| 19 | 2026-12-07 | Apple M5 Max · 128GB | `v0.3.2 / v5.3` (`f3f2193`) | **ApexSwarm v0.3.2 (v5.3) · Eco-12GB m64 KL-Healed + Qwen3.8-27B + Qwen3.5-9B** | **54.0** | 13.0 (393s) | 20.0 (40.2s) | 19.0 (178s) | 2.0 (7.20s) | 619.0s |
+| 3 | 2026-12-10 | Apple M5 Max · 128GB | `v0.5.2-v5.5+apexforge` (`5acfb9c`) | **ApexSwarm v5.5 + ApexForge (M5 Max 128GB)** | **98.5** | 30.0 (39s) | 30.0 (198.5s) | 25.0 (167s) | 13.5 (2.76s) | 407.2s |
+| 4 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Mono-Primary Qwen4-35B UD-Q4_K_XL Direct (8L)** | **90.0** | 30.0 (77s) | 20.0 (2.0s) | 25.0 (105s) | 15.0 (1.69s) | 186.3s |
+| 5 | 2026-12-09 | Apple M5 Max · 128GB | `v0.5.0 / v5.4-rd2612` (`f812926`) | **ApexSwarm v5.4-rd2612 Default Triad (Splash 1.7.8 + StateTier + TTC, M5 Max 128GB)** | **90.0** | 30.0 (35s) | 20.0 (25.4s) | 25.0 (153s) | 15.0 (1.26s) | 215.7s |
+| 6 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB Qwen4-35B UD-Q6_K_XL Selective-Think (8L 64K PLE-2G)** | **90.0** | 30.0 (131s) | 20.0 (1.6s) | 25.0 (192s) | 15.0 (2.06s) | 326.3s |
+| 7 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB Qwen4-35B UD-Q6_K_XL Direct (8L 64K PLE-2G)** | **88.5** | 30.0 (59s) | 20.0 (1.4s) | 25.0 (74s) | 13.5 (2.74s) | 137.1s |
+| 8 | 2026-12-07 | Apple M5 Max · 128GB | `v5.4-triad-optin` (`f4051eb`) | **ApexSwarm v5.4 Triad (Inkling 8L + Qwen3.8-27B + Qwen4-35B UD-Q4_K_XL 8L)** | **88.5** | 30.0 (31s) | 20.0 (10.7s) | 25.0 (157s) | 13.5 (5.53s) | 204.2s |
+| 9 | 2026-12-08 | Apple M5 Max · 128GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB XSwap (Qwen4-35B Q6 + Inkling Spec, Smart-Skip)** | **88.5** | 30.0 (123s) | 20.0 (1.4s) | 25.0 (238s) | 13.5 (2.88s) | 365.0s |
+| 10 | 2026-12-07 | Apple M5 Max · 128GB | `v0.3.2 / v5.3.3-frontier` (`f3f2193`) | **ApexSwarm v5.3.3 Frontier (Splash 1.7.3 + 1.7.7 ANE M5Max Turbo)** | **88.5** | 30.0 (298s) | 20.0 (33.1s) | 25.0 (224s) | 13.5 (5.18s) | 560.8s |
+| 11 | 2026-12-02 | Apple M4 Pro · 48GB | `v0.3.0 / v5.2` (`03c80a2`) | **ApexSwarm v5.2 Dual-Splash ANE M4Pro-48GB (Turbo)** | **83.5** | 30.0 (384s) | 15.0 (79.9s) | 25.0 (281s) | 13.5 (3.08s) | 747.9s |
+| 12 | 2026-12-07 | Apple M5 Max · 128GB | `v0.3.2 / v5.3.2-frontier` (`f3f2193`) | **ApexSwarm v5.3.2 Frontier (Splash 1.7.3 + 1.7.7 ANE M5Max Turbo)** | **83.0** | 13.0 (124s) | 30.0 (29.3s) | 25.0 (103s) | 15.0 (1.36s) | 257.3s |
+| 13 | 2026-12-02 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **Opt4 · Council 4-Modelos (Inkling + Qwen3.8-27B + Flash-Next 125B + Qwen3.5-9B)** | **78.0** | 18.0 (118s) | 30.0 (110.8s) | 25.0 (249s) | 5.0 (2.34s) | 479.9s |
+| 14 | 2026-12-08 | Apple M4 Pro · 48GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB Mono-Inkling (4L 64K PHOTON-JEV)** | **75.0** | 30.0 (70s) | 8.0 (23.4s) | 25.0 (183s) | 12.0 (8.77s) | 285.1s |
+| 15 | 2026-12-08 | Apple M4 Pro · 48GB | `v5.4 Eco-48GB` (`e6dd206`) | **ApexSwarm v5.4 Eco-48GB Mono-Inkling (3L 49K Eco48-Cascade)** | **75.0** | 30.0 (91s) | 8.0 (30.1s) | 25.0 (229s) | 12.0 (8.45s) | 358.6s |
+| 16 | 2026-12-07 | Apple M5 Max · 128GB | `v0.3.2 / v5.3` (`f3f2193`) | **ApexSwarm v0.3.2 (v5.3) · MLX Post-Think LoopCD + Qwen3.8-27B + Qwen3.5-9B** | **75.0** | 30.0 (651s) | 8.0 (19.6s) | 25.0 (297s) | 12.0 (6.53s) | 974.0s |
+| 17 | 2026-12-01 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **Opt2 · M5-NAX EXL3-2.5b 8L + Qwen3.8-27B + Qwen3.5-9B (Turbo)** | **73.0** | 18.0 (117s) | 20.0 (110.8s) | 25.0 (232s) | 10.0 (54.33s) | 514.5s |
+| 18 | 2026-12-01 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **Opt1 · Splash-Inkling 8L + Qwen3.8-27B + Qwen3.5-9B** | **66.0** | 18.0 (139s) | 8.0 (89.1s) | 25.0 (212s) | 15.0 (2.21s) | 442.4s |
+| 19 | 2026-12-02 | Apple M5 Max · 128GB | `v0.3.0 / v5.2` (`03c80a2`) | **Opt3 · Splash-Inkling 8L + Qwen3.8-Flash-Next 125B + Qwen3.5-9B** | **64.5** | 18.0 (149s) | 8.0 (173.1s) | 25.0 (203s) | 13.5 (3.41s) | 528.2s |
+| 20 | 2026-12-07 | Apple M5 Max · 128GB | `v0.3.2 / v5.3` (`f3f2193`) | **ApexSwarm v0.3.2 (v5.3) · Eco-12GB m64 KL-Healed + Qwen3.8-27B + Qwen3.5-9B** | **54.0** | 13.0 (393s) | 20.0 (40.2s) | 19.0 (178s) | 2.0 (7.20s) | 619.0s |
 
 ### H. `Harness E2E Bench v2` — Agentes CLI Reales sobre `ApexSwarm + Model-IQ` (`OpenCode 2.0.27` vs `OMP`)
 
