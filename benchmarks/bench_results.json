@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-10T16:13:37+01:00",
+  "updated_at": "2026-12-10T17:59:00+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -8501,6 +8501,176 @@
           "D_swe": 80.0,
           "E_math": null,
           "F_agentic": null
+        }
+      }
+    },
+    {
+      "record_id": "v40_frontier_apexswarm-cloud-v551-maxiq_2026-12-10",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10T17:13:30+01:00",
+      "machine_id": "modeliq-cloud-tb",
+      "machine": {
+        "id": "modeliq-cloud-tb",
+        "chip": "Model-IQ Cloud GPU + M5 Max Orch.",
+        "ram_gb": "Cloud",
+        "hostname": "model-iq-cluster"
+      },
+      "software": {
+        "apexswarm_version": "v5.5.1 Cloud",
+        "git_commit": "19be9ee",
+        "engine": "ApexSwarm Hybrid Cloud (Muse-816B + DS4.1 + Beam-501B + SimVerify)"
+      },
+      "stack": {
+        "topology": "swarm-cloud",
+        "label": "ApexSwarm Cloud v5.5.1 Max-IQ (Muse-816B + DS4.1 + Beam-501B)",
+        "model_id": "apexswarm_cloud_v551_maxiq"
+      },
+      "suite": {
+        "id": "v4.0-frontier",
+        "profile": "full",
+        "scope": "6-frontier-pillars",
+        "tasks_count": 18
+      },
+      "metrics": {
+        "score": 98.62,
+        "max_score": 100.0,
+        "full_pass_tasks": 16,
+        "empty_outputs": 0,
+        "wall_sec": 897.6,
+        "mean_task_sec": 92.8,
+        "pillars": {
+          "analysis": 100.0,
+          "foresight": 97.9,
+          "planning": 100.0,
+          "architecture": 100.0,
+          "adv_math": 100.0,
+          "evolution": 92.9
+        }
+      }
+    },
+    {
+      "record_id": "v51_hardcore_apexswarm-cloud-v551-maxiq_2026-12-10",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10T16:56:39+01:00",
+      "machine_id": "modeliq-cloud-tb",
+      "machine": {
+        "id": "modeliq-cloud-tb",
+        "chip": "Model-IQ Cloud GPU + M5 Max Orch.",
+        "ram_gb": "Cloud",
+        "hostname": "model-iq-cluster"
+      },
+      "software": {
+        "apexswarm_version": "v5.5.1 Cloud",
+        "git_commit": "19be9ee",
+        "engine": "ApexSwarm Hybrid Cloud (Muse-816B + DS4.1 + Beam-501B + SimVerify)"
+      },
+      "stack": {
+        "topology": "swarm-cloud",
+        "label": "ApexSwarm Cloud v5.5.1 Max-IQ (Muse-816B + DS4.1 + Beam-501B)",
+        "model_id": "apexswarm_cloud_v551_maxiq"
+      },
+      "suite": {
+        "id": "v5.1-hardcore",
+        "profile": "full",
+        "scope": "10-blind-oracle",
+        "tasks_count": 10
+      },
+      "metrics": {
+        "score": 77.69,
+        "max_score": 100.0,
+        "empty_outputs": 0,
+        "wall_sec": 780.0,
+        "mean_task_sec": 155.8,
+        "hc_tasks": {
+          "HC1": 4.45,
+          "HC2": 7.0,
+          "HC3": 10.0,
+          "HC4": 10.0,
+          "HC5": 0.52,
+          "HC6": 10.0,
+          "HC7": 7.26,
+          "HC8": 8.46,
+          "HC9": 10.0,
+          "HC10": 10.0
+        }
+      }
+    },
+    {
+      "record_id": "v51_hardcore_ab_v56_cloud_staging_2026-12-10",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10T17:38:03+01:00",
+      "machine_id": "modeliq-cloud-tb",
+      "machine": {
+        "id": "modeliq-cloud-tb",
+        "chip": "Model-IQ Cloud GPU + M5 Max Orch.",
+        "ram_gb": "Cloud",
+        "hostname": "model-iq-cluster"
+      },
+      "software": {
+        "apexswarm_version": "v5.6-staging Cloud (SimVerifyLoop + IdeaSeed)",
+        "git_commit": "19be9ee+v56-wip",
+        "engine": "ApexSwarm Hybrid Cloud (Muse-816B + DS4.1 + Beam-501B)"
+      },
+      "stack": {
+        "topology": "swarm-cloud",
+        "label": "ApexSwarm Cloud v5.6-staging A/B (HC1/HC2/HC5/HC7 subset: +8.86 pts on HC1/2/5)",
+        "model_id": "apexswarm_cloud_v56_ab"
+      },
+      "suite": {
+        "id": "v5.1-hardcore-ab-subset",
+        "profile": "subset-4t",
+        "scope": "HC1,HC2,HC5,HC7",
+        "tasks_count": 4
+      },
+      "metrics": {
+        "score": 24.41,
+        "max_score": 40.0,
+        "empty_outputs": 0,
+        "wall_sec": 456.8,
+        "hc_tasks": {
+          "HC1": 6.33,
+          "HC2": 7.37,
+          "HC5": 7.13,
+          "HC7": 3.58
+        }
+      }
+    },
+    {
+      "record_id": "v51_hardcore_ab_v56_local_triad_2026-12-10",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10T17:57:00+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v5.6-staging Local Triad (SimVerifyLoop + IdeaSeed)",
+        "git_commit": "19be9ee+v56-wip",
+        "engine": "Splash 1.7.8 + TensorFold 1.3.10 (100% Local Triad)"
+      },
+      "stack": {
+        "topology": "local-triad",
+        "label": "ApexSwarm v5.6-staging 100% Local Triad (Inkling + Qwen4 + Qwen3.8 · HC1/HC5/HC6 subset)",
+        "model_id": "apexswarm_local_v56_ab"
+      },
+      "suite": {
+        "id": "v5.1-hardcore-ab-subset",
+        "profile": "subset-3t",
+        "scope": "HC1,HC5,HC6",
+        "tasks_count": 3
+      },
+      "metrics": {
+        "score": 8.77,
+        "max_score": 30.0,
+        "empty_outputs": 0,
+        "wall_sec": 1421.8,
+        "hc_tasks": {
+          "HC1": 0.0,
+          "HC5": 5.14,
+          "HC6": 3.63
         }
       }
     }

@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **153** · Última actualización: `2026-12-10T16:13:37+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **157** · Última actualización: `2026-12-10T17:59:00+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -260,28 +260,30 @@ _Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) �
 | 2 | 2026-11-29 | ApexSwarm + Model-IQ | **ApexSwarm Cloud v2 · Muse-816B (Legacy)** | **82.53** | 0 | 6.5 | 7.0 | 10.0 | 10.0 | 0.0 | 10.0 | 9.1 | 10.0 | 10.0 | 10.0 | 543.8s | 5438s |
 | 3 | 2026-11-29 | Frontier Cloud (0 tools) | **Gemini Pro (Neon)** | **81.12** | 0 | 9.2 | 9.8 | 10.0 | 2.9 | 3.6 | 10.0 | 5.7 | 10.0 | 10.0 | 10.0 | 71.5s | 715s |
 | 4 | 2026-11-29 | Frontier Cloud (0 tools) | **Gemini Flash (Hydrogen)** | **79.80** | 0 | 8.9 | 5.5 | 10.0 | 10.0 | 0.0 | 10.0 | 5.4 | 10.0 | 10.0 | 10.0 | 142.1s | 1421s |
-| 5 | 2026-11-29 | Model-IQ Direct (32K SSE) | **Muse-Spark-Open 816B (Raw)** | **72.38** | 0 | 6.5 | 8.7 | 10.0 | 1.5 | 5.7 | 10.0 | 0.0 | 10.0 | 10.0 | 10.0 | 204.8s | 2048s |
-| 6 | 2026-11-29 | ApexSwarm + Model-IQ | **ApexSwarm Cloud v3 Max-IQ (Muse-816B + DS4.1)** | **71.48** | 0 | 0.0 | 9.8 | 10.0 | 4.8 | 7.2 | 9.7 | 0.0 | 10.0 | 10.0 | 10.0 | 122.0s | 1220s |
-| 7 | 2026-11-29 | ApexSwarm + Model-IQ | **ApexSwarm Cloud v2 · DeepSeek v4.1 (Legacy)** | **71.12** | 0 | 6.4 | 9.5 | 10.0 | 3.0 | 0.9 | 7.0 | 8.2 | 6.2 | 10.0 | 10.0 | 287.0s | 2870s |
-| 8 | 2026-11-29 | Model-IQ Direct (32K SSE) | **Kimi K3 (Raw)** | **58.35** | 3 | 8.6 | 8.4 | 10.0 | 7.2 | 7.7 | 10.0 | 0.0 | 0.0 | 6.5 | 0.0 | 298.1s | 2981s |
-| 9 | 2026-11-29 | Model-IQ Direct (32K SSE) | **DeepSeek v4.1 Flash (Raw)** | **53.46** | 2 | 8.3 | 5.3 | 10.0 | 7.2 | 1.3 | 1.4 | 0.0 | 0.0 | 10.0 | 10.0 | 92.3s | 923s |
-| 10 | 2026-11-29 | ApexSwarm + Model-IQ | **ApexSwarm Cloud v3 Turbo (DS4.1 + Muse-816B)** | **50.08** | 0 | 0.0 | 6.1 | 6.7 | 1.6 | 3.1 | 2.6 | 0.0 | 10.0 | 10.0 | 10.0 | 133.8s | 1338s |
-| 11 | 2026-11-29 | Apple Silicon Local | **Inkling-2-Mini 1L (Local 30B)** | **43.46** | 4 | 2.3 | 7.0 | 0.0 | 10.0 | 4.2 | 0.0 | 0.0 | 0.0 | 10.0 | 10.0 | 203.3s | 2033s |
-| 12 | 2026-11-29 | Apple Silicon Local | **ApexSwarm v0.2.0 Local (30B + 4B)** | **42.39** | 0 | 0.0 | 2.4 | 10.0 | 10.0 | 0.0 | 0.0 | 0.0 | 0.0 | 10.0 | 10.0 | 473.3s | 4733s |
+| 5 | 2026-12-10 | ApexSwarm Hybrid Cloud (Muse-816B + DS4.1 + Beam-501B + SimVerify) | **ApexSwarm Cloud v5.5.1 Max-IQ (Muse-816B + DS4.1 + Beam-501B)** | **77.69** | 0 | 4.5 | 7.0 | 10.0 | 10.0 | 0.5 | 10.0 | 7.3 | 8.5 | 10.0 | 10.0 | 155.8s | 780s |
+| 6 | 2026-11-29 | Model-IQ Direct (32K SSE) | **Muse-Spark-Open 816B (Raw)** | **72.38** | 0 | 6.5 | 8.7 | 10.0 | 1.5 | 5.7 | 10.0 | 0.0 | 10.0 | 10.0 | 10.0 | 204.8s | 2048s |
+| 7 | 2026-11-29 | ApexSwarm + Model-IQ | **ApexSwarm Cloud v3 Max-IQ (Muse-816B + DS4.1)** | **71.48** | 0 | 0.0 | 9.8 | 10.0 | 4.8 | 7.2 | 9.7 | 0.0 | 10.0 | 10.0 | 10.0 | 122.0s | 1220s |
+| 8 | 2026-11-29 | ApexSwarm + Model-IQ | **ApexSwarm Cloud v2 · DeepSeek v4.1 (Legacy)** | **71.12** | 0 | 6.4 | 9.5 | 10.0 | 3.0 | 0.9 | 7.0 | 8.2 | 6.2 | 10.0 | 10.0 | 287.0s | 2870s |
+| 9 | 2026-11-29 | Model-IQ Direct (32K SSE) | **Kimi K3 (Raw)** | **58.35** | 3 | 8.6 | 8.4 | 10.0 | 7.2 | 7.7 | 10.0 | 0.0 | 0.0 | 6.5 | 0.0 | 298.1s | 2981s |
+| 10 | 2026-11-29 | Model-IQ Direct (32K SSE) | **DeepSeek v4.1 Flash (Raw)** | **53.46** | 2 | 8.3 | 5.3 | 10.0 | 7.2 | 1.3 | 1.4 | 0.0 | 0.0 | 10.0 | 10.0 | 92.3s | 923s |
+| 11 | 2026-11-29 | ApexSwarm + Model-IQ | **ApexSwarm Cloud v3 Turbo (DS4.1 + Muse-816B)** | **50.08** | 0 | 0.0 | 6.1 | 6.7 | 1.6 | 3.1 | 2.6 | 0.0 | 10.0 | 10.0 | 10.0 | 133.8s | 1338s |
+| 12 | 2026-11-29 | Apple Silicon Local | **Inkling-2-Mini 1L (Local 30B)** | **43.46** | 4 | 2.3 | 7.0 | 0.0 | 10.0 | 4.2 | 0.0 | 0.0 | 0.0 | 10.0 | 10.0 | 203.3s | 2033s |
+| 13 | 2026-11-29 | Apple Silicon Local | **ApexSwarm v0.2.0 Local (30B + 4B)** | **42.39** | 0 | 0.0 | 2.4 | 10.0 | 10.0 | 0.0 | 0.0 | 0.0 | 0.0 | 10.0 | 10.0 | 473.3s | 4733s |
 
 ### D. `ApexBench v4.0-Frontier` — Ingeniería Staff y Decisión (`18` tareas · `6` pilares · `100 pts` · `Model-IQ` vs `Frontier`)
 
 | # | Fecha | Motor / Topología | Sistema / Modelo | Score (0-100) | Vacíos | Análisis | Foresight | Planif. | Arquit. | Mat.Avanz | Evolución | Media/Tarea | Total |
 |---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 2026-11-29 | Frontier Cloud (0 tools) | **Gemini Pro (Neon)** | **89.20** | 0 | 95% | 100% | 88% | 100% | 75% | 70% | 99.1s | 1783s |
-| 2 | 2026-11-29 | Swarm 32K Single-Family (6×) | **ApexSwarm Cloud v2 · Muse-816B (Legacy)** | **79.45** | 0 | 38% | 98% | 100% | 94% | 100% | 36% | 470.2s | 8464s |
-| 3 | 2026-11-29 | Swarm 32K Single-Family (7×) | **ApexSwarm Cloud v2 · DeepSeek v4.1 (Legacy)** | **73.00** | 1 | 69% | 100% | 100% | 35% | 100% | 36% | 291.3s | 5244s |
-| 4 | 2026-11-29 | Frontier Cloud (0 tools) | **Gemini Flash (Hydrogen)** | **72.67** | 0 | 100% | 73% | 65% | 81% | 75% | 36% | 148.8s | 2679s |
-| 5 | 2026-12-01 | Muse-816B + DS4.1 Paralelo · Waves 2,4,6,6 | **ApexSwarm Cloud v3 Max-IQ (Muse-816B + DS4.1)** | **72.50** | 0 | 69% | 67% | 100% | 62% | 100% | 36% | 151.8s | 1353s |
-| 6 | 2026-12-01 | DS4.1 301t/s + Muse-816B Paralelo · 24× | **ApexSwarm Cloud v3 Turbo** | **71.98** | 0 | 55% | 65% | 69% | 98% | 100% | 36% | 52.8s | 331s |
-| 7 | 2026-11-29 | Frontier Cloud (0 tools) | **Claude Sonnet 5.5** | **70.92** | 0 | 62% | 100% | 81% | 100% | 31% | 36% | 47.4s | 854s |
-| 8 | 2026-11-29 | Model-IQ Directo (32K SSE) | **Muse-Spark-Open 816B (Raw)** | **66.00** | 5 | 100% | 100% | 38% | 35% | 62% | 64% | 166.2s | 2991s |
-| 9 | 2026-11-29 | Model-IQ Directo (32K SSE) | **DeepSeek v4.1 Flash (Raw)** | **46.12** | 8 | 62% | 67% | 57% | 0% | 62% | 36% | 104.3s | 1877s |
+| 1 | 2026-12-10 | ApexSwarm Hybrid Cloud (Muse-816B + DS4.1 + Beam-501B + SimVerify) | **ApexSwarm Cloud v5.5.1 Max-IQ (Muse-816B + DS4.1 + Beam-501B)** | **98.62** | 0 | 100% | 98% | 100% | 100% | 100% | 93% | 92.8s | 898s |
+| 2 | 2026-11-29 | Frontier Cloud (0 tools) | **Gemini Pro (Neon)** | **89.20** | 0 | 95% | 100% | 88% | 100% | 75% | 70% | 99.1s | 1783s |
+| 3 | 2026-11-29 | Swarm 32K Single-Family (6×) | **ApexSwarm Cloud v2 · Muse-816B (Legacy)** | **79.45** | 0 | 38% | 98% | 100% | 94% | 100% | 36% | 470.2s | 8464s |
+| 4 | 2026-11-29 | Swarm 32K Single-Family (7×) | **ApexSwarm Cloud v2 · DeepSeek v4.1 (Legacy)** | **73.00** | 1 | 69% | 100% | 100% | 35% | 100% | 36% | 291.3s | 5244s |
+| 5 | 2026-11-29 | Frontier Cloud (0 tools) | **Gemini Flash (Hydrogen)** | **72.67** | 0 | 100% | 73% | 65% | 81% | 75% | 36% | 148.8s | 2679s |
+| 6 | 2026-12-01 | Muse-816B + DS4.1 Paralelo · Waves 2,4,6,6 | **ApexSwarm Cloud v3 Max-IQ (Muse-816B + DS4.1)** | **72.50** | 0 | 69% | 67% | 100% | 62% | 100% | 36% | 151.8s | 1353s |
+| 7 | 2026-12-01 | DS4.1 301t/s + Muse-816B Paralelo · 24× | **ApexSwarm Cloud v3 Turbo** | **71.98** | 0 | 55% | 65% | 69% | 98% | 100% | 36% | 52.8s | 331s |
+| 8 | 2026-11-29 | Frontier Cloud (0 tools) | **Claude Sonnet 5.5** | **70.92** | 0 | 62% | 100% | 81% | 100% | 31% | 36% | 47.4s | 854s |
+| 9 | 2026-11-29 | Model-IQ Directo (32K SSE) | **Muse-Spark-Open 816B (Raw)** | **66.00** | 5 | 100% | 100% | 38% | 35% | 62% | 64% | 166.2s | 2991s |
+| 10 | 2026-11-29 | Model-IQ Directo (32K SSE) | **DeepSeek v4.1 Flash (Raw)** | **46.12** | 8 | 62% | 67% | 57% | 0% | 62% | 36% | 104.3s | 1877s |
 
 ### E. `ApexBench v5.0-Foresight` — Radiografía Base de Modelos `Model-IQ` en Crudo (`13` tareas · `5` pilares · `100 pts`)
 

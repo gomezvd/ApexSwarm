@@ -998,6 +998,17 @@ class JevRouterClient:
         txt = (prompt or "").strip()
         if not txt:
             return "none"
+        # Fast-path Tier-1 native PHOTON-JEV v2 apexforge_head (~2ms local, 0/566 FP, zero LLM call!)
+        if os.environ.get("APEX_PHOTON_APEXFORGE_HEAD", "1").strip().lower() not in ("0", "false", "no", "off"):
+            try:
+                _pclf = self._ensure_photon_classifier()
+                if _pclf is not None and bool(getattr(getattr(_pclf, "config", None), "apexforge_enabled", False)):
+                    _pres = _pclf.classify_messages([{"role": "user", "content": txt}])
+                    _mode = str(_pres.get("apexforge_creation_mode") or "none").strip()
+                    if _mode in ("architecture_design", "strategy_economic", "none"):
+                        return _mode
+            except Exception:
+                pass
         target_ep = (endpoint_override or self.endpoint or "").rstrip("/")
         if not target_ep:
             return "none"

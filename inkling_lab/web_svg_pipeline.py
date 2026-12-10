@@ -797,6 +797,17 @@ async def run_web_app_pipeline(
             and not (_p1_pt.get("page_errors") or [])
             and not (_p1_pt.get("console_errors") or [])
         )
+        if html_out and os.environ.get("APEX_WEB_RUNTIME_HEAL", "1").strip().lower() not in ("0", "false", "no", "off"):
+            try:
+                from inkling_lab import web_runtime_heal as _wrh
+                _heal_res = _wrh.apply_deterministic_web_heals(html_out)
+                if _heal_res.changed and _heal_res.html:
+                    html_out = _heal_res.html
+                    await on_progress(
+                        f"[ApexSwarm · Web Runtime Heal] Applied {len(_heal_res.applied_patches)} deterministic micro-patch(es) (<5ms)\n"
+                    )
+            except Exception:
+                pass
         if html_out and (not _already_clean) and (not _p1_zero_js_err) and os.environ.get("APEX_PLAYTEST_GUARD", "1").strip().lower() not in ("0", "false", "no"):
             try:
                 hs = await web_playtester.run_harness_step(

@@ -2780,6 +2780,18 @@ class Swarm:
                 return False
             return True
 
+        _wave1_seeds: list = []
+        _idea_seed_mod = None
+        if (not js) and os.environ.get("APEX_IDEA_SEED", "1").strip().lower() not in ("0", "false", "no", "off"):
+            try:
+                from inkling_lab import idea_seed as _idea_seed_mod
+                _seed_arch = _idea_seed_mod.detect_problem_archetype(self.p.prompt)
+                if _seed_arch != _idea_seed_mod.ProblemArchetype.STANDARD:
+                    _wave1_seeds = list(_idea_seed_mod.build_orthogonal_mechanism_seeds(self.p.prompt, _seed_arch, n_seeds=3))
+            except Exception:
+                _wave1_seeds = []
+                _idea_seed_mod = None
+
         def _make_solver_coro(idx: int, bud: int, fast: bool, blackboard: str = "", effort_override: str | None = None):
             op_prefix = (blackboard + "\n\n") if blackboard else ""
             kw = {"effort": effort_override} if effort_override is not None else {}
@@ -2787,15 +2799,22 @@ class Swarm:
             _z4_suf = "" if _p_override is not None else self._photon_zone4_suffix(idx, self.lanes)
             if _p_override is not None:
                 kw["prompt_override"] = _p_override
-            return self.ask(
-                "fast_solver" if fast else "solver",
+            _instr = (
                 op_prefix
                 + "Implement the requested solution. Keep the code concise, clean, and complete "
                 "(avoid verbose boilerplate or long comments so it never truncates). Deliver only the final source.\nPlan: "
                 + plans[idx % len(plans)]
                 + "\nCheck: "
                 + ANGLES[idx % len(ANGLES)]
-                + _z4_suf,
+                + _z4_suf
+            )
+            if _wave1_seeds and _idea_seed_mod is not None and idx >= 1:
+                _instr = _idea_seed_mod.inject_seed_into_solver_prompt(
+                    _instr, _wave1_seeds[(idx - 1) % len(_wave1_seeds)]
+                )
+            return self.ask(
+                "fast_solver" if fast else "solver",
+                _instr,
                 max(4608, bud + 3840),
                 bud,
                 **kw,
@@ -2981,11 +3000,16 @@ class Swarm:
                         if (_is_quant_sim and "beam" in str(self.specialist_model or "").lower())
                         else _ddw_spec_eff
                     )
+                    _sp_instr = _spec_prompts[_si % len(_spec_prompts)]
+                    if _wave1_seeds and _idea_seed_mod is not None and _si >= 1:
+                        _sp_instr = _idea_seed_mod.inject_seed_into_solver_prompt(
+                            _sp_instr, _wave1_seeds[(_si + 1) % len(_wave1_seeds)]
+                        )
                     d_spec_tasks.append(
                         asyncio.create_task(
                             self.ask(
                                 "solver",
-                                _spec_prompts[_si % len(_spec_prompts)],
+                                _sp_instr,
                                 24576 if _is_quant_sim else 16384,
                                 0 if _slot_eff == "none" else 1280,
                                 effort=_slot_eff,
@@ -4853,23 +4877,47 @@ class Swarm:
                     timeout=25.0,
                 )
 
+            _sim_rep_state = {"round": 0}
+
             async def _ask_repair(rep_prompt: str) -> str:
+                _sim_rep_state["round"] += 1
+                _is_pivot = (
+                    _sim_rep_state["round"] >= 2
+                    or "STRUCTURAL MECHANISM PIVOT" in rep_prompt
+                )
+                # Round 1: fast/specialist surgical repair; Round 2+ pivot: primary deep reasoning!
                 _use_spec = bool(
-                    _arch != _sim_verify.PromptArchetype.DISTRIBUTED_PROTOCOL
+                    (not _is_pivot)
+                    and _arch != _sim_verify.PromptArchetype.DISTRIBUTED_PROTOCOL
                     and self.specialist_endpoint
                     and self.specialist_model
                 )
-                return await asyncio.wait_for(
+                _rep_max = 8192 if _is_pivot else (6144 if self.parallel_specialist else 5120)
+                _rep_bud = 1536 if _is_pivot else 512
+                _rep_eff = "medium" if _is_pivot else ("none" if _use_spec else "low")
+                _rep_to = 75.0 if _is_pivot else 55.0
+                _rep_prompt_clean = (
+                    rep_prompt
+                    + "\nStrict sandbox constraint: use pure deterministic Python stdlib only; NEVER emit `from __future__ import ...`, `os`, `sys`, or `time`."
+                    if (self.v4_enabled and not js)
+                    else rep_prompt
+                )
+                _raw_rep = await asyncio.wait_for(
                     self.ask(
                         "sim_verify_repair",
-                        rep_prompt,
-                        3072,
-                        512,
-                        effort="none" if _use_spec else "low",
+                        _rep_prompt_clean,
+                        _rep_max,
+                        _rep_bud,
+                        effort=_rep_eff,
                         use_specialist=_use_spec,
                     ),
-                    timeout=45.0,
+                    timeout=_rep_to,
                 )
+                if _raw_rep and self.v4_enabled and not js:
+                    _rc = extract_code_block(_raw_rep, kind)
+                    if _rc:
+                        return "```python\n" + _sanitize_cand(_rc) + "\n```"
+                return _raw_rep
 
             async def _verify_static(cand_src: str) -> bool:
                 vec, _, _ = await vector_timed(cand_src)
@@ -4895,6 +4943,8 @@ class Swarm:
                     verify_static_fn=_verify_static,
                     executor=apex_sandbox.execute,
                     on_progress=self._progress,
+                    max_repair_rounds=3,
+                    wall_budget_s=135.0 if self.parallel_specialist else 90.0,
                 )
             except Exception as _sim_exc:
                 self.trace.append(dict(stage="sim_verify_error", error=str(_sim_exc)[:180]))
@@ -4909,14 +4959,37 @@ class Swarm:
                         initial_score=outcome.initial_score,
                         final_score=outcome.final_score,
                         action=outcome.action,
+                        rounds_run=getattr(outcome, "rounds_run", 0),
+                        stop_reason=getattr(outcome, "stop_reason", ""),
                     )
                 )
                 if outcome.selected_code:
+                    if (
+                        outcome.final_score > outcome.initial_score + 0.05
+                        and os.environ.get("APEX_PLAYBOOKS", "1").strip().lower() not in ("0", "false", "no", "off")
+                    ):
+                        _pb_pid = str(os.environ.get("APEX_PLAYBOOK_PROJECT_ID") or "").strip()
+                        if _pb_pid:
+                            try:
+                                from inkling_lab import playbook_evolution as _pbe
+                                _ev = _pbe.FailureEvidence.from_sim_verify(
+                                    archetype=outcome.archetype,
+                                    summary=f"{outcome.action}: {outcome.initial_score:.2f} -> {outcome.final_score:.2f}",
+                                    counterexample=str(getattr(outcome, "stop_reason", "")),
+                                )
+                                _pbe.PlaybookStore().record_verified_lesson(
+                                    _pb_pid,
+                                    _ev,
+                                    fix_summary=f"SimVerify multi-round repair ({outcome.rounds_run} rounds) resolved {outcome.archetype} defect ({outcome.initial_score:.2f}->{outcome.final_score:.2f})",
+                                    passed_oracle=True,
+                                )
+                            except Exception:
+                                pass
                     await self._progress(
-                        f"[ApexSwarm · SimVerify ({outcome.archetype})] {outcome.action}: "
+                        f"[ApexSwarm · SimVerify ({outcome.archetype})] {outcome.action} (rounds={getattr(outcome, rounds_run, 0)}): "
                         f"behavioral score {outcome.initial_score:.2f} -> {outcome.final_score:.2f}!\n"
                     )
-                    return outcome.selected_code
+                    return _sanitize_cand(outcome.selected_code)
             return cur_code
 
         top_agree_idxs = [

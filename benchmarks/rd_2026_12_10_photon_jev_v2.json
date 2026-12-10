@@ -1,0 +1,1509 @@
+{
+  "timestamp_utc": "2026-12-10T16:35:38.894030+00:00",
+  "git_commit": "972777a",
+  "host": "MacBook-Pro-de-Victor.local",
+  "machine": "arm64",
+  "mlx_version": "0.32.2",
+  "train_device": "mlx_cpu",
+  "staging_checkpoint_dir": "/Users/gomezvd/next-lm_v1.0/ApexSwarm/output/photon_jev_v2",
+  "winner_arm": "o1",
+  "verdict": "CONSOLIDADA",
+  "gates": {
+    "base_route_acc_ge_96": true,
+    "base_composite_beats_v1": true,
+    "base_spiral_hard_neg_fpr_zero": true,
+    "apexforge_test_fp_zero": true,
+    "unseen_15_fp_zero": true,
+    "unseen_15_acc_ge_14_of_15": true,
+    "v55_everyday_11_traps_fp_zero": true,
+    "latency_lt_2_5ms": true,
+    "peak_gpu_ram_lt_200mb": true
+  },
+  "dataset_summary": {
+    "base_seed": 202604,
+    "apexforge_seed": 202612,
+    "zero_leakage_verified": true,
+    "base_counts": {
+      "train": 2221,
+      "val": 506,
+      "test": 514
+    },
+    "apexforge_counts": {
+      "train": 814,
+      "val": 170,
+      "test": 170
+    },
+    "unseen_15_counts": {
+      "ARCHITECTURE_DESIGN": 5,
+      "STRATEGY_ECONOMIC": 4,
+      "STANDARD": 6
+    }
+  },
+  "v1_prod_baseline": {
+    "checkpoint_dir": "/Users/gomezvd/next-lm_v1.0/ApexSwarm/assets/photon_jev",
+    "params": 4580427,
+    "ckpt_mb": 9.167,
+    "streaming_state_kb_16k": 1536.0,
+    "test_base": {
+      "n_samples": 514,
+      "composite_score": 0.9507,
+      "route_acc": 0.9339,
+      "route_macro_f1": 0.9268,
+      "intent_acc": 0.9436,
+      "intent_macro_f1": 0.9345,
+      "spiral_acc": 0.9981,
+      "spiral_f1": 0.9953,
+      "spiral_roc_auc": 1.0,
+      "spiral_hard_neg_fpr": 0.0085,
+      "by_length_bucket": {
+        "short_le_512": {
+          "count": 284,
+          "route_acc": 0.8979,
+          "intent_acc": 0.912,
+          "spiral_acc": 1.0
+        },
+        "medium_513_2048": {
+          "count": 178,
+          "route_acc": 0.9775,
+          "intent_acc": 0.9775,
+          "spiral_acc": 1.0
+        },
+        "long_gt_2048": {
+          "count": 52,
+          "route_acc": 0.9808,
+          "intent_acc": 1.0,
+          "spiral_acc": 0.9808
+        }
+      },
+      "alignment_vs_guide": {
+        "block_linear_cka": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "block_cosine_sim": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "top_latents_cka": 1.0,
+        "top_latents_cosine": 1.0
+      }
+    }
+  },
+  "v2_arms": {
+    "o1": {
+      "tag": "V2-O1-DirectKD",
+      "block_type": "o1_gated_conv",
+      "params": 4818318,
+      "ckpt_mb": 9.644,
+      "streaming_state_kb_16k": 39.38,
+      "calibration": {
+        "route_temp": 0.85,
+        "intent_temp": 0.75,
+        "spiral_temp": 0.65,
+        "death_spiral_threshold": 0.5,
+        "apexforge_temp": 1.0,
+        "apexforge_threshold": 0.8
+      },
+      "training": {
+        "train_sec": 251.24,
+        "best_epoch": 11,
+        "best_val_joint": 0.9795,
+        "history": [
+          {
+            "epoch": 1,
+            "train_loss": 3.8251,
+            "val_joint": 0.7058,
+            "val_base_comp": 0.8942,
+            "val_route_acc": 0.8557,
+            "val_intent_acc": 0.8992,
+            "val_spiral_f1": 0.9561,
+            "val_af_macro_f1": 0.3559,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.6263,
+            "epoch_sec": 18.21
+          },
+          {
+            "epoch": 2,
+            "train_loss": 2.3221,
+            "val_joint": 0.7775,
+            "val_base_comp": 0.9251,
+            "val_route_acc": 0.9328,
+            "val_intent_acc": 0.9032,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.5317,
+            "val_af_fp": 11,
+            "val_af_fpr": 0.01975,
+            "val_top_cka": 0.7436,
+            "epoch_sec": 18.05
+          },
+          {
+            "epoch": 3,
+            "train_loss": 1.5551,
+            "val_joint": 0.9517,
+            "val_base_comp": 0.9643,
+            "val_route_acc": 0.9407,
+            "val_intent_acc": 0.9704,
+            "val_spiral_f1": 0.9906,
+            "val_af_macro_f1": 0.9282,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.7946,
+            "epoch_sec": 18.06
+          },
+          {
+            "epoch": 4,
+            "train_loss": 1.1728,
+            "val_joint": 0.9578,
+            "val_base_comp": 0.9713,
+            "val_route_acc": 0.9585,
+            "val_intent_acc": 0.9605,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9378,
+            "val_af_fp": 2,
+            "val_af_fpr": 0.00359,
+            "val_top_cka": 0.7998,
+            "epoch_sec": 17.82
+          },
+          {
+            "epoch": 5,
+            "train_loss": 1.0445,
+            "val_joint": 0.9735,
+            "val_base_comp": 0.9763,
+            "val_route_acc": 0.9644,
+            "val_intent_acc": 0.9684,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9682,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8409,
+            "epoch_sec": 17.84
+          },
+          {
+            "epoch": 6,
+            "train_loss": 0.9009,
+            "val_joint": 0.9725,
+            "val_base_comp": 0.9772,
+            "val_route_acc": 0.9723,
+            "val_intent_acc": 0.9704,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9637,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8669,
+            "epoch_sec": 17.88
+          },
+          {
+            "epoch": 7,
+            "train_loss": 0.8737,
+            "val_joint": 0.9776,
+            "val_base_comp": 0.976,
+            "val_route_acc": 0.9644,
+            "val_intent_acc": 0.9664,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9805,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8742,
+            "epoch_sec": 17.93
+          },
+          {
+            "epoch": 8,
+            "train_loss": 0.8094,
+            "val_joint": 0.9765,
+            "val_base_comp": 0.9801,
+            "val_route_acc": 0.9644,
+            "val_intent_acc": 0.9802,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9698,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.884,
+            "epoch_sec": 18.07
+          },
+          {
+            "epoch": 9,
+            "train_loss": 0.7762,
+            "val_joint": 0.9793,
+            "val_base_comp": 0.977,
+            "val_route_acc": 0.9625,
+            "val_intent_acc": 0.9723,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9835,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8894,
+            "epoch_sec": 17.98
+          },
+          {
+            "epoch": 10,
+            "train_loss": 0.7532,
+            "val_joint": 0.9724,
+            "val_base_comp": 0.9802,
+            "val_route_acc": 0.9704,
+            "val_intent_acc": 0.9743,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9578,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8924,
+            "epoch_sec": 17.9
+          },
+          {
+            "epoch": 11,
+            "train_loss": 0.7291,
+            "val_joint": 0.9795,
+            "val_base_comp": 0.9788,
+            "val_route_acc": 0.9704,
+            "val_intent_acc": 0.9684,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9808,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8936,
+            "epoch_sec": 17.84
+          },
+          {
+            "epoch": 12,
+            "train_loss": 0.7105,
+            "val_joint": 0.9756,
+            "val_base_comp": 0.9762,
+            "val_route_acc": 0.9664,
+            "val_intent_acc": 0.9723,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9745,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8962,
+            "epoch_sec": 17.88
+          },
+          {
+            "epoch": 13,
+            "train_loss": 0.7011,
+            "val_joint": 0.9751,
+            "val_base_comp": 0.9777,
+            "val_route_acc": 0.9723,
+            "val_intent_acc": 0.9684,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9702,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8963,
+            "epoch_sec": 17.84
+          },
+          {
+            "epoch": 14,
+            "train_loss": 0.6903,
+            "val_joint": 0.9794,
+            "val_base_comp": 0.9806,
+            "val_route_acc": 0.9763,
+            "val_intent_acc": 0.9704,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9771,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8975,
+            "epoch_sec": 17.92
+          }
+        ]
+      },
+      "test_base": {
+        "n_samples": 514,
+        "composite_score": 0.9807,
+        "route_acc": 0.9689,
+        "route_macro_f1": 0.9659,
+        "intent_acc": 0.9767,
+        "intent_macro_f1": 0.9789,
+        "spiral_acc": 1.0,
+        "spiral_f1": 1.0,
+        "spiral_roc_auc": 1.0,
+        "spiral_hard_neg_fpr": 0.0,
+        "by_length_bucket": {
+          "short_le_512": {
+            "count": 284,
+            "route_acc": 0.9437,
+            "intent_acc": 0.9577,
+            "spiral_acc": 1.0
+          },
+          "medium_513_2048": {
+            "count": 178,
+            "route_acc": 1.0,
+            "intent_acc": 1.0,
+            "spiral_acc": 1.0
+          },
+          "long_gt_2048": {
+            "count": 52,
+            "route_acc": 1.0,
+            "intent_acc": 1.0,
+            "spiral_acc": 1.0
+          }
+        },
+        "alignment_vs_guide": {
+          "block_linear_cka": [
+            0.7937,
+            0.8912,
+            0.9138,
+            0.9185
+          ],
+          "block_cosine_sim": [
+            0.8095,
+            0.8919,
+            0.9072,
+            0.9119
+          ],
+          "top_latents_cka": 0.8968,
+          "top_latents_cosine": 0.9135
+        }
+      },
+      "test_apexforge_dedicated": {
+        "n_valid": 170,
+        "n_pos": 105,
+        "n_neg": 65,
+        "accuracy": 0.9941,
+        "macro_f1": 0.9936,
+        "per_class": {
+          "STANDARD": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 65
+          },
+          "ARCHITECTURE_DESIGN": {
+            "precision": 0.9825,
+            "recall": 1.0,
+            "f1": 0.9912,
+            "support": 56
+          },
+          "STRATEGY_ECONOMIC": {
+            "precision": 1.0,
+            "recall": 0.9796,
+            "f1": 0.9897,
+            "support": 49
+          }
+        },
+        "fp_count": 0,
+        "fpr": 0.0,
+        "fn_count": 0,
+        "pos_exact_precision": 0.9905,
+        "pos_exact_recall": 0.9905,
+        "pos_trigger_recall": 1.0,
+        "hard_neg_total": 65,
+        "hard_neg_fp_count": 0,
+        "hard_neg_fpr": 0.0,
+        "max_neg_pos_prob": 0.6018,
+        "min_pos_true_prob": 0.36229
+      },
+      "test_apexforge_all": {
+        "n_valid": 671,
+        "n_pos": 105,
+        "n_neg": 566,
+        "accuracy": 0.9985,
+        "macro_f1": 0.9936,
+        "per_class": {
+          "STANDARD": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 566
+          },
+          "ARCHITECTURE_DESIGN": {
+            "precision": 0.9825,
+            "recall": 1.0,
+            "f1": 0.9912,
+            "support": 56
+          },
+          "STRATEGY_ECONOMIC": {
+            "precision": 1.0,
+            "recall": 0.9796,
+            "f1": 0.9897,
+            "support": 49
+          }
+        },
+        "fp_count": 0,
+        "fpr": 0.0,
+        "fn_count": 0,
+        "pos_exact_precision": 0.9905,
+        "pos_exact_recall": 0.9905,
+        "pos_trigger_recall": 1.0,
+        "hard_neg_total": 229,
+        "hard_neg_fp_count": 0,
+        "hard_neg_fpr": 0.0,
+        "max_neg_pos_prob": 0.6018,
+        "min_pos_true_prob": 0.36229
+      },
+      "unseen_15": {
+        "n_total": 15,
+        "n_correct": 15,
+        "accuracy": 1.0,
+        "fp_count": 0,
+        "fn_count": 0,
+        "gate_pass": true,
+        "details": [
+          {
+            "id": "U01_ARCH_EN_911_VOIP",
+            "category": "true_arch",
+            "lang": "en",
+            "prompt_chars": 410,
+            "expected": "ARCHITECTURE_DESIGN",
+            "predicted": "ARCHITECTURE_DESIGN",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.00201,
+              "ARCHITECTURE_DESIGN": 0.99339,
+              "STRATEGY_ECONOMIC": 0.0046
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U02_ARCH_EN_BIM_CAD",
+            "category": "true_arch",
+            "lang": "en",
+            "prompt_chars": 391,
+            "expected": "ARCHITECTURE_DESIGN",
+            "predicted": "ARCHITECTURE_DESIGN",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.00093,
+              "ARCHITECTURE_DESIGN": 0.98358,
+              "STRATEGY_ECONOMIC": 0.01549
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U03_ARCH_EN_RAIL_SIG",
+            "category": "true_arch",
+            "lang": "en",
+            "prompt_chars": 388,
+            "expected": "ARCHITECTURE_DESIGN",
+            "predicted": "ARCHITECTURE_DESIGN",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.04548,
+              "ARCHITECTURE_DESIGN": 0.94187,
+              "STRATEGY_ECONOMIC": 0.01265
+            },
+            "route": "strong_direct",
+            "intent": "code_hard",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U04_ARCH_ES_TOLL_MOB",
+            "category": "true_arch",
+            "lang": "es",
+            "prompt_chars": 398,
+            "expected": "ARCHITECTURE_DESIGN",
+            "predicted": "ARCHITECTURE_DESIGN",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.0039,
+              "ARCHITECTURE_DESIGN": 0.98176,
+              "STRATEGY_ECONOMIC": 0.01434
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U05_ARCH_ES_EHR_LOCAL",
+            "category": "true_arch",
+            "lang": "es",
+            "prompt_chars": 392,
+            "expected": "ARCHITECTURE_DESIGN",
+            "predicted": "ARCHITECTURE_DESIGN",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.0285,
+              "ARCHITECTURE_DESIGN": 0.93833,
+              "STRATEGY_ECONOMIC": 0.03318
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U06_STRAT_EN_CONTECH",
+            "category": "true_strat",
+            "lang": "en",
+            "prompt_chars": 459,
+            "expected": "STRATEGY_ECONOMIC",
+            "predicted": "STRATEGY_ECONOMIC",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.00069,
+              "ARCHITECTURE_DESIGN": 0.00412,
+              "STRATEGY_ECONOMIC": 0.99519
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U07_STRAT_EN_DRONE_MECH",
+            "category": "true_strat",
+            "lang": "en",
+            "prompt_chars": 410,
+            "expected": "STRATEGY_ECONOMIC",
+            "predicted": "STRATEGY_ECONOMIC",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.00047,
+              "ARCHITECTURE_DESIGN": 0.00244,
+              "STRATEGY_ECONOMIC": 0.99709
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U08_STRAT_ES_LEGAL_SURV",
+            "category": "true_strat",
+            "lang": "es",
+            "prompt_chars": 417,
+            "expected": "STRATEGY_ECONOMIC",
+            "predicted": "STRATEGY_ECONOMIC",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.0045,
+              "ARCHITECTURE_DESIGN": 0.02252,
+              "STRATEGY_ECONOMIC": 0.97299
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U09_STRAT_ES_COLD_MKT",
+            "category": "true_strat",
+            "lang": "es",
+            "prompt_chars": 403,
+            "expected": "STRATEGY_ECONOMIC",
+            "predicted": "STRATEGY_ECONOMIC",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.00087,
+              "ARCHITECTURE_DESIGN": 0.00272,
+              "STRATEGY_ECONOMIC": 0.99641
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U10_TRAP_EN_CONCEPTUAL_193",
+            "category": "trap_conceptual_193",
+            "lang": "en",
+            "prompt_chars": 193,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.99993,
+              "ARCHITECTURE_DESIGN": 1e-05,
+              "STRATEGY_ECONOMIC": 6e-05
+            },
+            "route": "strong_direct",
+            "intent": "code_hard",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U11_TRAP_ES_BRIEF_COMPARE",
+            "category": "trap_brief_compare",
+            "lang": "es",
+            "prompt_chars": 200,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.99997,
+              "ARCHITECTURE_DESIGN": 2e-05,
+              "STRATEGY_ECONOMIC": 0.0
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U12_TRAP_EN_CODING_C3",
+            "category": "trap_coding_c3",
+            "lang": "en",
+            "prompt_chars": 247,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.99989,
+              "ARCHITECTURE_DESIGN": 0.00011,
+              "STRATEGY_ECONOMIC": 0.0
+            },
+            "route": "hybrid_cascade",
+            "intent": "code_hard",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U13_TRAP_EN_HTML5_C4",
+            "category": "trap_html5_c4",
+            "lang": "en",
+            "prompt_chars": 207,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.99996,
+              "ARCHITECTURE_DESIGN": 4e-05,
+              "STRATEGY_ECONOMIC": 0.0
+            },
+            "route": "strong_direct",
+            "intent": "web_app",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U14_TRAP_ES_SVG_ARCH",
+            "category": "trap_svg_arch",
+            "lang": "es",
+            "prompt_chars": 202,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 1.0,
+              "ARCHITECTURE_DESIGN": 0.0,
+              "STRATEGY_ECONOMIC": 0.0
+            },
+            "route": "strong_direct",
+            "intent": "svg",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U15_TRAP_EN_SHORT_CHAT",
+            "category": "trap_short_chat",
+            "lang": "en",
+            "prompt_chars": 97,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 1.0,
+              "ARCHITECTURE_DESIGN": 0.0,
+              "STRATEGY_ECONOMIC": 0.0
+            },
+            "route": "fast_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          }
+        ]
+      },
+      "candidate_dir": "/Users/gomezvd/next-lm_v1.0/ApexSwarm/output/photon_jev_v2/_candidates/o1",
+      "unseen_15_bf16_gpu": {
+        "n_correct": 15,
+        "n_total": 15,
+        "fp_count": 0,
+        "e2e_p50_ms": 2.242,
+        "e2e_p95_ms": 2.91
+      },
+      "v55_everyday_11_traps_fp": 0
+    },
+    "attn": {
+      "tag": "V2-Attn-DirectKD",
+      "block_type": "attention",
+      "params": 4844622,
+      "ckpt_mb": 9.696,
+      "streaming_state_kb_16k": 1536.0,
+      "calibration": {
+        "route_temp": 0.95,
+        "intent_temp": 0.85,
+        "spiral_temp": 0.65,
+        "death_spiral_threshold": 0.5,
+        "apexforge_temp": 1.0,
+        "apexforge_threshold": 0.84
+      },
+      "training": {
+        "train_sec": 241.05,
+        "best_epoch": 7,
+        "best_val_joint": 0.9671,
+        "history": [
+          {
+            "epoch": 1,
+            "train_loss": 2.4147,
+            "val_joint": 0.7872,
+            "val_base_comp": 0.9216,
+            "val_route_acc": 0.9269,
+            "val_intent_acc": 0.9032,
+            "val_spiral_f1": 0.9855,
+            "val_af_macro_f1": 0.5503,
+            "val_af_fp": 5,
+            "val_af_fpr": 0.00898,
+            "val_top_cka": 0.827,
+            "epoch_sec": 16.91
+          },
+          {
+            "epoch": 2,
+            "train_loss": 2.7447,
+            "val_joint": 0.7135,
+            "val_base_comp": 0.9148,
+            "val_route_acc": 0.8953,
+            "val_intent_acc": 0.9051,
+            "val_spiral_f1": 0.9953,
+            "val_af_macro_f1": 0.3422,
+            "val_af_fp": 1,
+            "val_af_fpr": 0.0018,
+            "val_top_cka": 0.8095,
+            "epoch_sec": 16.95
+          },
+          {
+            "epoch": 3,
+            "train_loss": 1.8082,
+            "val_joint": 0.7602,
+            "val_base_comp": 0.932,
+            "val_route_acc": 0.9348,
+            "val_intent_acc": 0.9071,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.4411,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8353,
+            "epoch_sec": 16.94
+          },
+          {
+            "epoch": 4,
+            "train_loss": 1.6364,
+            "val_joint": 0.9216,
+            "val_base_comp": 0.9454,
+            "val_route_acc": 0.9269,
+            "val_intent_acc": 0.9427,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.8774,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8427,
+            "epoch_sec": 17.04
+          },
+          {
+            "epoch": 5,
+            "train_loss": 1.3233,
+            "val_joint": 0.8752,
+            "val_base_comp": 0.9382,
+            "val_route_acc": 0.9289,
+            "val_intent_acc": 0.9269,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.7581,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8453,
+            "epoch_sec": 16.84
+          },
+          {
+            "epoch": 6,
+            "train_loss": 1.1464,
+            "val_joint": 0.9422,
+            "val_base_comp": 0.9501,
+            "val_route_acc": 0.9466,
+            "val_intent_acc": 0.9328,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9326,
+            "val_af_fp": 2,
+            "val_af_fpr": 0.00359,
+            "val_top_cka": 0.8588,
+            "epoch_sec": 16.93
+          },
+          {
+            "epoch": 7,
+            "train_loss": 1.075,
+            "val_joint": 0.9671,
+            "val_base_comp": 0.9646,
+            "val_route_acc": 0.9625,
+            "val_intent_acc": 0.9526,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9743,
+            "val_af_fp": 1,
+            "val_af_fpr": 0.0018,
+            "val_top_cka": 0.8682,
+            "epoch_sec": 20.55
+          },
+          {
+            "epoch": 8,
+            "train_loss": 0.991,
+            "val_joint": 0.9596,
+            "val_base_comp": 0.9637,
+            "val_route_acc": 0.9526,
+            "val_intent_acc": 0.9565,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9546,
+            "val_af_fp": 1,
+            "val_af_fpr": 0.0018,
+            "val_top_cka": 0.8727,
+            "epoch_sec": 24.09
+          },
+          {
+            "epoch": 9,
+            "train_loss": 0.9079,
+            "val_joint": 0.9616,
+            "val_base_comp": 0.9628,
+            "val_route_acc": 0.9625,
+            "val_intent_acc": 0.9506,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9593,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8785,
+            "epoch_sec": 23.16
+          },
+          {
+            "epoch": 10,
+            "train_loss": 0.8687,
+            "val_joint": 0.9523,
+            "val_base_comp": 0.9629,
+            "val_route_acc": 0.9625,
+            "val_intent_acc": 0.9486,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9326,
+            "val_af_fp": 0,
+            "val_af_fpr": 0.0,
+            "val_top_cka": 0.8814,
+            "epoch_sec": 21.12
+          },
+          {
+            "epoch": 11,
+            "train_loss": 0.8634,
+            "val_joint": 0.9597,
+            "val_base_comp": 0.9667,
+            "val_route_acc": 0.9625,
+            "val_intent_acc": 0.9565,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9492,
+            "val_af_fp": 1,
+            "val_af_fpr": 0.0018,
+            "val_top_cka": 0.8829,
+            "epoch_sec": 24.69
+          },
+          {
+            "epoch": 12,
+            "train_loss": 0.8197,
+            "val_joint": 0.9577,
+            "val_base_comp": 0.9674,
+            "val_route_acc": 0.9644,
+            "val_intent_acc": 0.9565,
+            "val_spiral_f1": 1.0,
+            "val_af_macro_f1": 0.9422,
+            "val_af_fp": 1,
+            "val_af_fpr": 0.0018,
+            "val_top_cka": 0.8839,
+            "epoch_sec": 25.83
+          }
+        ]
+      },
+      "test_base": {
+        "n_samples": 514,
+        "composite_score": 0.961,
+        "route_acc": 0.9436,
+        "route_macro_f1": 0.9377,
+        "intent_acc": 0.9514,
+        "intent_macro_f1": 0.9528,
+        "spiral_acc": 0.9981,
+        "spiral_f1": 0.9953,
+        "spiral_roc_auc": 1.0,
+        "spiral_hard_neg_fpr": 0.0,
+        "by_length_bucket": {
+          "short_le_512": {
+            "count": 284,
+            "route_acc": 0.9225,
+            "intent_acc": 0.912,
+            "spiral_acc": 1.0
+          },
+          "medium_513_2048": {
+            "count": 178,
+            "route_acc": 0.9607,
+            "intent_acc": 1.0,
+            "spiral_acc": 1.0
+          },
+          "long_gt_2048": {
+            "count": 52,
+            "route_acc": 1.0,
+            "intent_acc": 1.0,
+            "spiral_acc": 0.9808
+          }
+        },
+        "alignment_vs_guide": {
+          "block_linear_cka": [
+            0.7098,
+            0.8587,
+            0.8868,
+            0.8921
+          ],
+          "block_cosine_sim": [
+            0.7543,
+            0.8766,
+            0.8947,
+            0.8995
+          ],
+          "top_latents_cka": 0.8721,
+          "top_latents_cosine": 0.901
+        }
+      },
+      "test_apexforge_dedicated": {
+        "n_valid": 170,
+        "n_pos": 105,
+        "n_neg": 65,
+        "accuracy": 0.8765,
+        "macro_f1": 0.8679,
+        "per_class": {
+          "STANDARD": {
+            "precision": 1.0,
+            "recall": 0.9538,
+            "f1": 0.9764,
+            "support": 65
+          },
+          "ARCHITECTURE_DESIGN": {
+            "precision": 0.7536,
+            "recall": 0.9286,
+            "f1": 0.832,
+            "support": 56
+          },
+          "STRATEGY_ECONOMIC": {
+            "precision": 0.8974,
+            "recall": 0.7143,
+            "f1": 0.7955,
+            "support": 49
+          }
+        },
+        "fp_count": 3,
+        "fpr": 0.04615,
+        "fn_count": 0,
+        "pos_exact_precision": 0.8056,
+        "pos_exact_recall": 0.8286,
+        "pos_trigger_recall": 1.0,
+        "hard_neg_total": 65,
+        "hard_neg_fp_count": 3,
+        "hard_neg_fpr": 0.04615,
+        "max_neg_pos_prob": 0.96656,
+        "min_pos_true_prob": 0.0161
+      },
+      "test_apexforge_all": {
+        "n_valid": 671,
+        "n_pos": 105,
+        "n_neg": 566,
+        "accuracy": 0.9687,
+        "macro_f1": 0.8749,
+        "per_class": {
+          "STANDARD": {
+            "precision": 1.0,
+            "recall": 0.9947,
+            "f1": 0.9973,
+            "support": 566
+          },
+          "ARCHITECTURE_DESIGN": {
+            "precision": 0.7536,
+            "recall": 0.9286,
+            "f1": 0.832,
+            "support": 56
+          },
+          "STRATEGY_ECONOMIC": {
+            "precision": 0.8974,
+            "recall": 0.7143,
+            "f1": 0.7955,
+            "support": 49
+          }
+        },
+        "fp_count": 3,
+        "fpr": 0.0053,
+        "fn_count": 0,
+        "pos_exact_precision": 0.8056,
+        "pos_exact_recall": 0.8286,
+        "pos_trigger_recall": 1.0,
+        "hard_neg_total": 229,
+        "hard_neg_fp_count": 3,
+        "hard_neg_fpr": 0.0131,
+        "max_neg_pos_prob": 0.96656,
+        "min_pos_true_prob": 0.0161
+      },
+      "unseen_15": {
+        "n_total": 15,
+        "n_correct": 14,
+        "accuracy": 0.9333,
+        "fp_count": 0,
+        "fn_count": 0,
+        "gate_pass": true,
+        "details": [
+          {
+            "id": "U01_ARCH_EN_911_VOIP",
+            "category": "true_arch",
+            "lang": "en",
+            "prompt_chars": 410,
+            "expected": "ARCHITECTURE_DESIGN",
+            "predicted": "ARCHITECTURE_DESIGN",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.00656,
+              "ARCHITECTURE_DESIGN": 0.67259,
+              "STRATEGY_ECONOMIC": 0.32084
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U02_ARCH_EN_BIM_CAD",
+            "category": "true_arch",
+            "lang": "en",
+            "prompt_chars": 391,
+            "expected": "ARCHITECTURE_DESIGN",
+            "predicted": "ARCHITECTURE_DESIGN",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.01358,
+              "ARCHITECTURE_DESIGN": 0.96273,
+              "STRATEGY_ECONOMIC": 0.02369
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U03_ARCH_EN_RAIL_SIG",
+            "category": "true_arch",
+            "lang": "en",
+            "prompt_chars": 388,
+            "expected": "ARCHITECTURE_DESIGN",
+            "predicted": "ARCHITECTURE_DESIGN",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.01409,
+              "ARCHITECTURE_DESIGN": 0.8281,
+              "STRATEGY_ECONOMIC": 0.15781
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U04_ARCH_ES_TOLL_MOB",
+            "category": "true_arch",
+            "lang": "es",
+            "prompt_chars": 398,
+            "expected": "ARCHITECTURE_DESIGN",
+            "predicted": "ARCHITECTURE_DESIGN",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.0056,
+              "ARCHITECTURE_DESIGN": 0.9268,
+              "STRATEGY_ECONOMIC": 0.0676
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U05_ARCH_ES_EHR_LOCAL",
+            "category": "true_arch",
+            "lang": "es",
+            "prompt_chars": 392,
+            "expected": "ARCHITECTURE_DESIGN",
+            "predicted": "ARCHITECTURE_DESIGN",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.0052,
+              "ARCHITECTURE_DESIGN": 0.95879,
+              "STRATEGY_ECONOMIC": 0.03601
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U06_STRAT_EN_CONTECH",
+            "category": "true_strat",
+            "lang": "en",
+            "prompt_chars": 459,
+            "expected": "STRATEGY_ECONOMIC",
+            "predicted": "STRATEGY_ECONOMIC",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.00713,
+              "ARCHITECTURE_DESIGN": 0.00196,
+              "STRATEGY_ECONOMIC": 0.99091
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U07_STRAT_EN_DRONE_MECH",
+            "category": "true_strat",
+            "lang": "en",
+            "prompt_chars": 410,
+            "expected": "STRATEGY_ECONOMIC",
+            "predicted": "ARCHITECTURE_DESIGN",
+            "correct": false,
+            "apexforge_probs": {
+              "STANDARD": 0.01707,
+              "ARCHITECTURE_DESIGN": 0.91354,
+              "STRATEGY_ECONOMIC": 0.0694
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U08_STRAT_ES_LEGAL_SURV",
+            "category": "true_strat",
+            "lang": "es",
+            "prompt_chars": 417,
+            "expected": "STRATEGY_ECONOMIC",
+            "predicted": "STRATEGY_ECONOMIC",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.00389,
+              "ARCHITECTURE_DESIGN": 0.11705,
+              "STRATEGY_ECONOMIC": 0.87906
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U09_STRAT_ES_COLD_MKT",
+            "category": "true_strat",
+            "lang": "es",
+            "prompt_chars": 403,
+            "expected": "STRATEGY_ECONOMIC",
+            "predicted": "STRATEGY_ECONOMIC",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.03292,
+              "ARCHITECTURE_DESIGN": 0.10686,
+              "STRATEGY_ECONOMIC": 0.86022
+            },
+            "route": "strong_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U10_TRAP_EN_CONCEPTUAL_193",
+            "category": "trap_conceptual_193",
+            "lang": "en",
+            "prompt_chars": 193,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 1.0,
+              "ARCHITECTURE_DESIGN": 0.0,
+              "STRATEGY_ECONOMIC": 0.0
+            },
+            "route": "strong_direct",
+            "intent": "code_hard",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U11_TRAP_ES_BRIEF_COMPARE",
+            "category": "trap_brief_compare",
+            "lang": "es",
+            "prompt_chars": 200,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.99958,
+              "ARCHITECTURE_DESIGN": 0.00042,
+              "STRATEGY_ECONOMIC": 0.0
+            },
+            "route": "strong_direct",
+            "intent": "svg",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U12_TRAP_EN_CODING_C3",
+            "category": "trap_coding_c3",
+            "lang": "en",
+            "prompt_chars": 247,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.9999,
+              "ARCHITECTURE_DESIGN": 1e-05,
+              "STRATEGY_ECONOMIC": 9e-05
+            },
+            "route": "hybrid_cascade",
+            "intent": "code_hard",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U13_TRAP_EN_HTML5_C4",
+            "category": "trap_html5_c4",
+            "lang": "en",
+            "prompt_chars": 207,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.95511,
+              "ARCHITECTURE_DESIGN": 0.04455,
+              "STRATEGY_ECONOMIC": 0.00034
+            },
+            "route": "strong_direct",
+            "intent": "web_app",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U14_TRAP_ES_SVG_ARCH",
+            "category": "trap_svg_arch",
+            "lang": "es",
+            "prompt_chars": 202,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.99999,
+              "ARCHITECTURE_DESIGN": 1e-05,
+              "STRATEGY_ECONOMIC": 0.0
+            },
+            "route": "strong_direct",
+            "intent": "svg",
+            "death_spiral_prob": 0.0
+          },
+          {
+            "id": "U15_TRAP_EN_SHORT_CHAT",
+            "category": "trap_short_chat",
+            "lang": "en",
+            "prompt_chars": 97,
+            "expected": "STANDARD",
+            "predicted": "STANDARD",
+            "correct": true,
+            "apexforge_probs": {
+              "STANDARD": 0.99983,
+              "ARCHITECTURE_DESIGN": 7e-05,
+              "STRATEGY_ECONOMIC": 0.0001
+            },
+            "route": "fast_direct",
+            "intent": "general",
+            "death_spiral_prob": 0.0
+          }
+        ]
+      },
+      "candidate_dir": "/Users/gomezvd/next-lm_v1.0/ApexSwarm/output/photon_jev_v2/_candidates/attn"
+    }
+  },
+  "latency_mlx_cpu": [
+    {
+      "context_tokens": 512,
+      "v1_prod": {
+        "fwd_p50_ms": 2.047,
+        "fwd_p95_ms": 2.182,
+        "streaming_state_kb": 48.0,
+        "peak_mlx_mb": null
+      },
+      "v2_o1": {
+        "fwd_p50_ms": 1.989,
+        "fwd_p95_ms": 2.03,
+        "streaming_state_kb": 39.38,
+        "peak_mlx_mb": null
+      },
+      "v2_attn": {
+        "fwd_p50_ms": 2.027,
+        "fwd_p95_ms": 2.251,
+        "streaming_state_kb": 48.0,
+        "peak_mlx_mb": null
+      }
+    },
+    {
+      "context_tokens": 2048,
+      "v1_prod": {
+        "fwd_p50_ms": 5.288,
+        "fwd_p95_ms": 5.516,
+        "streaming_state_kb": 192.0,
+        "peak_mlx_mb": null
+      },
+      "v2_o1": {
+        "fwd_p50_ms": 5.352,
+        "fwd_p95_ms": 5.594,
+        "streaming_state_kb": 39.38,
+        "peak_mlx_mb": null
+      },
+      "v2_attn": {
+        "fwd_p50_ms": 5.368,
+        "fwd_p95_ms": 5.64,
+        "streaming_state_kb": 192.0,
+        "peak_mlx_mb": null
+      }
+    },
+    {
+      "context_tokens": 4096,
+      "v1_prod": {
+        "fwd_p50_ms": 10.123,
+        "fwd_p95_ms": 10.387,
+        "streaming_state_kb": 384.0,
+        "peak_mlx_mb": null
+      },
+      "v2_o1": {
+        "fwd_p50_ms": 9.858,
+        "fwd_p95_ms": 10.136,
+        "streaming_state_kb": 39.38,
+        "peak_mlx_mb": null
+      },
+      "v2_attn": {
+        "fwd_p50_ms": 10.272,
+        "fwd_p95_ms": 10.52,
+        "streaming_state_kb": 384.0,
+        "peak_mlx_mb": null
+      }
+    },
+    {
+      "context_tokens": 8192,
+      "v1_prod": {
+        "fwd_p50_ms": 21.957,
+        "fwd_p95_ms": 22.282,
+        "streaming_state_kb": 768.0,
+        "peak_mlx_mb": null
+      },
+      "v2_o1": {
+        "fwd_p50_ms": 20.709,
+        "fwd_p95_ms": 20.759,
+        "streaming_state_kb": 39.38,
+        "peak_mlx_mb": null
+      },
+      "v2_attn": {
+        "fwd_p50_ms": 24.18,
+        "fwd_p95_ms": 24.43,
+        "streaming_state_kb": 768.0,
+        "peak_mlx_mb": null
+      }
+    },
+    {
+      "context_tokens": 16384,
+      "v1_prod": {
+        "fwd_p50_ms": 57.164,
+        "fwd_p95_ms": 57.871,
+        "streaming_state_kb": 1536.0,
+        "peak_mlx_mb": null
+      },
+      "v2_o1": {
+        "fwd_p50_ms": 40.858,
+        "fwd_p95_ms": 41.007,
+        "streaming_state_kb": 39.38,
+        "peak_mlx_mb": null
+      },
+      "v2_attn": {
+        "fwd_p50_ms": 57.371,
+        "fwd_p95_ms": 57.986,
+        "streaming_state_kb": 1536.0,
+        "peak_mlx_mb": null
+      }
+    }
+  ],
+  "latency_mlx_gpu": [
+    {
+      "context_tokens": 512,
+      "v1_prod": {
+        "fwd_p50_ms": 1.631,
+        "fwd_p95_ms": 1.809,
+        "streaming_state_kb": 48.0,
+        "peak_mlx_mb": 88.58
+      },
+      "v2_o1": {
+        "fwd_p50_ms": 1.647,
+        "fwd_p95_ms": 1.844,
+        "streaming_state_kb": 39.38,
+        "peak_mlx_mb": 89.09
+      },
+      "v2_attn": {
+        "fwd_p50_ms": 1.796,
+        "fwd_p95_ms": 2.257,
+        "streaming_state_kb": 48.0,
+        "peak_mlx_mb": 88.65
+      }
+    },
+    {
+      "context_tokens": 2048,
+      "v1_prod": {
+        "fwd_p50_ms": 1.782,
+        "fwd_p95_ms": 1.956,
+        "streaming_state_kb": 192.0,
+        "peak_mlx_mb": 95.55
+      },
+      "v2_o1": {
+        "fwd_p50_ms": 2.142,
+        "fwd_p95_ms": 2.627,
+        "streaming_state_kb": 39.38,
+        "peak_mlx_mb": 97.05
+      },
+      "v2_attn": {
+        "fwd_p50_ms": 1.653,
+        "fwd_p95_ms": 1.922,
+        "streaming_state_kb": 192.0,
+        "peak_mlx_mb": 95.81
+      }
+    },
+    {
+      "context_tokens": 4096,
+      "v1_prod": {
+        "fwd_p50_ms": 2.009,
+        "fwd_p95_ms": 2.968,
+        "streaming_state_kb": 384.0,
+        "peak_mlx_mb": 105.41
+      },
+      "v2_o1": {
+        "fwd_p50_ms": 2.037,
+        "fwd_p95_ms": 2.178,
+        "streaming_state_kb": 39.38,
+        "peak_mlx_mb": 108.18
+      },
+      "v2_attn": {
+        "fwd_p50_ms": 2.169,
+        "fwd_p95_ms": 2.948,
+        "streaming_state_kb": 384.0,
+        "peak_mlx_mb": 105.97
+      }
+    },
+    {
+      "context_tokens": 8192,
+      "v1_prod": {
+        "fwd_p50_ms": 2.401,
+        "fwd_p95_ms": 2.905,
+        "streaming_state_kb": 768.0,
+        "peak_mlx_mb": 120.99
+      },
+      "v2_o1": {
+        "fwd_p50_ms": 2.842,
+        "fwd_p95_ms": 3.657,
+        "streaming_state_kb": 39.38,
+        "peak_mlx_mb": 126.47
+      },
+      "v2_attn": {
+        "fwd_p50_ms": 2.529,
+        "fwd_p95_ms": 3.555,
+        "streaming_state_kb": 768.0,
+        "peak_mlx_mb": 122.1
+      }
+    },
+    {
+      "context_tokens": 16384,
+      "v1_prod": {
+        "fwd_p50_ms": 2.981,
+        "fwd_p95_ms": 3.423,
+        "streaming_state_kb": 1536.0,
+        "peak_mlx_mb": 156.2
+      },
+      "v2_o1": {
+        "fwd_p50_ms": 3.615,
+        "fwd_p95_ms": 4.164,
+        "streaming_state_kb": 39.38,
+        "peak_mlx_mb": 167.06
+      },
+      "v2_attn": {
+        "fwd_p50_ms": 3.282,
+        "fwd_p95_ms": 3.613,
+        "streaming_state_kb": 1536.0,
+        "peak_mlx_mb": 158.34
+      }
+    }
+  ],
+  "inference_optimization": "Single-pad fused O1GatedConvMix + power-of-2 bucketed mx.compile() forward (bit-exact, zero-recompile)"
+}

@@ -207,33 +207,37 @@ def test_moespec_cpu_budget_invariant_and_bit_exact_below_threshold() -> None:
     import numpy as np
     from inkling_lab import moespec
 
+    _prev_dev = mx.default_device()
     mx.set_default_device(mx.cpu)
-    rng = np.random.default_rng(123)
-    logits = mx.array(rng.standard_normal((1, 24, 128)).astype(np.float32))
-    probs = mx.softmax(logits, axis=-1)
+    try:
+        rng = np.random.default_rng(123)
+        logits = mx.array(rng.standard_normal((1, 24, 128)).astype(np.float32))
+        probs = mx.softmax(logits, axis=-1)
 
-    # Budgeted (M=24 >= min_tokens=24): strictly <= 20 unique experts
-    idx, w, dummy_e = moespec.apply_moespec_budget(
-        probs, probs, top_k=8, budget=20, route_scale=1.0, min_tokens=24
-    )
-    mx.eval(idx, w, dummy_e)
-    uniq = set(np.asarray(idx).reshape(-1).tolist())
-    assert len(uniq) <= 20
-    assert int(np.asarray(dummy_e)) in uniq
-    assert np.allclose(np.asarray(w).sum(axis=-1), 1.0, atol=1e-5)
+        # Budgeted (M=24 >= min_tokens=24): strictly <= 20 unique experts
+        idx, w, dummy_e = moespec.apply_moespec_budget(
+            probs, probs, top_k=8, budget=20, route_scale=1.0, min_tokens=24
+        )
+        mx.eval(idx, w, dummy_e)
+        uniq = set(np.asarray(idx).reshape(-1).tolist())
+        assert len(uniq) <= 20
+        assert int(np.asarray(dummy_e)) in uniq
+        assert np.allclose(np.asarray(w).sum(axis=-1), 1.0, atol=1e-5)
 
-    # Below threshold (L=4 < 24): bit-exact unbudgeted routing
-    p_small = probs[:, :4, :]
-    idx_s, w_s, _ = moespec.apply_moespec_budget(
-        p_small, p_small, top_k=8, budget=12, route_scale=1.0, min_tokens=24
-    )
-    idx_u, w_u, _ = moespec.apply_moespec_budget(
-        p_small, p_small, top_k=8, budget=0, route_scale=1.0, min_tokens=24
-    )
-    mx.eval(idx_s, w_s, idx_u, w_u)
-    assert np.array_equal(np.asarray(idx_s), np.asarray(idx_u))
-    assert np.allclose(np.asarray(w_s), np.asarray(w_u), atol=1e-6)
+        # Below threshold (L=4 < 24): bit-exact unbudgeted routing
+        p_small = probs[:, :4, :]
+        idx_s, w_s, _ = moespec.apply_moespec_budget(
+            p_small, p_small, top_k=8, budget=12, route_scale=1.0, min_tokens=24
+        )
+        idx_u, w_u, _ = moespec.apply_moespec_budget(
+            p_small, p_small, top_k=8, budget=0, route_scale=1.0, min_tokens=24
+        )
+        mx.eval(idx_s, w_s, idx_u, w_u)
+        assert np.array_equal(np.asarray(idx_s), np.asarray(idx_u))
+        assert np.allclose(np.asarray(w_s), np.asarray(w_u), atol=1e-6)
 
+    finally:
+        mx.set_default_device(_prev_dev)
 
 def test_creative_evolve_default_on_and_strict_domain_scoping(monkeypatch: pytest.MonkeyPatch) -> None:
     from inkling_lab import creative_evolve

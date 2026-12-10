@@ -1,0 +1,302 @@
+{
+  "benchmark": "cloud_2000tps_async_turbo",
+  "timestamp_utc": "2026-12-10T16:14:43.766330+00:00",
+  "dry_run": false,
+  "endpoint_url": "http://127.0.0.1:19944/v1",
+  "models": [
+    "deepseek-v4-1-flash-1017",
+    "muse-spark-open-816b-a42b-nvfp4",
+    "beam-1-0-501b-a23b-nvfp4-v2"
+  ],
+  "concurrency": 24,
+  "batch_size": 24,
+  "budget_usd": 1.0,
+  "platform": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "python": "3.12.15"
+  },
+  "summary": {
+    "peak_effective_tps": 535.13,
+    "peak_raw_aggregate_tps": 535.13,
+    "target_2000tps_met": false,
+    "total_estimated_cost_usd": 0.027616,
+    "scenarios_completed": [
+      "scaffold_8file",
+      "swarm_batch",
+      "speculative_race"
+    ]
+  },
+  "scenarios": {
+    "scaffold_8file": {
+      "model": "deepseek-v4-1-flash-1017",
+      "file_count": 8,
+      "wall_sec": 12.279,
+      "effective_tps": 453.13,
+      "raw_aggregate_tps": 453.13,
+      "audit_issues_initial": 0,
+      "audit_issues_final": 0,
+      "repaired_files": [],
+      "estimated_cost_usd": 0.013068,
+      "usage": {
+        "prompt_tokens": 9444,
+        "completion_tokens": 5564,
+        "total_tokens": 15008
+      }
+    },
+    "swarm_batch": {
+      "total_tasks": 24,
+      "succeeded": 24,
+      "failed": 0,
+      "concurrency": 24,
+      "wall_sec": 16.6221,
+      "serial_wall_s": 275.4856,
+      "speedup": 16.57,
+      "p50_latency_s": 10.3318,
+      "p95_latency_s": 16.5293,
+      "effective_tps": 535.13,
+      "raw_aggregate_tps": 535.13,
+      "estimated_cost_usd": 0.01392,
+      "budget_stopped": false,
+      "usage": {
+        "prompt_tokens": 1155,
+        "completion_tokens": 8895,
+        "total_tokens": 10050
+      }
+    },
+    "speculative_race": {
+      "lanes_count": 3,
+      "tasks_run": 3,
+      "total_wall_sec": 2.1663,
+      "total_wall_saved_s": 4.3285,
+      "total_cancelled_lanes": 6,
+      "effective_tps": 162.03,
+      "raw_aggregate_tps": 162.03,
+      "runs": [
+        {
+          "task_id": "race_interval_merge",
+          "winner_lane": "lane_0_fast",
+          "winner_model": "deepseek-v4-1-flash-1017",
+          "winner_family": "fast",
+          "quorum_met": true,
+          "quorum_target": 1,
+          "verified_count": 1,
+          "cancelled_lanes": [
+            "lane_1_primary",
+            "lane_2_specialist"
+          ],
+          "wall_sec": 0.5306,
+          "serial_wall_s": 1.5898,
+          "wall_saved_s": 1.0593,
+          "effective_tps": 216.75,
+          "raw_aggregate_tps": 216.75,
+          "estimated_cost_usd": 0.000203,
+          "usage": {
+            "prompt_tokens": 60,
+            "completion_tokens": 115,
+            "total_tokens": 175
+          },
+          "outcomes": [
+            {
+              "lane_id": "lane_0_fast",
+              "model": "deepseek-v4-1-flash-1017",
+              "family": "fast",
+              "status": "won",
+              "passed_verify": true,
+              "verify_score": 1.0,
+              "verify_reason": "passed_3/3",
+              "wall_sec": 0.5289,
+              "prompt_tokens": 60,
+              "completion_tokens": 115,
+              "total_tokens": 175,
+              "lane_tps": 217.45,
+              "estimated_cost_usd": 0.000203,
+              "error": ""
+            },
+            {
+              "lane_id": "lane_1_primary",
+              "model": "muse-spark-open-816b-a42b-nvfp4",
+              "family": "primary",
+              "status": "cancelled",
+              "passed_verify": false,
+              "verify_score": 0.0,
+              "verify_reason": "",
+              "wall_sec": 0.5305,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "lane_tps": 0.0,
+              "estimated_cost_usd": 0.0,
+              "error": ""
+            },
+            {
+              "lane_id": "lane_2_specialist",
+              "model": "beam-1-0-501b-a23b-nvfp4-v2",
+              "family": "specialist",
+              "status": "cancelled",
+              "passed_verify": false,
+              "verify_score": 0.0,
+              "verify_reason": "",
+              "wall_sec": 0.5305,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "lane_tps": 0.0,
+              "estimated_cost_usd": 0.0,
+              "error": ""
+            }
+          ]
+        },
+        {
+          "task_id": "race_rle_codec",
+          "winner_lane": "lane_0_fast",
+          "winner_model": "deepseek-v4-1-flash-1017",
+          "winner_family": "fast",
+          "quorum_met": true,
+          "quorum_target": 1,
+          "verified_count": 1,
+          "cancelled_lanes": [
+            "lane_2_specialist",
+            "lane_1_primary"
+          ],
+          "wall_sec": 1.2443,
+          "serial_wall_s": 3.7315,
+          "wall_saved_s": 2.4872,
+          "effective_tps": 165.56,
+          "raw_aggregate_tps": 165.56,
+          "estimated_cost_usd": 0.000349,
+          "usage": {
+            "prompt_tokens": 80,
+            "completion_tokens": 206,
+            "total_tokens": 286
+          },
+          "outcomes": [
+            {
+              "lane_id": "lane_0_fast",
+              "model": "deepseek-v4-1-flash-1017",
+              "family": "fast",
+              "status": "won",
+              "passed_verify": true,
+              "verify_score": 1.0,
+              "verify_reason": "passed_3/3",
+              "wall_sec": 1.243,
+              "prompt_tokens": 80,
+              "completion_tokens": 206,
+              "total_tokens": 286,
+              "lane_tps": 165.73,
+              "estimated_cost_usd": 0.000349,
+              "error": ""
+            },
+            {
+              "lane_id": "lane_1_primary",
+              "model": "muse-spark-open-816b-a42b-nvfp4",
+              "family": "primary",
+              "status": "cancelled",
+              "passed_verify": false,
+              "verify_score": 0.0,
+              "verify_reason": "",
+              "wall_sec": 1.2443,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "lane_tps": 0.0,
+              "estimated_cost_usd": 0.0,
+              "error": ""
+            },
+            {
+              "lane_id": "lane_2_specialist",
+              "model": "beam-1-0-501b-a23b-nvfp4-v2",
+              "family": "specialist",
+              "status": "cancelled",
+              "passed_verify": false,
+              "verify_score": 0.0,
+              "verify_reason": "",
+              "wall_sec": 1.2443,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "lane_tps": 0.0,
+              "estimated_cost_usd": 0.0,
+              "error": ""
+            }
+          ]
+        },
+        {
+          "task_id": "race_json_contract",
+          "winner_lane": "lane_0_fast",
+          "winner_model": "deepseek-v4-1-flash-1017",
+          "winner_family": "fast",
+          "quorum_met": true,
+          "quorum_target": 1,
+          "verified_count": 1,
+          "cancelled_lanes": [
+            "lane_1_primary",
+            "lane_2_specialist"
+          ],
+          "wall_sec": 0.3914,
+          "serial_wall_s": 1.1734,
+          "wall_saved_s": 0.782,
+          "effective_tps": 76.65,
+          "raw_aggregate_tps": 76.65,
+          "estimated_cost_usd": 7.7e-05,
+          "usage": {
+            "prompt_tokens": 63,
+            "completion_tokens": 30,
+            "total_tokens": 93
+          },
+          "outcomes": [
+            {
+              "lane_id": "lane_0_fast",
+              "model": "deepseek-v4-1-flash-1017",
+              "family": "fast",
+              "status": "won",
+              "passed_verify": true,
+              "verify_score": 1.0,
+              "verify_reason": "valid_json_contract",
+              "wall_sec": 0.3907,
+              "prompt_tokens": 63,
+              "completion_tokens": 30,
+              "total_tokens": 93,
+              "lane_tps": 76.79,
+              "estimated_cost_usd": 7.7e-05,
+              "error": ""
+            },
+            {
+              "lane_id": "lane_1_primary",
+              "model": "muse-spark-open-816b-a42b-nvfp4",
+              "family": "primary",
+              "status": "cancelled",
+              "passed_verify": false,
+              "verify_score": 0.0,
+              "verify_reason": "",
+              "wall_sec": 0.3914,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "lane_tps": 0.0,
+              "estimated_cost_usd": 0.0,
+              "error": ""
+            },
+            {
+              "lane_id": "lane_2_specialist",
+              "model": "beam-1-0-501b-a23b-nvfp4-v2",
+              "family": "specialist",
+              "status": "cancelled",
+              "passed_verify": false,
+              "verify_score": 0.0,
+              "verify_reason": "",
+              "wall_sec": 0.3914,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "lane_tps": 0.0,
+              "estimated_cost_usd": 0.0,
+              "error": ""
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "total_harness_wall_sec": 31.1494
+}

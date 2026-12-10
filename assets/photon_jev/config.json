@@ -1,4 +1,13 @@
 {
+  "apexforge_enabled": true,
+  "apexforge_labels": [
+    "STANDARD",
+    "ARCHITECTURE_DESIGN",
+    "STRATEGY_ECONOMIC"
+  ],
+  "apexforge_temp": 1.0,
+  "apexforge_threshold": 0.8,
+  "block_type": "o1_gated_conv",
   "chunk_sizes": [
     4,
     4
@@ -14,7 +23,7 @@
     "research",
     "swarm_orch"
   ],
-  "intent_temp": 1.05,
+  "intent_temp": 0.75,
   "level_dims": [
     192,
     256
@@ -38,6 +47,8 @@
   "max_seq_len": 16384,
   "mlp_ratio": 2.6666666666666665,
   "num_levels": 2,
+  "o1_dilation": 4,
+  "o1_kernel_size": 5,
   "rope_theta": 10000.0,
   "route_labels": [
     "fast_direct",
@@ -45,7 +56,7 @@
     "strong_direct",
     "specialist_rescue"
   ],
-  "route_temp": 1.1,
+  "route_temp": 0.85,
   "spiral_temp": 0.65,
   "vocab_size": 4096
 }

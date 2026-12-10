@@ -2333,6 +2333,18 @@ class ApexSwarmProxy:
                         _z4_parts.append(f'<project_instructions role="active_specification">{_safe_pi}</project_instructions>')
                 if _recalled_xml:
                     _z4_parts.append(_recalled_xml)
+                if os.environ.get("APEX_PLAYBOOKS", "1").strip().lower() not in ("0", "false", "no", "off"):
+                    _pb_proj = _proj_id or (str(_bproj.get("id") or "").strip() if _bproj else "")
+                    if _pb_proj:
+                        try:
+                            from inkling_lab import playbook_evolution as _pbe
+                            _pb_xml = _pbe.PlaybookStore().retrieve_relevant_playbooks(
+                                _pb_proj, prompt, archetype="", max_chars=1200
+                            )
+                            if _pb_xml:
+                                _z4_parts.append(_pb_xml)
+                        except Exception:
+                            pass
                 if _z4_parts:
                     prompt = f"{prompt}\n\n" + "\n\n".join(_z4_parts)
             except Exception:
@@ -3252,6 +3264,10 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                     "creative_evolve": __import__("inkling_lab.creative_evolve", fromlist=["is_creative_evolve_enabled"]).is_creative_evolve_enabled(),
                     "creative_evolve_jev_gate": True,
                     "moespec_budget": __import__("inkling_lab.moespec", fromlist=["get_default_moespec_budget"]).get_default_moespec_budget(),
+                    "idea_seed": os.environ.get("APEX_IDEA_SEED", "1").strip().lower() not in ("0", "false", "no", "off"),
+                    "sim_verify_multiround": True,
+                    "playbook_evolution": os.environ.get("APEX_PLAYBOOKS", "1").strip().lower() not in ("0", "false", "no", "off"),
+                    "web_runtime_heal": os.environ.get("APEX_WEB_RUNTIME_HEAL", "1").strip().lower() not in ("0", "false", "no", "off"),
                 },
                 "tool_lanes": proxy.default_tool_lanes,
                 "eco_mode": proxy.eco_mode,

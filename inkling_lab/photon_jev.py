@@ -66,6 +66,23 @@ INTENT_LABELS: tuple[str, ...] = (
     "swarm_orch",
 )
 
+APEXFORGE_LABELS: tuple[str, ...] = (
+    "STANDARD",
+    "ARCHITECTURE_DESIGN",
+    "STRATEGY_ECONOMIC",
+)
+
+APEXFORGE_TO_CREATION_MODE: dict[str, str] = {
+    "STANDARD": "none",
+    "ARCHITECTURE_DESIGN": "architecture_design",
+    "STRATEGY_ECONOMIC": "strategy_economic",
+}
+
+VALID_BLOCK_TYPES: tuple[str, ...] = (
+    "attention",
+    "o1_gated_conv",
+)
+
 SPECIAL_TOKENS: tuple[str, ...] = (
     "<pad>",
     "<bos>",
@@ -326,6 +343,13 @@ class PhotonJevConfig:
     intent_temp: float = 1.0
     spiral_temp: float = 1.0
     death_spiral_threshold: float = 0.5
+    block_type: str = "attention"
+    o1_kernel_size: int = 5
+    o1_dilation: int = 4
+    apexforge_enabled: bool = False
+    apexforge_labels: tuple[str, ...] = APEXFORGE_LABELS
+    apexforge_temp: float = 1.0
+    apexforge_threshold: float = 0.80
 
     def __post_init__(self) -> None:
         self.chunk_sizes = tuple(int(c) for c in self.chunk_sizes)
@@ -336,6 +360,17 @@ class PhotonJevConfig:
         self.level_local_windows = tuple(int(w) for w in self.level_local_windows)
         self.route_labels = tuple(str(x) for x in self.route_labels)
         self.intent_labels = tuple(str(x) for x in self.intent_labels)
+        self.block_type = str(self.block_type or "attention").strip().lower()
+        if self.block_type not in VALID_BLOCK_TYPES:
+            raise ValueError(f"block_type must be one of {VALID_BLOCK_TYPES}, got {self.block_type!r}")
+        self.o1_kernel_size = int(self.o1_kernel_size)
+        self.o1_dilation = int(self.o1_dilation)
+        if self.o1_kernel_size < 1 or self.o1_dilation < 1:
+            raise ValueError("o1_kernel_size and o1_dilation must be >= 1")
+        self.apexforge_enabled = bool(self.apexforge_enabled)
+        self.apexforge_labels = tuple(str(x) for x in self.apexforge_labels)
+        self.apexforge_temp = float(self.apexforge_temp)
+        self.apexforge_threshold = float(self.apexforge_threshold)
         L = int(self.num_levels)
         if L < 1:
             raise ValueError(f"num_levels must be >= 1, got {L}")
@@ -380,6 +415,7 @@ class PhotonJevConfig:
             "level_local_windows",
             "route_labels",
             "intent_labels",
+            "apexforge_labels",
         ):
             d[k] = list(d[k])
         return d
@@ -494,6 +530,115 @@ class TransformerBlock(nn.Module):
         return x + m
 
 
+class O1GatedConvMix(nn.Module):
+    """Strictly causal O(T)-time, O(1)-state sequence mixer (zero attention, zero KV cache).
+
+    Combines:
+      1. Causal short depthwise conv (k=5, lags 0..4) -> local syntax/tool-call patterns
+      2. Causal dilated depthwise conv (k=5, dilation=4, lags 0,4,8,12,16) -> medium span
+      3. Causal running prefix mean (cumsum / t) -> global long-range O(1)-state context
+      4. SiLU output gating
+    """
+
+    def __init__(self, d_model: int, kernel_size: int = 5, dilation: int = 4) -> None:
+        super().__init__()
+        self.d_model = int(d_model)
+        self.kernel_size = int(kernel_size)
+        self.dilation = int(dilation)
+        self.in_proj = nn.Linear(self.d_model, 2 * self.d_model, bias=False)
+        self.out_proj = nn.Linear(self.d_model, self.d_model, bias=False)
+        w_short = (mx.random.normal((self.kernel_size, self.d_model)) * 0.04).astype(mx.float32)
+        if self.kernel_size > 1:
+            eye_tap = mx.concatenate(
+                [
+                    mx.full((1, self.d_model), 0.9, dtype=mx.float32),
+                    mx.zeros((self.kernel_size - 1, self.d_model), dtype=mx.float32),
+                ],
+                axis=0,
+            )
+        else:
+            eye_tap = mx.full((1, self.d_model), 0.9, dtype=mx.float32)
+        self.dw_short = w_short + eye_tap
+        self.dw_dilated = (mx.random.normal((self.kernel_size, self.d_model)) * 0.04).astype(mx.float32)
+        self.global_scale = mx.full((self.d_model,), 0.25, dtype=mx.float32)
+
+    def _causal_dwconv(self, u: mx.array, w: mx.array, dilation: int) -> mx.array:
+        B, T, D = u.shape
+        w_d = w.astype(u.dtype)
+        y = u * w_d[0]
+        if self.kernel_size <= 1 or T <= 1:
+            return y
+        max_tap = min(self.kernel_size - 1, (T - 1) // dilation)
+        if max_tap < 1:
+            return y
+        pad_left = max_tap * dilation
+        u_pad = mx.pad(u, [(0, 0), (pad_left, 0), (0, 0)])
+        for tap in range(1, max_tap + 1):
+            start = pad_left - tap * dilation
+            y = y + u_pad[:, start : start + T, :] * w_d[tap]
+        return y
+
+    def __call__(self, x: mx.array) -> mx.array:
+        B, T, D = x.shape
+        ug = self.in_proj(x)
+        u, g = mx.split(ug, 2, axis=-1)
+        ws = self.dw_short.astype(u.dtype)
+        wd = self.dw_dilated.astype(u.dtype)
+        # Tap 0 is shared across short and dilated kernels; combine into one fused multiply.
+        mixed = u * (ws[0] + wd[0])
+        if self.kernel_size > 1 and T > 1:
+            max_short = min(self.kernel_size - 1, T - 1)
+            max_dil = min(self.kernel_size - 1, (T - 1) // self.dilation)
+            pad_left = max(max_short, max_dil * self.dilation)
+            if pad_left > 0:
+                u_pad = mx.pad(u, [(0, 0), (pad_left, 0), (0, 0)])
+                # Accumulate unique lags (merging any lag hit by both short and dilated, e.g. lag=4)
+                lag_weights: dict[int, mx.array] = {}
+                for tap in range(1, max_short + 1):
+                    lag_weights[tap] = ws[tap]
+                for tap in range(1, max_dil + 1):
+                    lag = tap * self.dilation
+                    lag_weights[lag] = (lag_weights[lag] + wd[tap]) if lag in lag_weights else wd[tap]
+                for lag, w_lag in lag_weights.items():
+                    start = pad_left - lag
+                    mixed = mixed + u_pad[:, start : start + T, :] * w_lag
+        pos = mx.arange(1, T + 1, dtype=mx.float32)[None, :, None]
+        g_mean = (mx.cumsum(u.astype(mx.float32), axis=1) / pos).astype(u.dtype)
+        mixed = mixed + g_mean * self.global_scale.astype(u.dtype)
+        return self.out_proj(mixed * nn.silu(g))
+
+
+class O1GatedConvBlock(nn.Module):
+    """Attention-free O(1)-state replacement block for PHOTON-JEV TransformerBlock."""
+
+    def __init__(
+        self,
+        d_model: int,
+        *,
+        mlp_ratio: float = 8.0 / 3.0,
+        kernel_size: int = 5,
+        dilation: int = 4,
+        dropout: float = 0.0,
+    ) -> None:
+        super().__init__()
+        self.d_model = int(d_model)
+        self.norm1 = nn.RMSNorm(d_model)
+        self.mixer = O1GatedConvMix(d_model, kernel_size=kernel_size, dilation=dilation)
+        self.norm2 = nn.RMSNorm(d_model)
+        self.mlp = SwiGLU(d_model, _swiglu_hidden_dim(d_model, mlp_ratio), dropout=dropout)
+        self.drop = nn.Dropout(dropout) if dropout > 0.0 else None
+
+    def __call__(self, x: mx.array) -> mx.array:
+        h = self.mixer(self.norm1(x))
+        if self.drop is not None:
+            h = self.drop(h)
+        x = x + h
+        m = self.mlp(self.norm2(x))
+        if self.drop is not None:
+            m = self.drop(m)
+        return x + m
+
+
 class ContextChunker(nn.Module):
     """PHOTON Context Chunker C^(l): concatenates C_l adjacent states and projects to D_l."""
 
@@ -543,21 +688,37 @@ class ContextEncoderLevel(nn.Module):
         rope_theta: float = 10000.0,
         local_window: int = 0,
         dropout: float = 0.0,
+        block_type: str = "attention",
+        o1_kernel_size: int = 5,
+        o1_dilation: int = 4,
     ) -> None:
         super().__init__()
+        self.block_type = str(block_type)
         self.chunker = ContextChunker(in_dim, out_dim, chunk_size)
-        self.blocks = [
-            TransformerBlock(
-                out_dim,
-                num_heads,
-                num_kv_heads,
-                mlp_ratio=mlp_ratio,
-                rope_theta=rope_theta,
-                local_window=local_window,
-                dropout=dropout,
-            )
-            for _ in range(num_layers)
-        ]
+        if self.block_type == "o1_gated_conv":
+            self.blocks = [
+                O1GatedConvBlock(
+                    out_dim,
+                    mlp_ratio=mlp_ratio,
+                    kernel_size=o1_kernel_size,
+                    dilation=o1_dilation,
+                    dropout=dropout,
+                )
+                for _ in range(num_layers)
+            ]
+        else:
+            self.blocks = [
+                TransformerBlock(
+                    out_dim,
+                    num_heads,
+                    num_kv_heads,
+                    mlp_ratio=mlp_ratio,
+                    rope_theta=rope_theta,
+                    local_window=local_window,
+                    dropout=dropout,
+                )
+                for _ in range(num_layers)
+            ]
 
     def __call__(
         self,
@@ -646,6 +807,9 @@ class PHOTONJevEncoder(nn.Module):
                 rope_theta=config.rope_theta,
                 local_window=config.level_local_windows[l],
                 dropout=config.dropout,
+                block_type=config.block_type,
+                o1_kernel_size=config.o1_kernel_size,
+                o1_dilation=config.o1_dilation,
             )
             levels.append(lvl)
             in_dim = config.level_dims[l]
@@ -656,6 +820,12 @@ class PHOTONJevEncoder(nn.Module):
         self.route_head = TaskAttentionPool(top_dim, len(config.route_labels), dropout=config.dropout)
         self.intent_head = TaskAttentionPool(top_dim, len(config.intent_labels), dropout=config.dropout)
         self.spiral_head = TaskAttentionPool(top_dim, 1, dropout=config.dropout)
+        if config.apexforge_enabled:
+            self.apexforge_head: TaskAttentionPool | None = TaskAttentionPool(
+                top_dim, len(config.apexforge_labels), dropout=config.dropout
+            )
+        else:
+            self.apexforge_head = None
 
     def _pad_to_compression(
         self,
@@ -697,6 +867,53 @@ class PHOTONJevEncoder(nn.Module):
         x = self.top_norm(x)
         return x, mask, level_shapes, padded_T
 
+    def forward_with_intermediates(
+        self,
+        input_ids: mx.array,
+        attention_mask: mx.array | None = None,
+    ) -> dict[str, Any]:
+        """Forward pass returning per-block activations and masks for Direct-KD alignment."""
+        ids, mask, padded_T = self._pad_to_compression(input_ids, attention_mask)
+        x = self.embed(ids)
+        x = mx.where(mask[:, :, None], x, mx.zeros_like(x))
+
+        block_outs: list[mx.array] = []
+        block_masks: list[mx.array] = []
+        level_shapes: list[tuple[int, int, int]] = []
+        for level in self.levels:
+            a_l, mask_l = level.chunker(x, mask)
+            x_l = a_l
+            for block in level.blocks:
+                x_l = block(x_l)
+                block_outs.append(x_l)
+                block_masks.append(mask_l)
+            if mask_l is not None:
+                x_l = mx.where(mask_l[:, :, None], x_l, mx.zeros_like(x_l))
+            x, mask = x_l, mask_l
+            assert mask is not None
+            level_shapes.append((int(x.shape[0]), int(x.shape[1]), int(x.shape[2])))
+
+        top_latents = self.top_norm(x)
+        route_logits = self.route_head(top_latents, mask)
+        intent_logits = self.intent_head(top_latents, mask)
+        spiral_logit = self.spiral_head(top_latents, mask).squeeze(-1)
+        apexforge_logits = (
+            self.apexforge_head(top_latents, mask) if self.apexforge_head is not None else None
+        )
+        return {
+            "block_outs": block_outs,
+            "block_masks": block_masks,
+            "route_logits": route_logits,
+            "intent_logits": intent_logits,
+            "spiral_logit": spiral_logit,
+            "apexforge_logits": apexforge_logits,
+            "top_latents": top_latents,
+            "top_mask": mask,
+            "level_shapes": level_shapes,
+            "padded_tokens": padded_T,
+            "compressed_units": int(top_latents.shape[1]),
+        }
+
     def __call__(
         self,
         input_ids: mx.array,
@@ -706,10 +923,14 @@ class PHOTONJevEncoder(nn.Module):
         route_logits = self.route_head(top_latents, top_mask)
         intent_logits = self.intent_head(top_latents, top_mask)
         spiral_logit = self.spiral_head(top_latents, top_mask).squeeze(-1)
+        apexforge_logits = (
+            self.apexforge_head(top_latents, top_mask) if self.apexforge_head is not None else None
+        )
         return {
             "route_logits": route_logits,
             "intent_logits": intent_logits,
             "spiral_logit": spiral_logit,
+            "apexforge_logits": apexforge_logits,
             "top_latents": top_latents,
             "top_mask": top_mask,
             "level_shapes": level_shapes,
@@ -729,6 +950,18 @@ class PHOTONJevEncoder(nn.Module):
         hd = self.config.level_dims[-1] // self.config.level_heads[-1]
         # 2 (K and V) * layers * kv_heads * head_dim * m_top * dtype_bytes
         return int(2 * n_layers * n_kv * hd * m_top * dtype_bytes)
+
+    def streaming_state_bytes(self, seq_len: int, *, dtype_bytes: int = 2) -> int:
+        """Streaming recurrent state size in bytes (O(1) constant for o1_gated_conv, KV cache for attention)."""
+        if self.config.block_type == "o1_gated_conv":
+            k = self.config.o1_kernel_size
+            d = self.config.o1_dilation
+            slots_per_block = (k - 1) * d + (k - 1) + 1
+            total_block_dim = sum(
+                dim * n_layers for dim, n_layers in zip(self.config.level_dims, self.config.level_layers)
+            )
+            return int(slots_per_block * total_block_dim * dtype_bytes)
+        return self.top_level_kv_cache_bytes(seq_len, dtype_bytes=dtype_bytes)
 
 
 class FlatTransformerJevBaseline(nn.Module):
@@ -824,6 +1057,8 @@ class PhotonJevClassifier:
         self.config = config
         self.dtype = dtype
         self.model.eval()
+        self._compiled_device: str | None = None
+        self._compiled_fn: Any = None
 
     @classmethod
     def load(
@@ -881,20 +1116,63 @@ class PhotonJevClassifier:
         self.tokenizer.save(ckpt / "tokenizer.json")
         return ckpt
 
+    def _bucket_seq_len(self, in_len: int) -> int:
+        comp = self.config.total_compression
+        min_pad = max(comp, math.ceil(max(1, in_len) / comp) * comp)
+        for cap in (64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384):
+            if cap >= min_pad and cap % comp == 0:
+                return cap
+        return min_pad
+
+    def _get_compiled_forward(self) -> Any:
+        dev_key = str(mx.default_device())
+        if self._compiled_fn is not None and self._compiled_device == dev_key:
+            return self._compiled_fn
+        has_af = self.model.apexforge_head is not None
+        mdl = self.model
+
+        def _fwd(arr: mx.array) -> tuple[mx.array, ...]:
+            out = mdl(arr)
+            if has_af:
+                return (
+                    out["route_logits"],
+                    out["intent_logits"],
+                    out["spiral_logit"],
+                    out["apexforge_logits"],
+                )
+            return (out["route_logits"], out["intent_logits"], out["spiral_logit"])
+
+        self._compiled_fn = mx.compile(_fwd)
+        self._compiled_device = dev_key
+        return self._compiled_fn
+
     def _warmup(self) -> None:
         comp = self.config.total_compression
-        dummy = mx.ones((1, max(64, comp * 4)), dtype=mx.int32)
-        out = self.model(dummy)
-        mx.eval(out["route_logits"], out["intent_logits"], out["spiral_logit"])
+        fwd = self._get_compiled_forward()
+        # Pre-compile common prompt length buckets so live classify_text hits 0 recompiles
+        buckets = sorted({max(comp * 4, b) for b in (64, 128, 256, 512) if b % comp == 0} or {max(64, comp * 4)})
+        for b in buckets:
+            dummy = mx.ones((1, b), dtype=mx.int32)
+            outs = fwd(dummy)
+            mx.eval(*outs)
 
     def classify_text(self, text: str) -> dict[str, Any]:
         t0 = time.perf_counter()
         ids = self.tokenizer.encode(text, max_length=self.config.max_seq_len, add_bos_eos=True)
         in_len = len(ids)
-        arr = mx.array([ids], dtype=mx.int32)
-        out = self.model(arr)
-        r_logits, i_logits, s_logit = out["route_logits"], out["intent_logits"], out["spiral_logit"]
-        mx.eval(r_logits, i_logits, s_logit)
+        comp = self.config.total_compression
+        logical_padded = max(comp, math.ceil(max(1, in_len) / comp) * comp)
+        bucket_len = self._bucket_seq_len(in_len)
+        if bucket_len > in_len:
+            padded_ids = ids + [PAD_ID] * (bucket_len - in_len)
+        else:
+            padded_ids = ids
+        arr = mx.array([padded_ids], dtype=mx.int32)
+        fwd = self._get_compiled_forward()
+        outs = fwd(arr)
+        mx.eval(*outs)
+        r_logits, i_logits, s_logit = outs[0], outs[1], outs[2]
+        af_logits = outs[3] if len(outs) > 3 else None
 
         r_list = r_logits[0].astype(mx.float32).tolist()
         i_list = i_logits[0].astype(mx.float32).tolist()
@@ -910,6 +1188,29 @@ class PhotonJevClassifier:
         best_route = self.config.route_labels[max(range(len(r_probs_vec)), key=lambda idx: r_probs_vec[idx])]
         best_intent = self.config.intent_labels[max(range(len(i_probs_vec)), key=lambda idx: i_probs_vec[idx])]
         is_spiral = bool(spiral_prob >= self.config.death_spiral_threshold)
+
+        af_enabled = af_logits is not None
+        if af_logits is not None:
+            af_list = af_logits[0].astype(mx.float32).tolist()
+            af_probs_vec = _softmax_np(af_list, self.config.apexforge_temp)
+            af_probs: dict[str, float] | None = {
+                lbl: round(p, 5) for lbl, p in zip(self.config.apexforge_labels, af_probs_vec)
+            }
+            if len(af_probs_vec) >= 2:
+                # Decoupled fail-safe gate: trigger only when total P(ApexForge) = 1 - P(STANDARD) >= threshold,
+                # then select the highest-probability ApexForge mode (ARCHITECTURE_DESIGN vs STRATEGY_ECONOMIC).
+                p_trigger = 1.0 - af_probs_vec[0]
+                best_pos_idx = max(range(1, len(af_probs_vec)), key=lambda idx: af_probs_vec[idx])
+                if p_trigger >= self.config.apexforge_threshold and p_trigger > af_probs_vec[0]:
+                    best_af = self.config.apexforge_labels[best_pos_idx]
+                else:
+                    best_af = self.config.apexforge_labels[0]
+            else:
+                best_af = self.config.apexforge_labels[0]
+        else:
+            af_probs = None
+            best_af = "STANDARD"
+        af_creation_mode = APEXFORGE_TO_CREATION_MODE.get(best_af, "none")
 
         # Derive JevRouteResult-compatible scalar difficulty [1.0..4.0] and verifiability [0.0..1.0]
         e_diff = (
@@ -936,12 +1237,17 @@ class PhotonJevClassifier:
             "intent_probs": intent_probs,
             "death_spiral": is_spiral,
             "death_spiral_prob": round(spiral_prob, 5),
+            "apexforge_enabled": af_enabled,
+            "apexforge_mode": best_af,
+            "apexforge_creation_mode": af_creation_mode,
+            "apexforge_probs": af_probs,
+            "block_type": self.config.block_type,
             "e_diff": round(e_diff, 3),
             "p_verifiable": round(p_verif, 3),
             "latency_ms": dt_ms,
             "input_tokens": in_len,
-            "padded_tokens": int(out["padded_tokens"]),
-            "compressed_units": int(out["compressed_units"]),
+            "padded_tokens": int(logical_padded),
+            "compressed_units": int(logical_padded // comp),
             "compression_ratio": int(self.config.total_compression),
         }
 

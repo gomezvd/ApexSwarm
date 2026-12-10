@@ -26,7 +26,7 @@ import json
 import os
 import re
 import time
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Sequence
 
 
 _CODE_EXTS = (
@@ -208,6 +208,7 @@ async def run_parallel_scaffold(
     chat_fn: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
     model: str,
     on_progress: Callable[[str], Awaitable[None]] | None = None,
+    model_pool: Sequence[str] | None = None,
 ) -> ScaffoldResult:
     """Execute contract-grounded parallel 1-file-per-lane scaffolding with AST/import audit."""
     t0 = time.perf_counter()
@@ -268,10 +269,14 @@ async def run_parallel_scaffold(
         f"### SHARED SYMBOL CONTRACT\n{contract_str}"
     )
 
-    async def _emit_one(fname: str) -> tuple[str, str]:
+    _pool = [str(m).strip() for m in (model_pool or ()) if str(m).strip()]
+    _sharded = len(set(_pool)) >= 2
+
+    async def _emit_one(idx: int, fname: str) -> tuple[str, str]:
+        _lane_model = _pool[idx % len(_pool)] if _sharded else model
         resp = await chat_fn(
             {
-                "model": model,
+                "model": _lane_model,
                 "messages": [
                     {"role": "system", "content": shared_sys},
                     {
@@ -300,9 +305,9 @@ async def run_parallel_scaffold(
     # Using a tiny stagger of 120ms lets Splash radix cache warm the shared system prefix (~95% KV hit)
     # while on cloud Model-IQ all N lanes overlap almost 100%!
     async def _staggered(idx: int, fname: str) -> tuple[str, str]:
-        if idx > 0:
+        if idx > 0 and not _sharded:
             await asyncio.sleep(0.15)
-        return await _emit_one(fname)
+        return await _emit_one(idx, fname)
 
     emitted_pairs = await asyncio.gather(*(_staggered(i, f) for i, f in enumerate(files_list)))
     files_code = {fname: src for fname, src in emitted_pairs}
