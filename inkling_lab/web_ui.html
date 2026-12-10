@@ -579,7 +579,7 @@
     </button>
     <button class="nav-btn" data-tab="memory">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-      <span>Memoria</span>
+      <span>Proyectos</span>
     </button>
 
     <div class="rail-footer-wrap">
@@ -621,6 +621,10 @@
       <div class="ribbon">
         <button class="btn sm" id="toggleSessionsBtn" title="Historial de sesiones">☰ Sesiones</button>
         <button class="btn sm" id="newChatBtn" title="Nueva conversación">+ Nuevo</button>
+        <select class="sel" id="studioProjectSel" title="Proyecto activo" style="max-width:210px;padding:3px 7px;font-size:11.5px;">
+          <option value="">Sin proyecto (solo este chat)</option>
+          <option value="__new__">+ Nuevo proyecto…</option>
+        </select>
         <span class="pill"><span class="dot" id="topDot"></span><span id="topStatus">Conectando…</span></span>
         <span class="metric-chip"><strong id="topTps">0.0</strong> tok/s</span>
         <span class="metric-chip">Lanes <strong id="topLanes">0/8</strong></span>
@@ -657,6 +661,7 @@
             <div class="blandiblu-hint">Haz clic sobre Blandiblu para interactuar · Generación en curso</div>
           </div>
 
+          <div id="capturedMemBar" style="display:none;align-items:center;justify-content:space-between;gap:10px;margin:0 16px 6px;padding:7px 11px;border-radius:9px;background:var(--accent-soft);border:1px solid var(--accent-border);color:var(--t1);"></div>
           <div class="composer">
             <div class="quota-banner hidden" id="storageQuotaBanner" role="alert">
               <span id="storageQuotaMsg" style="flex:1;">Almacenamiento local lleno: algunas sesiones antiguas no pudieron guardarse.</span>
@@ -1194,6 +1199,88 @@
     <!-- TAB 6: MEMORY INSPECTOR -->
     <section class="tab" id="tab-memory">
       <div class="scroll-page">
+        <!-- HUMAN-FIRST SIMPLE VIEW: PROYECTOS -->
+        <div class="page-head">
+          <div>
+            <h2>Proyectos</h2>
+            <p>Organiza tu trabajo por proyecto. ApexSwarm recuerda automáticamente tus instrucciones y notas en cada proyecto sin configuración técnica.</p>
+          </div>
+          <button type="button" class="btn primary" id="projNewToggleBtn">+ Nuevo proyecto</button>
+        </div>
+
+        <div class="card" id="projCreateBox" style="display:none;">
+          <div class="card-kicker">NUEVO PROYECTO</div>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input class="inp" id="projNameInp" placeholder="Nombre del proyecto (ej. App de Finanzas)" style="flex:2;min-width:220px;" />
+              <input class="inp" id="projClientInp" placeholder="Etiqueta o cliente (opcional)" style="flex:1;min-width:160px;" />
+              <input type="color" id="projColorInp" value="#6366f1" title="Color del proyecto" style="width:38px;height:34px;border-radius:8px;border:1px solid var(--line-strong);background:var(--s0);cursor:pointer;" />
+            </div>
+            <textarea class="inp" id="projInstrInp" rows="2" placeholder="Instrucciones opcionales (ej. Responde siempre en español y con ejemplos en Python)"></textarea>
+            <div style="display:flex;gap:8px;justify-content:flex-end;">
+              <button type="button" class="btn sm" id="projCreateCancelBtn">Cancelar</button>
+              <button type="button" class="btn primary sm" id="projCreateBtn">Crear proyecto</button>
+            </div>
+          </div>
+        </div>
+        <div class="banner hidden" id="projBanner"></div>
+
+        <div style="display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:12px;align-items:start;">
+          <div class="card">
+            <div class="card-kicker" style="margin-bottom:6px;">TUS PROYECTOS</div>
+            <div id="projListBox" style="display:flex;flex-direction:column;gap:6px;">
+              <div class="kpi-sub">Aún no hay proyectos. Pulsa «+ Nuevo proyecto» para empezar.</div>
+            </div>
+          </div>
+
+          <div class="card" id="projDetailCard">
+            <div id="projDetailEmpty" class="kpi-sub" style="padding:8px 2px;">Selecciona un proyecto a la izquierda o crea uno nuevo para gestionar sus instrucciones y recuerdos.</div>
+            <div id="projDetailBody" style="display:none;flex-direction:column;gap:12px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span id="projDetailDot" style="width:11px;height:11px;border-radius:50%;display:inline-block;background:#6366f1;"></span>
+                  <strong id="projDetailTitle" style="font-size:15px;">Proyecto</strong>
+                  <span class="mem-chip" id="projDetailClient" style="display:none;"></span>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <button type="button" class="btn primary sm" id="projUseInChatBtn">Usar en Estudio</button>
+                  <button type="button" class="btn sm danger" id="projDeleteBtn">Eliminar proyecto</button>
+                </div>
+              </div>
+
+              <div>
+                <div class="card-kicker" style="margin-bottom:5px;">INSTRUCCIONES DEL PROYECTO</div>
+                <textarea class="inp" id="projEditInstrInp" rows="3" placeholder="Cómo quieres que trabaje ApexSwarm en este proyecto…" style="width:100%;"></textarea>
+                <div style="display:flex;justify-content:flex-end;margin-top:6px;">
+                  <button type="button" class="btn sm" id="projSaveInstrBtn">Guardar instrucciones</button>
+                </div>
+              </div>
+
+              <div>
+                <div class="card-kicker" style="margin-bottom:5px;">AÑADIR NOTA PARA RECORDAR</div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <input class="inp" id="projAddNoteInp" placeholder="Ej. La fecha límite de entrega es el 15 de mayo…" style="flex:1;min-width:200px;" />
+                  <button type="button" class="btn primary sm" id="projAddNoteBtn">Guardar nota</button>
+                </div>
+              </div>
+
+              <div>
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                  <div class="card-kicker">LO QUE APEXSWARM RECUERDA EN ESTE PROYECTO</div>
+                  <span class="kpi-sub" id="projMemCountLabel">0 recuerdos</span>
+                </div>
+                <div id="projMemoriesList" style="display:flex;flex-direction:column;gap:7px;">
+                  <div class="kpi-sub">Todavía no hay recuerdos guardados en este proyecto.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <details id="memAdvancedDetails" class="disclosure" style="background:var(--s2);border:1px solid var(--line);border-radius:12px;padding:10px 14px;">
+          <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--t2);">⚙ Opciones avanzadas (técnico)</summary>
+          <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px;">
+
         <div class="page-head">
           <div>
             <h2>Inspector de Memoria</h2>
@@ -1306,6 +1393,8 @@
             </div>
           </details>
         </div>
+          </div>
+        </details>
       </div>
     </section>
   </div>
@@ -1478,6 +1567,12 @@
     'Integraciones': 'Integrations',
     'Motor y Ajustes': 'Engine & Settings',
     'Memoria': 'Memory',
+    'Proyectos': 'Projects',
+    '+ Nuevo proyecto': '+ New project',
+    'Guardar instrucciones': 'Save instructions',
+    'Guardar nota': 'Save note',
+    'Eliminar proyecto': 'Delete project',
+    'Usar en Estudio': 'Use in Studio',
     'Inspector de Memoria': 'Memory Inspector',
     'Cargar': 'Load',
     'Higiene': 'Hygiene',
@@ -3700,15 +3795,21 @@
         if (errs.length) payload.client_errors = errs;
       }
 
+      const chatHdrs = Object.assign(
+        { 'Content-Type': 'application/json' },
+        getPublicChatMemoryHeaders()
+      );
       const fetchOpts = {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: chatHdrs,
         body: JSON.stringify(payload),
       };
       if (state.abortCtrl) fetchOpts.signal = state.abortCtrl.signal;
 
       const resp = await fetch('/v1/chat/completions', fetchOpts);
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const capHdr = resp.headers.get('X-Apex-Memory-Captured');
+      if (capHdr) showCapturedMemoryBanner(capHdr);
 
       const reader = resp.body && resp.body.getReader ? resp.body.getReader() : null;
       if (!reader) {
@@ -5697,10 +5798,271 @@ print(resp.choices[0].message.content)`;
     }
   }
 
+  const projectUiState = {
+    projects: [],
+    activeProjectId: '',
+    selectedProjectId: '',
+    standaloneChatId: 'w' + Math.random().toString(36).slice(2, 12),
+    capturedTimer: null,
+  };
+
+  function _projSetBanner(msg, isError = false) {
+    const el = $('projBanner');
+    if (!el) return;
+    if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+    el.classList.remove('hidden');
+    el.style.borderColor = isError ? 'rgba(240,97,107,0.45)' : 'var(--accent-border)';
+    el.style.background = isError ? 'var(--err-soft)' : 'var(--accent-soft)';
+    el.textContent = msg;
+  }
+
+  function getPublicChatMemoryHeaders() {
+    const sid = String((state && state.activeSessionId) || projectUiState.standaloneChatId);
+    const hdrs = { 'X-Apex-Session-Id': sid };
+    if (projectUiState.activeProjectId) {
+      hdrs['X-Apex-Project-Id'] = projectUiState.activeProjectId;
+    } else {
+      const clean = sid.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 16) || 'default';
+      hdrs['X-Apex-Memory-Namespace'] = 'chat-' + clean;
+    }
+    return hdrs;
+  }
+
+  function renderStudioProjectSelector() {
+    const sel = $('studioProjectSel');
+    if (!sel) return;
+    const opts = ['<option value="">' + esc(t('Sin proyecto (solo este chat)', 'No project (this chat only)')) + '</option>'];
+    projectUiState.projects.forEach((p) => {
+      const label = p.client_name ? (p.name + ' · ' + p.client_name) : p.name;
+      const selected = p.id === projectUiState.activeProjectId ? ' selected' : '';
+      opts.push('<option value="' + esc(p.id) + '"' + selected + '>📁 ' + esc(label) + '</option>');
+    });
+    opts.push('<option value="__new__">' + esc(t('+ Nuevo proyecto…', '+ New project…')) + '</option>');
+    sel.innerHTML = opts.join('');
+    sel.value = projectUiState.activeProjectId || '';
+  }
+
+  function renderProjectsList() {
+    const box = $('projListBox');
+    if (!box) return;
+    if (!projectUiState.projects.length) {
+      box.innerHTML = '<div class="kpi-sub">' + esc(t('Aún no hay proyectos. Pulsa «+ Nuevo proyecto» para empezar.', 'No projects yet. Click "+ New project" to start.')) + '</div>';
+      return;
+    }
+    box.innerHTML = projectUiState.projects.map((p) => {
+      const isSel = p.id === projectUiState.selectedProjectId;
+      const isAct = p.id === projectUiState.activeProjectId;
+      const bg = isSel ? 'var(--accent-soft)' : 'var(--s1)';
+      const bdr = isSel ? 'var(--accent-border)' : 'var(--line)';
+      const badge = isAct ? '<span class="mem-chip concept">' + esc(t('Activo', 'Active')) + '</span>' : '';
+      const sub = p.client_name ? '<div style="font-size:10.5px;color:var(--t3);margin-top:2px;">' + esc(p.client_name) + '</div>' : '';
+      return '<button type="button" data-proj-select="' + esc(p.id) + '" style="width:100%;text-align:left;padding:9px 10px;border-radius:9px;border:1px solid ' + bdr + ';background:' + bg + ';cursor:pointer;display:flex;align-items:center;gap:8px;">'
+        + '<span style="width:9px;height:9px;border-radius:50%;flex-shrink:0;background:' + esc(p.color || '#6366f1') + ';"></span>'
+        + '<div style="flex:1;min-width:0;"><div style="font-size:12.5px;font-weight:600;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(p.name) + '</div>' + sub + '</div>'
+        + badge
+        + '</button>';
+    }).join('');
+  }
+
+  async function selectProjectInTab(projectId) {
+    projectUiState.selectedProjectId = projectId || '';
+    renderProjectsList();
+    const emptyEl = $('projDetailEmpty');
+    const bodyEl = $('projDetailBody');
+    const proj = projectUiState.projects.find((p) => p.id === projectUiState.selectedProjectId);
+    if (!proj) {
+      if (emptyEl) emptyEl.style.display = 'block';
+      if (bodyEl) bodyEl.style.display = 'none';
+      return;
+    }
+    if (emptyEl) emptyEl.style.display = 'none';
+    if (bodyEl) bodyEl.style.display = 'flex';
+    if ($('projDetailDot')) $('projDetailDot').style.background = proj.color || '#6366f1';
+    if ($('projDetailTitle')) $('projDetailTitle').textContent = proj.name || '';
+    const clEl = $('projDetailClient');
+    if (clEl) {
+      if (proj.client_name) { clEl.style.display = 'inline-flex'; clEl.textContent = proj.client_name; }
+      else { clEl.style.display = 'none'; clEl.textContent = ''; }
+    }
+    if ($('projEditInstrInp')) $('projEditInstrInp').value = proj.instructions || '';
+    if ($('memNamespaceInp')) $('memNamespaceInp').value = proj.namespace || '';
+    await loadProjectMemories(proj.id);
+  }
+
+  async function loadProjectMemories(projectId) {
+    const listEl = $('projMemoriesList');
+    const cntEl = $('projMemCountLabel');
+    if (!projectId || !listEl) return;
+    try {
+      const res = await memoryFetchJson('/v1/projects/' + encodeURIComponent(projectId) + '/memories', { method: 'GET' });
+      const mems = Array.isArray(res.memories) ? res.memories : [];
+      if (cntEl) cntEl.textContent = mems.length + ' ' + t(mems.length === 1 ? 'recuerdo' : 'recuerdos', mems.length === 1 ? 'memory' : 'memories');
+      if (!mems.length) {
+        listEl.innerHTML = '<div class="kpi-sub">' + esc(t('Todavía no hay recuerdos guardados en este proyecto.', 'No memories saved in this project yet.')) + '</div>';
+        return;
+      }
+      listEl.innerHTML = mems.map((m) => (
+        '<div class="mem-recall-item" style="flex-direction:row;align-items:flex-start;justify-content:space-between;gap:10px;">'
+          + '<div style="flex:1;min-width:0;">'
+            + '<div style="display:flex;gap:6px;align-items:center;margin-bottom:3px;">'
+              + '<span class="mem-chip concept">' + esc(m.kind_label || 'Nota') + '</span>'
+              + (m.fresh === false ? '<span class="pill warn">Revisar</span>' : '')
+            + '</div>'
+            + '<div class="mem-recall-text">' + esc(m.text || '') + '</div>'
+          + '</div>'
+          + '<button type="button" class="btn xs danger" data-proj-forget-pid="' + esc(projectId) + '" data-proj-forget-id="' + esc(m.id) + '">🗑️ ' + esc(t('Olvidar', 'Forget')) + '</button>'
+        + '</div>'
+      )).join('');
+    } catch (err) {
+      _projSetBanner(t('Error cargando recuerdos: ', 'Error loading memories: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  async function refreshProjects(selectId = '') {
+    try {
+      const res = await memoryFetchJson('/v1/projects', { method: 'GET' });
+      projectUiState.projects = Array.isArray(res.projects) ? res.projects : [];
+      if (projectUiState.activeProjectId && !projectUiState.projects.some((p) => p.id === projectUiState.activeProjectId)) {
+        projectUiState.activeProjectId = '';
+      }
+      renderStudioProjectSelector();
+      renderProjectsList();
+      const target = selectId || projectUiState.selectedProjectId || (projectUiState.projects[0] ? projectUiState.projects[0].id : '');
+      await selectProjectInTab(target);
+    } catch (err) {
+      _projSetBanner(t('No se pudieron cargar los proyectos: ', 'Could not load projects: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  async function createProjectFromForm() {
+    const name = String(($('projNameInp') && $('projNameInp').value) || '').trim();
+    const clientName = String(($('projClientInp') && $('projClientInp').value) || '').trim();
+    const instr = String(($('projInstrInp') && $('projInstrInp').value) || '').trim();
+    const color = String(($('projColorInp') && $('projColorInp').value) || '#6366f1');
+    if (!name) { _projSetBanner(t('Escribe un nombre para el proyecto.', 'Enter a project name.'), true); return; }
+    _projSetBanner('');
+    try {
+      const res = await memoryFetchJson('/v1/projects', {
+        method: 'POST',
+        body: JSON.stringify({ name, client_name: clientName, instructions: instr, color }),
+      });
+      if ($('projNameInp')) $('projNameInp').value = '';
+      if ($('projClientInp')) $('projClientInp').value = '';
+      if ($('projInstrInp')) $('projInstrInp').value = '';
+      if ($('projCreateBox')) $('projCreateBox').style.display = 'none';
+      const created = res.project;
+      if (created && created.id) {
+        projectUiState.activeProjectId = created.id;
+        showToast(t('Proyecto creado: ', 'Project created: ') + created.name);
+        await refreshProjects(created.id);
+      }
+    } catch (err) {
+      _projSetBanner(t('Error creando proyecto: ', 'Error creating project: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  async function saveProjectInstructions() {
+    const pid = projectUiState.selectedProjectId;
+    if (!pid) return;
+    const instr = String(($('projEditInstrInp') && $('projEditInstrInp').value) || '').trim();
+    try {
+      await memoryFetchJson('/v1/projects/' + encodeURIComponent(pid), {
+        method: 'PATCH',
+        body: JSON.stringify({ instructions: instr }),
+      });
+      showToast(t('Instrucciones guardadas', 'Instructions saved'));
+      await refreshProjects(pid);
+    } catch (err) {
+      _projSetBanner(t('Error guardando instrucciones: ', 'Error saving instructions: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  async function addProjectNote() {
+    const pid = projectUiState.selectedProjectId;
+    const inp = $('projAddNoteInp');
+    const txt = String((inp && inp.value) || '').trim();
+    if (!pid || !txt) return;
+    try {
+      await memoryFetchJson('/v1/projects/' + encodeURIComponent(pid) + '/memories', {
+        method: 'POST',
+        body: JSON.stringify({ text: txt }),
+      });
+      if (inp) inp.value = '';
+      showToast(t('Nota guardada en el proyecto', 'Note saved in project'));
+      await loadProjectMemories(pid);
+    } catch (err) {
+      _projSetBanner(t('Error guardando nota: ', 'Error saving note: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  async function forgetProjectMemory(projectId, itemId) {
+    if (!projectId || !itemId) return;
+    try {
+      await memoryFetchJson('/v1/projects/' + encodeURIComponent(projectId) + '/memories/' + encodeURIComponent(itemId), { method: 'DELETE' });
+      showToast(t('Recuerdo eliminado', 'Memory forgotten'));
+      await loadProjectMemories(projectId);
+    } catch (err) {
+      _projSetBanner(t('Error eliminando recuerdo: ', 'Error deleting memory: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  async function deleteSelectedProject() {
+    const pid = projectUiState.selectedProjectId;
+    const proj = projectUiState.projects.find((p) => p.id === pid);
+    if (!proj) return;
+    if (!window.confirm(t('¿Eliminar permanentemente el proyecto "' + proj.name + '" y toda su memoria?', 'Permanently delete project "' + proj.name + '" and all its memory?'))) return;
+    try {
+      await memoryFetchJson('/v1/projects/' + encodeURIComponent(pid), { method: 'DELETE' });
+      if (projectUiState.activeProjectId === pid) projectUiState.activeProjectId = '';
+      projectUiState.selectedProjectId = '';
+      showToast(t('Proyecto eliminado', 'Project deleted'));
+      await refreshProjects('');
+    } catch (err) {
+      _projSetBanner(t('Error eliminando proyecto: ', 'Error deleting project: ') + (err && err.message ? err.message : String(err)), true);
+    }
+  }
+
+  function showCapturedMemoryBanner(headerValue) {
+    const bar = $('capturedMemBar');
+    if (!bar || !headerValue) return;
+    let items = [];
+    try { items = JSON.parse(headerValue); } catch { return; }
+    if (!Array.isArray(items) || !items.length) return;
+    const first = items[0];
+    bar.innerHTML = '<span style="font-size:12px;">🧠 <strong>' + esc(t('Recordado:', 'Remembered:')) + '</strong> “' + esc(String(first.text || '').slice(0, 140)) + '”</span>'
+      + '<div style="display:flex;gap:6px;align-items:center;">'
+        + '<button type="button" class="btn xs" data-undo-mem-id="' + esc(first.id) + '" data-undo-mem-pid="' + esc(first.project_id || '') + '" data-undo-mem-ns="' + esc(first.namespace || '') + '">' + esc(t('Deshacer', 'Undo')) + '</button>'
+        + '<button type="button" class="btn xs" data-dismiss-cap="1">✕</button>'
+      + '</div>';
+    bar.style.display = 'flex';
+    if (projectUiState.capturedTimer) clearTimeout(projectUiState.capturedTimer);
+    projectUiState.capturedTimer = setTimeout(() => { bar.style.display = 'none'; }, 18000);
+  }
+
+  async function undoCapturedMemory(itemId, projectId, namespace) {
+    const bar = $('capturedMemBar');
+    try {
+      if (projectId) {
+        await memoryFetchJson('/v1/projects/' + encodeURIComponent(projectId) + '/memories/' + encodeURIComponent(itemId), { method: 'DELETE' });
+      } else if (namespace) {
+        await memoryFetchJson('/v1/memory/forget', {
+          method: 'POST',
+          body: JSON.stringify({ namespace, item_id: itemId, actor: 'user_explicit' }),
+        });
+      }
+      if (bar) bar.style.display = 'none';
+      showToast(t('Recuerdo deshecho', 'Memory undone'));
+      if (projectId && projectId === projectUiState.selectedProjectId) await loadProjectMemories(projectId);
+    } catch (err) {
+      showToast(t('Error deshaciendo recuerdo', 'Undo error'));
+    }
+  }
+
   async function loadMemoryTab() {
     _memSetBanner('');
     try {
       await ensureMemoryUiSession(false);
+      await refreshProjects();
       const inp = $('memNamespaceInp');
       const ns = (inp && inp.value.trim()) || memoryUiState.namespace || '';
       if (ns) {
@@ -6320,6 +6682,62 @@ print(resp.choices[0].message.content)`;
     if ($('wizardRecheckBtn')) $('wizardRecheckBtn').addEventListener('click', openSetupWizard);
     if ($('selfTestBtn')) $('selfTestBtn').addEventListener('click', runSelfTest);
 
+    // Projects events
+    if ($('projNewToggleBtn')) $('projNewToggleBtn').addEventListener('click', () => {
+      const box = $('projCreateBox');
+      if (box) {
+        const open = box.style.display === 'none';
+        box.style.display = open ? 'block' : 'none';
+        if (open && $('projNameInp')) $('projNameInp').focus();
+      }
+    });
+    if ($('projCreateCancelBtn')) $('projCreateCancelBtn').addEventListener('click', () => {
+      if ($('projCreateBox')) $('projCreateBox').style.display = 'none';
+    });
+    if ($('projCreateBtn')) $('projCreateBtn').addEventListener('click', createProjectFromForm);
+    if ($('projSaveInstrBtn')) $('projSaveInstrBtn').addEventListener('click', saveProjectInstructions);
+    if ($('projAddNoteBtn')) $('projAddNoteBtn').addEventListener('click', addProjectNote);
+    if ($('projAddNoteInp')) $('projAddNoteInp').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); addProjectNote(); }
+    });
+    if ($('projDeleteBtn')) $('projDeleteBtn').addEventListener('click', deleteSelectedProject);
+    if ($('projUseInChatBtn')) $('projUseInChatBtn').addEventListener('click', () => {
+      if (projectUiState.selectedProjectId) {
+        projectUiState.activeProjectId = projectUiState.selectedProjectId;
+        renderStudioProjectSelector();
+        renderProjectsList();
+        switchTab('studio');
+      }
+    });
+    if ($('projListBox')) $('projListBox').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-proj-select]');
+      if (btn) selectProjectInTab(btn.dataset.projSelect);
+    });
+    if ($('projMemoriesList')) $('projMemoriesList').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-proj-forget-id]');
+      if (btn) forgetProjectMemory(btn.dataset.projForgetPid, btn.dataset.projForgetId);
+    });
+    if ($('studioProjectSel')) $('studioProjectSel').addEventListener('change', (e) => {
+      const v = e.target.value;
+      if (v === '__new__') {
+        e.target.value = projectUiState.activeProjectId || '';
+        switchTab('memory');
+        if ($('projCreateBox')) $('projCreateBox').style.display = 'block';
+        setTimeout(() => { if ($('projNameInp')) $('projNameInp').focus(); }, 60);
+        return;
+      }
+      projectUiState.activeProjectId = v || '';
+      renderProjectsList();
+    });
+    if ($('capturedMemBar')) $('capturedMemBar').addEventListener('click', (e) => {
+      if (e.target.closest('[data-dismiss-cap]')) {
+        $('capturedMemBar').style.display = 'none';
+        return;
+      }
+      const ubtn = e.target.closest('[data-undo-mem-id]');
+      if (ubtn) undoCapturedMemory(ubtn.dataset.undoMemId, ubtn.dataset.undoMemPid, ubtn.dataset.undoMemNs);
+    });
+
     // Memory Inspector events
     if ($('memLoadBtn')) $('memLoadBtn').addEventListener('click', () => inspectMemoryNamespace());
     if ($('memHygieneBtn')) $('memHygieneBtn').addEventListener('click', runMemoryHygiene);
@@ -6446,6 +6864,7 @@ print(resp.choices[0].message.content)`;
   loadSystem();
   loadConfig();
   connectTelemetry();
+  setTimeout(() => { refreshProjects().catch(() => {}); }, 350);
 })();
 </script>
 </body>

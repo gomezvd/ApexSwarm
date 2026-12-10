@@ -68,7 +68,7 @@ try:
 except Exception:
     apex_longctx_swarm = None  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
-from inkling_lab import ipc_photon, jev_router, memory_store, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
+from inkling_lab import ipc_photon, jev_router, memory_autocapture, memory_store, projects, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     MODEL_AUTO,
     MODEL_FAST,
@@ -605,6 +605,8 @@ class ApexSwarmProxy:
         self._memory_store_namespaces: dict[str, str] = {}
         self._memory_store_pool_max: int = 4
         self._memory_auth: memory_store.LocalMemoryAuth | None = None
+        self._project_store: projects.ProjectStore | None = None
+        self._project_store_cfg: tuple[str, str] | None = None
         try:
             self.soft_deadline_s: float = max(120.0, float(os.environ.get("APEX_SOFT_DEADLINE_S", "540") or "540"))
         except Exception:
@@ -1442,6 +1444,143 @@ class ApexSwarmProxy:
         self._memory_store_namespaces[cache_key] = ns
         return store
 
+    def get_project_store(self) -> projects.ProjectStore:
+        cfg = (
+            os.environ.get("APEX_PROJECTS_DIR", "").strip(),
+            os.environ.get("APEX_MEMORY_DIR", "").strip(),
+        )
+        if self._project_store is None or self._project_store_cfg != cfg:
+            self._project_store = projects.ProjectStore(enterprise_mode=False)
+            self._project_store_cfg = cfg
+        return self._project_store
+
+    def delete_memory_namespace_db(self, namespace: str) -> list[str]:
+        ns = str(namespace or "").strip()
+        if not ns:
+            return []
+        db_path = memory_store.default_memory_db_path(ns)
+        cache_key = str(db_path)
+        evicted = self._memory_stores.pop(cache_key, None)
+        self._memory_store_namespaces.pop(cache_key, None)
+        if evicted is not None:
+            try:
+                evicted.close()
+            except Exception:
+                pass
+        removed: list[str] = []
+        for cand in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+            if cand.is_file():
+                try:
+                    cand.unlink()
+                    removed.append(cand.name)
+                except OSError:
+                    pass
+        return removed
+
+    @staticmethod
+    def _encode_captured_header(captured: list[dict[str, Any]]) -> str:
+        compact = [
+            {
+                "id": str(c.get("id") or ""),
+                "text": str(c.get("text") or "")[:220],
+                "category": str(c.get("category") or "project_fact"),
+                "action": str(c.get("action") or "saved"),
+                "namespace": str(c.get("namespace") or ""),
+                "project_id": str(c.get("project_id") or ""),
+            }
+            for c in captured[:3]
+            if isinstance(c, dict) and c.get("id") and c.get("text")
+        ]
+        if not compact:
+            return ""
+        return json.dumps(compact, ensure_ascii=True, separators=(",", ":"))
+
+    @staticmethod
+    def _append_zone4_user_tail(messages: list[dict[str, Any]], block: str) -> list[dict[str, Any]]:
+        if not block or not messages:
+            return messages
+        out = [dict(m) for m in messages]
+        for idx in range(len(out) - 1, -1, -1):
+            if out[idx].get("role") == "user":
+                content = out[idx].get("content")
+                if isinstance(content, list):
+                    out[idx]["content"] = [*list(content), {"type": "text", "text": f"\n\n{block}"}]
+                else:
+                    out[idx]["content"] = f"{str(content or '')}\n\n{block}"
+                break
+        return out
+
+    def _build_zone4_memory_block(
+        self,
+        body: dict[str, Any],
+        bound_project: dict[str, Any] | None = None,
+    ) -> tuple[str, list[str]]:
+        if memory_store.get_memory_mode() != "deterministic":
+            return "", []
+        mem_ns = str(body.get("apex_memory_namespace") or "").strip()
+        if not mem_ns:
+            return "", []
+        messages = body.get("messages") or []
+        non_sys = [m for m in messages if m.get("role") != "system"]
+        user_msgs = [m for m in non_sys if m.get("role") == "user"]
+        current_q = _text_of(user_msgs[-1].get("content")).strip() if user_msgs else ""
+        if not current_q:
+            return "", []
+        mem_repo = str(body.get("apex_memory_repo_root") or "").strip() or None
+        sess_id = str(body.get("apex_session_id") or body.get("session_id") or "").strip()
+        raw_turn = body.get("apex_turn_index")
+        if raw_turn is not None:
+            try:
+                turn_idx = int(raw_turn)
+            except (TypeError, ValueError):
+                turn_idx = len(user_msgs)
+        else:
+            turn_idx = len(user_msgs)
+        parts: list[str] = []
+        pb_ids: list[str] = []
+        recalled_ids: set[str] = set()
+        try:
+            store = self.get_memory_store(mem_ns)
+            recalled = store.recall(
+                current_q,
+                mem_ns,
+                limit=memory_store.AUTO_INJECT_MAX_LIMIT,
+                min_score=memory_store.AUTO_INJECT_MIN_SCORE,
+                repo_root=mem_repo,
+                include_stale=False,
+                auto_inject=True,
+                update_hits=False,
+                session_id=sess_id,
+                turn_index=turn_idx,
+                enable_bilingual=True,
+            )
+            recalled_ids = {str(it.get("id") or "") for it in recalled if it.get("id")}
+            pb_ids = [
+                str(it.get("id") or "")
+                for it in recalled
+                if (it.get("type") or it.get("item_type")) == "playbook" and it.get("id")
+            ]
+            recalled_xml = memory_store.format_recalled_context(
+                recalled, max_chars=1200, constraints_only=True
+            )
+            if recalled_xml:
+                parts.append(recalled_xml)
+        except Exception:
+            pass
+        if bound_project:
+            instr = str(bound_project.get("instructions") or "").strip()
+            instr_fid = str(bound_project.get("instructions_fact_id") or "").strip()
+            if instr and (not instr_fid or instr_fid not in recalled_ids):
+                safe_instr = instr[:500].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                parts.insert(
+                    0,
+                    f'<project_instructions role="active_specification">{safe_instr}</project_instructions>',
+                )
+        combined = "\n\n".join(p for p in parts if p).strip()
+        if len(combined) > 1400:
+            combined = combined[:1400]
+        return combined, pb_ids
+
     def _record_deep_turn_memory(
         self,
         namespace: str,
@@ -1601,6 +1740,7 @@ class ApexSwarmProxy:
             "apex_session_id",
             "apex_turn_index",
             "apex_memory_playbook_ids",
+            "apex_project_id",
         ):
             p.pop(_mem_k, None)
         routed_fast = bool(use_fast and self.is_hybrid)
@@ -2164,8 +2304,20 @@ class ApexSwarmProxy:
                 _recalled_xml = memory_store.format_recalled_context(
                     _recalled, max_chars=1200, constraints_only=True
                 )
+                _recalled_ids = {str(it.get("id") or "") for it in _recalled if it.get("id")}
+                _z4_parts: list[str] = []
+                _proj_id = str(body.get("apex_project_id") or "").strip()
+                _bproj = self.get_project_store().get_project(_proj_id) if _proj_id else self.get_project_store().get_by_namespace(_mem_ns)
+                if _bproj:
+                    _pinstr = str(_bproj.get("instructions") or "").strip()
+                    _pfid = str(_bproj.get("instructions_fact_id") or "").strip()
+                    if _pinstr and (not _pfid or _pfid not in _recalled_ids):
+                        _safe_pi = _pinstr[:500].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                        _z4_parts.append(f'<project_instructions role="active_specification">{_safe_pi}</project_instructions>')
                 if _recalled_xml:
-                    prompt = f"{prompt}\n\n{_recalled_xml}"
+                    _z4_parts.append(_recalled_xml)
+                if _z4_parts:
+                    prompt = f"{prompt}\n\n" + "\n\n".join(_z4_parts)
             except Exception:
                 pass
         sess = await self.session()
@@ -4504,6 +4656,220 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         res = store.stats(namespace=ns)
         return JSONResponse({"ok": True, "mode": memory_store.get_memory_mode(), "exists": True, **res})
 
+    # ------------------------------------------------------------------
+    # First-Class Projects API (/v1/projects/*) — Zero-Config Human UX
+    # ------------------------------------------------------------------
+    def _sync_project_instructions_fact(proj: dict[str, Any], instructions_text: str) -> dict[str, Any]:
+        pstore = proxy.get_project_store()
+        clean_instr, _ = memory_store.scrub_secrets(str(instructions_text or "").strip())
+        clean_instr = re.sub(r"```[\s\S]*?```", " ", clean_instr).strip()[:1200].strip()
+        old_fid = str(proj.get("instructions_fact_id") or "").strip()
+        ns = str(proj.get("namespace") or "").strip()
+        if not ns:
+            return proj
+        if clean_instr:
+            store = proxy.get_memory_store(ns)
+            if old_fid:
+                try:
+                    fact = store.supersede_fact(
+                        old_fid,
+                        clean_instr,
+                        category="project_instructions",
+                        trust_level="user_explicit",
+                        verified_by="user_explicit",
+                        carry_unchanged=False,
+                    )
+                except KeyError:
+                    fact = store.store_fact(
+                        ns,
+                        clean_instr,
+                        category="project_instructions",
+                        trust_level="user_explicit",
+                        verified_by="user_explicit",
+                    )
+            else:
+                fact = store.store_fact(
+                    ns,
+                    clean_instr,
+                    category="project_instructions",
+                    trust_level="user_explicit",
+                    verified_by="user_explicit",
+                )
+            return pstore.update_project(proj["id"], instructions=clean_instr, instructions_fact_id=fact["id"])
+        if old_fid:
+            db_path = memory_store.default_memory_db_path(ns)
+            if str(db_path) in proxy._memory_stores or db_path.is_file():
+                try:
+                    proxy.get_memory_store(ns).forget(
+                        ns, item_id=old_fid, item_type="fact", actor="user_explicit"
+                    )
+                except Exception:
+                    pass
+            return pstore.update_project(proj["id"], instructions="", instructions_fact_id="")
+        return proj
+
+    @app.get("/v1/projects")
+    async def projects_list_endpoint(request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        pstore = proxy.get_project_store()
+        enriched: list[dict[str, Any]] = []
+        for proj in pstore.list_projects():
+            row = dict(proj)
+            ns = proj["namespace"]
+            db_path = memory_store.default_memory_db_path(ns)
+            has_mem = str(db_path) in proxy._memory_stores or db_path.is_file()
+            mem_count = 0
+            if has_mem:
+                try:
+                    st = proxy.get_memory_store(ns).stats(namespace=ns)
+                    mem_count = int(st.get("facts_active") or 0) + int(st.get("playbooks_active") or 0)
+                except Exception:
+                    pass
+            row["has_memory"] = has_mem
+            row["memory_count"] = mem_count
+            enriched.append(row)
+        return JSONResponse({"ok": True, "count": len(enriched), "projects": enriched})
+
+    @app.post("/v1/projects")
+    async def projects_create_endpoint(request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        body = await request.json()
+        name = str(body.get("name") or "").strip()
+        if not name:
+            return JSONResponse({"ok": False, "error": "Project name is required"}, status_code=400)
+        try:
+            pstore = proxy.get_project_store()
+            proj = pstore.create_project(
+                name,
+                client_name=str(body.get("client_name") or ""),
+                description=str(body.get("description") or ""),
+                instructions=str(body.get("instructions") or ""),
+                color=str(body.get("color") or "#6366f1"),
+            )
+            if str(proj.get("instructions") or "").strip():
+                proj = _sync_project_instructions_fact(proj, str(proj["instructions"]))
+            return JSONResponse({"ok": True, "project": proj})
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.patch("/v1/projects/{project_id}")
+    async def projects_update_endpoint(project_id: str, request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        pstore = proxy.get_project_store()
+        if pstore.get_project(project_id) is None:
+            return JSONResponse({"ok": False, "error": f"Unknown project: {project_id}"}, status_code=404)
+        body = await request.json()
+        try:
+            updated = pstore.update_project(
+                project_id,
+                name=body.get("name") if "name" in body else None,
+                client_name=body.get("client_name") if "client_name" in body else None,
+                description=body.get("description") if "description" in body else None,
+                instructions=body.get("instructions") if "instructions" in body else None,
+                color=body.get("color") if "color" in body else None,
+            )
+            if "instructions" in body:
+                updated = _sync_project_instructions_fact(updated, str(body.get("instructions") or ""))
+            return JSONResponse({"ok": True, "project": updated})
+        except KeyError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.delete("/v1/projects/{project_id}")
+    async def projects_delete_endpoint(project_id: str, request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        pstore = proxy.get_project_store()
+        proj = pstore.get_project(project_id)
+        if proj is None:
+            return JSONResponse({"ok": False, "error": f"Unknown project: {project_id}"}, status_code=404)
+        files_removed = proxy.delete_memory_namespace_db(proj["namespace"])
+        pstore.delete_project(project_id)
+        return JSONResponse(
+            {
+                "ok": True,
+                "deleted": True,
+                "project_id": project_id,
+                "namespace": proj["namespace"],
+                "files_removed": files_removed,
+            }
+        )
+
+    @app.get("/v1/projects/{project_id}/memories")
+    async def projects_memories_get_endpoint(project_id: str, request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        pstore = proxy.get_project_store()
+        proj = pstore.get_project(project_id)
+        if proj is None:
+            return JSONResponse({"ok": False, "error": f"Unknown project: {project_id}"}, status_code=404)
+        ns = proj["namespace"]
+        db_path = memory_store.default_memory_db_path(ns)
+        if str(db_path) not in proxy._memory_stores and not db_path.is_file():
+            return JSONResponse({"ok": True, "project": proj, "count": 0, "memories": []})
+        store = proxy.get_memory_store(ns)
+        facts = store.list_facts(ns, active_only=True, include_stale=True, limit=100)
+        playbooks = store.list_playbooks(ns, status="active", limit=50)
+        cards = memory_autocapture.format_human_memories(facts, playbooks=playbooks)
+        return JSONResponse({"ok": True, "project": proj, "count": len(cards), "memories": cards})
+
+    @app.post("/v1/projects/{project_id}/memories")
+    async def projects_memories_post_endpoint(project_id: str, request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        pstore = proxy.get_project_store()
+        proj = pstore.get_project(project_id)
+        if proj is None:
+            return JSONResponse({"ok": False, "error": f"Unknown project: {project_id}"}, status_code=404)
+        body = await request.json()
+        raw_txt = str(body.get("text") or body.get("content") or "").strip()
+        clean_txt = re.sub(r"```[\s\S]*?```", " ", raw_txt).strip()
+        clean_txt, _ = memory_store.scrub_secrets(clean_txt)
+        clean_txt = clean_txt[:300].strip()
+        if len(clean_txt) < 2:
+            return JSONResponse({"ok": False, "error": "Memory note text is required"}, status_code=400)
+        ns = proj["namespace"]
+        store = proxy.get_memory_store(ns)
+        item = store.store_fact(
+            ns,
+            clean_txt,
+            category="project_note",
+            trust_level="user_explicit",
+            verified_by="user_explicit",
+        )
+        card = memory_autocapture.format_human_memories([item])[0]
+        return JSONResponse(
+            {"ok": True, "project_id": project_id, "namespace": ns, "memory": card, "item": item}
+        )
+
+    @app.delete("/v1/projects/{project_id}/memories/{item_id}")
+    async def projects_memories_delete_endpoint(project_id: str, item_id: str, request: Request):
+        denied = _require_memory_auth(request)
+        if denied is not None:
+            return denied
+        pstore = proxy.get_project_store()
+        proj = pstore.get_project(project_id)
+        if proj is None:
+            return JSONResponse({"ok": False, "error": f"Unknown project: {project_id}"}, status_code=404)
+        ns = proj["namespace"]
+        db_path = memory_store.default_memory_db_path(ns)
+        res: dict[str, Any] = {"deleted_count": 0}
+        if str(db_path) in proxy._memory_stores or db_path.is_file():
+            res = proxy.get_memory_store(ns).forget(ns, item_id=item_id, actor="user_explicit")
+        if item_id == str(proj.get("instructions_fact_id") or ""):
+            pstore.update_project(project_id, instructions="", instructions_fact_id="")
+        return JSONResponse({"ok": True, "project_id": project_id, "item_id": item_id, **res})
+
     @app.get("/v1/models")
     async def list_models():
         # Exact IALocal metadata contract consumed by `ialocal_client_metadata.py`, OpenCode 2, Pi, and omp!
@@ -4640,10 +5006,58 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
         body = await request.json()
         _hdr_mem_ns = (request.headers.get("X-Apex-Memory-Namespace") or "").strip()
         _hdr_mem_ws = (request.headers.get("X-Apex-Memory-Workspace") or "").strip()
-        if _hdr_mem_ns and not body.get("apex_memory_namespace"):
+        _hdr_proj_id = (request.headers.get("X-Apex-Project-Id") or str(body.get("apex_project_id") or "")).strip()
+        _hdr_sess_id = (request.headers.get("X-Apex-Session-Id") or str(body.get("apex_session_id") or body.get("session_id") or "")).strip()
+        _bound_project: dict[str, Any] | None = None
+        if _hdr_proj_id:
+            try:
+                _bound_project = proxy.get_project_store().get_project(_hdr_proj_id)
+            except Exception:
+                _bound_project = None
+            if _bound_project is not None:
+                body = {
+                    **body,
+                    "apex_project_id": _bound_project["id"],
+                    "apex_memory_namespace": _bound_project["namespace"],
+                }
+        elif _hdr_mem_ns and not body.get("apex_memory_namespace"):
             body = {**body, "apex_memory_namespace": _hdr_mem_ns}
+        if _bound_project is None and body.get("apex_memory_namespace"):
+            try:
+                _bound_project = proxy.get_project_store().get_by_namespace(
+                    str(body.get("apex_memory_namespace") or "").strip()
+                )
+            except Exception:
+                _bound_project = None
         if _hdr_mem_ws and not body.get("apex_memory_repo_root"):
             body = {**body, "apex_memory_repo_root": _hdr_mem_ws}
+        if _hdr_sess_id and not body.get("apex_session_id"):
+            body = {**body, "apex_session_id": _hdr_sess_id}
+
+        _mem_resp_headers: dict[str, str] = {}
+        _resolved_mem_ns = str(body.get("apex_memory_namespace") or "").strip()
+        if _resolved_mem_ns and memory_store.get_memory_mode() == "deterministic":
+            try:
+                _raw_msgs = body.get("messages") or []
+                if _raw_msgs and _raw_msgs[-1].get("role") == "user":
+                    _u_cap_txt = _text_of(_raw_msgs[-1].get("content")).strip()
+                    if _u_cap_txt:
+                        _captured_items = memory_autocapture.apply_autocapture(
+                            proxy.get_memory_store(_resolved_mem_ns),
+                            _resolved_mem_ns,
+                            _u_cap_txt,
+                            session_id=_hdr_sess_id,
+                        )
+                        if _captured_items:
+                            _bpid = str((_bound_project or {}).get("id") or "")
+                            for _ci in _captured_items:
+                                _ci["namespace"] = _resolved_mem_ns
+                                _ci["project_id"] = _bpid
+                            _cap_hdr = proxy._encode_captured_header(_captured_items)
+                            if _cap_hdr:
+                                _mem_resp_headers["X-Apex-Memory-Captured"] = _cap_hdr
+            except Exception:
+                pass
         proxy.stats.total_requests += 1
         stream = bool(body.get("stream", False))
         req_model = str(body.get("model") or MODEL_AUTO)
@@ -4807,6 +5221,11 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 await proxy._probe_splash_ready()
             if use_fast_t0 and proxy._fast_backend_context_length is None:
                 await proxy._probe_fast_ready()
+            _t0_z4_block, _ = proxy._build_zone4_memory_block(t0_body, _bound_project)
+            if _t0_z4_block:
+                t0_body["messages"] = proxy._append_zone4_user_tail(
+                    list(t0_body.get("messages") or []), _t0_z4_block
+                )
             fwd = proxy._prepare_backend_payload(t0_body, use_fast=use_fast_t0)
             sess = await proxy.session()
             if stream:
@@ -4849,7 +5268,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                             proxy.stats.active_stage = "idle"
                             proxy.stats.active_status = "Listo"
 
-                return StreamingResponse(_passthrough_sse(), media_type="text/event-stream")
+                return StreamingResponse(_passthrough_sse(), media_type="text/event-stream", headers=_mem_resp_headers)
 
             out = await proxy._backend_chat(fwd, use_fast=use_fast_t0)
             if _has_tools:
@@ -4878,13 +5297,13 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                             "reason": f"tier0_schema_rescue:{decision.reason}",
                         },
                     }
-                    return JSONResponse(out)
+                    return JSONResponse(out, headers=_mem_resp_headers)
             out["model"] = req_model
             x_meta = {"tier": decision.tier, "lanes": decision.lanes, "reason": decision.reason}
             if decision.route_mode:
                 x_meta["route_mode"] = decision.route_mode
             out["x_apex"] = x_meta
-            return JSONResponse(out)
+            return JSONResponse(out, headers=_mem_resp_headers)
 
         # ---- TIER 1 (TOOL-SWARM) & TIER 2 (APEX-DEEP) ----
         if decision.tier == "tool_swarm":
@@ -4950,7 +5369,8 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                         **({"playtest_verified": True} if playtest_verified else {}),
                         "seconds": round(time.perf_counter() - t0, 2),
                     },
-                }
+                },
+                headers=_mem_resp_headers,
             )
 
         # Streaming SSE with LIVE wave progress in `delta.reasoning_content` + heartbeat (ZERO timeouts!)
@@ -5175,7 +5595,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 if not task.done():
                     task.cancel()
 
-        return StreamingResponse(_swarm_sse(), media_type="text/event-stream")
+        return StreamingResponse(_swarm_sse(), media_type="text/event-stream", headers=_mem_resp_headers)
 
     return app
 

@@ -101,6 +101,19 @@ config_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding=
 print(f"[opencode2] provider '{provider}' -> {base_url} (main={model}, title={title_model})", file=sys.stderr)
 PY
 
+# Auto-bind deterministic workspace memory to the current git repo or directory (zero-config).
+if [[ -z "${APEX_MEMORY_NAMESPACE:-}" ]]; then
+  _apex_repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  _apex_repo_root="${_apex_repo_root:A}"
+  _apex_repo_base="${_apex_repo_root:t}"
+  _apex_repo_slug="$(print -rn -- "$_apex_repo_base" | (iconv -f UTF-8 -t ASCII//TRANSLIT 2>/dev/null || cat) | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-32)"
+  [[ -z "$_apex_repo_slug" ]] && _apex_repo_slug="workspace"
+  _apex_repo_hash="$(print -rn -- "$_apex_repo_root" | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-8)"
+  export APEX_MEMORY_NAMESPACE="repo-${_apex_repo_slug}-${_apex_repo_hash}"
+fi
+export APEX_MEMORY_MODE="${APEX_MEMORY_MODE:-deterministic}"
+export APEX_MCP_MEMORY_TOOLS="${APEX_MCP_MEMORY_TOOLS:-1}"
+
 if (( $# == 0 )); then exec "$OPENCODE_BIN" --standalone; fi
 if [[ "$1" == run ]]; then shift; exec "$OPENCODE_BIN" run --standalone --model "$MODEL" "$@"; fi
 exec "$OPENCODE_BIN" "$@"
