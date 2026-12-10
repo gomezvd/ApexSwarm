@@ -1,0 +1,714 @@
+{
+  "timestamp": "2026-12-10T08:19:37.440677+00:00",
+  "machine": "Apple M5 Max 128 GB (tb)",
+  "models": {
+    "primary": "thinkingmachines/Inkling-2-Mini",
+    "fast": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL",
+    "specialist": "qwen38-27b-q4g64-dflash2",
+    "current_swarm": "apex-swarm-auto"
+  },
+  "tasks": {
+    "C1_payment_ledger_arch": {
+      "title": "Multi-Region Instant Payment & Double-Entry Ledger Architecture",
+      "mode": "architecture_design",
+      "arms": {
+        "strong_1shot": {
+          "arm": "strong_1shot",
+          "wall_sec": 120.77,
+          "usage": {
+            "prompt_tokens": 279,
+            "completion_tokens": 4800,
+            "total_tokens": 5079,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "prefix_tokens": 0,
+              "state_source": null,
+              "lost_state": false,
+              "reuse_end": "nothing_matched",
+              "reuse_end_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 831
+            }
+          },
+          "chars": 12567
+        },
+        "current_swarm": {
+          "arm": "current_swarm",
+          "wall_sec": 280.05,
+          "usage": {
+            "prompt_tokens": 6801,
+            "completion_tokens": 4396,
+            "total_tokens": 11197,
+            "swarm_total_tokens": 17802
+          },
+          "chars": 5055
+        },
+        "creative_evolve": {
+          "arm": "creative_evolve",
+          "wall_sec": 225.86,
+          "usage": {
+            "prompt_tokens": 25338,
+            "completion_tokens": 15127,
+            "total_tokens": 40465
+          },
+          "promoted_gen1": true,
+          "ratchet_verdict": "PROMOTE_GEN1 (verdict=X, gen1=9.0 vs spine_B=5.0)",
+          "stage_timings": {
+            "stage1_gen0_bets_s": 118.54,
+            "stage2_redteam_oracle_s": 16.19,
+            "stage3_crossover_gen1_s": 65.81,
+            "stage4_ratchet_s": 25.31
+          },
+          "best_spine": "B",
+          "stolen_mechanisms": [
+            "From Bet C: Bounded-Escrow Reservation with hard divergence caps per corridor (e.g., EU→US escrow max $10M unsettled). This gives Bet B's suspense account a concrete backpressure mechanism and prevents unbounded imbalance during partition.",
+            "From Bet A: Explicit jurisdictional sharding rule with a static customer_id→home_region map at the global router layer. Bet B implies this but never specifies the routing resolution mechanism or how a misrouted request is handled.",
+            "From Bet A: The idempotency_key UNIQUE constraint on the postings table combined with UUIDv7 time-ordered posting IDs. Bet B's WAL math assumes deduplication but never specifies the idempotency enforcement mechanism at the storage layer."
+          ],
+          "mandatory_fixes": [
+            "Bet B's latency budget shows EU↔APAC RTT at 132ms which EXCEEDS the 120ms p99 — the architecture must explicitly state that EU↔APAC cross-border confirmation is Phase-1-only (local debit ack) and NEVER claim sub-120ms cross-border settlement for that corridor,",
+            "Bet B's 'settlement suspense account' creates a provably UNBALANCED ledger during partition. The task demands 'strictly balanced double-entry invariants even during partition.' Bet B must either (a) redefine 'balanced' to include suspense as a named account in",
+            "Bet B claims 805K write IOPS but provides NO cost table. At that IOPS with 3 AZs × 3 shards × 3 regions = 27 nodes minimum, each needing NVMe sustaining 30K+ IOPS with replication factor 3, the infrastructure cost MUST be itemized and proven under $180K/mo. Wi",
+            "Bet B's Phase 2 (cross-border settlement) has NO timeout or failure-recovery choreography specified. What happens if the async WAL ship fails permanently? What is the maximum acceptable settlement lag? What triggers a human escalation? The state machine is tru",
+            "None of the three bets address the 50K tx/s THROUGHPUT bottleneck at the single-writer level. If each region handles ~16.7K tx/s and uses a single Raft leader per shard, the write throughput per shard must be proven at 5.5K+ tx/s sustained with group commit. B"
+          ],
+          "oracle_evidence_preview": "",
+          "chars": 12072
+        }
+      },
+      "objective": {
+        "strong_1shot": {
+          "words": 1755,
+          "concrete_nums": 85,
+          "has_table": true,
+          "explicit_partition_mechanism": false,
+          "has_cost_breakdown": true
+        },
+        "current_swarm": {
+          "words": 768,
+          "concrete_nums": 60,
+          "has_table": true,
+          "explicit_partition_mechanism": false,
+          "has_cost_breakdown": true
+        },
+        "creative_evolve": {
+          "words": 1874,
+          "concrete_nums": 67,
+          "has_table": true,
+          "explicit_partition_mechanism": true,
+          "has_cost_breakdown": true
+        }
+      },
+      "blind_pairwise": {
+        "evolve_vs_1shot_qwen38": {
+          "verdict": "X",
+          "order_xy": {
+            "winner": "1",
+            "score_1": 9.0,
+            "score_2": 6.0,
+            "why": "Candidate 1 provides a complete, executable design with specific throughput/IOPS math, a bounded-escrow backpressure mechanism to handle partition safety, and a full cost table. Candidate 2 is cut off mid-sentence in the cost section, faili"
+          },
+          "order_yx": {
+            "winner": "2",
+            "score_1": 6.0,
+            "score_2": 9.0,
+            "why": "Candidate 2 provides a rigorous, physically grounded design with specific latency math, a valid 'suspense account' mechanism to maintain double-entry invariants during partitions, and a complete cost table. Candidate 1 is cut off mid-senten"
+          },
+          "avg_score_x": 9.0,
+          "avg_score_y": 6.0
+        },
+        "evolve_vs_1shot_inkling": {
+          "verdict": "TIE",
+          "order_xy": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "order_yx": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0
+        },
+        "evolve_vs_swarm_qwen38": {
+          "verdict": "X",
+          "order_xy": {
+            "winner": "1",
+            "score_1": 9.0,
+            "score_2": 4.0,
+            "why": "Candidate 1 provides a rigorous, physically grounded design with specific latency budgets, a valid CAP resolution via suspense accounts, and a complete cost table. Candidate 2 is a meta-commentary that critiques a non-existent 'Candidate 2'"
+          },
+          "order_yx": {
+            "winner": "2",
+            "score_1": 6.0,
+            "score_2": 9.0,
+            "why": "Candidate 2 provides a rigorous, physically grounded design with specific latency budgets, IOPS calculations, and a clear resolution to the CAP contradiction via suspense accounts, whereas Candidate 1 relies on a flawed 'unsatisfiable' verd"
+          },
+          "avg_score_x": 9.0,
+          "avg_score_y": 5.0
+        },
+        "evolve_vs_swarm_inkling": {
+          "verdict": "TIE",
+          "order_xy": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "order_yx": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0
+        },
+        "swarm_vs_1shot_qwen38": {
+          "verdict": "TIE",
+          "order_xy": {
+            "winner": "1",
+            "score_1": 9.0,
+            "score_2": 6.0,
+            "why": "Candidate 1 provides a complete, mathematically consistent cost table and storage calculation that proves the <$180K constraint, whereas Candidate 2 is truncated mid-sentence in the cost section, failing to provide the required proof. Candi"
+          },
+          "order_yx": {
+            "winner": "1",
+            "score_1": 9.0,
+            "score_2": 4.0,
+            "why": "Candidate 1 provides a rigorous, self-consistent design with correct WAL math (150MB/s) and a complete failure-recovery choreography, whereas Candidate 2 contains a critical arithmetic error (calculating 20MB/s WAL instead of 150MB/s) and f"
+          },
+          "avg_score_x": 6.5,
+          "avg_score_y": 7.5
+        }
+      }
+    },
+    "C2_saas_existential_strategy": {
+      "title": "Existential B2B SaaS Technical + Product + Pricing Survival & Breakout Strategy",
+      "mode": "strategy_economic",
+      "arms": {
+        "strong_1shot": {
+          "arm": "strong_1shot",
+          "wall_sec": 50.87,
+          "usage": {
+            "prompt_tokens": 303,
+            "completion_tokens": 4611,
+            "total_tokens": 4914,
+            "prompt_tokens_details": {
+              "cached_tokens": 32,
+              "prefix_tokens": 32,
+              "state_source": "disk",
+              "lost_state": false,
+              "reuse_end": "prefix_end",
+              "reuse_end_tokens": 32
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 2710
+            }
+          },
+          "chars": 5715
+        },
+        "current_swarm": {
+          "arm": "current_swarm",
+          "wall_sec": 98.04,
+          "usage": {
+            "prompt_tokens": 5700,
+            "completion_tokens": 3951,
+            "total_tokens": 9651,
+            "swarm_total_tokens": 17350
+          },
+          "chars": 6023
+        },
+        "creative_evolve": {
+          "arm": "creative_evolve",
+          "wall_sec": 130.83,
+          "usage": {
+            "prompt_tokens": 13299,
+            "completion_tokens": 14700,
+            "total_tokens": 27999
+          },
+          "promoted_gen1": false,
+          "ratchet_verdict": "REJECT_GEN1_ORACLE_REGRESSION (empty) -> kept Bet A",
+          "stage_timings": {
+            "stage1_gen0_bets_s": 58.52,
+            "stage2_redteam_oracle_s": 14.71,
+            "stage3_crossover_gen1_s": 57.6,
+            "stage4_ratchet_s": 0.0
+          },
+          "best_spine": "A",
+          "stolen_mechanisms": [
+            "From Bet B: TPM-sealed cryptographic attestation for jurisdiction enforcement — transplant into A's evidence collection layer to make audit trails tamper-evident at hardware level, not just application-level hash-chaining. This closes the 'how do you prove the",
+            "From Bet B: Schema-binding on workflow edges to track data lineage — transplant into A's compliance orchestrator so that regulatory obligations are bound to actual data flows, not just policy documents. This makes the rule engine actionable rather than advisor",
+            "From Bet C: The 'neutral third-party certifier across hyperscalers' positioning — transplant into A's go-to-market so the compliance layer explicitly certifies workflows running on AWS, Azure, AND GCP simultaneously. This makes the hyperscaler's free tool your"
+          ],
+          "mandatory_fixes": [
+            "Bet A's pricing table is TRUNCATED mid-sentence ('Orchestrate tier: Mid-market, 2-'). The entire unit-economics section is incomplete — no NRR math, no cash trajectory, no bear/base/bull scenarios. Must be fully constructed and reconciled against the Oracle's ",
+            "Bet A claims 12 engineers redeployed to moat layer but only specifies '6 engineers over 6 months' for the build. Where do the other 6 go? Unaccounted engineering capacity is a fatal planning gap.",
+            "Bet A's '800 rules at launch covering 5 verticals' has zero validation that a 2-person regulatory team can actually maintain 800 rules across 27 jurisdictions quarterly. Need explicit rule-update velocity math and failure mode if regulations shift faster than ",
+            "No explicit month-by-month cash runway trajectory reconciled against Oracle's kill criteria (M6 ARR<$4.2M, M9 NRR<80%, M12 Cash<$1.35M, M15 Cash<$450K). The plan must show exactly which months these triggers fire in each scenario.",
+            "Bet A assumes customers will pay for compliance orchestration ON TOP of existing $33K ACV without modeling whether existing contracts allow mid-term repricing or whether customers will demand credits for the now-commoditized 70% feature they're still paying fo"
+          ],
+          "oracle_evidence_preview": "[EXECUTED PYTHON REALITY-CHECK ORACLE — VERIFIED NUMBERS]\n========================================================================\n  B2B SAAS SURVIVAL REALITY CHECK — 18-Month Quantitative Model\n========================================================================\n  Baseline: ARR=$6.00M  GM=78%  Cash=$4.50M\n  Customers=180  ACV=$33K  Net Burn=$250K/mo\n  Hyperscaler threat covers 70% of core workflow\n------------------------------------------------------------------------\n  Current runway at status quo: 18.0 months (need 18)\n  Revenue at risk from hyperscaler overlap: $4.20M\n  Defensible rev",
+          "chars": 9478
+        }
+      },
+      "objective": {
+        "strong_1shot": {
+          "words": 985,
+          "concrete_nums": 78,
+          "has_table": true,
+          "has_kill_criteria": true,
+          "scenarios_covered": 3,
+          "unit_econ_terms": 5
+        },
+        "current_swarm": {
+          "words": 978,
+          "concrete_nums": 115,
+          "has_table": true,
+          "has_kill_criteria": true,
+          "scenarios_covered": 3,
+          "unit_econ_terms": 5
+        },
+        "creative_evolve": {
+          "words": 1447,
+          "concrete_nums": 73,
+          "has_table": true,
+          "has_kill_criteria": true,
+          "scenarios_covered": 3,
+          "unit_econ_terms": 5
+        }
+      },
+      "blind_pairwise": {
+        "evolve_vs_1shot_qwen38": {
+          "verdict": "X",
+          "order_xy": {
+            "winner": "1",
+            "score_1": 9.0,
+            "score_2": 6.0,
+            "why": "Candidate 1 provides a specific, defensible technical moat (regulatory compliance orchestration) with rigorous unit economics and a complete 3-tier pricing model, whereas Candidate 2 relies on generic 'governance' platitudes, makes mathemat"
+          },
+          "order_yx": {
+            "winner": "2",
+            "score_1": 6.0,
+            "score_2": 9.0,
+            "why": "Candidate 2 provides a structurally defensible moat (EU regulatory liability/knowledge) with rigorous unit economics and specific technical architecture, whereas Candidate 1 relies on generic 'governance' platitudes and contains a fatal mat"
+          },
+          "avg_score_x": 9.0,
+          "avg_score_y": 6.0
+        },
+        "evolve_vs_1shot_inkling": {
+          "verdict": "TIE",
+          "order_xy": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "order_yx": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0
+        },
+        "evolve_vs_swarm_qwen38": {
+          "verdict": "TIE",
+          "order_xy": {
+            "winner": "2",
+            "score_1": 6.0,
+            "score_2": 9.0,
+            "why": "Candidate 2 provides a complete, mathematically verified 18-month cash trajectory and explicit quarterly kill-criteria, whereas Candidate 1 cuts off mid-sentence in the Bull case and fails to prove survival past Month 18. Candidate 2's unit"
+          },
+          "order_yx": {
+            "winner": "2",
+            "score_1": 6.0,
+            "score_2": 9.0,
+            "why": "Candidate 2 provides a structurally defensible moat (regulatory liability asymmetry) and rigorous unit economics, whereas Candidate 1 relies on a generic 'cross-cloud orchestration' moat that hyperscalers can easily replicate and contains a"
+          },
+          "avg_score_x": 7.5,
+          "avg_score_y": 7.5
+        },
+        "evolve_vs_swarm_inkling": {
+          "verdict": "TIE",
+          "order_xy": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "order_yx": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0
+        },
+        "swarm_vs_1shot_qwen38": {
+          "verdict": "X",
+          "order_xy": {
+            "winner": "1",
+            "score_1": 9.0,
+            "score_2": 6.0,
+            "why": "Candidate 1 provides a fully self-contained, mathematically consistent plan with specific engineering allocations and verified cash trajectories, whereas Candidate 2 relies on unverified assumptions (e.g., CAC $40K) and explicitly defers to"
+          },
+          "order_yx": {
+            "winner": "2",
+            "score_1": 6.0,
+            "score_2": 9.0,
+            "why": "Candidate 2 provides a rigorous, internally consistent financial model with verified unit economics and specific engineering allocation, whereas Candidate 1 relies on arbitrary assumptions (e.g., $40K CAC) and contains a critical mathematic"
+          },
+          "avg_score_x": 9.0,
+          "avg_score_y": 6.0
+        }
+      }
+    },
+    "C3_novelty_cache_algo": {
+      "title": "Invent & Implement Novelty-Preserving O(log N) Streaming Working-Memory Cache",
+      "mode": "novel_algorithm",
+      "arms": {
+        "strong_1shot": {
+          "arm": "strong_1shot",
+          "wall_sec": 45.9,
+          "usage": {
+            "prompt_tokens": 360,
+            "completion_tokens": 4800,
+            "total_tokens": 5160,
+            "prompt_tokens_details": {
+              "cached_tokens": 32,
+              "prefix_tokens": 32,
+              "state_source": "memory",
+              "lost_state": false,
+              "reuse_end": "prefix_end",
+              "reuse_end_tokens": 32
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 4798
+            }
+          },
+          "chars": 0
+        },
+        "current_swarm": {
+          "arm": "current_swarm",
+          "wall_sec": 206.43,
+          "usage": {
+            "prompt_tokens": 16943,
+            "completion_tokens": 33461,
+            "total_tokens": 50404,
+            "swarm_total_tokens": 50404
+          },
+          "chars": 12380
+        },
+        "creative_evolve": {
+          "arm": "creative_evolve",
+          "wall_sec": 117.15,
+          "usage": {
+            "prompt_tokens": 14315,
+            "completion_tokens": 14254,
+            "total_tokens": 28569
+          },
+          "promoted_gen1": false,
+          "ratchet_verdict": "REJECT_GEN1_ORACLE_REGRESSION (empty) -> kept Bet A",
+          "stage_timings": {
+            "stage1_gen0_bets_s": 50.74,
+            "stage2_redteam_oracle_s": 12.22,
+            "stage3_crossover_gen1_s": 54.19,
+            "stage4_ratchet_s": 0.0
+          },
+          "best_spine": "A",
+          "stolen_mechanisms": [
+            "From Bet B: Count-Min Sketch for topic frequency tracking — transplant the d×w counter matrix to cheaply estimate how many items of a topic are already in cache, feeding directly into A's eviction score as a redundancy penalty (score = importance × recency_dec",
+            "From Bet C: Submodular rarity_boost = 1/(1 + count_in_bucket) — transplant into A's per-bucket eviction scoring so that within a crowded bucket, the item with the lowest marginal contribution is evicted first, not just the oldest/least-important one.",
+            "From Bet C: Lazy deletion with per-topic heaps — transplant A's per-bucket eviction to use lazy invalidation (push updated scores, pop stale entries on eviction) rather than maintaining a perfectly-ordered heap, avoiding O(C) heap rebuilds on every put()."
+          ],
+          "mandatory_fixes": [
+            "Bet A's MinHash uses struct.unpack on raw UTF-8 bytes truncated to 8 bytes — this is NOT a proper hash function. Two different 8-byte prefixes will collide catastrophically. Must replace with a real hash (e.g., hashlib.blake2b with different personalization by",
+            "Bet A's eviction evicts from the 'most crowded bucket' but the bucket-count max-heap is never shown being maintained or updated on insert/delete. The heap will go stale immediately. Must implement a proper bucket-count tracking structure (e.g., a dict of bucke",
+            "Near-duplicate suppression via exact fingerprint match is useless for 'near-duplicates' — two texts differing by one character will produce different MinHash fingerprints. Must implement LSH-style banding (split fingerprint into b bands, compare band hashes) o",
+            "The _DECAY_HALF_LIFE is defined but compute_score() is cut off — the exponential decay formula must be implemented and the 'now' reference must be the max timestamp seen so far (not wall clock) to be deterministic and testable.",
+            "No mechanism handles the case where capacity < number of distinct topics — the bucket system degenerates. Must define behavior: either allow bucket overflow (multiple topics per bucket slot) or guarantee graceful degradation."
+          ],
+          "oracle_evidence_preview": "[EXECUTED PYTHON ALGORITHM STRESS ORACLE]\n- Bet A (RADICAL_SIMPLICITY_O1): INVALID SYNTAX (SyntaxError line 9: invalid character '—' (U+2014))\n- Bet B (DIVERSITY_FIRST_SKETCH): INVALID SYNTAX (SyntaxError line 1: invalid character '×' (U+00D7))\n- Bet C (CONTRARIAN_MULTI_TIER): FAIL -> ate/var/folders/9s/97szqs_x0fbc1j2y90ybfcr80000gn/T/apex_exec_df00nez9.py\", line 1, in <module>\n    score = importance * recency_half_life * rarity_boost\n            ^^^^^^^^^^\nNameError: name 'importance' is not defined",
+          "chars": 10460
+        }
+      },
+      "objective": {
+        "strong_1shot": {
+          "ok": false,
+          "score": 0.0,
+          "error": "Traceback (most recent call last):\n  File \"/private/var/folders/9s/97szqs_x0fbc1j2y90ybfcr80000gn/T/apex_exec_e65l2ma8.py\", line 6, in <module>\n    c = NoveltyCache(capacity=64)\n        ^^^^^^^^^^^^\nNameError: name 'NoveltyCache' is not defined"
+        },
+        "current_swarm": {
+          "ok": true,
+          "rare_kept": 10,
+          "rare_total": 10,
+          "spam_kept": 39,
+          "mid_kept": 15,
+          "retained_total": 64,
+          "get_ok": true,
+          "ms_3k": 19.9,
+          "fast_ok": true,
+          "score": 8.39
+        },
+        "creative_evolve": {
+          "ok": false,
+          "score": 0.0,
+          "error": "SyntaxError line 9: invalid character '—' (U+2014)"
+        }
+      },
+      "blind_pairwise": {
+        "evolve_vs_1shot_qwen38": {
+          "verdict": "X",
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0,
+          "note": "empty_opponent"
+        },
+        "evolve_vs_1shot_inkling": {
+          "verdict": "X",
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0,
+          "note": "empty_opponent"
+        },
+        "evolve_vs_swarm_qwen38": {
+          "verdict": "X",
+          "order_xy": {
+            "winner": "1",
+            "score_1": 4.0,
+            "score_2": 2.0,
+            "why": "Candidate 1 provides a complete, runnable implementation that meets the API and complexity requirements, whereas Candidate 2 is a truncated fragment that cuts off mid-function and fails to provide a working solution."
+          },
+          "order_yx": {
+            "winner": "2",
+            "score_1": 2.0,
+            "score_2": 3.0,
+            "why": "Both candidates fail the 'complete runnable' requirement by truncating the code mid-function. Candidate 2 is slightly better for providing a clear complexity proof and a more standard (though flawed) MinHash approach, whereas Candidate 1 is"
+          },
+          "avg_score_x": 3.5,
+          "avg_score_y": 2.0
+        },
+        "evolve_vs_swarm_inkling": {
+          "verdict": "TIE",
+          "order_xy": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "order_yx": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0
+        },
+        "swarm_vs_1shot_qwen38": {
+          "verdict": "X",
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0,
+          "note": "empty_opponent"
+        }
+      }
+    },
+    "C4_acoustic_wave_lab_html": {
+      "title": "Interactive HTML5 2D Acoustic Wave & Interference Physics Sandbox",
+      "mode": "creative_app",
+      "arms": {
+        "strong_1shot": {
+          "arm": "strong_1shot",
+          "wall_sec": 67.14,
+          "usage": {
+            "prompt_tokens": 335,
+            "completion_tokens": 6144,
+            "total_tokens": 6479,
+            "prompt_tokens_details": {
+              "cached_tokens": 32,
+              "prefix_tokens": 32,
+              "state_source": "memory",
+              "lost_state": false,
+              "reuse_end": "prefix_end",
+              "reuse_end_tokens": 32
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 6142
+            }
+          },
+          "chars": 0
+        },
+        "current_swarm": {
+          "arm": "current_swarm",
+          "wall_sec": 78.23,
+          "usage": {
+            "prompt_tokens": 6665,
+            "completion_tokens": 3900,
+            "total_tokens": 10565,
+            "swarm_total_tokens": 26731
+          },
+          "chars": 12414
+        },
+        "creative_evolve": {
+          "arm": "creative_evolve",
+          "wall_sec": 155.03,
+          "usage": {
+            "prompt_tokens": 17494,
+            "completion_tokens": 19219,
+            "total_tokens": 36713
+          },
+          "promoted_gen1": false,
+          "ratchet_verdict": "REJECT_GEN1_ORACLE_REGRESSION ([EXECUTED PLAYWRIGHT + ANTI-SLOP + FOVEATED QA ORACLE]\n- Bet GEN1 (CROSSOVER): FAIL (no HTML5 document)) -> kept Bet A",
+          "stage_timings": {
+            "stage1_gen0_bets_s": 65.91,
+            "stage2_redteam_oracle_s": 13.96,
+            "stage3_crossover_gen1_s": 74.91,
+            "stage4_ratchet_s": 0.25
+          },
+          "best_spine": "A",
+          "stolen_mechanisms": [
+            "From Bet B: PML_WIDTH=15 with PML_SIGMA=1.2 quadratic grading — Bet A's BOUND_FRAC=0.08 damping layer is too thin and will cause visible reflections at low frequencies; transplant the explicit multi-cell PML profile with sigma ramp.",
+            "From Bet C: Sub-stepped CFL-clamped inner loop (multiple physics steps per render frame) — guarantees stability even when frame budget allows, decoupling sim rate from render rate and preventing the blank-canvas crash from a single-frame init race.",
+            "From Bet B: Right-click-to-remove-nearest-object interaction and the statusbar with live CFL/grid/emitter/wall/lens counts — critical for usability and debugging that Bet A lacks entirely."
+          ],
+          "mandatory_fixes": [
+            "P0_BLANK_CANVAS: All three bets crash to blank canvas. Root cause is almost certainly canvas dimensions being 0 at init (flex layout not yet resolved) or ImageData creation before canvas has non-zero width/height. Must defer first sim+render to requestAnimatio",
+            "P2_MOBILE_OVERFLOW: Bet A sidebar is fixed 232px with no responsive breakpoint. On viewports <600px the sidebar eats the canvas. Must add a media query or JS-driven collapse to a bottom drawer / hamburger menu below 768px.",
+            "CFL_STABILITY_GUARANTEE: Bet A uses CFL=0.45 constant but never clamps dt against actual cMax at runtime. If spatially-varying c(x,y) has a local max > expected, the effective CFL exceeds 1 and NaN propagates. Must compute dt = CFL * dx / cMax every frame and ",
+            "SCOPE_DATA_RING_BUFFER_OVERFLOW: SCOPE_LEN=600 with scopeIdx incrementing but no evidence of modular wrapping (scopeIdx % SCOPE_LEN). If missing, Float64Array access goes out-of-bounds silently returning undefined, corrupting the scope render.",
+            "PRESET_INITIALIZATION_RACE: Presets must fully clear all state arrays (u, uPrev, uNew, wallMap, cMap), reset emitter/wall/lens arrays, then re-initialize boundaries BEFORE the next sim step. If a preset is clicked mid-frame, partial state causes NaN or visual "
+          ],
+          "oracle_evidence_preview": "[EXECUTED PLAYWRIGHT + ANTI-SLOP + FOVEATED QA ORACLE]\n- Bet A (PHYSICS_PRECISION_LAB): ok=False, p0p1=1, fps=117.8, errs=0, anti_slop=10.0/10 (0 smells), fov_crops=0, defects=['P0_CRASH:blank_canvas', 'P2_VISUAL:mobile_overflow']\n- Bet B (VISUAL_CRAFT_INTERACTION): ok=False, p0p1=1, fps=119.0, errs=0, anti_slop=10.0/10 (0 smells), fov_crops=2, defects=['P0_CRASH:blank_canvas', 'P2_VISUAL:mobile_overflow', 'P2_VISUAL:desktop_overflow']\n- Bet C (CONTRARIAN_ARCHITECTURE): ok=False, p0p1=1, fps=95.3, errs=0, anti_slop=10.0/10 (0 smells), fov_crops=2, defects=['P0_CRASH:blank_canvas']\n[EXECUTED PL",
+          "chars": 10268
+        }
+      },
+      "objective": {
+        "strong_1shot": {
+          "ok": false,
+          "score": 0.0,
+          "error": "missing_html"
+        },
+        "current_swarm": {
+          "ok": false,
+          "score": 5.0,
+          "p0_p1": 1,
+          "js_errors": 1,
+          "raf_fps": 119.1,
+          "canvas_alive": false,
+          "anti_slop_score": 10.0,
+          "foveated_crops": 0,
+          "presets_found": 3,
+          "has_probe": true,
+          "defects": [
+            "uncaught_exception"
+          ]
+        },
+        "creative_evolve": {
+          "ok": false,
+          "score": 5.0,
+          "p0_p1": 1,
+          "js_errors": 0,
+          "raf_fps": 119.1,
+          "canvas_alive": false,
+          "anti_slop_score": 10.0,
+          "foveated_crops": 0,
+          "presets_found": 3,
+          "has_probe": true,
+          "defects": [
+            "blank_canvas",
+            "mobile_overflow"
+          ]
+        }
+      },
+      "blind_pairwise": {
+        "evolve_vs_1shot_qwen38": {
+          "verdict": "X",
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0,
+          "note": "empty_opponent"
+        },
+        "evolve_vs_1shot_inkling": {
+          "verdict": "X",
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0,
+          "note": "empty_opponent"
+        },
+        "evolve_vs_swarm_qwen38": {
+          "verdict": "X",
+          "order_xy": {
+            "winner": "1",
+            "score_1": 6.0,
+            "score_2": 3.0,
+            "why": "Candidate 1 uses a 3x3 pixel cell grid and pre-computed 1024-entry lookup tables for colormaps, enabling high-FPS rendering, whereas Candidate 2 uses a 1:1 pixel grid and generates a new RGB string via regex matching for every single pixel "
+          },
+          "order_yx": {
+            "winner": "2",
+            "score_1": 4.0,
+            "score_2": 8.0,
+            "why": "Candidate 1 is a truncated, incomplete file that crashes on load due to a syntax error in the event listener, and its rendering pipeline is catastrophically slow (parsing strings to RGB every frame). Candidate 2 is a complete, robust implem"
+          },
+          "avg_score_x": 7.0,
+          "avg_score_y": 3.5
+        },
+        "evolve_vs_swarm_inkling": {
+          "verdict": "TIE",
+          "order_xy": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "order_yx": {
+            "winner": "TIE",
+            "score_1": 0.0,
+            "score_2": 0.0,
+            "why": ""
+          },
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0
+        },
+        "swarm_vs_1shot_qwen38": {
+          "verdict": "X",
+          "avg_score_x": 0.0,
+          "avg_score_y": 0.0,
+          "note": "empty_opponent"
+        }
+      }
+    }
+  },
+  "summary": {
+    "win_counts": {
+      "evolve_vs_1shot_qwen38": {
+        "W": 4,
+        "L": 0,
+        "T": 0
+      },
+      "evolve_vs_1shot_inkling": {
+        "W": 2,
+        "L": 0,
+        "T": 2
+      },
+      "evolve_vs_swarm_qwen38": {
+        "W": 3,
+        "L": 0,
+        "T": 1
+      },
+      "evolve_vs_swarm_inkling": {
+        "W": 0,
+        "L": 0,
+        "T": 4
+      },
+      "swarm_vs_1shot_qwen38": {
+        "W": 3,
+        "L": 0,
+        "T": 1
+      }
+    }
+  }
+}

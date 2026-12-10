@@ -233,3 +233,141 @@ def test_moespec_cpu_budget_invariant_and_bit_exact_below_threshold() -> None:
     mx.eval(idx_s, w_s, idx_u, w_u)
     assert np.array_equal(np.asarray(idx_s), np.asarray(idx_u))
     assert np.allclose(np.asarray(w_s), np.asarray(w_u), atol=1e-6)
+
+
+def test_creative_evolve_default_on_and_strict_domain_scoping(monkeypatch: pytest.MonkeyPatch) -> None:
+    from inkling_lab import creative_evolve
+
+    monkeypatch.delenv("APEX_CREATIVE_EVOLVE", raising=False)
+    assert creative_evolve.is_creative_evolve_enabled() is True
+    monkeypatch.setenv("APEX_CREATIVE_EVOLVE", "0")
+    assert creative_evolve.is_creative_evolve_enabled() is False
+
+    # Positive: open-ended architecture & strategy (English + Spanish)
+    arch_en = (
+        "Design a multi-region distributed payment ledger architecture sustaining 50,000 TPS "
+        "with p99 latency under 120 ms, zero double-spend under network partition, and GDPR data residency."
+    )
+    assert creative_evolve.detect_open_ended_creation(arch_en) == creative_evolve.CreationMode.ARCHITECTURE_DESIGN
+
+    strat_es = (
+        "Diseña una estrategia de negocio y hoja de ruta a 18 meses para nuestro SaaS B2B con "
+        "economía unitaria, nueva estructura de precios, criterios de parada y análisis de runway."
+    )
+    assert creative_evolve.detect_open_ended_creation(strat_es) == creative_evolve.CreationMode.STRATEGY_ECONOMIC
+
+    # Negative: executable algorithms, HTML5 apps, short Q&A, diffs, JSON-only MUST stay excluded!
+    algo_py = (
+        "Invent and implement a novel Python class NoveltyCache(capacity) with O(log C) eviction "
+        "that resists spam streams while keeping rare keys under memory limits."
+    )
+    assert creative_evolve.detect_open_ended_creation(algo_py) == creative_evolve.CreationMode.NONE
+
+    html_app = (
+        "Write a single-file HTML5 Canvas interactive 2D acoustic wave simulator with presets, "
+        "controls, and real-time visualization."
+    )
+    assert creative_evolve.detect_open_ended_creation(html_app) == creative_evolve.CreationMode.NONE
+    assert creative_evolve.detect_open_ended_creation("What is the CAP theorem?") == creative_evolve.CreationMode.NONE
+    assert creative_evolve.detect_open_ended_creation("Apply a unified diff to architecture.py for multi-region failover.") == creative_evolve.CreationMode.NONE
+
+
+def test_creative_evolve_pipeline_crossover_and_strict_monotonic_ratchet() -> None:
+    from inkling_lab import creative_evolve
+
+    prompt = (
+        "Design a multi-region active-active ledger architecture supporting 50,000 TPS, "
+        "p99 < 120 ms, explicit failover under network partition, and bounded monthly infrastructure cost."
+    )
+
+    async def _fast_chat(pl: dict) -> dict:
+        user_txt = pl["messages"][-1]["content"]
+        if "standalone Python 3 script" in user_txt:
+            code = "```python\nprint('TPS_PER_SHARD=1000', 'SHARDS_NEEDED=50')\n```"
+            return {"choices": [{"message": {"content": code}}], "usage": {"prompt_tokens": 50, "completion_tokens": 30, "total_tokens": 80}}
+        return {
+            "choices": [{"message": {"content": "BET A SIMPLE SPINE: Regional single-writer shards with explicit escrow quotas and 50 shards at 1000 TPS each. " * 3}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 90, "total_tokens": 190},
+        }
+
+    async def _spec_chat(pl: dict) -> dict:
+        sys_txt = pl["messages"][0]["content"]
+        user_txt = pl["messages"][-1]["content"]
+        if "strict, impartial double-blind technical judge" in sys_txt:
+            # Prefer whichever candidate contains GRAFTED_ESCROW_GEN1
+            a_part = user_txt.split("=== CANDIDATE A ===")[1].split("=== CANDIDATE B ===")[0]
+            winner = "A" if "GRAFTED_ESCROW_GEN1" in a_part else "B"
+            sa, sb = (9.2, 6.0) if winner == "A" else (6.0, 9.2)
+            return {"choices": [{"message": {"content": f'{{"winner":"{winner}","score_a":{sa},"score_b":{sb},"reason":"stronger mechanism"}}'}}], "usage": {"total_tokens": 60}}
+        if "Output ONLY strict, concise JSON" in sys_txt:
+            return {
+                "choices": [{"message": {"content": '{"best_spine":"B","spine_reason":"strongest consistency","stolen_mechanisms":["Regional escrow reservation quotas from A","Epoch-fenced partition journal from C"],"mandatory_fixes":["Explicit split-brain recovery math","Bounded cross-region reconciliation lag"],"slop_to_ban":["Generic eventual consistency hand-waving"]}'}}],
+                "usage": {"total_tokens": 120},
+            }
+        return {
+            "choices": [{"message": {"content": "BET B SYSTEMS SPINE: Deterministic partitioned Raft groups per currency corridor with strict serializability and 50 shards. " * 3}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 95, "total_tokens": 195},
+        }
+
+    async def _prim_chat(pl: dict) -> dict:
+        sys_txt = pl["messages"][0]["content"]
+        if "MECHANISM-LEVEL GENETIC CROSSOVER" in sys_txt:
+            return {
+                "choices": [{"message": {"content": "GRAFTED_ESCROW_GEN1: Deterministic Raft spine + Regional escrow reservation quotas + Epoch-fenced partition journal verified for 50 shards at 1000 TPS. " * 3}}],
+                "usage": {"prompt_tokens": 300, "completion_tokens": 220, "total_tokens": 520},
+            }
+        return {
+            "choices": [{"message": {"content": "BET C CONTRARIAN: Zero-coordination local escrow buckets with epoch-fenced append-only partition journals and bounded reconciliation. " * 3}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 100, "total_tokens": 200},
+        }
+
+    # Case 1: Gen 1 wins -> PROMOTE_GEN1 + real sandbox oracle executed
+    res = asyncio.run(
+        creative_evolve.run_creative_evolution(
+            prompt,
+            primary_chat=_prim_chat,
+            primary_model="primary-m",
+            fast_chat=_fast_chat,
+            fast_model="fast-m",
+            specialist_chat=_spec_chat,
+            specialist_model="spec-m",
+            sandbox_exec=apex_sandbox.execute,
+            serialize_families=False,
+        )
+    )
+    assert res.promoted_gen1 is True
+    assert "PROMOTE_GEN1" in res.ratchet_verdict
+    assert "GRAFTED_ESCROW_GEN1" in res.final_content
+    assert "SHARDS_NEEDED=50" in res.oracle_evidence
+    assert res.usage["total_tokens"] > 0
+
+    # Case 2: Regressed Gen 1 -> Strict Monotonic Ratchet MUST keep Spine B!
+    async def _regressed_prim(pl: dict) -> dict:
+        if "MECHANISM-LEVEL GENETIC CROSSOVER" in pl["messages"][0]["content"]:
+            return {"choices": [{"message": {"content": "Generic bland summary without concrete mechanisms or numbers. " * 3}}]}
+        return await _prim_chat(pl)
+
+    async def _strict_judge_spec(pl: dict) -> dict:
+        if "strict, impartial double-blind technical judge" in pl["messages"][0]["content"]:
+            a_part = pl["messages"][-1]["content"].split("=== CANDIDATE A ===")[1].split("=== CANDIDATE B ===")[0]
+            winner = "A" if "BET B SYSTEMS SPINE" in a_part else "B"
+            sa, sb = (8.8, 4.0) if winner == "A" else (4.0, 8.8)
+            return {"choices": [{"message": {"content": f'{{"winner":"{winner}","score_a":{sa},"score_b":{sb},"reason":"spine superior"}}'}}]}
+        return await _spec_chat(pl)
+
+    res_rej = asyncio.run(
+        creative_evolve.run_creative_evolution(
+            prompt,
+            primary_chat=_regressed_prim,
+            primary_model="primary-m",
+            fast_chat=_fast_chat,
+            fast_model="fast-m",
+            specialist_chat=_strict_judge_spec,
+            specialist_model="spec-m",
+            sandbox_exec=None,
+            serialize_families=True,
+        )
+    )
+    assert res_rej.promoted_gen1 is False
+    assert "KEEP_SPINE_B" in res_rej.ratchet_verdict
+    assert "BET B SYSTEMS SPINE" in res_rej.final_content

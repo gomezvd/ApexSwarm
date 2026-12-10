@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **147** · Última actualización: `2026-12-10T08:28:17+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **149** · Última actualización: `2026-12-10T09:50:50+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -658,3 +658,17 @@ Evaluación 100 % determinista (**0 juez LLM**, `benchmarks/memory_wave2_2026_12
 | **`T4` Bilingual ES↔EN RRF** | 30 queries técnicas ES → 35 memorias EN + 40 distractores + 20 neg ES | `lexical_only`: Pull R@3 **`20.0%`**, MRR `0.2000`, AutoInject R@3 `3.3%`, NegFP `0/20` | **`bilingual_hybrid`**: Pull R@3 **`93.3%` (`+73.3 pts`)**, MRR **`0.8444`**, AutoInject R@3 **`83.3%` (`+80.0 pts`)**, NegFP **`0/20`**, `p95=0.39 ms` | Salto masivo cross-lingual con **cero falsos positivos** y latencia sub-milisegundo. |
 | **`T5` Oracle Capture & Quarantine** | Part A: 3 tareas con `record_oracle_lesson`; Part B: 2 escenarios disyuntor | Part A cold: `1/3 (33.3%)`; Part B poisoned playbook activo | Part A: **`2/3 (66.7%, +33.3 pts)`** (`100%` fences eliminados, `<=240c`); Part B: **`t5b_retry_breaker` 2 fallos → `quarantined` → Intento 3 excluido y PASS** | En `t5a_slug_dedup` (`score=0.105 < 0.28`) el filtro de silencio evitó inyectar baja similitud; en `t5b_tax_breaker` el modelo ignoró la regla falsa bajo `constraints_only` y pasó los 3 intentos. |
 <!-- MEMORY-WAVE2-ANTIPARROT-2026-12-10:END -->
+
+<!-- RD-CREATIVE-EVOLVE-2026-12-10:START -->
+### Experimento A/B Doble-Ciego: `CreativeEvolutionEngine` (`ApexForge`) en Creación Abierta (`C1–C4`)
+
+_Fecha: `2026-12-10` · Máquina: `Apple M5 Max · 128 GB (tb)` · Versión: `ApexSwarm v5.5 (e6ee534)` · Juez doble-ciego orden invertido `(A,B)+(B,A)` (`Qwen3.8-27B`) + oráculos objetivos deterministas · Fuente: `benchmarks/rd_2026_12_10_creative_evolve.json`._
+
+| Tarea Abierta | `Arm 0: Inkling 1-shot` | `Arm 1: ApexSwarm actual` | `Arm 2: CreativeEvolution` | Ciego `Evolve vs 1-shot` | Ciego `Evolve vs Swarm` |
+|---|---|---|---|---|---|
+| **C1 · Arquitectura pagos 50K TPS / partición 90s** | `120.8s` · CAP mech=`False` | `280.1s` · CAP mech=`False` (`6.5 vs 7.5`) | **`225.9s` · `PROMOTE_GEN1 (9.0 vs 5.0)` · CAP mech=`True`** | **WIN (`9.0 vs 6.0`)** | **WIN (`9.0 vs 5.0`)** |
+| **C2 · Estrategia existencial SaaS 18m** | `50.9s` · 78 cifras | `98.0s` · 115 cifras | `130.8s` · `Bet A` (ratchet salvó Gen1 vacío) | **WIN (`9.0 vs 6.0`)** | TIE (`7.5 vs 7.5`) |
+| **C3 · Inventar `NoveltyCache` $O(\log N)$** | `45.9s` · vacío (`0/10`) | **`206.4s` · Obj `8.39/10` (`10/10` raras, `19.9 ms`)** | `117.2s` · Gen1 vacío; bug extractor en `Bet A` (`0/10` obj) | WIN *(1-shot vacío)* | WIN (`3.5 vs 2.0` ciego; **Arm 1 gana en obj**) |
+| **C4 · App HTML5 Acústica 2D FDTD** | `67.1s` · vacío (`0/10`) | `78.2s` · `1` JS error (`uncaught_exception`) | **`155.0s` · `0` JS errors · `119.1 FPS` · `anti_slop 10/10`** | WIN *(1-shot vacío)* | **WIN (`7.0 vs 3.5`)** |
+| **TOTAL (4 Tareas)** | — | `3W-0L-1T` vs 1-shot | **`4W-0L-0T` vs 1-shot · `3W-0L-1T` vs Swarm** | **4–0–0** | **3–0–1** |
+<!-- RD-CREATIVE-EVOLVE-2026-12-10:END -->

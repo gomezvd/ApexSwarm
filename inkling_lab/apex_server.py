@@ -2345,6 +2345,67 @@ class ApexSwarmProxy:
                         on_progress=on_progress,
                     )
                     return {"role": "assistant", "content": lc_res.final_answer}, "stop", agg_usage_lc
+
+            # ApexForge (CreativeEvolutionEngine): strictly scoped to open-ended ARCHITECTURE_DESIGN
+            # and STRATEGY_ECONOMIC creation (never tools, vision, fast alias, or executable code/apps).
+            if (
+                not _messages_have_images(messages)
+                and not bool(body.get("tools"))
+                and str(body.get("model") or "").strip().lower() != "apex-swarm-fast"
+                and str(cprof.get("level") or "").strip().lower() != "fast"
+            ):
+                try:
+                    from inkling_lab import creative_evolve as _ce
+                    if _ce.is_creative_evolve_enabled():
+                        _ce_mode = _ce.detect_open_ended_creation(current_request)
+                        if _ce_mode in (_ce.CreationMode.ARCHITECTURE_DESIGN, _ce.CreationMode.STRATEGY_ECONOMIC):
+                            _ce_has_fast = bool(
+                                self.is_hybrid
+                                and self.fast_backend_url
+                                and self.fast_backend_model
+                                and not jev_router.is_small_fast_model(self.fast_backend_model)
+                            )
+                            _ce_has_spec = bool(self.specialist_backend_url and self.specialist_backend_model)
+                            _ce_has_acc = bool(self.accent_backend_url and self.accent_backend_model)
+                            _ce_spec_chat = (
+                                self._backend_specialist_chat
+                                if _ce_has_spec
+                                else (self._backend_accent_chat if _ce_has_acc else None)
+                            )
+                            _ce_spec_model = (
+                                self.specialist_backend_model
+                                if _ce_has_spec
+                                else (self.accent_backend_model if _ce_has_acc else None)
+                            )
+                            _ce_parallel = os.environ.get("APEX_PARALLEL_SPECIALIST", "").strip().lower() in ("1", "true", "yes")
+                            _ce_res = await _ce.run_creative_evolution(
+                                prompt,
+                                primary_chat=lambda pl: self._backend_chat(pl, use_fast=False),
+                                primary_model=self.backend_model,
+                                fast_chat=(lambda pl: self._backend_chat(pl, use_fast=True)) if _ce_has_fast else None,
+                                fast_model=self.fast_backend_model if _ce_has_fast else None,
+                                specialist_chat=_ce_spec_chat,
+                                specialist_model=_ce_spec_model,
+                                mode=_ce_mode,
+                                sandbox_exec=apex_sandbox.execute,
+                                serialize_families=not _ce_parallel,
+                                on_progress=on_progress,
+                            )
+                            if _ce_res.final_content.strip():
+                                return (
+                                    {
+                                        "role": "assistant",
+                                        "content": _ce_res.final_content,
+                                        "reasoning_content": (
+                                            f"[ApexForge · {_ce_res.mode.value} · {_ce_res.ratchet_verdict} · {_ce_res.wall_sec:.1f}s]"
+                                        ),
+                                    },
+                                    "stop",
+                                    _ce_res.usage,
+                                )
+                except Exception:
+                    pass
+
             # Generic Deep Reasoning / Math / Knowledge / Design:
             # 2-Stage Adaptive Cascade:
             #   Stage A (balanced/eco): 2 fast orthogonal lanes -> instant consensus Fast-Hit if both agree!
@@ -3009,6 +3070,7 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                     "sim_verify": __import__("inkling_lab.sim_verify", fromlist=["is_sim_verify_enabled"]).is_sim_verify_enabled(),
                     "formal_invariants": __import__("inkling_lab.sim_verify", fromlist=["is_formal_invariants_enabled"]).is_formal_invariants_enabled(),
                     "parallel_scaffold": __import__("inkling_lab.parallel_scaffold", fromlist=["is_parallel_scaffold_enabled"]).is_parallel_scaffold_enabled(),
+                    "creative_evolve": __import__("inkling_lab.creative_evolve", fromlist=["is_creative_evolve_enabled"]).is_creative_evolve_enabled(),
                     "moespec_budget": __import__("inkling_lab.moespec", fromlist=["get_default_moespec_budget"]).get_default_moespec_budget(),
                 },
                 "tool_lanes": proxy.default_tool_lanes,

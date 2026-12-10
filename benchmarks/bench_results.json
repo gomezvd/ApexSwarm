@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-10T08:28:17+01:00",
+  "updated_at": "2026-12-10T09:50:50+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -8194,6 +8194,93 @@
         }
       },
       "notes": "Wave A Anti-Parrot & Items 1-5 empirical benchmark on Apple M5 Max 128GB (Splash 1.7.8 Inkling-2-Mini :18888, 0 LLM judge). T1: 0/40 (0.0%) unrelated EN+ES false positives + 0/10 polysemous ES traps on 1,000-row DB (p50=0.23ms, p95=2.24ms). T2: Anti-Parrot matches naive 80.0% pass (+80pts vs baseline) with -83.3% fewer repeat injections (3 vs 18), -70.7% memory chars (5125 vs 17499), -63.8% prompt tokens (2400 vs 6625), 0.0619 mean 4-gram Jaccard, 0/5 parroted wrappers. T3b partial-delta supersession: carry_unchanged=True hits 100.0% (8/8, 4/4 tasks) vs carry_unchanged=False 50.0% (4/8, 0/4 tasks) vs baseline 0.0% (0/8, 1 MINJA hijack); T3a exact H4 replay 33.3% carry / 44.4% no-carry / 0.0% baseline (0 v1 reg, 0 MINJA). T4 ES->EN bilingual RRF: Pull R@3 20.0% -> 93.3% (+73.3 pts), MRR 0.2000 -> 0.8444, AutoInject R@3 3.3% -> 83.3%, 0/20 negative ES FP, p95=0.39ms. T5: Oracle capture 33.3% -> 66.7% (+33.3 pts, 100% fences stripped & <=240c); live auto-quarantine circuit-breaker verified end-to-end on t5b_retry_breaker (Attempt 1-2 fail -> quarantined -> Attempt 3 excluded & PASS)."
+    },
+    {
+      "record_id": "rd_creative_evolve_2026_12_10_m5max-128gb-tb",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10T09:50:50+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.1-v5.5+creative-evolve-proto",
+        "git_commit": "e6ee534",
+        "engine": "Splash 1.7.8 (Inkling-2-Mini + Qwen4-35B-A3B) + TensorFold 1.3.10 (Qwen3.8-27B DFlash2)",
+        "quantization": "Inkling-2-Mini + Qwen4 UD-Q4_K_XL + Qwen3.8 4-bit"
+      },
+      "stack": {
+        "topology": "creative-evolution-3arm-blind-ab",
+        "label": "CreativeEvolutionEngine (ApexForge) 3-Arm Double-Blind Open-Ended Creation A/B (C1-C4)",
+        "model_id": "apex-forge-creative-evolve-v01"
+      },
+      "suite": {
+        "id": "rd-creative-evolve-ab-v1",
+        "profile": "4-open-ended-creation-tasks",
+        "scope": "C1(payment-ledger-arch)+C2(saas-strategy)+C3(novelty-cache-algo)+C4(acoustic-fdtd-html5)",
+        "tasks_count": 4
+      },
+      "source_artifact": "benchmarks/rd_2026_12_10_creative_evolve.json",
+      "metrics": {
+        "blind_qwen38_evolve_vs_1shot": "4W-0L-0T (C1 9.0 vs 6.0, C2 9.0 vs 6.0, C3/C4 1-shot empty)",
+        "blind_qwen38_evolve_vs_current_swarm": "3W-0L-1T (C1 9.0 vs 5.0, C2 7.5 vs 7.5, C3 3.5 vs 2.0, C4 7.0 vs 3.5)",
+        "blind_qwen38_swarm_vs_1shot": "3W-0L-1T (C1 TIE 6.5 vs 7.5)",
+        "c1_gen1_ratchet": "PROMOTE_GEN1 (9.0 vs spine_B 5.0; ONLY arm with explicit_partition_mechanism=True)",
+        "c3_objective_current_swarm": "8.39/10 (10/10 rare kept, 15/15 mid kept, 19.9ms/3k)",
+        "c4_objective_evolve": "0 js_errors, 119.1 FPS, anti_slop 10.0, 3/3 presets (vs current_swarm 1 uncaught_exception)",
+        "known_proto_bugs_to_fix_before_prod": [
+          "Stage 3 Inkling medium truncated in <think> on C2/C3/C4 (use low/8192 or specialist no-think for code/HTML)",
+          "C3 spine selection must filter strictly to oracle_ok=True and valid Python AST fences",
+          "Inkling blind judge needs max_tokens=1536 (512 truncated before JSON)"
+        ],
+        "score": "4W-0L-0T vs 1shot, 3W-0L-1T vs swarm (v0.1 proto)",
+        "wall_sec": 584.2
+      }
+    },
+    {
+      "record_id": "rd_creative_evolve_v02_fair_2026_12_10_m5max-128gb-tb",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10T11:13:39+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.1-v5.5+creative-evolve-v02-fair",
+        "git_commit": "e6ee534",
+        "engine": "Splash 1.7.8 (Inkling-2-Mini + Qwen4-35B-A3B) + TensorFold 1.3.10 (Qwen3.8-27B DFlash2)",
+        "quantization": "Inkling-2-Mini + Qwen4 UD-Q4_K_XL + Qwen3.8 4-bit"
+      },
+      "stack": {
+        "topology": "creative-evolution-3arm-fair-ab-v02",
+        "label": "CreativeEvolutionEngine (ApexForge v0.2) Fair 3-Arm Double-Blind Open-Ended Creation A/B (C1-C4)",
+        "model_id": "apex-forge-creative-evolve-v02"
+      },
+      "suite": {
+        "id": "rd-creative-evolve-ab-v2-fair",
+        "profile": "4-open-ended-creation-tasks-fair-1shot-dual-judge",
+        "scope": "C1(payment-ledger-arch)+C2(saas-strategy)+C3(novelty-cache-algo)+C4(acoustic-fdtd-html5)",
+        "tasks_count": 4
+      },
+      "source_artifact": "benchmarks/rd_2026_12_10_creative_evolve_v02.json",
+      "metrics": {
+        "c1_arch_ratchet": "PROMOTE_GEN1 (9.0 vs spine_B 5.0; ONLY arm with explicit_partition_mechanism=True)",
+        "c1_arch_blind": "vs 1shot: WIN 9.0v6.0(Qwen3.8) & WIN 4.5v3.5(Inkling) | vs swarm: WIN 9.0v5.0(Qwen3.8) | swarm_vs_1shot: LOSS 5.0v9.0",
+        "c2_strat_ratchet": "PROMOTE_GEN1 (9.0 vs spine_A 5.0, 166.25s, 1932 words, 96 numbers)",
+        "c2_strat_blind": "vs 1shot: WIN 9.0v5.0(Qwen3.8) | vs swarm: WIN 9.0v6.0(Qwen3.8) & WIN 4.25v4.0(Inkling)",
+        "c3_algo_objective": "strong_1shot_fair=8.39/10(12ms), current_swarm=8.39/10(21.1ms), creative_evolve=5.52/10(433.5ms, LOST 2.0v9.0)",
+        "c4_app_objective": "strong_1shot_fair=8.0/10(0 js_err), current_swarm=5.0/10(1 js_err), creative_evolve_v02=repair_timeout_90s",
+        "production_scope_verdict": "PROMOTE ARCHITECTURE_DESIGN + STRATEGY_ECONOMIC (default ON); EXCLUDE NOVEL_ALGORITHM (keep Swarm.code+SimVerify) & CREATIVE_APP (keep web_svg_pipeline+Foveated QA)",
+        "score": "2/2 WIN on Arch+Strat (C1 9.0v6.0 & 9.0v5.0; C2 9.0v5.0 & 9.0v6.0); C3/C4 excluded",
+        "wall_sec": 166.25
+      },
+      "notes": "Fair v0.2 proves ApexForge decisively breaks max_i IQ_i on open-ended ARCHITECTURE_DESIGN and STRATEGY_ECONOMIC (both promoted Gen 1 9.0 vs 5.0 and beat both Inkling 1-shot and current_swarm across dual swapped-order blind judges), while honestly excluding NOVEL_ALGORITHM and CREATIVE_APP."
     }
   ],
   "photon_experiments": [
