@@ -2120,6 +2120,44 @@ class ApexSwarmProxy:
                 self, body, messages, prompt, contract, cprof, on_progress
             )
 
+        # Parallel Multi-File Code Scaffolding (strictly scoped to 3..6 named source files; never prose/reports)
+        if decision.problem_kind not in ("patch", "json", "image_gen", "svg", "web_app"):
+            try:
+                from inkling_lab import parallel_scaffold as _pscaf
+                if _pscaf.is_parallel_scaffold_enabled():
+                    _scaf_spec = _pscaf.detect_multifile_scaffold_request(current_request)
+                    if _scaf_spec is not None:
+                        _use_fast_scaf = bool(
+                            self.is_hybrid
+                            and self.fast_backend_url
+                            and self.fast_backend_model
+                            and not jev_router.is_small_fast_model(self.fast_backend_model)
+                        )
+                        _scaf_model = self.fast_backend_model if _use_fast_scaf else self.backend_model
+                        _scaf_res = await _pscaf.run_parallel_scaffold(
+                            prompt,
+                            _scaf_spec,
+                            chat_fn=lambda pl: self._backend_chat(pl, use_fast=_use_fast_scaf),
+                            model=_scaf_model,
+                            on_progress=on_progress,
+                        )
+                        _audit_tag = (
+                            f"AST/import audit clean ({len(_scaf_spec.files)} files, {_scaf_res.wall_sec:.1f}s)"
+                            if not _scaf_res.audit_issues_final
+                            else f"{len(_scaf_res.audit_issues_final)} audit warning(s), {_scaf_res.wall_sec:.1f}s"
+                        )
+                        return (
+                            {
+                                "role": "assistant",
+                                "content": _scaf_res.markdown,
+                                "reasoning_content": f"[ApexSwarm · Parallel Scaffold · {_audit_tag}]",
+                            },
+                            "stop",
+                            _scaf_res.usage,
+                        )
+            except Exception:
+                pass
+
         if decision.problem_kind == "research":
             return await research_pipeline.run_research_pipeline(
                 self, body, messages, prompt, contract, cprof, on_progress
@@ -2855,6 +2893,13 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 "accent_backend_url": proxy.accent_backend_url,
                 "accent_backend_model": proxy.accent_backend_model,
                 "deep_lanes": proxy.default_deep_lanes,
+                "v55_production_fronts": {
+                    "foveated_qa": __import__("inkling_lab.foveated_qa", fromlist=["is_foveated_qa_enabled"]).is_foveated_qa_enabled(),
+                    "sim_verify": __import__("inkling_lab.sim_verify", fromlist=["is_sim_verify_enabled"]).is_sim_verify_enabled(),
+                    "formal_invariants": __import__("inkling_lab.sim_verify", fromlist=["is_formal_invariants_enabled"]).is_formal_invariants_enabled(),
+                    "parallel_scaffold": __import__("inkling_lab.parallel_scaffold", fromlist=["is_parallel_scaffold_enabled"]).is_parallel_scaffold_enabled(),
+                    "moespec_budget": __import__("inkling_lab.moespec", fromlist=["get_default_moespec_budget"]).get_default_moespec_budget(),
+                },
                 "tool_lanes": proxy.default_tool_lanes,
                 "eco_mode": proxy.eco_mode,
                 "auto_visual_qa": proxy.auto_visual_qa,

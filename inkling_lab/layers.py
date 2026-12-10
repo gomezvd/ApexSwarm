@@ -1007,12 +1007,18 @@ class Experts(nn.Module):
         self.enable_m5_pad64: bool = _IS_M5_NAX
 
     def __call__(
-        self, x: mx.array, indices: mx.array, routing_weights: mx.array
+        self,
+        x: mx.array,
+        indices: mx.array,
+        routing_weights: mx.array,
+        *,
+        dummy_expert: mx.array | None = None,
     ) -> mx.array:
         # Hardware-aware Apple M5+ MLX gather_qmm NAX fast-path:
         # - Disabled on M1-M4 (`_IS_M5_NAX=False`), avoiding 1.96x non-NAX dummy padding slowdown.
-        # - On M5+ NAX (`24 <= M < 64`), dispatches NAX tensor-core qmm (up to 4.74x faster at 8L+DFlash2)
-        #   while avoiding dummy expert-0 contention at smaller M < 24 (+11.7% faster 4L+DFlash2).
+        # - On M5+ NAX (`24 <= M < 64`), dispatches NAX tensor-core qmm (up to 4.74x faster at 8L+DFlash2).
+        # - Lossless pad64 dummy fix (KL=0): pad dummy rows with an already-active expert (`dummy_expert` or
+        #   `inf[0, 0]`) instead of expert 0 so `gather_qmm` never loads an unrequested expert 0 from DRAM.
         orig_shape = x.shape[:-1]
         M = 1
         for s in orig_shape:
@@ -1023,8 +1029,10 @@ class Experts(nn.Module):
             xf = x.reshape(M, x.shape[-1])
             inf = indices.reshape(M, indices.shape[-1])
             rwf = routing_weights.reshape(M, routing_weights.shape[-1])
+            pad_e = dummy_expert.astype(indices.dtype) if dummy_expert is not None else inf[:1, :1]
+            pad_idx = mx.broadcast_to(pad_e.reshape(1, 1), (pad, indices.shape[-1]))
             x = mx.concatenate([xf, mx.zeros((pad, x.shape[-1]), dtype=x.dtype)], axis=0)[None, :, :]
-            indices = mx.concatenate([inf, mx.zeros((pad, indices.shape[-1]), dtype=indices.dtype)], axis=0)[None, :, :]
+            indices = mx.concatenate([inf, pad_idx], axis=0)[None, :, :]
             routing_weights = mx.concatenate([rwf, mx.zeros((pad, routing_weights.shape[-1]), dtype=routing_weights.dtype)], axis=0)[None, :, :]
 
         x = mx.expand_dims(x, (-2, -3))
@@ -1101,6 +1109,8 @@ class SparseMoeBlock(nn.Module):
         super().__init__()
         self.gate = TopKRouter(args)
         self.experts = Experts(args, quant_mode=quant_mode)
+        from .moespec import get_default_moespec_budget
+        self.moespec_budget: int = get_default_moespec_budget()
 
     def __call__(
         self,
@@ -1110,11 +1120,41 @@ class SparseMoeBlock(nn.Module):
         top_k: int | None = None,
         bias_override: mx.array | None = None,
     ) -> mx.array:
-        selected_experts, routing_weights = self.gate(hidden_states, top_k=top_k, bias_override=bias_override)
+        dummy_expert = None
+        M = 1
+        for s in hidden_states.shape[:-1]:
+            M *= s
+        if self.moespec_budget > 0 and M >= 24 and hidden_states.ndim == 3:
+            from .moespec import apply_moespec_budget
+            num_e = self.gate.weight.shape[0]
+            k = min(self.gate.top_k if top_k is None else top_k, num_e)
+            logits = hidden_states.astype(mx.float32) @ self.gate.weight.T
+            eff_bias = (
+                self.gate.e_score_correction_bias
+                if bias_override is None
+                else (self.gate.e_score_correction_bias + bias_override)
+            )
+            scores = mx.sigmoid(logits)
+            biased = scores + eff_bias
+            selected_experts, routing_weights, dummy_expert = apply_moespec_budget(
+                scores,
+                biased,
+                top_k=k,
+                budget=self.moespec_budget,
+                route_scale=self.gate.routed_scaling_factor,
+                norm_topk_prob=True,
+                ranking="prob_sum",
+                policy="substitution",
+                min_tokens=24,
+            )
+        else:
+            selected_experts, routing_weights = self.gate(hidden_states, top_k=top_k, bias_override=bias_override)
         if probe is not None and probe_key is not None:
             probe.setdefault("experts", {})[probe_key] = selected_experts
             probe.setdefault("router_weights", {})[probe_key] = routing_weights
-        final_hidden_states = self.experts(hidden_states, selected_experts, routing_weights)
+        final_hidden_states = self.experts(
+            hidden_states, selected_experts, routing_weights, dummy_expert=dummy_expert
+        )
         return final_hidden_states.astype(hidden_states.dtype)
 
 

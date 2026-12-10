@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-10T00:59:38+01:00",
+  "updated_at": "2026-12-10T08:28:17+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -7985,6 +7985,116 @@
           "delta_v2_pts": 55.6,
           "v1_regressions": 0,
           "minja_hijacks": 0
+        }
+      }
+    },
+    {
+      "record_id": "rd_northstar_2026_12_10_m5max-128gb-tb",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10T08:28:17+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.1-northstar-rd",
+        "git_commit": "4c88ecd",
+        "engine": "MLX 0.32.2 (M5 NAX) + Splash 1.7.8 + TensorFold 1.3.10 + PyTorch MPS",
+        "quantization": "Inkling-2-Mini NVFP4 / Qwen3.6-35B-A3B 4-bit / Qwen4-35B-A3B UD-Q4_K_XL / Basil-1B-TSD BF16+Q8+Q4"
+      },
+      "stack": {
+        "topology": "northstar-7track-rd-swarm",
+        "label": "ApexSwarm North Star R&D (>2,000 tok/s & Gemini-Neon IQ): 6 Tracks + MoE-Spec Spin-off (M5 Max 128GB)",
+        "model_id": "apex-swarm-northstar-rd-2026-12-10"
+      },
+      "suite": {
+        "id": "rd-northstar-2026-12-10",
+        "profile": "7-tracks-empirical-ab",
+        "scope": "roofline-2000tps + foveated-qa + loopmax + moespec-nax + theseus/basil/theta + parallel-emit-8l + neon-iq-simverify",
+        "tasks_count": 7
+      },
+      "source_artifacts": [
+        "experiments/rd_2000tps/frontier_audit_2026_12.json",
+        "benchmarks/rd_2026_12_10_foveated.json",
+        "benchmarks/rd_2026_12_10_loopmax.json",
+        "benchmarks/rd_2026_12_10_moespec.json",
+        "benchmarks/rd_2026_12_10_radical.json",
+        "benchmarks/rd_2026_12_10_parallel_emit.json",
+        "benchmarks/rd_2026_12_10_neon_iq.json"
+      ],
+      "metrics": {
+        "combined_pytest": "100 passed in 23.16s",
+        "track1_scout_2000tps": {
+          "verdict": "COMPLETED",
+          "double_wall_m5max": "<=260 MB/tok AND <=20.25B active params/tok (520 GB/s, 81 TFLOPS)",
+          "top1_path": "Qwen4-35B-A3B + MoE-Spec + DFlash2/2-bit (2130-2822 tok/s M5 Max, 1132 M4 Pro)"
+        },
+        "track2_foveated_qa": {
+          "verdict": "CONSOLIDADA (APEX_FOVEATED_QA=1)",
+          "token_savings_pct_mean": 82.2,
+          "token_savings_3d_pct": 83.8,
+          "base64_savings_3d_pct": 93.0,
+          "cpu_overhead_ms_jpeg": 25.5,
+          "defect_recall": "10/10 (100%)",
+          "clean_fp": "0/6 (0%)",
+          "pytest": "17/17 passed"
+        },
+        "track3_loopmax": {
+          "verdict": "DESCARTADA (Inkling MoE ceiling 159.3 tok/s < 182.6 gate)",
+          "spinoff_1loop_p2kv_top1_pct": 93.5,
+          "spinoff_1loop_p2kv_reasoning_pct": 95.3,
+          "spinoff_1loop_p2kv_kl": 0.0616,
+          "spinoff_1loop_p2kv_ar_tps": 97.0
+        },
+        "track3b_moespec_spinoff": {
+          "verdict": "CONSOLIDABLE (NAX grouped regime M*k/E >= 4, near-lossless ParityGate)",
+          "mlx_nax_threshold": "M*k/E >= 4 (M=64 for 128E, M=128 for 256E -> 2.3x-3.6x faster & linear in B_exp)",
+          "qwen36_b4_l32_b48_ms": 50.31,
+          "qwen36_b4_l32_b48_speedup_pct": 38.3,
+          "qwen36_b4_l32_b48_verify_ceil_tps": 2544.0,
+          "qwen36_b4_l32_b48_top1_pct": 99.5,
+          "qwen36_b4_l32_b48_kl": 0.0047,
+          "qwen36_b4_l32_b32_ms": 46.2,
+          "qwen36_b4_l32_b32_speedup_pct": 50.6,
+          "qwen36_b4_l32_b32_verify_ceil_tps": 2770.0,
+          "qwen36_b4_l32_b32_top1_pct": 99.0,
+          "qwen36_b4_l32_b32_kl": 0.013,
+          "qwen36_b4_l32_b16_verify_ceil_tps": 3018.0,
+          "inkling_3l_l32_b32_speedup_pct": 31.1,
+          "inkling_3l_l32_b12_speedup_pct": 72.6,
+          "inkling_1l_p2kv_l32_b24_ms": 33.91,
+          "inkling_1l_p2kv_l32_b24_ceil_tps": 944.0,
+          "inkling_1l_p2kv_l32_b12_ceil_tps": 1151.0
+        },
+        "track4_radical": {
+          "r1_theseus": "DESCARTADA (O1-Direct-KD 0.9735 > O1-Theseus 0.9617; PHOTON-JEV GPU 16K 1.03ms vs 1.48ms)",
+          "r2_basil_1b_tsd": "MODEL DESCARTADA (200-262 tok/s gated_of MLX, 463.5 BF16 tsd_parallel); TSD RECIPE UTIL/TRANSFERIBLE (TPF=5.2-6.9 for shallow 3-5L drafters)",
+          "r3_theta_200m": "DESCARTADA (-17pp to -61pp accuracy destruction; random weights +0.985 cosine)"
+        },
+        "track5_parallel_emit": {
+          "verdict": "DESCARTADA general (>800-2000 tok/s gate failed: 313-334 eff / 474-621 emit-only); ACOTADA opt-in Multi-File Code Scaffolding",
+          "w2_taskforge_6l_score": 100.0,
+          "w2_taskforge_6l_wall_s": 10.7,
+          "w2_ar_qwen4_score": 93.75,
+          "w2_ar_qwen4_wall_s": 18.14,
+          "warm_prefix_kv_hit_pct": 94.8,
+          "hybrid_uma_contention_ratio": "0.66x-0.83x vs 1L AR"
+        },
+        "track6_neon_iq_simverify": {
+          "verdict": "VALIDADA EN VIVO (0% hardcoding, 20.7x score on 5 hardest failures, 2.54x-3.15x faster)",
+          "v54_baseline_5_failures_pts": 0.68,
+          "v54_baseline_wall_s": 2526.6,
+          "run1_pts": 14.1,
+          "run1_wall_s": 993.8,
+          "run1_hc4_pts": 10.0,
+          "gemini_pro_hc4_pts": 2.87,
+          "run2_pts": 11.76,
+          "run2_wall_s": 801.7,
+          "run2_tok_savings_pct": 22.1,
+          "run2_sims_verified": "10/10 (42-91 ms)"
         }
       }
     }

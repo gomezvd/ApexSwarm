@@ -4755,6 +4755,100 @@ class Swarm:
                         return rep_code
             return None
 
+        async def _maybe_sim_verify_gate(cur_best_idx: int, cur_code: str) -> str:
+            """Behavioral micro-simulator gate + trace-injected escalation + 0-token AST micro-polish."""
+            if js or self.dmtd.in_reserve_window():
+                return cur_code
+            try:
+                from inkling_lab import sim_verify as _sim_verify
+            except Exception:
+                return cur_code
+            if not _sim_verify.is_sim_verify_enabled():
+                return cur_code
+            _arch, _ = _sim_verify.classify_prompt_archetype(self.p.prompt)
+            if _arch == _sim_verify.PromptArchetype.GENERAL:
+                return cur_code
+
+            _req_stdio = sum(vectors[cur_best_idx][-n_stdio:]) if n_stdio else 0
+            _req_total = sum(vectors[cur_best_idx])
+
+            async def _ask_sim(sim_prompt: str, angle_idx: int) -> str:
+                if angle_idx == 1 and self.specialist_endpoint and self.specialist_model:
+                    return await self.ask(
+                        "sim_verify_gen",
+                        sim_prompt,
+                        2048,
+                        0,
+                        effort="none",
+                        use_specialist=True,
+                    )
+                use_fast = bool(angle_idx == 0 and self.fast_endpoint and self.fast_model)
+                return await self.ask(
+                    "sim_verify_gen",
+                    sim_prompt,
+                    2048,
+                    0,
+                    effort="minimal",
+                    use_fast=use_fast,
+                )
+
+            async def _ask_repair(rep_prompt: str) -> str:
+                return await self.ask(
+                    "sim_verify_repair",
+                    rep_prompt,
+                    6144,
+                    1536,
+                    effort="medium",
+                )
+
+            async def _verify_static(cand_src: str) -> bool:
+                vec, _, _ = await vector_timed(cand_src)
+                if not vec or not vec[0]:
+                    return False
+                _c_stdio = sum(vec[-n_stdio:]) if n_stdio else 0
+                if _c_stdio < _req_stdio or sum(vec) < _req_total:
+                    return False
+                if self.ce_bank.count() > 0:
+                    _hp, _ht, _ = await asyncio.to_thread(self.ce_bank.verify_sync, cand_src, timeout=4)
+                    if _hp != _ht:
+                        return False
+                return True
+
+            try:
+                outcome = await _sim_verify.run_sim_verify_gate(
+                    prompt=self.p.prompt,
+                    candidates=candidates,
+                    cur_best_idx=cur_best_idx,
+                    cur_code=cur_code,
+                    ask_sim_fn=_ask_sim,
+                    ask_repair_fn=_ask_repair,
+                    verify_static_fn=_verify_static,
+                    executor=apex_sandbox.execute,
+                    on_progress=self._progress,
+                )
+            except Exception as _sim_exc:
+                self.trace.append(dict(stage="sim_verify_error", error=str(_sim_exc)[:180]))
+                return cur_code
+
+            if outcome.activated and outcome.verified_sims > 0:
+                self.trace.append(
+                    dict(
+                        stage="sim_verify_gate",
+                        archetype=outcome.archetype,
+                        verified_sims=outcome.verified_sims,
+                        initial_score=outcome.initial_score,
+                        final_score=outcome.final_score,
+                        action=outcome.action,
+                    )
+                )
+                if outcome.selected_code:
+                    await self._progress(
+                        f"[ApexSwarm · SimVerify ({outcome.archetype})] {outcome.action}: "
+                        f"behavioral score {outcome.initial_score:.2f} -> {outcome.final_score:.2f}!\n"
+                    )
+                    return outcome.selected_code
+            return cur_code
+
         top_agree_idxs = [
             i for i in range(len(candidates)) if vectors[i] == vectors[best] and not trunc_flags[i]
         ]
@@ -4785,9 +4879,9 @@ class Swarm:
         ):
             fuzz_pick = await _maybe_sound_brute_fuzz(best)
             if fuzz_pick is not None:
-                return fuzz_pick
+                return await _maybe_sim_verify_gate(best, fuzz_pick)
             cov_pick = await _maybe_cov_guided_fuzz(best)
-            return cov_pick if cov_pick is not None else candidates[best]
+            return await _maybe_sim_verify_gate(best, cov_pick if cov_pick is not None else candidates[best])
 
         if len(candidates) > 1 or rescued_suites or (n_stdio and not all(vectors[best][-n_stdio:])):
             other = None
@@ -4952,22 +5046,22 @@ class Swarm:
                     if trunc_flags[best] or (best_stdio_c, sum(best_cv)) > (best_stdio_b, sum(vectors[best])):
                         fuzz_pick = await _maybe_sound_brute_fuzz(best, extra_candidates=[best_child])
                         if fuzz_pick is not None:
-                            return fuzz_pick
+                            return await _maybe_sim_verify_gate(best, fuzz_pick)
                         cov_pick = await _maybe_cov_guided_fuzz(best, candidate_override=best_child)
-                        return cov_pick if cov_pick is not None else best_child
+                        return await _maybe_sim_verify_gate(best, cov_pick if cov_pick is not None else best_child)
                     if (best_stdio_c, sum(best_cv)) == (best_stdio_b, sum(vectors[best])) and best_child != candidates[best]:
                         fuzz_pick = await _maybe_sound_brute_fuzz(best, extra_candidates=[best_child])
                         if fuzz_pick is not None:
-                            return fuzz_pick
+                            return await _maybe_sim_verify_gate(best, fuzz_pick)
                         judged = await self.judge(candidates[best], best_child)
                         cov_pick = await _maybe_cov_guided_fuzz(best, candidate_override=judged)
-                        return cov_pick if cov_pick is not None else judged
+                        return await _maybe_sim_verify_gate(best, cov_pick if cov_pick is not None else judged)
 
         cov_pick = await _maybe_cov_guided_fuzz(best)
         if cov_pick is not None:
-            return cov_pick
+            return await _maybe_sim_verify_gate(best, cov_pick)
         fuzz_pick = await _maybe_sound_brute_fuzz(best)
-        return fuzz_pick if fuzz_pick is not None else candidates[best]
+        return await _maybe_sim_verify_gate(best, fuzz_pick if fuzz_pick is not None else candidates[best])
 
     async def patch(self, plans):
         if _env_flag("APEX_PATCH_SWARM", True) and apex_patch_swarm is not None:

@@ -1,0 +1,5625 @@
+{
+  "benchmark": "track2_foveated_visual_qa_2026_12_10",
+  "timestamp_utc": "2026-12-10T00:23:45.143493+00:00",
+  "host": "MacBook-Pro-de-Victor.local",
+  "machine": "Apple M5 Max 128 GB (tb)",
+  "apexswarm_commit": "05ff156",
+  "verdict": "CONSOLIDADA",
+  "opt_in_flag": "APEX_FOVEATED_QA=1",
+  "gates": {
+    "min_token_or_payload_savings_pct": 50.0,
+    "max_deterministic_overhead_ms": 150.0,
+    "min_defect_recall_pct": 100.0,
+    "max_clean_fp_rate_pct": 0.0,
+    "studio_regression_failures": 0
+  },
+  "summary": {
+    "total_artifacts_tested": 16,
+    "defective_artifacts": 10,
+    "clean_artifacts": 6,
+    "defective_recall_pct": 100.0,
+    "clean_false_positive_rate_pct": 0.0,
+    "synthetic_suite_passed": "8/8",
+    "avg_pixel_savings_pct": 82.77,
+    "avg_token_savings_p28_pct": 82.21,
+    "avg_token_savings_p32_pct": 82.1,
+    "avg_b64_savings_real_artifacts_pct": 87.93,
+    "four_angle_3d_avg_token_savings_p28_pct": 83.77,
+    "four_angle_3d_avg_b64_savings_pct": 92.95,
+    "four_angle_3d_avg_ms_from_png": 47.44,
+    "four_angle_3d_avg_ms_from_jpeg": 25.52,
+    "max_overhead_ms_png": 59.85,
+    "max_overhead_ms_jpeg_3d": 27.14
+  },
+  "north_star_2000tps_analysis": {
+    "full_4angle_visual_tokens_p28": 5336,
+    "foveated_4angle_visual_tokens_p28_k2": 924,
+    "foveated_4angle_visual_tokens_p28_k0_clean": 532,
+    "visual_token_reduction_factor_k2": 5.77,
+    "visual_token_reduction_factor_k0": 10.03,
+    "full_4angle_visual_tokens_p32": 4000,
+    "foveated_4angle_visual_tokens_p32_k2": 696,
+    "foveated_4angle_visual_tokens_p32_k0_clean": 408,
+    "estimated_vlm_prefill_speedup_factor": "5.8x (defective K=2) to 10.0x (clean K=0)",
+    "notes": "Eliminates 4,412-4,804 redundant visual prefill tokens per Vision Critic turn (5.8x-10.0x less ViT + LLM prefill compute & KV memory), preventing visual QA prefill stalls in >2,000 tok/s multimodal/3D pipelines."
+  },
+  "artifacts": [
+    {
+      "slug": "archival_galleon_defect_4xPNG",
+      "kind": "3d_archival_png",
+      "expected_defects": [
+        "frustum_clip",
+        "backface_hole"
+      ],
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 55949,
+        "coarse_b64_bytes": 74600,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.882,
+            "bbox_norm": [
+              0.3802,
+              0.0,
+              0.5312,
+              0.2917
+            ],
+            "crop_bbox_norm": [
+              0.3055,
+              0.0,
+              0.6055,
+              0.48
+            ],
+            "crop_bbox_px": [
+              391,
+              0,
+              775,
+              384
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 25952,
+            "b64_bytes": 34604,
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=26 vs surround=164, area=0.73%)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.814,
+            "bbox_norm": [
+              0.0533,
+              0.74,
+              0.53,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.0,
+              0.0,
+              0.643,
+              1.0
+            ],
+            "crop_bbox_px": [
+              0,
+              0,
+              823,
+              800
+            ],
+            "crop_size": [
+              384,
+              373
+            ],
+            "bytes": 20422,
+            "b64_bytes": 27232,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=41%, grad=10.9, step=96)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.882,
+            "bbox_norm": [
+              0.3802,
+              0.0,
+              0.5312,
+              0.2917
+            ],
+            "bbox_px": [
+              486,
+              0,
+              680,
+              233
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=26 vs surround=164, area=0.73%)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.851,
+            "bbox_norm": [
+              0.4427,
+              0.2,
+              0.526,
+              0.2917
+            ],
+            "bbox_px": [
+              566,
+              160,
+              673,
+              233
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=27 vs surround=193, area=0.42%)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.837,
+            "bbox_norm": [
+              0.3594,
+              0.2917,
+              0.401,
+              0.4583
+            ],
+            "bbox_px": [
+              460,
+              233,
+              513,
+              366
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=25 vs surround=158, area=0.23%)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.824,
+            "bbox_norm": [
+              0.3854,
+              0.45,
+              0.6458,
+              0.4917
+            ],
+            "bbox_px": [
+              493,
+              360,
+              826,
+              393
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=24 vs surround=130, area=0.57%)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.814,
+            "bbox_norm": [
+              0.0533,
+              0.74,
+              0.53,
+              1.0
+            ],
+            "bbox_px": [
+              68,
+              592,
+              678,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=41%, grad=10.9, step=96)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "frustum_clip",
+            "score": 0.808,
+            "bbox_norm": [
+              0.3554,
+              0.74,
+              0.9415,
+              1.0
+            ],
+            "bbox_px": [
+              454,
+              592,
+              1205,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=52%, grad=8.5, step=20)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 15,
+          "full_pixels": 4096000,
+          "foveated_pixels": 696192,
+          "pixel_savings_pct": 83.0,
+          "full_raw_bytes": 1912652,
+          "foveated_raw_bytes": 102323,
+          "raw_byte_savings_pct": 94.65,
+          "full_b64_bytes": 2550204,
+          "foveated_b64_bytes": 136436,
+          "b64_savings_pct": 94.65,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 59.85,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 41.01,
+            "saliency": 15.19,
+            "crop_encode": 1.95,
+            "coarse_stitch": 1.69
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 55949,
+        "coarse_b64_bytes": 74600,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.882,
+            "bbox_norm": [
+              0.3802,
+              0.0,
+              0.5312,
+              0.2917
+            ],
+            "crop_bbox_norm": [
+              0.3055,
+              0.0,
+              0.6055,
+              0.48
+            ],
+            "crop_bbox_px": [
+              391,
+              0,
+              775,
+              384
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 25952,
+            "b64_bytes": 34604,
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=26 vs surround=164, area=0.73%)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.814,
+            "bbox_norm": [
+              0.0533,
+              0.74,
+              0.53,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.0,
+              0.0,
+              0.643,
+              1.0
+            ],
+            "crop_bbox_px": [
+              0,
+              0,
+              823,
+              800
+            ],
+            "crop_size": [
+              384,
+              373
+            ],
+            "bytes": 20422,
+            "b64_bytes": 27232,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=41%, grad=10.9, step=96)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.882,
+            "bbox_norm": [
+              0.3802,
+              0.0,
+              0.5312,
+              0.2917
+            ],
+            "bbox_px": [
+              486,
+              0,
+              680,
+              233
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=26 vs surround=164, area=0.73%)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.851,
+            "bbox_norm": [
+              0.4427,
+              0.2,
+              0.526,
+              0.2917
+            ],
+            "bbox_px": [
+              566,
+              160,
+              673,
+              233
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=27 vs surround=193, area=0.42%)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.837,
+            "bbox_norm": [
+              0.3594,
+              0.2917,
+              0.401,
+              0.4583
+            ],
+            "bbox_px": [
+              460,
+              233,
+              513,
+              366
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=25 vs surround=158, area=0.23%)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.824,
+            "bbox_norm": [
+              0.3854,
+              0.45,
+              0.6458,
+              0.4917
+            ],
+            "bbox_px": [
+              493,
+              360,
+              826,
+              393
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=24 vs surround=130, area=0.57%)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.814,
+            "bbox_norm": [
+              0.0533,
+              0.74,
+              0.53,
+              1.0
+            ],
+            "bbox_px": [
+              68,
+              592,
+              678,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=41%, grad=10.9, step=96)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "frustum_clip",
+            "score": 0.808,
+            "bbox_norm": [
+              0.3554,
+              0.74,
+              0.9415,
+              1.0
+            ],
+            "bbox_px": [
+              454,
+              592,
+              1205,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=52%, grad=8.5, step=20)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 15,
+          "full_pixels": 4096000,
+          "foveated_pixels": 696192,
+          "pixel_savings_pct": 83.0,
+          "full_raw_bytes": 1912652,
+          "foveated_raw_bytes": 102323,
+          "raw_byte_savings_pct": 94.65,
+          "full_b64_bytes": 2550204,
+          "foveated_b64_bytes": 136436,
+          "b64_savings_pct": 94.65,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 59.85,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 41.01,
+            "saliency": 15.19,
+            "crop_encode": 1.95,
+            "coarse_stitch": 1.69
+          }
+        }
+      }
+    },
+    {
+      "slug": "archival_pagoda_r1_4xPNG",
+      "kind": "3d_archival_png",
+      "expected_defects": [
+        "frustum_clip",
+        "backface_hole"
+      ],
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 64758,
+        "coarse_b64_bytes": 86344,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT",
+          "SIDE",
+          "BACK"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 3,
+            "view_label": "BACK",
+            "defect_type": "frustum_clip",
+            "score": 0.871,
+            "bbox_norm": [
+              0.3762,
+              0.0,
+              0.5873,
+              0.26
+            ],
+            "crop_bbox_norm": [
+              0.3312,
+              0.0,
+              0.6312,
+              0.48
+            ],
+            "crop_bbox_px": [
+              424,
+              0,
+              808,
+              384
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 44143,
+            "b64_bytes": 58860,
+            "source": "pixel",
+            "reason": "Silhouette clipped at top border (span=15%, grad=32.0, step=51)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.727,
+            "bbox_norm": [
+              0.6094,
+              0.725,
+              0.6406,
+              0.9167
+            ],
+            "crop_bbox_norm": [
+              0.475,
+              0.52,
+              0.775,
+              1.0
+            ],
+            "crop_bbox_px": [
+              608,
+              416,
+              992,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 28590,
+            "b64_bytes": 38120,
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=36 vs surround=163, area=0.26%)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 3,
+            "view_label": "BACK",
+            "defect_type": "frustum_clip",
+            "score": 0.871,
+            "bbox_norm": [
+              0.3762,
+              0.0,
+              0.5873,
+              0.26
+            ],
+            "bbox_px": [
+              481,
+              0,
+              751,
+              208
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at top border (span=15%, grad=32.0, step=51)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "frustum_clip",
+            "score": 0.853,
+            "bbox_norm": [
+              0.4492,
+              0.0,
+              0.6446,
+              0.26
+            ],
+            "bbox_px": [
+              574,
+              0,
+              825,
+              208
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at top border (span=13%, grad=33.8, step=137)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT",
+            "defect_type": "frustum_clip",
+            "score": 0.853,
+            "bbox_norm": [
+              0.4023,
+              0.0,
+              0.5977,
+              0.26
+            ],
+            "bbox_px": [
+              514,
+              0,
+              765,
+              208
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at top border (span=13%, grad=44.9, step=77)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.769,
+            "bbox_norm": [
+              0.4492,
+              0.74,
+              0.5613,
+              1.0
+            ],
+            "bbox_px": [
+              574,
+              592,
+              718,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=5%, grad=21.7, step=111)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.727,
+            "bbox_norm": [
+              0.6094,
+              0.725,
+              0.6406,
+              0.9167
+            ],
+            "bbox_px": [
+              780,
+              580,
+              820,
+              733
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=36 vs surround=163, area=0.26%)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.723,
+            "bbox_norm": [
+              0.345,
+              0.74,
+              0.4363,
+              1.0
+            ],
+            "bbox_px": [
+              441,
+              592,
+              558,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=3%, grad=17.7, step=71)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 8,
+          "full_pixels": 4096000,
+          "foveated_pixels": 700416,
+          "pixel_savings_pct": 82.9,
+          "full_raw_bytes": 1753538,
+          "foveated_raw_bytes": 137491,
+          "raw_byte_savings_pct": 92.16,
+          "full_b64_bytes": 2338056,
+          "foveated_b64_bytes": 183324,
+          "b64_savings_pct": 92.16,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 48.89,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 34.69,
+            "saliency": 11.9,
+            "crop_encode": 0.69,
+            "coarse_stitch": 1.6
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 64758,
+        "coarse_b64_bytes": 86344,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT",
+          "SIDE",
+          "BACK"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 3,
+            "view_label": "BACK",
+            "defect_type": "frustum_clip",
+            "score": 0.871,
+            "bbox_norm": [
+              0.3762,
+              0.0,
+              0.5873,
+              0.26
+            ],
+            "crop_bbox_norm": [
+              0.3312,
+              0.0,
+              0.6312,
+              0.48
+            ],
+            "crop_bbox_px": [
+              424,
+              0,
+              808,
+              384
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 44143,
+            "b64_bytes": 58860,
+            "source": "pixel",
+            "reason": "Silhouette clipped at top border (span=15%, grad=32.0, step=51)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.727,
+            "bbox_norm": [
+              0.6094,
+              0.725,
+              0.6406,
+              0.9167
+            ],
+            "crop_bbox_norm": [
+              0.475,
+              0.52,
+              0.775,
+              1.0
+            ],
+            "crop_bbox_px": [
+              608,
+              416,
+              992,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 28590,
+            "b64_bytes": 38120,
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=36 vs surround=163, area=0.26%)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 3,
+            "view_label": "BACK",
+            "defect_type": "frustum_clip",
+            "score": 0.871,
+            "bbox_norm": [
+              0.3762,
+              0.0,
+              0.5873,
+              0.26
+            ],
+            "bbox_px": [
+              481,
+              0,
+              751,
+              208
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at top border (span=15%, grad=32.0, step=51)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "frustum_clip",
+            "score": 0.853,
+            "bbox_norm": [
+              0.4492,
+              0.0,
+              0.6446,
+              0.26
+            ],
+            "bbox_px": [
+              574,
+              0,
+              825,
+              208
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at top border (span=13%, grad=33.8, step=137)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT",
+            "defect_type": "frustum_clip",
+            "score": 0.853,
+            "bbox_norm": [
+              0.4023,
+              0.0,
+              0.5977,
+              0.26
+            ],
+            "bbox_px": [
+              514,
+              0,
+              765,
+              208
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at top border (span=13%, grad=44.9, step=77)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.769,
+            "bbox_norm": [
+              0.4492,
+              0.74,
+              0.5613,
+              1.0
+            ],
+            "bbox_px": [
+              574,
+              592,
+              718,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=5%, grad=21.7, step=111)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.727,
+            "bbox_norm": [
+              0.6094,
+              0.725,
+              0.6406,
+              0.9167
+            ],
+            "bbox_px": [
+              780,
+              580,
+              820,
+              733
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=36 vs surround=163, area=0.26%)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.723,
+            "bbox_norm": [
+              0.345,
+              0.74,
+              0.4363,
+              1.0
+            ],
+            "bbox_px": [
+              441,
+              592,
+              558,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=3%, grad=17.7, step=71)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 8,
+          "full_pixels": 4096000,
+          "foveated_pixels": 700416,
+          "pixel_savings_pct": 82.9,
+          "full_raw_bytes": 1753538,
+          "foveated_raw_bytes": 137491,
+          "raw_byte_savings_pct": 92.16,
+          "full_b64_bytes": 2338056,
+          "foveated_b64_bytes": 183324,
+          "b64_savings_pct": 92.16,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 48.89,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 34.69,
+            "saliency": 11.9,
+            "crop_encode": 0.69,
+            "coarse_stitch": 1.6
+          }
+        }
+      }
+    },
+    {
+      "slug": "archival_solar_pbr_clean_2xPNG",
+      "kind": "3d_archival_png",
+      "expected_defects": [],
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 15424,
+        "coarse_b64_bytes": 20568,
+        "view_labels": [
+          "ISO t0",
+          "ISO t1"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 292486,
+          "foveated_raw_bytes": 15424,
+          "raw_byte_savings_pct": 94.73,
+          "full_b64_bytes": 389984,
+          "foveated_b64_bytes": 20568,
+          "b64_savings_pct": 94.73,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 17.55,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 11.35,
+            "saliency": 5.52,
+            "crop_encode": 0.0,
+            "coarse_stitch": 0.68
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 15424,
+        "coarse_b64_bytes": 20568,
+        "view_labels": [
+          "ISO t0",
+          "ISO t1"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 292486,
+          "foveated_raw_bytes": 15424,
+          "raw_byte_savings_pct": 94.73,
+          "full_b64_bytes": 389984,
+          "foveated_b64_bytes": 20568,
+          "b64_savings_pct": 94.73,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 17.55,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 11.35,
+            "saliency": 5.52,
+            "crop_encode": 0.0,
+            "coarse_stitch": 0.68
+          }
+        }
+      }
+    },
+    {
+      "slug": "galleon_r1_defective",
+      "kind": "3d_scene",
+      "path": "output/v54_full_certification/galleon_multiview_qa/ship_r1_applied.html",
+      "capture_ms": 1960.9,
+      "expected_defects": [
+        "backface_hole",
+        "frustum_clip"
+      ],
+      "geo_issues_gt": [
+        "OPEN_BOUNDARY_MESH: custom volumetric FrontSide BufferGeometry (tris=1600, size=8.6x5.1x12.5) has 120 unclosed boundary half-edges (check bow/stern/deck closure).",
+        "BACKFACE_CULLED_HULL: custom BufferGeometry (tris=1600, size=8.5x1.3x12.4, FrontSide) has 98% inward triangles and 94/120 inverted +Z front-cap triangles -> front/shell looks HOLLOW/OPEN!",
+        "HERO_FRUSTUM_CLIPPED: initial camera clips hero silhouette (maxNdcY=0.63, minNdcY=-1.43, maxAbsX=0.96) -> pull initial camera distance back ~1.25x and aim controls.target at hero center so ~15% sky margin stays visible above the tallest mast/spire!"
+      ],
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 45549,
+        "coarse_b64_bytes": 60732,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "frustum_clip",
+            "score": 0.843,
+            "bbox_norm": [
+              0.2565,
+              0.74,
+              0.754,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.1695,
+              0.0,
+              0.8406,
+              1.0
+            ],
+            "crop_bbox_px": [
+              217,
+              0,
+              1076,
+              800
+            ],
+            "crop_size": [
+              384,
+              358
+            ],
+            "bytes": 18748,
+            "b64_bytes": 25000,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=43%, grad=13.2, step=125)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.767,
+            "bbox_norm": [
+              0.4375,
+              0.5417,
+              0.5938,
+              0.6167
+            ],
+            "crop_bbox_norm": [
+              0.3656,
+              0.3387,
+              0.6656,
+              0.8187
+            ],
+            "crop_bbox_px": [
+              468,
+              271,
+              852,
+              655
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 29684,
+            "b64_bytes": 39580,
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=35 vs surround=139, area=0.88%)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "frustum_clip",
+            "score": 0.843,
+            "bbox_norm": [
+              0.2565,
+              0.74,
+              0.754,
+              1.0
+            ],
+            "bbox_px": [
+              328,
+              592,
+              965,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=43%, grad=13.2, step=125)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.767,
+            "bbox_norm": [
+              0.4167,
+              0.5,
+              0.5625,
+              0.6417
+            ],
+            "bbox_px": [
+              533,
+              400,
+              720,
+              513
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=33 vs surround=144, area=0.62%)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.767,
+            "bbox_norm": [
+              0.4375,
+              0.5417,
+              0.5938,
+              0.6167
+            ],
+            "bbox_px": [
+              560,
+              433,
+              760,
+              493
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=35 vs surround=139, area=0.88%)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.74,
+            "bbox_norm": [
+              0.4062,
+              0.5417,
+              0.5885,
+              0.6583
+            ],
+            "bbox_px": [
+              520,
+              433,
+              753,
+              526
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=38 vs surround=144, area=0.82%)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.696,
+            "bbox_norm": [
+              0.4479,
+              0.5583,
+              0.5625,
+              0.6583
+            ],
+            "bbox_px": [
+              573,
+              446,
+              720,
+              526
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=39 vs surround=150, area=0.42%)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.603,
+            "bbox_norm": [
+              0.4688,
+              0.3917,
+              0.5312,
+              0.5333
+            ],
+            "bbox_px": [
+              600,
+              313,
+              680,
+              426
+            ],
+            "source": "pixel",
+            "reason": "See-through background hole enclosed in foreground silhouette (area=0.28%)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 7,
+          "full_pixels": 4096000,
+          "foveated_pixels": 690432,
+          "pixel_savings_pct": 83.14,
+          "full_raw_bytes": 1641288,
+          "foveated_raw_bytes": 93981,
+          "raw_byte_savings_pct": 94.27,
+          "full_b64_bytes": 2188388,
+          "foveated_b64_bytes": 125312,
+          "b64_savings_pct": 94.27,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 910,
+          "token_savings_pct_p28": 82.95,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 51.49,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 35.26,
+            "saliency": 12.57,
+            "crop_encode": 2.01,
+            "coarse_stitch": 1.65
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 46195,
+        "coarse_b64_bytes": 61596,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3548,
+              0.4846,
+              0.6218,
+              0.6171
+            ],
+            "crop_bbox_norm": [
+              0.3078,
+              0.2625,
+              0.6672,
+              0.8375
+            ],
+            "crop_bbox_px": [
+              394,
+              210,
+              854,
+              670
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 22867,
+            "b64_bytes": 30492,
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (98% inward, 94/120 front-cap inverted) + Dark interior cavity/backface patch (lum=38 vs surround=144, area=0.82%)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "frustum_clip",
+            "score": 0.843,
+            "bbox_norm": [
+              0.2565,
+              0.74,
+              0.754,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.1695,
+              0.0,
+              0.8406,
+              1.0
+            ],
+            "crop_bbox_px": [
+              217,
+              0,
+              1076,
+              800
+            ],
+            "crop_size": [
+              384,
+              358
+            ],
+            "bytes": 18748,
+            "b64_bytes": 25000,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=43%, grad=13.2, step=125)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3548,
+              0.4846,
+              0.6218,
+              0.6171
+            ],
+            "bbox_px": [
+              454,
+              387,
+              795,
+              493
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (98% inward, 94/120 front-cap inverted) + Dark interior cavity/backface patch (lum=38 vs surround=144, area=0.82%)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3786,
+              0.4398,
+              0.6086,
+              0.6415
+            ],
+            "bbox_px": [
+              484,
+              351,
+              778,
+              513
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (98% inward, 94/120 front-cap inverted) + Dark interior cavity/backface patch (lum=33 vs surround=144, area=0.62%)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.3779,
+              0.484,
+              0.5935,
+              0.6114
+            ],
+            "bbox_px": [
+              483,
+              387,
+              759,
+              489
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (98% inward, 94/120 front-cap inverted)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.3889,
+              0.4992,
+              0.6099,
+              0.5591
+            ],
+            "bbox_px": [
+              497,
+              399,
+              780,
+              447
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (98% inward, 94/120 front-cap inverted)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "frustum_clip",
+            "score": 0.843,
+            "bbox_norm": [
+              0.2565,
+              0.74,
+              0.754,
+              1.0
+            ],
+            "bbox_px": [
+              328,
+              592,
+              965,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=43%, grad=13.2, step=125)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.82,
+            "bbox_norm": [
+              0.0215,
+              0.55,
+              0.8693,
+              1.0
+            ],
+            "bbox_px": [
+              27,
+              440,
+              1112,
+              800
+            ],
+            "source": "webgl",
+            "reason": "HERO_FRUSTUM_CLIPPED on bottom"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 10,
+          "full_pixels": 4096000,
+          "foveated_pixels": 690432,
+          "pixel_savings_pct": 83.14,
+          "full_raw_bytes": 1641288,
+          "foveated_raw_bytes": 87810,
+          "raw_byte_savings_pct": 94.65,
+          "full_b64_bytes": 2188388,
+          "foveated_b64_bytes": 117088,
+          "b64_savings_pct": 94.65,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 910,
+          "token_savings_pct_p28": 82.95,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 50.2,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 33.75,
+            "saliency": 12.26,
+            "crop_encode": 2.62,
+            "coarse_stitch": 1.57
+          }
+        }
+      },
+      "fused_from_jpeg": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 46314,
+        "coarse_b64_bytes": 61752,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3548,
+              0.4846,
+              0.6218,
+              0.6171
+            ],
+            "crop_bbox_norm": [
+              0.3078,
+              0.2625,
+              0.6672,
+              0.8375
+            ],
+            "crop_bbox_px": [
+              394,
+              210,
+              854,
+              670
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 22992,
+            "b64_bytes": 30656,
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (98% inward, 94/120 front-cap inverted) + Dark interior cavity/backface patch (lum=38 vs surround=143, area=0.84%)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "frustum_clip",
+            "score": 0.844,
+            "bbox_norm": [
+              0.2565,
+              0.74,
+              0.754,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.1695,
+              0.0,
+              0.8406,
+              1.0
+            ],
+            "crop_bbox_px": [
+              217,
+              0,
+              1076,
+              800
+            ],
+            "crop_size": [
+              384,
+              358
+            ],
+            "bytes": 18735,
+            "b64_bytes": 24980,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=43%, grad=13.3, step=123)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3548,
+              0.4846,
+              0.6218,
+              0.6171
+            ],
+            "bbox_px": [
+              454,
+              387,
+              795,
+              493
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (98% inward, 94/120 front-cap inverted) + Dark interior cavity/backface patch (lum=38 vs surround=143, area=0.84%)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3786,
+              0.4398,
+              0.6086,
+              0.6415
+            ],
+            "bbox_px": [
+              484,
+              351,
+              778,
+              513
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (98% inward, 94/120 front-cap inverted) + Dark interior cavity/backface patch (lum=33 vs surround=144, area=0.62%)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.3779,
+              0.484,
+              0.5935,
+              0.6114
+            ],
+            "bbox_px": [
+              483,
+              387,
+              759,
+              489
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (98% inward, 94/120 front-cap inverted)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.3889,
+              0.4992,
+              0.6099,
+              0.5591
+            ],
+            "bbox_px": [
+              497,
+              399,
+              780,
+              447
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (98% inward, 94/120 front-cap inverted)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "frustum_clip",
+            "score": 0.844,
+            "bbox_norm": [
+              0.2565,
+              0.74,
+              0.754,
+              1.0
+            ],
+            "bbox_px": [
+              328,
+              592,
+              965,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=43%, grad=13.3, step=123)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.82,
+            "bbox_norm": [
+              0.0215,
+              0.55,
+              0.8693,
+              1.0
+            ],
+            "bbox_px": [
+              27,
+              440,
+              1112,
+              800
+            ],
+            "source": "webgl",
+            "reason": "HERO_FRUSTUM_CLIPPED on bottom"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 10,
+          "full_pixels": 4096000,
+          "foveated_pixels": 690432,
+          "pixel_savings_pct": 83.14,
+          "full_raw_bytes": 265007,
+          "foveated_raw_bytes": 88041,
+          "raw_byte_savings_pct": 66.78,
+          "full_b64_bytes": 353348,
+          "foveated_b64_bytes": 117388,
+          "b64_savings_pct": 66.78,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 910,
+          "token_savings_pct_p28": 82.95,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 27.14,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 10.74,
+            "saliency": 12.15,
+            "crop_encode": 2.68,
+            "coarse_stitch": 1.57
+          }
+        }
+      }
+    },
+    {
+      "slug": "galleon_perf_clipping",
+      "kind": "3d_scene",
+      "path": "output/v54_full_certification/galleon_multiview_qa/ship_museum_perfected.html",
+      "capture_ms": 1872.5,
+      "expected_defects": [
+        "backface_hole",
+        "seam_anomaly"
+      ],
+      "geo_issues_gt": [
+        "OPEN_BOUNDARY_MESH: custom volumetric FrontSide BufferGeometry (tris=1600, size=8.6x5.1x12.5) has 120 unclosed boundary half-edges (check bow/stern/deck closure).",
+        "BACKFACE_CULLED_HULL: custom BufferGeometry (tris=1600, size=8.5x1.3x12.4, FrontSide) has 96% inward triangles and 77/120 inverted +Z front-cap triangles -> front/shell looks HOLLOW/OPEN!",
+        "SHEET_CLIPPING: PlaneGeometry (center=[-1.3,5.4,3.4], size=[4.6,2.6,2.3]) intersects PlaneGeometry (center=[-1.8,6.2,5.1], size=[1.4,3.9,2.8]) by overlap=[1.37,2.43,0.94] -> check sail/fin rotation & placement!",
+        "SHEET_CLIPPING: PlaneGeometry (center=[-1.3,5.4,3.4], size=[4.6,2.6,2.3]) intersects PlaneGeometry (center=[-2.0,6.9,5.7], size=[1.9,4.5,4.1]) by overlap=[1.86,2.01,0.93] -> check sail/fin rotation & placement!",
+        "SHEET_CLIPPING: PlaneGeometry (center=[-1.3,8.0,3.4], size=[3.4,1.9,1.7]) intersects PlaneGeometry (center=[-1.8,6.2,5.1], size=[1.4,3.9,2.8]) by overlap=[1.37,1.01,0.52] -> check sail/fin rotation & placement!",
+        "SHEET_CLIPPING: PlaneGeometry (center=[-1.3,8.0,3.4], size=[3.4,1.9,1.7]) intersects PlaneGeometry (center=[-2.0,6.9,5.7], size=[1.9,4.5,4.1]) by overlap=[1.86,1.87,0.51] -> check sail/fin rotation & placement!",
+        "SHEET_CLIPPING: PlaneGeometry (center=[-1.8,6.2,5.1], size=[1.4,3.9,2.8]) intersects PlaneGeometry (center=[-2.0,6.9,5.7], size=[1.9,4.5,4.1]) by overlap=[1.37,3.45,2.84] -> check sail/fin rotation & placement!",
+        "HERO_FRUSTUM_CLIPPED: initial camera clips hero silhouette (maxNdcY=0.63, minNdcY=-1.43, maxAbsX=0.96) -> pull initial camera distance back ~1.25x and aim controls.target at hero center so ~15% sky margin stays visible above the tallest mast/spire!"
+      ],
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 45794,
+        "coarse_b64_bytes": 61060,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "frustum_clip",
+            "score": 0.841,
+            "bbox_norm": [
+              0.2565,
+              0.74,
+              0.754,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.1695,
+              0.0,
+              0.8406,
+              1.0
+            ],
+            "crop_bbox_px": [
+              217,
+              0,
+              1076,
+              800
+            ],
+            "crop_size": [
+              384,
+              358
+            ],
+            "bytes": 18743,
+            "b64_bytes": 24992,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=43%, grad=12.9, step=123)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.772,
+            "bbox_norm": [
+              0.4375,
+              0.5417,
+              0.5938,
+              0.6167
+            ],
+            "crop_bbox_norm": [
+              0.3656,
+              0.3387,
+              0.6656,
+              0.8187
+            ],
+            "crop_bbox_px": [
+              468,
+              271,
+              852,
+              655
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 30414,
+            "b64_bytes": 40552,
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=34 vs surround=139, area=0.89%)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "frustum_clip",
+            "score": 0.841,
+            "bbox_norm": [
+              0.2565,
+              0.74,
+              0.754,
+              1.0
+            ],
+            "bbox_px": [
+              328,
+              592,
+              965,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=43%, grad=12.9, step=123)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.772,
+            "bbox_norm": [
+              0.4375,
+              0.5417,
+              0.5938,
+              0.6167
+            ],
+            "bbox_px": [
+              560,
+              433,
+              760,
+              493
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=34 vs surround=139, area=0.89%)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.77,
+            "bbox_norm": [
+              0.4167,
+              0.5,
+              0.5625,
+              0.6417
+            ],
+            "bbox_px": [
+              533,
+              400,
+              720,
+              513
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=33 vs surround=144, area=0.62%)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.752,
+            "bbox_norm": [
+              0.4062,
+              0.5417,
+              0.5885,
+              0.6583
+            ],
+            "bbox_px": [
+              520,
+              433,
+              753,
+              526
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=37 vs surround=145, area=0.86%)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.714,
+            "bbox_norm": [
+              0.4271,
+              0.5583,
+              0.5625,
+              0.6583
+            ],
+            "bbox_px": [
+              546,
+              446,
+              720,
+              526
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=38 vs surround=151, area=0.49%)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.605,
+            "bbox_norm": [
+              0.4688,
+              0.3917,
+              0.5312,
+              0.5333
+            ],
+            "bbox_px": [
+              600,
+              313,
+              680,
+              426
+            ],
+            "source": "pixel",
+            "reason": "See-through background hole enclosed in foreground silhouette (area=0.29%)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 7,
+          "full_pixels": 4096000,
+          "foveated_pixels": 690432,
+          "pixel_savings_pct": 83.14,
+          "full_raw_bytes": 1659220,
+          "foveated_raw_bytes": 94951,
+          "raw_byte_savings_pct": 94.28,
+          "full_b64_bytes": 2212300,
+          "foveated_b64_bytes": 126604,
+          "b64_savings_pct": 94.28,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 910,
+          "token_savings_pct_p28": 82.95,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 50.53,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 34.46,
+            "saliency": 12.39,
+            "crop_encode": 1.98,
+            "coarse_stitch": 1.68
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 45409,
+        "coarse_b64_bytes": 60548,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3548,
+              0.4846,
+              0.6218,
+              0.6172
+            ],
+            "crop_bbox_norm": [
+              0.3078,
+              0.2625,
+              0.6672,
+              0.8375
+            ],
+            "crop_bbox_px": [
+              394,
+              210,
+              854,
+              670
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 23507,
+            "b64_bytes": 31344,
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (96% inward, 77/120 front-cap inverted) + Dark interior cavity/backface patch (lum=37 vs surround=145, area=0.86%)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "seam_anomaly",
+            "score": 0.86,
+            "bbox_norm": [
+              0.4254,
+              0.4435,
+              0.459,
+              0.5285
+            ],
+            "crop_bbox_norm": [
+              0.2922,
+              0.245,
+              0.5922,
+              0.725
+            ],
+            "crop_bbox_px": [
+              374,
+              196,
+              758,
+              580
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 23973,
+            "b64_bytes": 31964,
+            "source": "webgl",
+            "reason": "SHEET_CLIPPING (PlaneGeometry x PlaneGeometry, overlap=1.4x2.4x0.9)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3548,
+              0.4846,
+              0.6218,
+              0.6172
+            ],
+            "bbox_px": [
+              454,
+              387,
+              795,
+              493
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (96% inward, 77/120 front-cap inverted) + Dark interior cavity/backface patch (lum=37 vs surround=145, area=0.86%)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3786,
+              0.4396,
+              0.6086,
+              0.6413
+            ],
+            "bbox_px": [
+              484,
+              351,
+              778,
+              513
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (96% inward, 77/120 front-cap inverted) + Dark interior cavity/backface patch (lum=33 vs surround=144, area=0.62%)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.3779,
+              0.4841,
+              0.5935,
+              0.6114
+            ],
+            "bbox_px": [
+              483,
+              387,
+              759,
+              489
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (96% inward, 77/120 front-cap inverted)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.3889,
+              0.4991,
+              0.6099,
+              0.5589
+            ],
+            "bbox_px": [
+              497,
+              399,
+              780,
+              447
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (96% inward, 77/120 front-cap inverted)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "seam_anomaly",
+            "score": 0.86,
+            "bbox_norm": [
+              0.4052,
+              0.4357,
+              0.4405,
+              0.5226
+            ],
+            "bbox_px": [
+              518,
+              348,
+              563,
+              418
+            ],
+            "source": "webgl",
+            "reason": "SHEET_CLIPPING (PlaneGeometry x PlaneGeometry, overlap=1.4x2.4x0.9)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "seam_anomaly",
+            "score": 0.86,
+            "bbox_norm": [
+              0.41,
+              0.3888,
+              0.4397,
+              0.4257
+            ],
+            "bbox_px": [
+              524,
+              311,
+              562,
+              340
+            ],
+            "source": "webgl",
+            "reason": "SHEET_CLIPPING (PlaneGeometry x PlaneGeometry, overlap=1.4x1.0x0.5)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 18,
+          "full_pixels": 4096000,
+          "foveated_pixels": 700416,
+          "pixel_savings_pct": 82.9,
+          "full_raw_bytes": 1659220,
+          "foveated_raw_bytes": 92889,
+          "raw_byte_savings_pct": 94.4,
+          "full_b64_bytes": 2212300,
+          "foveated_b64_bytes": 123856,
+          "b64_savings_pct": 94.4,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 49.03,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 33.97,
+            "saliency": 12.15,
+            "crop_encode": 1.33,
+            "coarse_stitch": 1.58
+          }
+        }
+      },
+      "fused_from_jpeg": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 45548,
+        "coarse_b64_bytes": 60732,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3548,
+              0.4846,
+              0.6218,
+              0.6172
+            ],
+            "crop_bbox_norm": [
+              0.3078,
+              0.2625,
+              0.6672,
+              0.8375
+            ],
+            "crop_bbox_px": [
+              394,
+              210,
+              854,
+              670
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 23552,
+            "b64_bytes": 31404,
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (96% inward, 77/120 front-cap inverted) + Dark interior cavity/backface patch (lum=37 vs surround=145, area=0.88%)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "seam_anomaly",
+            "score": 0.86,
+            "bbox_norm": [
+              0.4254,
+              0.4435,
+              0.459,
+              0.5285
+            ],
+            "crop_bbox_norm": [
+              0.2922,
+              0.245,
+              0.5922,
+              0.725
+            ],
+            "crop_bbox_px": [
+              374,
+              196,
+              758,
+              580
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 24525,
+            "b64_bytes": 32700,
+            "source": "webgl",
+            "reason": "SHEET_CLIPPING (PlaneGeometry x PlaneGeometry, overlap=1.4x2.4x0.9)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3548,
+              0.4846,
+              0.6218,
+              0.6172
+            ],
+            "bbox_px": [
+              454,
+              387,
+              795,
+              493
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (96% inward, 77/120 front-cap inverted) + Dark interior cavity/backface patch (lum=37 vs surround=145, area=0.88%)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3786,
+              0.4396,
+              0.6086,
+              0.6413
+            ],
+            "bbox_px": [
+              484,
+              351,
+              778,
+              513
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (96% inward, 77/120 front-cap inverted) + Dark interior cavity/backface patch (lum=32 vs surround=144, area=0.62%)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.3779,
+              0.4841,
+              0.5935,
+              0.6114
+            ],
+            "bbox_px": [
+              483,
+              387,
+              759,
+              489
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (96% inward, 77/120 front-cap inverted)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.3889,
+              0.4991,
+              0.6099,
+              0.5589
+            ],
+            "bbox_px": [
+              497,
+              399,
+              780,
+              447
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (96% inward, 77/120 front-cap inverted)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "seam_anomaly",
+            "score": 0.86,
+            "bbox_norm": [
+              0.4052,
+              0.4357,
+              0.4405,
+              0.5226
+            ],
+            "bbox_px": [
+              518,
+              348,
+              563,
+              418
+            ],
+            "source": "webgl",
+            "reason": "SHEET_CLIPPING (PlaneGeometry x PlaneGeometry, overlap=1.4x2.4x0.9)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "seam_anomaly",
+            "score": 0.86,
+            "bbox_norm": [
+              0.41,
+              0.3888,
+              0.4397,
+              0.4257
+            ],
+            "bbox_px": [
+              524,
+              311,
+              562,
+              340
+            ],
+            "source": "webgl",
+            "reason": "SHEET_CLIPPING (PlaneGeometry x PlaneGeometry, overlap=1.4x1.0x0.5)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 18,
+          "full_pixels": 4096000,
+          "foveated_pixels": 700416,
+          "pixel_savings_pct": 82.9,
+          "full_raw_bytes": 267621,
+          "foveated_raw_bytes": 93625,
+          "raw_byte_savings_pct": 65.02,
+          "full_b64_bytes": 356836,
+          "foveated_b64_bytes": 124836,
+          "b64_savings_pct": 65.02,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 25.78,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 10.76,
+            "saliency": 12.2,
+            "crop_encode": 1.27,
+            "coarse_stitch": 1.55
+          }
+        }
+      }
+    },
+    {
+      "slug": "v5_ship_deep_defective",
+      "kind": "3d_scene",
+      "path": "output/apex_swarm/v5_pbr_demos/ship_pbr_deep.html",
+      "capture_ms": 1773.1,
+      "expected_defects": [
+        "backface_hole",
+        "frustum_clip"
+      ],
+      "geo_issues_gt": [
+        "BACKFACE_CULLED_HULL: custom BufferGeometry (tris=1456, size=3.2x2.6x8.7, FrontSide) has 0% inward triangles and 112/112 inverted +Z front-cap triangles -> front/shell looks HOLLOW/OPEN!",
+        "OPEN_BOUNDARY_MESH: custom volumetric FrontSide BufferGeometry (tris=1456, size=3.2x2.6x8.7) has 108 unclosed boundary half-edges (check bow/stern/deck closure).",
+        "HERO_FRUSTUM_CLIPPED: initial camera clips hero silhouette (maxNdcY=1.78, minNdcY=-1.52, maxAbsX=1.01) -> pull initial camera distance back ~1.85x and aim controls.target at hero center so ~15% sky margin stays visible above the tallest mast/spire!"
+      ],
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 46907,
+        "coarse_b64_bytes": 62544,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.916,
+            "bbox_norm": [
+              0.1771,
+              0.6833,
+              0.3333,
+              0.9167
+            ],
+            "crop_bbox_norm": [
+              0.1047,
+              0.52,
+              0.4047,
+              1.0
+            ],
+            "crop_bbox_px": [
+              134,
+              416,
+              518,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 14683,
+            "b64_bytes": 19580,
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=12 vs surround=102, area=1.09%)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.879,
+            "bbox_norm": [
+              0.2929,
+              0.74,
+              0.7123,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.2188,
+              0.095,
+              0.7844,
+              1.0
+            ],
+            "crop_bbox_px": [
+              280,
+              76,
+              1004,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 24988,
+            "b64_bytes": 33320,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=35%, grad=18.7, step=144)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.916,
+            "bbox_norm": [
+              0.1771,
+              0.6833,
+              0.3333,
+              0.9167
+            ],
+            "bbox_px": [
+              226,
+              546,
+              426,
+              733
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=12 vs surround=102, area=1.09%)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.89,
+            "bbox_norm": [
+              0.6667,
+              0.6333,
+              0.7969,
+              0.9583
+            ],
+            "bbox_px": [
+              853,
+              506,
+              1020,
+              766
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=15 vs surround=100, area=1.12%)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.888,
+            "bbox_norm": [
+              0.25,
+              0.8,
+              0.3438,
+              0.9583
+            ],
+            "bbox_px": [
+              320,
+              640,
+              440,
+              766
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=13 vs surround=108, area=0.73%)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.88,
+            "bbox_norm": [
+              0.6615,
+              0.7167,
+              0.75,
+              1.0
+            ],
+            "bbox_px": [
+              846,
+              573,
+              960,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=13 vs surround=99, area=0.90%)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.879,
+            "bbox_norm": [
+              0.2929,
+              0.74,
+              0.7123,
+              1.0
+            ],
+            "bbox_px": [
+              374,
+              592,
+              911,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=35%, grad=18.7, step=144)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.85,
+            "bbox_norm": [
+              0.4283,
+              0.0,
+              0.6185,
+              0.26
+            ],
+            "bbox_px": [
+              548,
+              0,
+              791,
+              208
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at top border (span=13%, grad=33.3, step=126)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 23,
+          "full_pixels": 4096000,
+          "foveated_pixels": 700416,
+          "pixel_savings_pct": 82.9,
+          "full_raw_bytes": 1002818,
+          "foveated_raw_bytes": 86578,
+          "raw_byte_savings_pct": 91.37,
+          "full_b64_bytes": 1337096,
+          "foveated_b64_bytes": 115444,
+          "b64_savings_pct": 91.37,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 44.74,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 28.58,
+            "saliency": 12.8,
+            "crop_encode": 1.76,
+            "coarse_stitch": 1.6
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 47275,
+        "coarse_b64_bytes": 63036,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3755,
+              0.4629,
+              0.5579,
+              0.708
+            ],
+            "crop_bbox_norm": [
+              0.3164,
+              0.345,
+              0.6164,
+              0.825
+            ],
+            "crop_bbox_px": [
+              405,
+              276,
+              789,
+              660
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 21538,
+            "b64_bytes": 28720,
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (0% inward, 112/112 front-cap inverted) + Dark interior cavity/backface patch (lum=26 vs surround=92, area=0.68%)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.879,
+            "bbox_norm": [
+              0.2929,
+              0.74,
+              0.7123,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.2188,
+              0.095,
+              0.7844,
+              1.0
+            ],
+            "crop_bbox_px": [
+              280,
+              76,
+              1004,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 24988,
+            "b64_bytes": 33320,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=35%, grad=18.7, step=144)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3755,
+              0.4629,
+              0.5579,
+              0.708
+            ],
+            "bbox_px": [
+              480,
+              370,
+              714,
+              566
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (0% inward, 112/112 front-cap inverted) + Dark interior cavity/backface patch (lum=26 vs surround=92, area=0.68%)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3636,
+              0.4887,
+              0.6151,
+              0.6201
+            ],
+            "bbox_px": [
+              465,
+              390,
+              787,
+              496
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (0% inward, 112/112 front-cap inverted) + Dark interior cavity/backface patch (lum=28 vs surround=100, area=1.78%)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.3369,
+              0.2356,
+              0.6327,
+              0.5926
+            ],
+            "bbox_px": [
+              431,
+              188,
+              809,
+              474
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (0% inward, 112/112 front-cap inverted)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.4048,
+              0.4252,
+              0.6103,
+              0.7148
+            ],
+            "bbox_px": [
+              518,
+              340,
+              781,
+              571
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (0% inward, 112/112 front-cap inverted)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.916,
+            "bbox_norm": [
+              0.1771,
+              0.6833,
+              0.3333,
+              0.9167
+            ],
+            "bbox_px": [
+              226,
+              546,
+              426,
+              733
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=12 vs surround=102, area=1.09%)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.89,
+            "bbox_norm": [
+              0.6667,
+              0.6333,
+              0.7969,
+              0.9583
+            ],
+            "bbox_px": [
+              853,
+              506,
+              1020,
+              766
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=15 vs surround=100, area=1.12%)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 26,
+          "full_pixels": 4096000,
+          "foveated_pixels": 700416,
+          "pixel_savings_pct": 82.9,
+          "full_raw_bytes": 1002818,
+          "foveated_raw_bytes": 93801,
+          "raw_byte_savings_pct": 90.65,
+          "full_b64_bytes": 1337096,
+          "foveated_b64_bytes": 125076,
+          "b64_savings_pct": 90.65,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 46.8,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 30.35,
+            "saliency": 13.17,
+            "crop_encode": 1.78,
+            "coarse_stitch": 1.5
+          }
+        }
+      },
+      "fused_from_jpeg": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 47233,
+        "coarse_b64_bytes": 62980,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3755,
+              0.4629,
+              0.5579,
+              0.708
+            ],
+            "crop_bbox_norm": [
+              0.3164,
+              0.345,
+              0.6164,
+              0.825
+            ],
+            "crop_bbox_px": [
+              405,
+              276,
+              789,
+              660
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 21984,
+            "b64_bytes": 29312,
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (0% inward, 112/112 front-cap inverted) + Dark interior cavity/backface patch (lum=26 vs surround=92, area=0.64%)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.879,
+            "bbox_norm": [
+              0.2929,
+              0.74,
+              0.7123,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.2188,
+              0.095,
+              0.7844,
+              1.0
+            ],
+            "crop_bbox_px": [
+              280,
+              76,
+              1004,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 24850,
+            "b64_bytes": 33136,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=35%, grad=18.7, step=139)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3755,
+              0.4629,
+              0.5579,
+              0.708
+            ],
+            "bbox_px": [
+              480,
+              370,
+              714,
+              566
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (0% inward, 112/112 front-cap inverted) + Dark interior cavity/backface patch (lum=26 vs surround=92, area=0.64%)"
+          },
+          {
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.99,
+            "bbox_norm": [
+              0.3636,
+              0.4887,
+              0.6151,
+              0.6201
+            ],
+            "bbox_px": [
+              465,
+              390,
+              787,
+              496
+            ],
+            "source": "fused",
+            "reason": "BACKFACE_CULLED_HULL (0% inward, 112/112 front-cap inverted) + Dark interior cavity/backface patch (lum=28 vs surround=100, area=1.78%)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.3369,
+              0.2356,
+              0.6327,
+              0.5926
+            ],
+            "bbox_px": [
+              431,
+              188,
+              809,
+              474
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (0% inward, 112/112 front-cap inverted)"
+          },
+          {
+            "view_index": 3,
+            "view_label": "BACK / STERN",
+            "defect_type": "backface_hole",
+            "score": 0.94,
+            "bbox_norm": [
+              0.4048,
+              0.4252,
+              0.6103,
+              0.7148
+            ],
+            "bbox_px": [
+              518,
+              340,
+              781,
+              571
+            ],
+            "source": "webgl",
+            "reason": "BACKFACE_CULLED_HULL (0% inward, 112/112 front-cap inverted)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.918,
+            "bbox_norm": [
+              0.1771,
+              0.6833,
+              0.3333,
+              0.9167
+            ],
+            "bbox_px": [
+              226,
+              546,
+              426,
+              733
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=12 vs surround=102, area=1.11%)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "backface_hole",
+            "score": 0.889,
+            "bbox_norm": [
+              0.6667,
+              0.6333,
+              0.7969,
+              0.95
+            ],
+            "bbox_px": [
+              853,
+              506,
+              1020,
+              760
+            ],
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=15 vs surround=100, area=1.12%)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 28,
+          "full_pixels": 4096000,
+          "foveated_pixels": 700416,
+          "pixel_savings_pct": 82.9,
+          "full_raw_bytes": 262813,
+          "foveated_raw_bytes": 94067,
+          "raw_byte_savings_pct": 64.21,
+          "full_b64_bytes": 350420,
+          "foveated_b64_bytes": 125428,
+          "b64_savings_pct": 64.21,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 26.58,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 10.91,
+            "saliency": 12.28,
+            "crop_encode": 1.8,
+            "coarse_stitch": 1.57
+          }
+        }
+      }
+    },
+    {
+      "slug": "pagoda_r0_clipped",
+      "kind": "3d_scene",
+      "path": "output/v54_full_certification/pagoda_vision_museum/pagoda_museum_r0.html",
+      "capture_ms": 1778.3,
+      "expected_defects": [
+        "frustum_clip"
+      ],
+      "geo_issues_gt": [
+        "HERO_FRUSTUM_CLIPPED: initial camera clips hero silhouette (maxNdcY=0.95, minNdcY=-1.99, maxAbsX=0.78) -> pull initial camera distance back ~1.25x and aim controls.target at hero center so ~15% sky margin stays visible above the tallest mast/spire!"
+      ],
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 50244,
+        "coarse_b64_bytes": 66992,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.83,
+            "bbox_norm": [
+              0.3762,
+              0.74,
+              0.5925,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.3344,
+              0.52,
+              0.6344,
+              1.0
+            ],
+            "crop_bbox_px": [
+              428,
+              416,
+              812,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 40148,
+            "b64_bytes": 53532,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=15%, grad=14.8, step=98)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.692,
+            "bbox_norm": [
+              0.4219,
+              0.7167,
+              0.6198,
+              0.9167
+            ],
+            "crop_bbox_norm": [
+              0.3703,
+              0.52,
+              0.6703,
+              1.0
+            ],
+            "crop_bbox_px": [
+              474,
+              416,
+              858,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 31394,
+            "b64_bytes": 41860,
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=39 vs surround=109, area=1.08%)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.83,
+            "bbox_norm": [
+              0.3762,
+              0.74,
+              0.5925,
+              1.0
+            ],
+            "bbox_px": [
+              481,
+              592,
+              758,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=15%, grad=14.8, step=98)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.767,
+            "bbox_norm": [
+              0.4492,
+              0.74,
+              0.5665,
+              1.0
+            ],
+            "bbox_px": [
+              574,
+              592,
+              725,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=5%, grad=20.6, step=105)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.736,
+            "bbox_norm": [
+              0.1679,
+              0.74,
+              0.254,
+              1.0
+            ],
+            "bbox_px": [
+              214,
+              592,
+              325,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=2%, grad=21.6, step=96)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.732,
+            "bbox_norm": [
+              0.7252,
+              0.74,
+              0.8217,
+              1.0
+            ],
+            "bbox_px": [
+              928,
+              592,
+              1051,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=3%, grad=41.7, step=101)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.722,
+            "bbox_norm": [
+              0.5221,
+              0.74,
+              0.6238,
+              1.0
+            ],
+            "bbox_px": [
+              668,
+              592,
+              798,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=4%, grad=18.4, step=105)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.72,
+            "bbox_norm": [
+              0.3294,
+              0.74,
+              0.4206,
+              1.0
+            ],
+            "bbox_px": [
+              421,
+              592,
+              538,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=3%, grad=17.1, step=68)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 12,
+          "full_pixels": 4096000,
+          "foveated_pixels": 700416,
+          "pixel_savings_pct": 82.9,
+          "full_raw_bytes": 1322337,
+          "foveated_raw_bytes": 121786,
+          "raw_byte_savings_pct": 90.79,
+          "full_b64_bytes": 1763120,
+          "foveated_b64_bytes": 162384,
+          "b64_savings_pct": 90.79,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 46.14,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 31.15,
+            "saliency": 12.61,
+            "crop_encode": 0.7,
+            "coarse_stitch": 1.68
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 50244,
+        "coarse_b64_bytes": 66992,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.83,
+            "bbox_norm": [
+              0.3762,
+              0.74,
+              0.5925,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.3344,
+              0.52,
+              0.6344,
+              1.0
+            ],
+            "crop_bbox_px": [
+              428,
+              416,
+              812,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 40148,
+            "b64_bytes": 53532,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=15%, grad=14.8, step=98)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.692,
+            "bbox_norm": [
+              0.4219,
+              0.7167,
+              0.6198,
+              0.9167
+            ],
+            "crop_bbox_norm": [
+              0.3703,
+              0.52,
+              0.6703,
+              1.0
+            ],
+            "crop_bbox_px": [
+              474,
+              416,
+              858,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 31394,
+            "b64_bytes": 41860,
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=39 vs surround=109, area=1.08%)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.83,
+            "bbox_norm": [
+              0.3762,
+              0.74,
+              0.5925,
+              1.0
+            ],
+            "bbox_px": [
+              481,
+              592,
+              758,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=15%, grad=14.8, step=98)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.82,
+            "bbox_norm": [
+              0.1106,
+              0.55,
+              0.8895,
+              1.0
+            ],
+            "bbox_px": [
+              141,
+              440,
+              1138,
+              800
+            ],
+            "source": "webgl",
+            "reason": "HERO_FRUSTUM_CLIPPED on bottom"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.767,
+            "bbox_norm": [
+              0.4492,
+              0.74,
+              0.5665,
+              1.0
+            ],
+            "bbox_px": [
+              574,
+              592,
+              725,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=5%, grad=20.6, step=105)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.736,
+            "bbox_norm": [
+              0.1679,
+              0.74,
+              0.254,
+              1.0
+            ],
+            "bbox_px": [
+              214,
+              592,
+              325,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=2%, grad=21.6, step=96)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.732,
+            "bbox_norm": [
+              0.7252,
+              0.74,
+              0.8217,
+              1.0
+            ],
+            "bbox_px": [
+              928,
+              592,
+              1051,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=3%, grad=41.7, step=101)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.722,
+            "bbox_norm": [
+              0.5221,
+              0.74,
+              0.6238,
+              1.0
+            ],
+            "bbox_px": [
+              668,
+              592,
+              798,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=4%, grad=18.4, step=105)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 13,
+          "full_pixels": 4096000,
+          "foveated_pixels": 700416,
+          "pixel_savings_pct": 82.9,
+          "full_raw_bytes": 1322337,
+          "foveated_raw_bytes": 121786,
+          "raw_byte_savings_pct": 90.79,
+          "full_b64_bytes": 1763120,
+          "foveated_b64_bytes": 162384,
+          "b64_savings_pct": 90.79,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 45.81,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 31.52,
+            "saliency": 12.08,
+            "crop_encode": 0.66,
+            "coarse_stitch": 1.54
+          }
+        }
+      },
+      "fused_from_jpeg": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 50288,
+        "coarse_b64_bytes": 67052,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.831,
+            "bbox_norm": [
+              0.3762,
+              0.74,
+              0.5925,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.3344,
+              0.52,
+              0.6344,
+              1.0
+            ],
+            "crop_bbox_px": [
+              428,
+              416,
+              812,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 40291,
+            "b64_bytes": 53724,
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=15%, grad=14.9, step=98)"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 2,
+            "view_label": "SIDE",
+            "defect_type": "backface_hole",
+            "score": 0.693,
+            "bbox_norm": [
+              0.4219,
+              0.7167,
+              0.6198,
+              0.9167
+            ],
+            "crop_bbox_norm": [
+              0.3703,
+              0.52,
+              0.6703,
+              1.0
+            ],
+            "crop_bbox_px": [
+              474,
+              416,
+              858,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 31190,
+            "b64_bytes": 41588,
+            "source": "pixel",
+            "reason": "Dark interior cavity/backface patch (lum=39 vs surround=109, area=1.10%)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.831,
+            "bbox_norm": [
+              0.3762,
+              0.74,
+              0.5925,
+              1.0
+            ],
+            "bbox_px": [
+              481,
+              592,
+              758,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=15%, grad=14.9, step=98)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.82,
+            "bbox_norm": [
+              0.1106,
+              0.55,
+              0.8895,
+              1.0
+            ],
+            "bbox_px": [
+              141,
+              440,
+              1138,
+              800
+            ],
+            "source": "webgl",
+            "reason": "HERO_FRUSTUM_CLIPPED on bottom"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.746,
+            "bbox_norm": [
+              0.4492,
+              0.74,
+              0.5613,
+              1.0
+            ],
+            "bbox_px": [
+              574,
+              592,
+              718,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=5%, grad=18.1, step=106)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "ISO / HERO",
+            "defect_type": "frustum_clip",
+            "score": 0.741,
+            "bbox_norm": [
+              0.5169,
+              0.74,
+              0.6238,
+              1.0
+            ],
+            "bbox_px": [
+              661,
+              592,
+              798,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=4%, grad=20.3, step=106)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.737,
+            "bbox_norm": [
+              0.1679,
+              0.74,
+              0.254,
+              1.0
+            ],
+            "bbox_px": [
+              214,
+              592,
+              325,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=2%, grad=21.7, step=97)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "FRONT / BOW",
+            "defect_type": "frustum_clip",
+            "score": 0.732,
+            "bbox_norm": [
+              0.7252,
+              0.74,
+              0.8217,
+              1.0
+            ],
+            "bbox_px": [
+              928,
+              592,
+              1051,
+              800
+            ],
+            "source": "pixel",
+            "reason": "Silhouette clipped at bottom border (span=3%, grad=41.7, step=100)"
+          }
+        ],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 2,
+          "candidates_total": 13,
+          "full_pixels": 4096000,
+          "foveated_pixels": 700416,
+          "pixel_savings_pct": 82.9,
+          "full_raw_bytes": 325938,
+          "foveated_raw_bytes": 121769,
+          "raw_byte_savings_pct": 62.64,
+          "full_b64_bytes": 434592,
+          "foveated_b64_bytes": 162364,
+          "b64_savings_pct": 62.64,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 924,
+          "token_savings_pct_p28": 82.68,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 696,
+          "token_savings_pct_p32": 82.6,
+          "elapsed_ms": 25.35,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 11.0,
+            "saliency": 12.11,
+            "crop_encode": 0.68,
+            "coarse_stitch": 1.55
+          }
+        }
+      }
+    },
+    {
+      "slug": "v5_solar_deep_clean",
+      "kind": "3d_scene",
+      "path": "output/apex_swarm/v5_pbr_demos/solar_pbr_deep.html",
+      "capture_ms": 1534.1,
+      "expected_defects": [],
+      "geo_issues_gt": [],
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 25571,
+        "coarse_b64_bytes": 34096,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 4096000,
+          "foveated_pixels": 405504,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 384691,
+          "foveated_raw_bytes": 25571,
+          "raw_byte_savings_pct": 93.35,
+          "full_b64_bytes": 512928,
+          "foveated_b64_bytes": 34096,
+          "b64_savings_pct": 93.35,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 532,
+          "token_savings_pct_p28": 90.03,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 408,
+          "token_savings_pct_p32": 89.8,
+          "elapsed_ms": 31.79,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 19.11,
+            "saliency": 11.19,
+            "crop_encode": 0.0,
+            "coarse_stitch": 1.5
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 25571,
+        "coarse_b64_bytes": 34096,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 4096000,
+          "foveated_pixels": 405504,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 384691,
+          "foveated_raw_bytes": 25571,
+          "raw_byte_savings_pct": 93.35,
+          "full_b64_bytes": 512928,
+          "foveated_b64_bytes": 34096,
+          "b64_savings_pct": 93.35,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 532,
+          "token_savings_pct_p28": 90.03,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 408,
+          "token_savings_pct_p32": 89.8,
+          "elapsed_ms": 31.52,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 18.97,
+            "saliency": 11.09,
+            "crop_encode": 0.0,
+            "coarse_stitch": 1.46
+          }
+        }
+      },
+      "fused_from_jpeg": {
+        "coarse_size": [
+          768,
+          528
+        ],
+        "coarse_bytes": 25874,
+        "coarse_b64_bytes": 34500,
+        "view_labels": [
+          "ISO / HERO",
+          "FRONT / BOW",
+          "SIDE",
+          "BACK / STERN"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 4,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 4096000,
+          "foveated_pixels": 405504,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 212627,
+          "foveated_raw_bytes": 25874,
+          "raw_byte_savings_pct": 87.83,
+          "full_b64_bytes": 283512,
+          "foveated_b64_bytes": 34500,
+          "b64_savings_pct": 87.83,
+          "est_tokens_full_p28": 5336,
+          "est_tokens_foveated_p28": 532,
+          "token_savings_pct_p28": 90.03,
+          "est_tokens_full_p32": 4000,
+          "est_tokens_foveated_p32": 408,
+          "token_savings_pct_p32": 89.8,
+          "elapsed_ms": 22.77,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 10.12,
+            "saliency": 11.21,
+            "crop_encode": 0.0,
+            "coarse_stitch": 1.44
+          }
+        }
+      }
+    },
+    {
+      "slug": "tetris_v5_hud_overlap",
+      "kind": "game_2d",
+      "path": "output/v54_full_certification/demos_7/tetris_v5.html",
+      "capture_ms": 991.7,
+      "expected_defects": [
+        "empty_framing"
+      ],
+      "dom_boxes_gt": 2,
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 8432,
+        "coarse_b64_bytes": 11244,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 73691,
+          "foveated_raw_bytes": 8432,
+          "raw_byte_savings_pct": 88.56,
+          "full_b64_bytes": 98260,
+          "foveated_b64_bytes": 11244,
+          "b64_savings_pct": 88.56,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 42.28,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 10.24,
+            "saliency": 31.1,
+            "crop_encode": 0.0,
+            "coarse_stitch": 0.93
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 15623,
+        "coarse_b64_bytes": 20832,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "empty_framing",
+            "score": 0.84,
+            "bbox_norm": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "crop_bbox_px": [
+              0,
+              0,
+              1280,
+              800
+            ],
+            "crop_size": [
+              384,
+              240
+            ],
+            "bytes": 4339,
+            "b64_bytes": 5788,
+            "source": "dom",
+            "reason": "Overlay occludes 100% of canvas"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 1,
+            "view_label": "Active",
+            "defect_type": "empty_framing",
+            "score": 0.84,
+            "bbox_norm": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "crop_bbox_norm": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "crop_bbox_px": [
+              0,
+              0,
+              1280,
+              800
+            ],
+            "crop_size": [
+              384,
+              240
+            ],
+            "bytes": 4337,
+            "b64_bytes": 5784,
+            "source": "dom",
+            "reason": "Overlay occludes 100% of canvas"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "empty_framing",
+            "score": 0.84,
+            "bbox_norm": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "bbox_px": [
+              0,
+              0,
+              1280,
+              800
+            ],
+            "source": "dom",
+            "reason": "Overlay occludes 100% of canvas"
+          },
+          {
+            "view_index": 1,
+            "view_label": "Active",
+            "defect_type": "empty_framing",
+            "score": 0.84,
+            "bbox_norm": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "bbox_px": [
+              0,
+              0,
+              1280,
+              800
+            ],
+            "source": "dom",
+            "reason": "Overlay occludes 100% of canvas"
+          }
+        ],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 2,
+          "candidates_total": 2,
+          "full_pixels": 2048000,
+          "foveated_pixels": 387072,
+          "pixel_savings_pct": 81.1,
+          "full_raw_bytes": 73691,
+          "foveated_raw_bytes": 24299,
+          "raw_byte_savings_pct": 67.03,
+          "full_b64_bytes": 98260,
+          "foveated_b64_bytes": 32404,
+          "b64_savings_pct": 67.02,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 532,
+          "token_savings_pct_p28": 80.06,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 408,
+          "token_savings_pct_p32": 79.6,
+          "elapsed_ms": 17.6,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 10.14,
+            "saliency": 2.7,
+            "crop_encode": 3.46,
+            "coarse_stitch": 1.28
+          }
+        }
+      }
+    },
+    {
+      "slug": "comparativa_qwen_broken_imgs",
+      "kind": "web_app",
+      "path": "output/ialocal/qwen-oq8-trial/comparativa-qwen.html",
+      "capture_ms": 1131.0,
+      "expected_defects": [
+        "ui_broken_media"
+      ],
+      "dom_boxes_gt": 14,
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 44850,
+        "coarse_b64_bytes": 59800,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 394206,
+          "foveated_raw_bytes": 44850,
+          "raw_byte_savings_pct": 88.62,
+          "full_b64_bytes": 525608,
+          "foveated_b64_bytes": 59800,
+          "b64_savings_pct": 88.62,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 40.98,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 10.43,
+            "saliency": 29.48,
+            "crop_encode": 0.0,
+            "coarse_stitch": 1.06
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 47960,
+        "coarse_b64_bytes": 63948,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_broken_media",
+            "score": 0.92,
+            "bbox_norm": [
+              0.0406,
+              0.1395,
+              0.2035,
+              0.1705
+            ],
+            "crop_bbox_norm": [
+              0.0,
+              0.0,
+              0.3,
+              0.48
+            ],
+            "crop_bbox_px": [
+              0,
+              0,
+              384,
+              384
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 39288,
+            "b64_bytes": 52384,
+            "source": "dom",
+            "reason": "Broken <img> \"Captura de oq6e \u00b7 pacman\""
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 1,
+            "view_label": "Active",
+            "defect_type": "ui_overlap",
+            "score": 0.9,
+            "bbox_norm": [
+              0.025,
+              0.0,
+              0.9437,
+              0.0067
+            ],
+            "crop_bbox_norm": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "crop_bbox_px": [
+              0,
+              0,
+              1280,
+              800
+            ],
+            "crop_size": [
+              384,
+              240
+            ],
+            "bytes": 27022,
+            "b64_bytes": 36032,
+            "source": "dom",
+            "reason": "\"Desglose y evidencia\" overlaps \"Diagn\u00f3stico xhigh in\" (100%)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_broken_media",
+            "score": 0.92,
+            "bbox_norm": [
+              0.0406,
+              0.1395,
+              0.2035,
+              0.1705
+            ],
+            "bbox_px": [
+              52,
+              111,
+              260,
+              136
+            ],
+            "source": "dom",
+            "reason": "Broken <img> \"Captura de oq6e \u00b7 pacman\""
+          },
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_broken_media",
+            "score": 0.92,
+            "bbox_norm": [
+              0.3625,
+              0.1395,
+              0.5093,
+              0.1705
+            ],
+            "bbox_px": [
+              464,
+              111,
+              651,
+              136
+            ],
+            "source": "dom",
+            "reason": "Broken <img> \"Captura de oq6e \u00b7 tetris\""
+          },
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_broken_media",
+            "score": 0.92,
+            "bbox_norm": [
+              0.6844,
+              0.1395,
+              0.8502,
+              0.1705
+            ],
+            "bbox_px": [
+              876,
+              111,
+              1088,
+              136
+            ],
+            "source": "dom",
+            "reason": "Broken <img> \"Captura de oq6e \u00b7 starcraft\""
+          },
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_broken_media",
+            "score": 0.92,
+            "bbox_norm": [
+              0.0406,
+              0.6985,
+              0.2035,
+              0.7295
+            ],
+            "bbox_px": [
+              52,
+              558,
+              260,
+              583
+            ],
+            "source": "dom",
+            "reason": "Broken <img> \"Captura de oq8e \u00b7 pacman\""
+          },
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_broken_media",
+            "score": 0.92,
+            "bbox_norm": [
+              0.3625,
+              0.6985,
+              0.5094,
+              0.7295
+            ],
+            "bbox_px": [
+              464,
+              558,
+              651,
+              583
+            ],
+            "source": "dom",
+            "reason": "Broken <img> \"Captura de oq8e \u00b7 tetris\""
+          },
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_broken_media",
+            "score": 0.92,
+            "bbox_norm": [
+              0.6844,
+              0.6985,
+              0.8502,
+              0.7295
+            ],
+            "bbox_px": [
+              876,
+              558,
+              1088,
+              583
+            ],
+            "source": "dom",
+            "reason": "Broken <img> \"Captura de oq8e \u00b7 starcraft\""
+          }
+        ],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 2,
+          "candidates_total": 14,
+          "full_pixels": 2048000,
+          "foveated_pixels": 442368,
+          "pixel_savings_pct": 78.4,
+          "full_raw_bytes": 394206,
+          "foveated_raw_bytes": 114270,
+          "raw_byte_savings_pct": 71.01,
+          "full_b64_bytes": 525608,
+          "foveated_b64_bytes": 152364,
+          "b64_savings_pct": 71.01,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 602,
+          "token_savings_pct_p28": 77.44,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 456,
+          "token_savings_pct_p32": 77.2,
+          "elapsed_ms": 16.18,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 10.33,
+            "saliency": 2.65,
+            "crop_encode": 2.18,
+            "coarse_stitch": 1.01
+          }
+        }
+      }
+    },
+    {
+      "slug": "web_ui_mobile_clip",
+      "kind": "web_app",
+      "path": "ApexSwarm/inkling_lab/web_ui.html",
+      "capture_ms": 1067.8,
+      "expected_defects": [
+        "ui_clipped"
+      ],
+      "dom_boxes_gt": 6,
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 27907,
+        "coarse_b64_bytes": 37212,
+        "view_labels": [
+          "Desktop Boot",
+          "Mobile 390px"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 1353160,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 85.02,
+          "full_raw_bytes": 191817,
+          "foveated_raw_bytes": 27907,
+          "raw_byte_savings_pct": 85.45,
+          "full_b64_bytes": 255756,
+          "foveated_b64_bytes": 37212,
+          "b64_savings_pct": 85.45,
+          "est_tokens_full_p28": 1768,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 84.16,
+          "est_tokens_full_p32": 1351,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 84.01,
+          "elapsed_ms": 43.94,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 7.39,
+            "saliency": 35.45,
+            "crop_encode": 0.0,
+            "coarse_stitch": 1.09
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 31285,
+        "coarse_b64_bytes": 41716,
+        "view_labels": [
+          "Desktop Boot",
+          "Mobile 390px"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 1,
+            "view_label": "Mobile 390px",
+            "defect_type": "ui_clipped",
+            "score": 0.86,
+            "bbox_norm": [
+              0.6205,
+              0.2734,
+              1.0,
+              0.3208
+            ],
+            "crop_bbox_norm": [
+              0.0154,
+              0.0687,
+              1.0,
+              0.5237
+            ],
+            "crop_bbox_px": [
+              6,
+              58,
+              390,
+              442
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 21945,
+            "b64_bytes": 29260,
+            "source": "dom",
+            "reason": "Control \"ApexSwarm Studio\" clipped outside viewport"
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_low_contrast",
+            "score": 0.74,
+            "bbox_norm": [
+              0.2126,
+              0.8638,
+              0.2661,
+              0.8875
+            ],
+            "crop_bbox_norm": [
+              0.0891,
+              0.52,
+              0.3891,
+              1.0
+            ],
+            "crop_bbox_px": [
+              114,
+              416,
+              498,
+              800
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 19408,
+            "b64_bytes": 25880,
+            "source": "dom",
+            "reason": "Low contrast (2.46:1) on \"Balanced\""
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 1,
+            "view_label": "Mobile 390px",
+            "defect_type": "ui_clipped",
+            "score": 0.86,
+            "bbox_norm": [
+              0.6205,
+              0.2734,
+              1.0,
+              0.3208
+            ],
+            "bbox_px": [
+              242,
+              230,
+              390,
+              270
+            ],
+            "source": "dom",
+            "reason": "Control \"ApexSwarm Studio\" clipped outside viewport"
+          },
+          {
+            "view_index": 1,
+            "view_label": "Mobile 390px",
+            "defect_type": "ui_clipped",
+            "score": 0.86,
+            "bbox_norm": [
+              0.9571,
+              0.8294,
+              1.0,
+              0.8709
+            ],
+            "bbox_px": [
+              373,
+              700,
+              390,
+              735
+            ],
+            "source": "dom",
+            "reason": "Control \"Ultra\" clipped outside viewport"
+          },
+          {
+            "view_index": 1,
+            "view_label": "Mobile 390px",
+            "defect_type": "ui_clipped",
+            "score": 0.86,
+            "bbox_norm": [
+              0.559,
+              0.8969,
+              1.0,
+              0.9408
+            ],
+            "bbox_px": [
+              218,
+              757,
+              390,
+              794
+            ],
+            "source": "dom",
+            "reason": "Control \"INPUT\" clipped outside viewport"
+          },
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_low_contrast",
+            "score": 0.74,
+            "bbox_norm": [
+              0.2126,
+              0.8638,
+              0.2661,
+              0.8875
+            ],
+            "bbox_px": [
+              272,
+              691,
+              340,
+              710
+            ],
+            "source": "dom",
+            "reason": "Low contrast (2.46:1) on \"Balanced\""
+          },
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_low_contrast",
+            "score": 0.74,
+            "bbox_norm": [
+              0.7501,
+              0.0725,
+              0.7998,
+              0.0963
+            ],
+            "bbox_px": [
+              960,
+              57,
+              1023,
+              77
+            ],
+            "source": "dom",
+            "reason": "Low contrast (2.46:1) on \"Desktop\""
+          },
+          {
+            "view_index": 1,
+            "view_label": "Mobile 390px",
+            "defect_type": "ui_low_contrast",
+            "score": 0.74,
+            "bbox_norm": [
+              0.6979,
+              0.8389,
+              0.8734,
+              0.8614
+            ],
+            "bbox_px": [
+              272,
+              708,
+              340,
+              727
+            ],
+            "source": "dom",
+            "reason": "Low contrast (2.46:1) on \"Balanced\""
+          }
+        ],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 2,
+          "candidates_total": 6,
+          "full_pixels": 1353160,
+          "foveated_pixels": 497664,
+          "pixel_savings_pct": 63.22,
+          "full_raw_bytes": 191817,
+          "foveated_raw_bytes": 72638,
+          "raw_byte_savings_pct": 62.13,
+          "full_b64_bytes": 255756,
+          "foveated_b64_bytes": 96856,
+          "b64_savings_pct": 62.13,
+          "est_tokens_full_p28": 1768,
+          "est_tokens_foveated_p28": 672,
+          "token_savings_pct_p28": 61.99,
+          "est_tokens_full_p32": 1351,
+          "est_tokens_foveated_p32": 504,
+          "token_savings_pct_p32": 62.69,
+          "elapsed_ms": 11.39,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 7.25,
+            "saliency": 2.62,
+            "crop_encode": 0.53,
+            "coarse_stitch": 0.99
+          }
+        }
+      }
+    },
+    {
+      "slug": "demo2_wave_lab_clean",
+      "kind": "game_2d",
+      "path": "output/v54_full_certification/live_examples/demo2_wave_lab.html",
+      "capture_ms": 1016.6,
+      "expected_defects": [],
+      "dom_boxes_gt": 0,
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 20158,
+        "coarse_b64_bytes": 26880,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 129816,
+          "foveated_raw_bytes": 20158,
+          "raw_byte_savings_pct": 84.47,
+          "full_b64_bytes": 173088,
+          "foveated_b64_bytes": 26880,
+          "b64_savings_pct": 84.47,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 40.02,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 9.45,
+            "saliency": 29.6,
+            "crop_encode": 0.0,
+            "coarse_stitch": 0.97
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 20158,
+        "coarse_b64_bytes": 26880,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 129816,
+          "foveated_raw_bytes": 20158,
+          "raw_byte_savings_pct": 84.47,
+          "full_b64_bytes": 173088,
+          "foveated_b64_bytes": 26880,
+          "b64_savings_pct": 84.47,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 12.95,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 9.4,
+            "saliency": 2.72,
+            "crop_encode": 0.0,
+            "coarse_stitch": 0.83
+          }
+        }
+      }
+    },
+    {
+      "slug": "demo1_orbital_clean",
+      "kind": "game_2d",
+      "path": "output/v54_full_certification/live_examples/demo1_orbital_sim.html",
+      "capture_ms": 1098.5,
+      "expected_defects": [],
+      "dom_boxes_gt": 0,
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 17189,
+        "coarse_b64_bytes": 22920,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 529043,
+          "foveated_raw_bytes": 17189,
+          "raw_byte_savings_pct": 96.75,
+          "full_b64_bytes": 705392,
+          "foveated_b64_bytes": 22920,
+          "b64_savings_pct": 96.75,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 45.28,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 13.74,
+            "saliency": 30.57,
+            "crop_encode": 0.0,
+            "coarse_stitch": 0.97
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 17189,
+        "coarse_b64_bytes": 22920,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 529043,
+          "foveated_raw_bytes": 17189,
+          "raw_byte_savings_pct": 96.75,
+          "full_b64_bytes": 705392,
+          "foveated_b64_bytes": 22920,
+          "b64_savings_pct": 96.75,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 17.26,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 13.69,
+            "saliency": 2.65,
+            "crop_encode": 0.0,
+            "coarse_stitch": 0.9
+          }
+        }
+      }
+    },
+    {
+      "slug": "cloth_v5_clean",
+      "kind": "game_2d",
+      "path": "output/v54_full_certification/demos_7/cloth_v5.html",
+      "capture_ms": 1044.9,
+      "expected_defects": [],
+      "dom_boxes_gt": 0,
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 28802,
+        "coarse_b64_bytes": 38404,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 647244,
+          "foveated_raw_bytes": 28802,
+          "raw_byte_savings_pct": 95.55,
+          "full_b64_bytes": 862992,
+          "foveated_b64_bytes": 38404,
+          "b64_savings_pct": 95.55,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 42.53,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 11.57,
+            "saliency": 29.97,
+            "crop_encode": 0.0,
+            "coarse_stitch": 0.98
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 28802,
+        "coarse_b64_bytes": 38404,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 647244,
+          "foveated_raw_bytes": 28802,
+          "raw_byte_savings_pct": 95.55,
+          "full_b64_bytes": 862992,
+          "foveated_b64_bytes": 38404,
+          "b64_savings_pct": 95.55,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 14.94,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 11.35,
+            "saliency": 2.61,
+            "crop_encode": 0.0,
+            "coarse_stitch": 0.97
+          }
+        }
+      }
+    },
+    {
+      "slug": "hexagon_v5_clean",
+      "kind": "game_2d",
+      "path": "output/v54_full_certification/demos_7/hexagon_v5.html",
+      "capture_ms": 1043.0,
+      "expected_defects": [],
+      "dom_boxes_gt": 0,
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 14651,
+        "coarse_b64_bytes": 19536,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 435430,
+          "foveated_raw_bytes": 14651,
+          "raw_byte_savings_pct": 96.64,
+          "full_b64_bytes": 580576,
+          "foveated_b64_bytes": 19536,
+          "b64_savings_pct": 96.64,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 44.92,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 12.66,
+            "saliency": 31.3,
+            "crop_encode": 0.0,
+            "coarse_stitch": 0.96
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 14651,
+        "coarse_b64_bytes": 19536,
+        "view_labels": [
+          "Desktop Boot",
+          "Active"
+        ],
+        "crop_count": 0,
+        "crops": [],
+        "top_candidates": [],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 0,
+          "candidates_total": 0,
+          "full_pixels": 2048000,
+          "foveated_pixels": 202752,
+          "pixel_savings_pct": 90.1,
+          "full_raw_bytes": 435430,
+          "foveated_raw_bytes": 14651,
+          "raw_byte_savings_pct": 96.64,
+          "full_b64_bytes": 580576,
+          "foveated_b64_bytes": 19536,
+          "b64_savings_pct": 96.64,
+          "est_tokens_full_p28": 2668,
+          "est_tokens_foveated_p28": 280,
+          "token_savings_pct_p28": 89.51,
+          "est_tokens_full_p32": 2000,
+          "est_tokens_foveated_p32": 216,
+          "token_savings_pct_p32": 89.2,
+          "elapsed_ms": 15.92,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 12.27,
+            "saliency": 2.72,
+            "crop_encode": 0.0,
+            "coarse_stitch": 0.93
+          }
+        }
+      }
+    },
+    {
+      "slug": "live_broken_ui_fixture",
+      "kind": "web_app",
+      "path": "<inline>",
+      "capture_ms": 983.5,
+      "expected_defects": [
+        "ui_overlap",
+        "ui_broken_media"
+      ],
+      "dom_boxes_gt": 7,
+      "pixel_only": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 13053,
+        "coarse_b64_bytes": 17404,
+        "view_labels": [
+          "Desktop Boot",
+          "Mobile 390px"
+        ],
+        "crop_count": 1,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 1,
+            "view_label": "Mobile 390px",
+            "defect_type": "ui_low_contrast",
+            "score": 0.546,
+            "bbox_norm": [
+              0.3923,
+              0.4017,
+              0.5308,
+              0.4242
+            ],
+            "crop_bbox_norm": [
+              0.0,
+              0.1848,
+              0.9846,
+              0.6398
+            ],
+            "crop_bbox_px": [
+              0,
+              156,
+              384,
+              540
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 6233,
+            "b64_bytes": 8312,
+            "source": "pixel",
+            "reason": "Low-contrast text/UI band (faint_xy=0.29, span=19 lum)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 1,
+            "view_label": "Mobile 390px",
+            "defect_type": "ui_low_contrast",
+            "score": 0.546,
+            "bbox_norm": [
+              0.3923,
+              0.4017,
+              0.5308,
+              0.4242
+            ],
+            "bbox_px": [
+              153,
+              339,
+              207,
+              358
+            ],
+            "source": "pixel",
+            "reason": "Low-contrast text/UI band (faint_xy=0.29, span=19 lum)"
+          }
+        ],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 1,
+          "candidates_total": 1,
+          "full_pixels": 1353160,
+          "foveated_pixels": 350208,
+          "pixel_savings_pct": 74.12,
+          "full_raw_bytes": 26750,
+          "foveated_raw_bytes": 19286,
+          "raw_byte_savings_pct": 27.9,
+          "full_b64_bytes": 35668,
+          "foveated_b64_bytes": 25716,
+          "b64_savings_pct": 27.9,
+          "est_tokens_full_p28": 1768,
+          "est_tokens_foveated_p28": 476,
+          "token_savings_pct_p28": 73.08,
+          "est_tokens_full_p32": 1351,
+          "est_tokens_foveated_p32": 360,
+          "token_savings_pct_p32": 73.35,
+          "elapsed_ms": 43.86,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 5.2,
+            "saliency": 37.35,
+            "crop_encode": 0.26,
+            "coarse_stitch": 1.05
+          }
+        }
+      },
+      "fused_from_png": {
+        "coarse_size": [
+          768,
+          264
+        ],
+        "coarse_bytes": 14041,
+        "coarse_b64_bytes": 18724,
+        "view_labels": [
+          "Desktop Boot",
+          "Mobile 390px"
+        ],
+        "crop_count": 2,
+        "crops": [
+          {
+            "crop_id": "Z1",
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_broken_media",
+            "score": 0.92,
+            "bbox_norm": [
+              0.4062,
+              0.175,
+              0.5641,
+              0.3275
+            ],
+            "crop_bbox_norm": [
+              0.3352,
+              0.0112,
+              0.6352,
+              0.4913
+            ],
+            "crop_bbox_px": [
+              429,
+              9,
+              813,
+              393
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 6530,
+            "b64_bytes": 8708,
+            "source": "dom",
+            "reason": "Broken <img> \"Missing Chart\""
+          },
+          {
+            "crop_id": "Z2",
+            "view_index": 1,
+            "view_label": "Mobile 390px",
+            "defect_type": "ui_overlap",
+            "score": 0.9,
+            "bbox_norm": [
+              0.3077,
+              0.1659,
+              0.6839,
+              0.2251
+            ],
+            "crop_bbox_norm": [
+              0.0026,
+              0.0,
+              0.9872,
+              0.455
+            ],
+            "crop_bbox_px": [
+              1,
+              0,
+              385,
+              384
+            ],
+            "crop_size": [
+              384,
+              384
+            ],
+            "bytes": 8692,
+            "b64_bytes": 11592,
+            "source": "dom",
+            "reason": "\"Save Settings\" overlaps \"Delete All\" (81%)"
+          }
+        ],
+        "top_candidates": [
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_broken_media",
+            "score": 0.92,
+            "bbox_norm": [
+              0.4062,
+              0.175,
+              0.5641,
+              0.3275
+            ],
+            "bbox_px": [
+              520,
+              140,
+              722,
+              262
+            ],
+            "source": "dom",
+            "reason": "Broken <img> \"Missing Chart\""
+          },
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_overlap",
+            "score": 0.9,
+            "bbox_norm": [
+              0.0938,
+              0.175,
+              0.2084,
+              0.2375
+            ],
+            "bbox_px": [
+              120,
+              140,
+              266,
+              190
+            ],
+            "source": "dom",
+            "reason": "\"Save Settings\" overlaps \"Delete All\" (81%)"
+          },
+          {
+            "view_index": 1,
+            "view_label": "Mobile 390px",
+            "defect_type": "ui_overlap",
+            "score": 0.9,
+            "bbox_norm": [
+              0.3077,
+              0.1659,
+              0.6839,
+              0.2251
+            ],
+            "bbox_px": [
+              120,
+              140,
+              266,
+              190
+            ],
+            "source": "dom",
+            "reason": "\"Save Settings\" overlaps \"Delete All\" (81%)"
+          },
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_clipped",
+            "score": 0.86,
+            "bbox_norm": [
+              0.9391,
+              0.165,
+              1.0,
+              0.2288
+            ],
+            "bbox_px": [
+              1202,
+              132,
+              1280,
+              183
+            ],
+            "source": "dom",
+            "reason": "Control \"Overflow Action Button\" clipped outside viewport"
+          },
+          {
+            "view_index": 0,
+            "view_label": "Desktop Boot",
+            "defect_type": "ui_low_contrast",
+            "score": 0.74,
+            "bbox_norm": [
+              0.0938,
+              0.3975,
+              0.383,
+              0.4437
+            ],
+            "bbox_px": [
+              120,
+              318,
+              490,
+              355
+            ],
+            "source": "dom",
+            "reason": "Low contrast (1.19:1) on \"Unreadable low contrast stat\""
+          },
+          {
+            "view_index": 1,
+            "view_label": "Mobile 390px",
+            "defect_type": "ui_low_contrast",
+            "score": 0.74,
+            "bbox_norm": [
+              0.3077,
+              0.3768,
+              1.0,
+              0.4455
+            ],
+            "bbox_px": [
+              120,
+              318,
+              390,
+              376
+            ],
+            "source": "dom",
+            "reason": "Low contrast (1.19:1) on \"Unreadable low contrast stat\""
+          }
+        ],
+        "stats": {
+          "views": 2,
+          "crops_emitted": 2,
+          "candidates_total": 6,
+          "full_pixels": 1353160,
+          "foveated_pixels": 497664,
+          "pixel_savings_pct": 63.22,
+          "full_raw_bytes": 26750,
+          "foveated_raw_bytes": 29263,
+          "raw_byte_savings_pct": -9.39,
+          "full_b64_bytes": 35668,
+          "foveated_b64_bytes": 39024,
+          "b64_savings_pct": -9.41,
+          "est_tokens_full_p28": 1768,
+          "est_tokens_foveated_p28": 672,
+          "token_savings_pct_p28": 61.99,
+          "est_tokens_full_p32": 1351,
+          "est_tokens_foveated_p32": 504,
+          "token_savings_pct_p32": 62.69,
+          "elapsed_ms": 9.26,
+          "timing_breakdown_ms": {
+            "decode_and_tile": 5.05,
+            "saliency": 2.7,
+            "crop_encode": 0.46,
+            "coarse_stitch": 1.04
+          }
+        }
+      }
+    }
+  ],
+  "synthetic_ground_truth": [
+    {
+      "slug": "syn_clean_3d",
+      "profile": "3d_scene",
+      "expected": [],
+      "detected": [],
+      "passed": true,
+      "elapsed_ms": 7.48
+    },
+    {
+      "slug": "syn_clean_dark_space_3d",
+      "profile": "3d_scene",
+      "expected": [],
+      "detected": [],
+      "passed": true,
+      "elapsed_ms": 6.86
+    },
+    {
+      "slug": "syn_backface_hole_3d",
+      "profile": "3d_scene",
+      "expected": [
+        "backface_hole"
+      ],
+      "detected": [
+        "backface_hole"
+      ],
+      "passed": true,
+      "elapsed_ms": 7.45
+    },
+    {
+      "slug": "syn_frustum_clip_3d",
+      "profile": "3d_scene",
+      "expected": [
+        "frustum_clip"
+      ],
+      "detected": [
+        "frustum_clip"
+      ],
+      "passed": true,
+      "elapsed_ms": 7.26
+    },
+    {
+      "slug": "syn_empty_offcenter_3d",
+      "profile": "3d_scene",
+      "expected": [
+        "empty_framing"
+      ],
+      "detected": [
+        "empty_framing"
+      ],
+      "passed": true,
+      "elapsed_ms": 6.14
+    },
+    {
+      "slug": "syn_clean_web",
+      "profile": "web_app",
+      "expected": [],
+      "detected": [],
+      "passed": true,
+      "elapsed_ms": 18.83
+    },
+    {
+      "slug": "syn_low_contrast_web",
+      "profile": "web_app",
+      "expected": [
+        "ui_low_contrast"
+      ],
+      "detected": [
+        "ui_low_contrast"
+      ],
+      "passed": true,
+      "elapsed_ms": 20.57
+    },
+    {
+      "slug": "syn_overlap_text_web",
+      "profile": "web_app",
+      "expected": [
+        "ui_overlap"
+      ],
+      "detected": [
+        "ui_overlap"
+      ],
+      "passed": true,
+      "elapsed_ms": 19.01
+    }
+  ]
+}

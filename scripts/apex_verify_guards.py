@@ -195,6 +195,14 @@ def check_answer_format_gate(problem: str, answer: Any) -> str:
                 return f"field {k!r} has non-finite value {v!r}"
             if isinstance(v, str) and v.strip().lower() in _PLACEHOLDER_STRINGS:
                 return f"field {k!r} has placeholder/invalid value {v!r}"
+        try:
+            from inkling_lab import sim_verify as _sim_verify
+            if _sim_verify.is_formal_invariants_enabled():
+                _inv_ok, _inv_viol = _sim_verify.check_structured_math_invariants(answer)
+                if not _inv_ok and _inv_viol:
+                    return f"formal invariant violation: {_inv_viol[0]}"
+        except Exception:
+            pass
         if len(answer) == 1 and "answer" in answer:
             return check_answer_format_gate(problem, answer["answer"])
         return ""

@@ -1,0 +1,2699 @@
+{
+  "schema": "apexswarm_rd_radical_v1",
+  "timestamp_utc": "2026-12-10T00:30:31.903715+00:00",
+  "track": "Track 3 \u2014 Laboratorio de Ideas Radicales/Incipientes (R1 Theseus, R2 Basil-1B-TSD, R3 Theta-200M)",
+  "machine": "Apple M5 Max (128 GB Unified Memory, ~520 GB/s sustained MLX, ~81 TFLOPS sustained BF16)",
+  "git_commit": "4c88ecd",
+  "north_star_target": {
+    "perceived_tps": ">= 2000 tok/s",
+    "effective_bandwidth_budget_mb_per_tok": "<= 300 MB/tok (<= 260 MB/tok sustained MLX)",
+    "intelligence_target": "Gemini 4 Neon parity"
+  },
+  "executive_verdicts": {
+    "R1_network_of_theseus": {
+      "verdict": "DESCARTADA",
+      "reason": "At matched 12-epoch budget on exact zero-leakage PHOTON-JEV split (n=513), Network of Theseus progressive 1-by-1 block replacement (0.9617 final / 0.9457 pre-polish, Route 93.96%) is strictly dominated by BOTH Direct-KD (0.9735, Route 96.69%, +1.18 pp composite, higher per-block CKA & cosine) and pure From-Scratch training (0.9731, Route 96.69%, +1.14 pp). Furthermore, on Apple M5 Max MLX GPU, PHOTON-JEV's existing 16x hierarchical compression already runs fused FlashAttention in 0.68-1.03 ms at T=4K-16K (91 MB peak), making the O(1) Gated-Conv replacement 0.70-0.74x SLOWER (0.92-1.48 ms) and +44% higher peak GPU RAM (131.3 MB) on Metal (only +1.34x faster on CPU at T=16K, and -12% slower on CPU at T<=2048). Collateral positive finding: the O(1) target architecture trained via Direct-KD beats production PHOTON-JEV accuracy (0.9735 vs 0.9558, 0.0% HardNeg-FPR, 39x smaller streaming state @16K), but does NOT require Network of Theseus progressive conversion.",
+      "key_metrics": {
+        "guide_photon_jev_composite": 0.9558,
+        "o1_scratch_composite": 0.9731,
+        "o1_direct_kd_composite": 0.9735,
+        "o1_theseus_pre_polish_composite": 0.9457,
+        "o1_theseus_final_composite": 0.9617,
+        "delta_theseus_vs_direct_kd_pp": -1.18,
+        "cpu_16k_speedup": 1.34,
+        "gpu_16k_speedup": 0.698,
+        "streaming_state_reduction_16k_x": 39.0
+      }
+    },
+    "R2_basil_1b_tsd": {
+      "verdict_deployable_model": "DESCARTADA",
+      "verdict_tsd_training_recipe": "UTIL_CONCEPTUAL_PARA_DRAFTERS",
+      "reason": "Upstream Rhine-AI-Lab/basil fails to import on macOS (hard Triton/CUDA dependency), and PyTorch MPS BF16 suffers a 0*-inf entropy underflow bug (H0=0.0 -> 3/8 probe @ 172.8 tok/s). With our custom bit-verified Native MLX port (max_abs_diff=7.7e-5, top1=1.0000), Basil-1B-TSD achieves strong 1B-class quality in BF16 gated_of (6/8 micro-probe: 4/4 Python coding + 2/4 math) at 262.0 tok/s (200.6 tok/s avg on probe, TPF=4.62-6.24, 3.07 GB peak RAM), and up to 383.4 tok/s at loops=1 or 463.5 tok/s in lossy B=1 tsd_parallel (4/8 probe). However, it is SLOWER and vastly weaker than Qwen4-35B-A3B + DFlash2 (320 tok/s) and Qwen3.5-4B/9B + DFlash2 (250-490 tok/s), and 8-10x below the 2,000 tok/s North Star. Crucially, our empirical MLX Q4 vs BF16 roofline exposes WHY looped dense block diffusion hits a wall on M5 Max: despite Q4 cutting DRAM traffic to 100-190 MB/tok (below the 300 MB/tok North Star budget!), 29 sequential looped blocks + 65k softmax floor B=1 at 15.0-15.6 ms, and at B=4..12 speculative verification (128-384 tokens/fwd) Q4 dequantization is 20-66% SLOWER than BF16 (30.4 vs 18.3 ms at B=4) and Q4 drops coding accuracy from 4/4 to 0/4! TSD recipe takeaway: Temporal Self-Distillation genuinely sharpens step-0 parallel confidence (18-35% of 32 tokens already H<=0.15 and 43-51% H<=0.80 from pure uniform noise -> TPF=5.2-6.9), making on-policy TSD KL(p_early || p_commit) a valuable training recipe for a 3-5 layer PHOTON-Draft / DFlash / TiDAR block drafter where 1 forward pass is 2-4 ms rather than 29 looped layers.",
+      "north_star_2000tps_assessment": {
+        "breaks_300mb_per_tok_bandwidth_wall": true,
+        "measured_mb_per_tok_q4_gated_of": "100-190 MB/tok (SLC-core vs upper bound)",
+        "measured_tps_m5_max_mlx_bf16_gated_of": 262.0,
+        "measured_tps_m5_max_mlx_q4_gated_of": 199.8,
+        "measured_tps_m5_max_mlx_bf16_tsd_parallel_b1": 463.5,
+        "measured_tps_m5_max_mlx_bf16_loops1": 383.4,
+        "why_still_below_2000tps": "29-layer loop serial dispatch latency (15 ms floor at B=1) + M5 Max compute/Q4-dequant wall at B=4..12 speculative verification (30.4-49.5 ms in Q4 vs 18.3-41.2 ms in BF16). To cross 2,000 tok/s on M5 Max, block diffusion/TSD must run on <=6-8 shallow layers or a non-looped sparse MoE (3B active, e.g. Qwen4-35B-A3B + MoE-Spec + DFlash2/TiDAR + Skeleton-of-Thought)."
+      }
+    },
+    "R3_theta_200m": {
+      "verdict": "DESCARTADA_POR_PERDIDA_Y_COSTE",
+      "reason": "Although Theta-200M encodes small 1.6-4.6M checkpoints quickly on M5 Max MPS (0.09-0.28s per model), it fails decisively on both analysis and reconstruction/fusion for ApexSwarm: (1) Operational friction & traps: 0-1.6% exact LAPE coverage on custom models/MLX LoRAs (requires Qwen3-Embedding-8B or custom semantic mapping against a 1.5 GB static LAPE index, 2.4 GB total footprint); MLX lora_a [in_dim, 8] triggers 32x zero-padding bloat (48 windows vs 4 transposed). (2) Collapse detection is UNRELIABLE and strictly inferior to 7 ms raw weight cosine/SVD: pooled 128d latent cosine scores pure random Gaussian PHOTON-JEV weights (13.8% acc) at +0.9853 similarity to prod, and scores rank-1 collapsed cc_toolcall_v3 LoRA at +0.9909 (0.7366 full latent vs 0.3775 raw cosine!). (3) Reconstruction DESTROYS downstream accuracy: PHOTON-JEV drops from 0.9558 (93.8% Route) to 0.7857 (57.1% Route, -36.6 pp, rel-L2=0.4956) with semantic LAPE, 0.6581 (27.5% Route) with zero LAPE, and even 10-step gradient latent refinement (17.7s) remains broken at 0.7477 (47.2% Route, rel-L2=0.4827); cc_toolcall_v3 LoRA suffers 61.3% (PEFT-transposed) to 82.6% (MLX layout) relative L2 error. (4) Latent interpolation is crushed by 1-line linear weight averaging: across alpha in {0, 0.25, 0.5, 0.75, 1.0} between O1-Theseus and O1-Direct-KD, direct linear averaging holds 0.9467-0.9726 (peaking at 0.9677 for alpha=0.25) while Theta latent interpolation collapses to 0.3556-0.5188 (-45 to -61 pp!).",
+      "key_metrics": {
+        "disk_footprint_gb": 2.38,
+        "exact_lape_hit_rate_photon_jev": "1/63 (1.6%)",
+        "exact_lape_hit_rate_mlx_lora": "0/76 (0.0%)",
+        "photon_jev_orig_composite": 0.9558,
+        "photon_jev_theta_recon_composite": 0.7857,
+        "photon_jev_theta_refined10_composite": 0.7477,
+        "interp_a050_linear_composite": 0.9467,
+        "interp_a050_theta_composite": 0.438,
+        "lora_recon_rel_l2_mlx_vs_peft_transposed": [
+          0.826,
+          0.6125
+        ],
+        "pooled_128d_false_positive_on_random_weights": 0.9853
+      }
+    }
+  },
+  "R1_theseus_full_results": {
+    "timestamp_utc": "2026-12-09T23:59:23.669811+00:00",
+    "host": "MacBook-Pro-de-Victor.local",
+    "machine": "arm64",
+    "mlx_version": "0.32.2",
+    "train_device": "mlx_cpu",
+    "dataset": {
+      "seed": 202604,
+      "train": 2264,
+      "val": 510,
+      "test": 513
+    },
+    "architecture_comparison": {
+      "guide_params": 4580427,
+      "guide_ckpt_mb": 9.167,
+      "o1_params": 4554123,
+      "o1_ckpt_mb": 9.115,
+      "param_ratio_o1_vs_guide": 0.9943,
+      "o1_block_type": "O1GatedConvMix (causal dwconv k=5 + dilated k=5,d=4 + causal prefix mean) + SwiGLU",
+      "o1_streaming_state_kb_constant": 39.38
+    },
+    "arms": {
+      "guide_photon_jev": {
+        "n_samples": 513,
+        "composite_score": 0.9558,
+        "route_acc": 0.9376,
+        "route_macro_f1": 0.9292,
+        "intent_acc": 0.9532,
+        "intent_macro_f1": 0.9513,
+        "spiral_acc": 0.9942,
+        "spiral_f1": 0.9859,
+        "spiral_roc_auc": 0.9985,
+        "spiral_hard_neg_fpr": 0.0171,
+        "by_length_bucket": {
+          "short_le_512": {
+            "count": 289,
+            "route_acc": 0.9066,
+            "intent_acc": 0.917,
+            "spiral_acc": 0.9965
+          },
+          "medium_513_2048": {
+            "count": 169,
+            "route_acc": 0.9822,
+            "intent_acc": 1.0,
+            "spiral_acc": 1.0
+          },
+          "long_gt_2048": {
+            "count": 55,
+            "route_acc": 0.9636,
+            "intent_acc": 1.0,
+            "spiral_acc": 0.9636
+          }
+        },
+        "alignment_vs_guide": {
+          "block_linear_cka": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "block_cosine_sim": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "top_latents_cka": 1.0,
+          "top_latents_cosine": 1.0
+        }
+      },
+      "o1_scratch": {
+        "epochs": 12,
+        "train_sec": 190.23,
+        "ckpt_mb": 9.115,
+        "test": {
+          "n_samples": 513,
+          "composite_score": 0.9731,
+          "route_acc": 0.9669,
+          "route_macro_f1": 0.9651,
+          "intent_acc": 0.9708,
+          "intent_macro_f1": 0.9642,
+          "spiral_acc": 0.9942,
+          "spiral_f1": 0.9856,
+          "spiral_roc_auc": 1.0,
+          "spiral_hard_neg_fpr": 0.0,
+          "by_length_bucket": {
+            "short_le_512": {
+              "count": 289,
+              "route_acc": 0.9446,
+              "intent_acc": 0.9481,
+              "spiral_acc": 1.0
+            },
+            "medium_513_2048": {
+              "count": 169,
+              "route_acc": 0.9941,
+              "intent_acc": 1.0,
+              "spiral_acc": 0.9822
+            },
+            "long_gt_2048": {
+              "count": 55,
+              "route_acc": 1.0,
+              "intent_acc": 1.0,
+              "spiral_acc": 1.0
+            }
+          },
+          "alignment_vs_guide": {
+            "block_linear_cka": [
+              0.3438,
+              0.5641,
+              0.6135,
+              0.6219
+            ],
+            "block_cosine_sim": [
+              -0.0243,
+              0.0108,
+              0.002,
+              0.0055
+            ],
+            "top_latents_cka": 0.6104,
+            "top_latents_cosine": 0.0071
+          },
+          "calibration": {
+            "route_temp": 0.95,
+            "intent_temp": 0.8,
+            "spiral_temp": 0.65,
+            "spiral_threshold": 0.5
+          }
+        },
+        "history": [
+          {
+            "epoch": 1,
+            "train_loss": 2.296,
+            "val_composite": 0.7232,
+            "val_route_acc": 0.7471,
+            "val_intent_acc": 0.7745,
+            "val_spiral_f1": 0.8015,
+            "val_top_cka": 0.4786,
+            "epoch_sec": 16.32
+          },
+          {
+            "epoch": 2,
+            "train_loss": 1.5308,
+            "val_composite": 0.7944,
+            "val_route_acc": 0.8529,
+            "val_intent_acc": 0.8,
+            "val_spiral_f1": 0.9859,
+            "val_top_cka": 0.5613,
+            "epoch_sec": 15.33
+          },
+          {
+            "epoch": 3,
+            "train_loss": 0.8405,
+            "val_composite": 0.8497,
+            "val_route_acc": 0.9176,
+            "val_intent_acc": 0.8549,
+            "val_spiral_f1": 0.981,
+            "val_top_cka": 0.5966,
+            "epoch_sec": 15.43
+          },
+          {
+            "epoch": 4,
+            "train_loss": 0.6515,
+            "val_composite": 0.8428,
+            "val_route_acc": 0.8961,
+            "val_intent_acc": 0.8745,
+            "val_spiral_f1": 0.9906,
+            "val_top_cka": 0.6094,
+            "epoch_sec": 15.36
+          },
+          {
+            "epoch": 5,
+            "train_loss": 0.4858,
+            "val_composite": 0.9342,
+            "val_route_acc": 0.9451,
+            "val_intent_acc": 0.9373,
+            "val_spiral_f1": 0.9953,
+            "val_top_cka": 0.6329,
+            "epoch_sec": 15.31
+          },
+          {
+            "epoch": 6,
+            "train_loss": 0.3774,
+            "val_composite": 0.9538,
+            "val_route_acc": 0.9627,
+            "val_intent_acc": 0.9451,
+            "val_spiral_f1": 0.9953,
+            "val_top_cka": 0.6163,
+            "epoch_sec": 15.08
+          },
+          {
+            "epoch": 7,
+            "train_loss": 0.3378,
+            "val_composite": 0.9485,
+            "val_route_acc": 0.9471,
+            "val_intent_acc": 0.949,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.6253,
+            "epoch_sec": 15.21
+          },
+          {
+            "epoch": 8,
+            "train_loss": 0.3096,
+            "val_composite": 0.9538,
+            "val_route_acc": 0.9549,
+            "val_intent_acc": 0.951,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.6259,
+            "epoch_sec": 15.29
+          },
+          {
+            "epoch": 9,
+            "train_loss": 0.2998,
+            "val_composite": 0.958,
+            "val_route_acc": 0.9569,
+            "val_intent_acc": 0.9569,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.6259,
+            "epoch_sec": 17.16
+          },
+          {
+            "epoch": 10,
+            "train_loss": 0.295,
+            "val_composite": 0.9649,
+            "val_route_acc": 0.9686,
+            "val_intent_acc": 0.9608,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.6246,
+            "epoch_sec": 19.18
+          },
+          {
+            "epoch": 11,
+            "train_loss": 0.2936,
+            "val_composite": 0.9635,
+            "val_route_acc": 0.9667,
+            "val_intent_acc": 0.9588,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.6231,
+            "epoch_sec": 15.47
+          },
+          {
+            "epoch": 12,
+            "train_loss": 0.2941,
+            "val_composite": 0.9669,
+            "val_route_acc": 0.9686,
+            "val_intent_acc": 0.9627,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.6221,
+            "epoch_sec": 15.09
+          }
+        ]
+      },
+      "o1_direct_kd": {
+        "epochs": 12,
+        "train_sec": 276.11,
+        "ckpt_mb": 9.115,
+        "test": {
+          "n_samples": 513,
+          "composite_score": 0.9735,
+          "route_acc": 0.9669,
+          "route_macro_f1": 0.9635,
+          "intent_acc": 0.963,
+          "intent_macro_f1": 0.9607,
+          "spiral_acc": 1.0,
+          "spiral_f1": 1.0,
+          "spiral_roc_auc": 1.0,
+          "spiral_hard_neg_fpr": 0.0,
+          "by_length_bucket": {
+            "short_le_512": {
+              "count": 289,
+              "route_acc": 0.9516,
+              "intent_acc": 0.9343,
+              "spiral_acc": 1.0
+            },
+            "medium_513_2048": {
+              "count": 169,
+              "route_acc": 0.9941,
+              "intent_acc": 1.0,
+              "spiral_acc": 1.0
+            },
+            "long_gt_2048": {
+              "count": 55,
+              "route_acc": 0.9636,
+              "intent_acc": 1.0,
+              "spiral_acc": 1.0
+            }
+          },
+          "alignment_vs_guide": {
+            "block_linear_cka": [
+              0.7929,
+              0.8885,
+              0.913,
+              0.9171
+            ],
+            "block_cosine_sim": [
+              0.8119,
+              0.8915,
+              0.906,
+              0.9107
+            ],
+            "top_latents_cka": 0.8856,
+            "top_latents_cosine": 0.9123
+          },
+          "calibration": {
+            "route_temp": 0.95,
+            "intent_temp": 0.9,
+            "spiral_temp": 0.65,
+            "spiral_threshold": 0.5
+          }
+        },
+        "history": [
+          {
+            "epoch": 1,
+            "train_loss": 2.5343,
+            "val_composite": 0.8229,
+            "val_route_acc": 0.8961,
+            "val_intent_acc": 0.7235,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.6722,
+            "epoch_sec": 20.94
+          },
+          {
+            "epoch": 2,
+            "train_loss": 1.8218,
+            "val_composite": 0.8838,
+            "val_route_acc": 0.9255,
+            "val_intent_acc": 0.8392,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.7286,
+            "epoch_sec": 21.08
+          },
+          {
+            "epoch": 3,
+            "train_loss": 1.0601,
+            "val_composite": 0.917,
+            "val_route_acc": 0.9392,
+            "val_intent_acc": 0.8549,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.7667,
+            "epoch_sec": 21.92
+          },
+          {
+            "epoch": 4,
+            "train_loss": 0.7348,
+            "val_composite": 0.9066,
+            "val_route_acc": 0.8882,
+            "val_intent_acc": 0.8902,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.8421,
+            "epoch_sec": 24.08
+          },
+          {
+            "epoch": 5,
+            "train_loss": 0.6154,
+            "val_composite": 0.9453,
+            "val_route_acc": 0.9098,
+            "val_intent_acc": 0.9549,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.863,
+            "epoch_sec": 28.35
+          },
+          {
+            "epoch": 6,
+            "train_loss": 0.5608,
+            "val_composite": 0.9625,
+            "val_route_acc": 0.9333,
+            "val_intent_acc": 0.9686,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.865,
+            "epoch_sec": 23.3
+          },
+          {
+            "epoch": 7,
+            "train_loss": 0.5178,
+            "val_composite": 0.9671,
+            "val_route_acc": 0.951,
+            "val_intent_acc": 0.9588,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.8771,
+            "epoch_sec": 22.53
+          },
+          {
+            "epoch": 8,
+            "train_loss": 0.5011,
+            "val_composite": 0.9726,
+            "val_route_acc": 0.9627,
+            "val_intent_acc": 0.9608,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.88,
+            "epoch_sec": 25.76
+          },
+          {
+            "epoch": 9,
+            "train_loss": 0.4888,
+            "val_composite": 0.977,
+            "val_route_acc": 0.9647,
+            "val_intent_acc": 0.9725,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.8832,
+            "epoch_sec": 22.83
+          },
+          {
+            "epoch": 10,
+            "train_loss": 0.4732,
+            "val_composite": 0.9745,
+            "val_route_acc": 0.9588,
+            "val_intent_acc": 0.9706,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.885,
+            "epoch_sec": 22.11
+          },
+          {
+            "epoch": 11,
+            "train_loss": 0.4717,
+            "val_composite": 0.9726,
+            "val_route_acc": 0.9569,
+            "val_intent_acc": 0.9686,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.8855,
+            "epoch_sec": 22.92
+          },
+          {
+            "epoch": 12,
+            "train_loss": 0.4694,
+            "val_composite": 0.9707,
+            "val_route_acc": 0.9529,
+            "val_intent_acc": 0.9667,
+            "val_spiral_f1": 1.0,
+            "val_top_cka": 0.8879,
+            "epoch_sec": 20.28
+          }
+        ]
+      },
+      "o1_theseus_not": {
+        "epochs_total": 12,
+        "stage_epochs": 2,
+        "polish_epochs": 4,
+        "train_sec_total": 181.33,
+        "ckpt_mb": 9.115,
+        "stages": [
+          {
+            "stage": 1,
+            "swapped_block": "L0.block0",
+            "o1_blocks_count": 1,
+            "train": {
+              "train_sec": 30.0,
+              "best_val_composite": 0.9502,
+              "history": [
+                {
+                  "epoch": 1,
+                  "train_loss": 1.9344,
+                  "val_composite": 0.9389,
+                  "val_route_acc": 0.9275,
+                  "val_intent_acc": 0.9373,
+                  "val_spiral_f1": 1.0,
+                  "val_top_cka": 0.8702,
+                  "epoch_sec": 15.1
+                },
+                {
+                  "epoch": 2,
+                  "train_loss": 0.7975,
+                  "val_composite": 0.9502,
+                  "val_route_acc": 0.9314,
+                  "val_intent_acc": 0.9471,
+                  "val_spiral_f1": 1.0,
+                  "val_top_cka": 0.8817,
+                  "epoch_sec": 14.9
+                }
+              ]
+            },
+            "test_before_polish": {
+              "n_samples": 513,
+              "composite_score": 0.9541,
+              "route_acc": 0.9454,
+              "route_macro_f1": 0.9419,
+              "intent_acc": 0.9435,
+              "intent_macro_f1": 0.9322,
+              "spiral_acc": 0.9961,
+              "spiral_f1": 0.9907,
+              "spiral_roc_auc": 0.9974,
+              "spiral_hard_neg_fpr": 0.0171,
+              "by_length_bucket": {
+                "short_le_512": {
+                  "count": 289,
+                  "route_acc": 0.9239,
+                  "intent_acc": 0.9204,
+                  "spiral_acc": 1.0
+                },
+                "medium_513_2048": {
+                  "count": 169,
+                  "route_acc": 0.9763,
+                  "intent_acc": 0.9645,
+                  "spiral_acc": 1.0
+                },
+                "long_gt_2048": {
+                  "count": 55,
+                  "route_acc": 0.9636,
+                  "intent_acc": 1.0,
+                  "spiral_acc": 0.9636
+                }
+              },
+              "alignment_vs_guide": {
+                "block_linear_cka": [
+                  0.7838,
+                  0.8731,
+                  0.9003,
+                  0.9063
+                ],
+                "block_cosine_sim": [
+                  0.7589,
+                  0.8952,
+                  0.9101,
+                  0.9134
+                ],
+                "top_latents_cka": 0.886,
+                "top_latents_cosine": 0.9146
+              }
+            }
+          },
+          {
+            "stage": 2,
+            "swapped_block": "L1.block0",
+            "o1_blocks_count": 2,
+            "train": {
+              "train_sec": 25.38,
+              "best_val_composite": 0.9533,
+              "history": [
+                {
+                  "epoch": 1,
+                  "train_loss": 1.0241,
+                  "val_composite": 0.9456,
+                  "val_route_acc": 0.9471,
+                  "val_intent_acc": 0.9353,
+                  "val_spiral_f1": 0.9906,
+                  "val_top_cka": 0.8596,
+                  "epoch_sec": 12.77
+                },
+                {
+                  "epoch": 2,
+                  "train_loss": 0.5934,
+                  "val_composite": 0.9533,
+                  "val_route_acc": 0.9471,
+                  "val_intent_acc": 0.9431,
+                  "val_spiral_f1": 0.9906,
+                  "val_top_cka": 0.8789,
+                  "epoch_sec": 12.61
+                }
+              ]
+            },
+            "test_before_polish": {
+              "n_samples": 513,
+              "composite_score": 0.9494,
+              "route_acc": 0.9376,
+              "route_macro_f1": 0.9323,
+              "intent_acc": 0.9376,
+              "intent_macro_f1": 0.9272,
+              "spiral_acc": 0.9961,
+              "spiral_f1": 0.9907,
+              "spiral_roc_auc": 1.0,
+              "spiral_hard_neg_fpr": 0.0171,
+              "by_length_bucket": {
+                "short_le_512": {
+                  "count": 289,
+                  "route_acc": 0.9066,
+                  "intent_acc": 0.91,
+                  "spiral_acc": 1.0
+                },
+                "medium_513_2048": {
+                  "count": 169,
+                  "route_acc": 0.9822,
+                  "intent_acc": 0.9645,
+                  "spiral_acc": 1.0
+                },
+                "long_gt_2048": {
+                  "count": 55,
+                  "route_acc": 0.9636,
+                  "intent_acc": 1.0,
+                  "spiral_acc": 0.9636
+                }
+              },
+              "alignment_vs_guide": {
+                "block_linear_cka": [
+                  0.7838,
+                  0.8785,
+                  0.8892,
+                  0.8914
+                ],
+                "block_cosine_sim": [
+                  0.7589,
+                  0.8748,
+                  0.8902,
+                  0.8934
+                ],
+                "top_latents_cka": 0.8798,
+                "top_latents_cosine": 0.8953
+              }
+            }
+          },
+          {
+            "stage": 3,
+            "swapped_block": "L1.block1",
+            "o1_blocks_count": 3,
+            "train": {
+              "train_sec": 24.96,
+              "best_val_composite": 0.9527,
+              "history": [
+                {
+                  "epoch": 1,
+                  "train_loss": 0.6355,
+                  "val_composite": 0.9517,
+                  "val_route_acc": 0.9451,
+                  "val_intent_acc": 0.9412,
+                  "val_spiral_f1": 1.0,
+                  "val_top_cka": 0.8742,
+                  "epoch_sec": 12.41
+                },
+                {
+                  "epoch": 2,
+                  "train_loss": 0.5321,
+                  "val_composite": 0.9527,
+                  "val_route_acc": 0.9451,
+                  "val_intent_acc": 0.9431,
+                  "val_spiral_f1": 1.0,
+                  "val_top_cka": 0.878,
+                  "epoch_sec": 12.55
+                }
+              ]
+            },
+            "test_before_polish": {
+              "n_samples": 513,
+              "composite_score": 0.9445,
+              "route_acc": 0.9318,
+              "route_macro_f1": 0.9243,
+              "intent_acc": 0.9298,
+              "intent_macro_f1": 0.9172,
+              "spiral_acc": 1.0,
+              "spiral_f1": 1.0,
+              "spiral_roc_auc": 1.0,
+              "spiral_hard_neg_fpr": 0.0,
+              "by_length_bucket": {
+                "short_le_512": {
+                  "count": 289,
+                  "route_acc": 0.9066,
+                  "intent_acc": 0.8997,
+                  "spiral_acc": 1.0
+                },
+                "medium_513_2048": {
+                  "count": 169,
+                  "route_acc": 0.9645,
+                  "intent_acc": 0.9586,
+                  "spiral_acc": 1.0
+                },
+                "long_gt_2048": {
+                  "count": 55,
+                  "route_acc": 0.9636,
+                  "intent_acc": 1.0,
+                  "spiral_acc": 1.0
+                }
+              },
+              "alignment_vs_guide": {
+                "block_linear_cka": [
+                  0.7838,
+                  0.8785,
+                  0.9069,
+                  0.9109
+                ],
+                "block_cosine_sim": [
+                  0.7589,
+                  0.8748,
+                  0.8916,
+                  0.8944
+                ],
+                "top_latents_cka": 0.8817,
+                "top_latents_cosine": 0.8961
+              }
+            }
+          },
+          {
+            "stage": 4,
+            "swapped_block": "L1.block2",
+            "o1_blocks_count": 4,
+            "train": {
+              "train_sec": 24.55,
+              "best_val_composite": 0.9545,
+              "history": [
+                {
+                  "epoch": 1,
+                  "train_loss": 0.5807,
+                  "val_composite": 0.9527,
+                  "val_route_acc": 0.9431,
+                  "val_intent_acc": 0.9431,
+                  "val_spiral_f1": 1.0,
+                  "val_top_cka": 0.8755,
+                  "epoch_sec": 12.23
+                },
+                {
+                  "epoch": 2,
+                  "train_loss": 0.5285,
+                  "val_composite": 0.9545,
+                  "val_route_acc": 0.9471,
+                  "val_intent_acc": 0.9431,
+                  "val_spiral_f1": 1.0,
+                  "val_top_cka": 0.8788,
+                  "epoch_sec": 12.32
+                }
+              ]
+            },
+            "test_before_polish": {
+              "n_samples": 513,
+              "composite_score": 0.9457,
+              "route_acc": 0.924,
+              "route_macro_f1": 0.9147,
+              "intent_acc": 0.9376,
+              "intent_macro_f1": 0.9301,
+              "spiral_acc": 1.0,
+              "spiral_f1": 1.0,
+              "spiral_roc_auc": 1.0,
+              "spiral_hard_neg_fpr": 0.0,
+              "by_length_bucket": {
+                "short_le_512": {
+                  "count": 289,
+                  "route_acc": 0.8962,
+                  "intent_acc": 0.9031,
+                  "spiral_acc": 1.0
+                },
+                "medium_513_2048": {
+                  "count": 169,
+                  "route_acc": 0.9586,
+                  "intent_acc": 0.9763,
+                  "spiral_acc": 1.0
+                },
+                "long_gt_2048": {
+                  "count": 55,
+                  "route_acc": 0.9636,
+                  "intent_acc": 1.0,
+                  "spiral_acc": 1.0
+                }
+              },
+              "alignment_vs_guide": {
+                "block_linear_cka": [
+                  0.7838,
+                  0.8785,
+                  0.9069,
+                  0.9118
+                ],
+                "block_cosine_sim": [
+                  0.7589,
+                  0.8748,
+                  0.8916,
+                  0.8948
+                ],
+                "top_latents_cka": 0.8833,
+                "top_latents_cosine": 0.8966
+              }
+            }
+          }
+        ],
+        "test_pre_polish": {
+          "n_samples": 513,
+          "composite_score": 0.9457,
+          "route_acc": 0.924,
+          "route_macro_f1": 0.9147,
+          "intent_acc": 0.9376,
+          "intent_macro_f1": 0.9301,
+          "spiral_acc": 1.0,
+          "spiral_f1": 1.0,
+          "spiral_roc_auc": 1.0,
+          "spiral_hard_neg_fpr": 0.0,
+          "by_length_bucket": {
+            "short_le_512": {
+              "count": 289,
+              "route_acc": 0.8962,
+              "intent_acc": 0.9031,
+              "spiral_acc": 1.0
+            },
+            "medium_513_2048": {
+              "count": 169,
+              "route_acc": 0.9586,
+              "intent_acc": 0.9763,
+              "spiral_acc": 1.0
+            },
+            "long_gt_2048": {
+              "count": 55,
+              "route_acc": 0.9636,
+              "intent_acc": 1.0,
+              "spiral_acc": 1.0
+            }
+          },
+          "alignment_vs_guide": {
+            "block_linear_cka": [
+              0.7838,
+              0.8785,
+              0.9069,
+              0.9118
+            ],
+            "block_cosine_sim": [
+              0.7589,
+              0.8748,
+              0.8916,
+              0.8948
+            ],
+            "top_latents_cka": 0.8833,
+            "top_latents_cosine": 0.8966
+          },
+          "calibration": {
+            "route_temp": 1.05,
+            "intent_temp": 1.0,
+            "spiral_temp": 0.65,
+            "spiral_threshold": 0.5
+          }
+        },
+        "polish_train": {
+          "train_sec": 76.44,
+          "best_val_composite": 0.9592,
+          "history": [
+            {
+              "epoch": 1,
+              "train_loss": 1.2047,
+              "val_composite": 0.9291,
+              "val_route_acc": 0.9392,
+              "val_intent_acc": 0.8902,
+              "val_spiral_f1": 1.0,
+              "val_top_cka": 0.8496,
+              "epoch_sec": 21.05
+            },
+            {
+              "epoch": 2,
+              "train_loss": 0.6946,
+              "val_composite": 0.952,
+              "val_route_acc": 0.9255,
+              "val_intent_acc": 0.949,
+              "val_spiral_f1": 1.0,
+              "val_top_cka": 0.88,
+              "epoch_sec": 22.08
+            },
+            {
+              "epoch": 3,
+              "train_loss": 0.5558,
+              "val_composite": 0.9546,
+              "val_route_acc": 0.9294,
+              "val_intent_acc": 0.9529,
+              "val_spiral_f1": 1.0,
+              "val_top_cka": 0.8854,
+              "epoch_sec": 15.75
+            },
+            {
+              "epoch": 4,
+              "train_loss": 0.5221,
+              "val_composite": 0.9592,
+              "val_route_acc": 0.9373,
+              "val_intent_acc": 0.9569,
+              "val_spiral_f1": 1.0,
+              "val_top_cka": 0.8898,
+              "epoch_sec": 17.57
+            }
+          ]
+        },
+        "test_final": {
+          "n_samples": 513,
+          "composite_score": 0.9617,
+          "route_acc": 0.9396,
+          "route_macro_f1": 0.9307,
+          "intent_acc": 0.963,
+          "intent_macro_f1": 0.96,
+          "spiral_acc": 1.0,
+          "spiral_f1": 1.0,
+          "spiral_roc_auc": 1.0,
+          "spiral_hard_neg_fpr": 0.0,
+          "by_length_bucket": {
+            "short_le_512": {
+              "count": 289,
+              "route_acc": 0.9204,
+              "intent_acc": 0.9343,
+              "spiral_acc": 1.0
+            },
+            "medium_513_2048": {
+              "count": 169,
+              "route_acc": 0.9645,
+              "intent_acc": 1.0,
+              "spiral_acc": 1.0
+            },
+            "long_gt_2048": {
+              "count": 55,
+              "route_acc": 0.9636,
+              "intent_acc": 1.0,
+              "spiral_acc": 1.0
+            }
+          },
+          "alignment_vs_guide": {
+            "block_linear_cka": [
+              0.7796,
+              0.8856,
+              0.9096,
+              0.9136
+            ],
+            "block_cosine_sim": [
+              0.7763,
+              0.8883,
+              0.9037,
+              0.9083
+            ],
+            "top_latents_cka": 0.8864,
+            "top_latents_cosine": 0.91
+          },
+          "calibration": {
+            "route_temp": 1.05,
+            "intent_temp": 0.95,
+            "spiral_temp": 0.65,
+            "spiral_threshold": 0.5
+          }
+        }
+      }
+    },
+    "latency_mlx_cpu": [
+      {
+        "context_tokens": 512,
+        "guide_fwd_p50_ms": 1.706,
+        "guide_fwd_p95_ms": 1.821,
+        "o1_fwd_p50_ms": 1.996,
+        "o1_fwd_p95_ms": 2.067,
+        "speedup_o1_vs_guide": 0.855,
+        "guide_top_kv_kb": 48.0,
+        "o1_fixed_state_kb": 39.38,
+        "state_mem_reduction_x": 1.22
+      },
+      {
+        "context_tokens": 2048,
+        "guide_fwd_p50_ms": 4.578,
+        "guide_fwd_p95_ms": 5.134,
+        "o1_fwd_p50_ms": 5.208,
+        "o1_fwd_p95_ms": 6.161,
+        "speedup_o1_vs_guide": 0.879,
+        "guide_top_kv_kb": 192.0,
+        "o1_fixed_state_kb": 39.38,
+        "state_mem_reduction_x": 4.88
+      },
+      {
+        "context_tokens": 4096,
+        "guide_fwd_p50_ms": 7.956,
+        "guide_fwd_p95_ms": 9.117,
+        "o1_fwd_p50_ms": 7.471,
+        "o1_fwd_p95_ms": 7.533,
+        "speedup_o1_vs_guide": 1.065,
+        "guide_top_kv_kb": 384.0,
+        "o1_fixed_state_kb": 39.38,
+        "state_mem_reduction_x": 9.75
+      },
+      {
+        "context_tokens": 8192,
+        "guide_fwd_p50_ms": 15.401,
+        "guide_fwd_p95_ms": 17.371,
+        "o1_fwd_p50_ms": 14.718,
+        "o1_fwd_p95_ms": 15.788,
+        "speedup_o1_vs_guide": 1.046,
+        "guide_top_kv_kb": 768.0,
+        "o1_fixed_state_kb": 39.38,
+        "state_mem_reduction_x": 19.5
+      },
+      {
+        "context_tokens": 16384,
+        "guide_fwd_p50_ms": 37.107,
+        "guide_fwd_p95_ms": 39.021,
+        "o1_fwd_p50_ms": 27.697,
+        "o1_fwd_p95_ms": 28.022,
+        "speedup_o1_vs_guide": 1.34,
+        "guide_top_kv_kb": 1536.0,
+        "o1_fixed_state_kb": 39.38,
+        "state_mem_reduction_x": 39.0
+      }
+    ],
+    "latency_mlx_gpu": [
+      {
+        "context_tokens": 512,
+        "guide_fwd_p50_ms": 1.569,
+        "guide_fwd_p95_ms": 1.614,
+        "o1_fwd_p50_ms": 1.181,
+        "o1_fwd_p95_ms": 1.858,
+        "speedup_o1_vs_guide": 1.329,
+        "guide_top_kv_kb": 48.0,
+        "o1_fixed_state_kb": 39.38,
+        "state_mem_reduction_x": 1.22,
+        "guide_peak_mlx_mb": 21.28,
+        "o1_peak_mlx_mb": 22.63
+      },
+      {
+        "context_tokens": 2048,
+        "guide_fwd_p50_ms": 1.673,
+        "guide_fwd_p95_ms": 1.741,
+        "o1_fwd_p50_ms": 1.051,
+        "o1_fwd_p95_ms": 1.107,
+        "speedup_o1_vs_guide": 1.592,
+        "guide_top_kv_kb": 192.0,
+        "o1_fixed_state_kb": 39.38,
+        "state_mem_reduction_x": 4.88,
+        "guide_peak_mlx_mb": 28.45,
+        "o1_peak_mlx_mb": 31.04
+      },
+      {
+        "context_tokens": 4096,
+        "guide_fwd_p50_ms": 0.679,
+        "guide_fwd_p95_ms": 0.698,
+        "o1_fwd_p50_ms": 0.915,
+        "o1_fwd_p95_ms": 1.006,
+        "speedup_o1_vs_guide": 0.743,
+        "guide_top_kv_kb": 384.0,
+        "o1_fixed_state_kb": 39.38,
+        "state_mem_reduction_x": 9.75,
+        "guide_peak_mlx_mb": 38.56,
+        "o1_peak_mlx_mb": 42.85
+      },
+      {
+        "context_tokens": 8192,
+        "guide_fwd_p50_ms": 0.802,
+        "guide_fwd_p95_ms": 0.815,
+        "o1_fwd_p50_ms": 1.131,
+        "o1_fwd_p95_ms": 1.144,
+        "speedup_o1_vs_guide": 0.709,
+        "guide_top_kv_kb": 768.0,
+        "o1_fixed_state_kb": 39.38,
+        "state_mem_reduction_x": 19.5,
+        "guide_peak_mlx_mb": 54.74,
+        "o1_peak_mlx_mb": 70.28
+      },
+      {
+        "context_tokens": 16384,
+        "guide_fwd_p50_ms": 1.03,
+        "guide_fwd_p95_ms": 1.043,
+        "o1_fwd_p50_ms": 1.476,
+        "o1_fwd_p95_ms": 1.509,
+        "speedup_o1_vs_guide": 0.698,
+        "guide_top_kv_kb": 1536.0,
+        "o1_fixed_state_kb": 39.38,
+        "state_mem_reduction_x": 39.0,
+        "guide_peak_mlx_mb": 91.01,
+        "o1_peak_mlx_mb": 131.27
+      }
+    ]
+  },
+  "R2_basil_1b_tsd_full_results": {
+    "timestamp_utc": "2026-12-10T00:24:18.067141+00:00",
+    "host": "MacBook-Pro-de-Victor.local",
+    "chip": "Apple M5 Max (128 GB Unified Memory)",
+    "mlx_version": "0.32.2",
+    "torch_version": "2.12.0",
+    "model": "Rhine-AI/basil-1b-tsd",
+    "block_size": 32,
+    "physical_layers": 14,
+    "effective_layers_4loop": 29,
+    "speed_benchmarks": {
+      "pytorch_mps_bf16": {
+        "stepwise": {
+          "tokens": 256,
+          "forward_passes": 264,
+          "verify_iters": 256,
+          "total_accepted": 256,
+          "total_free_commits": 0,
+          "total_tree_nodes": 0,
+          "elapsed_s": 5.112123750033788,
+          "step0_low_ent_015_frac": 1.0,
+          "step0_low_ent_080_frac": 1.0,
+          "step0_mean_entropy": 0.0,
+          "tps": 50.08,
+          "tpf": 0.97,
+          "ms_per_fwd": 19.36,
+          "mps_alloc_mb": 2061.3,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula \\(x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\\), where \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\).\n\nFi"
+        },
+        "prefix_eb": {
+          "tokens": 256,
+          "forward_passes": 49,
+          "verify_iters": 38,
+          "total_accepted": 256,
+          "total_free_commits": 178,
+          "total_tree_nodes": 202,
+          "elapsed_s": 1.3348826669971459,
+          "step0_low_ent_015_frac": 1.0,
+          "step0_low_ent_080_frac": 1.0,
+          "step0_mean_entropy": 0.0,
+          "tps": 191.78,
+          "tpf": 5.224,
+          "ms_per_fwd": 27.24,
+          "mps_alloc_mb": 2061.3,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula \\(\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a},\n\\]\nwhere \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\).\n\n"
+        },
+        "gated_of": {
+          "tokens": 256,
+          "forward_passes": 38,
+          "verify_iters": 28,
+          "total_accepted": 256,
+          "total_free_commits": 131,
+          "total_tree_nodes": 222,
+          "elapsed_s": 1.4423127499758266,
+          "step0_low_ent_015_frac": 1.0,
+          "step0_low_ent_080_frac": 1.0,
+          "step0_mean_entropy": 0.0,
+          "tps": 177.49,
+          "tpf": 6.737,
+          "ms_per_fwd": 37.96,
+          "mps_alloc_mb": 2061.3,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula:\n\n\\[\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\\]\n\nHere, \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\)."
+        },
+        "self_of": {
+          "tokens": 256,
+          "forward_passes": 42,
+          "verify_iters": 26,
+          "total_accepted": 256,
+          "total_free_commits": 0,
+          "total_tree_nodes": 272,
+          "elapsed_s": 1.4448626670055091,
+          "step0_low_ent_015_frac": 1.0,
+          "step0_low_ent_080_frac": 1.0,
+          "step0_mean_entropy": 0.0,
+          "tps": 177.18,
+          "tpf": 6.095,
+          "ms_per_fwd": 34.4,
+          "mps_alloc_mb": 2061.3,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula:\n\n\\[\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\\]\n\nHere, \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\)."
+        },
+        "tsd_parallel": {
+          "tokens": 256,
+          "forward_passes": 16,
+          "verify_iters": 8,
+          "total_accepted": 256,
+          "total_free_commits": 248,
+          "total_tree_nodes": 0,
+          "elapsed_s": 0.30731295800069347,
+          "step0_low_ent_015_frac": 1.0,
+          "step0_low_ent_080_frac": 1.0,
+          "step0_mean_entropy": 0.0,
+          "tps": 833.03,
+          "tpf": 16.0,
+          "ms_per_fwd": 19.21,
+          "mps_alloc_mb": 2061.3,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the the formula formula.. The \\(a\\)-  is \\( quadratic^2 =22 =2\\), \\( = = = =2 =    = = = \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ "
+        }
+      },
+      "mlx_bf16": {
+        "stepwise": {
+          "tokens": 256,
+          "forward_passes": 264,
+          "verify_iters": 256,
+          "total_accepted": 256,
+          "total_free_commits": 0,
+          "total_tree_nodes": 0,
+          "elapsed_s": 3.9925083750276826,
+          "step0_low_ent_015_frac": 0.3477,
+          "step0_low_ent_080_frac": 0.5078,
+          "step0_mean_entropy": 1.5208,
+          "tps": 64.12,
+          "tpf": 0.97,
+          "ms_per_fwd": 15.12,
+          "peak_mlx_mb": 2170.9,
+          "resident_weights_mb": 2000.5,
+          "fwd_weight_mb_upper": 3290.0,
+          "fwd_weight_mb_slc_core": 1732.1,
+          "eff_mb_per_committed_tok_upper": 3392.8,
+          "eff_mb_per_committed_tok_slc": 1786.2,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula \\(x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\\), where \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\).\n\nFi"
+        },
+        "prefix_eb": {
+          "tokens": 256,
+          "forward_passes": 65,
+          "verify_iters": 50,
+          "total_accepted": 256,
+          "total_free_commits": 163,
+          "total_tree_nodes": 244,
+          "elapsed_s": 1.285765457956586,
+          "step0_low_ent_015_frac": 0.1914,
+          "step0_low_ent_080_frac": 0.4375,
+          "step0_mean_entropy": 1.5716,
+          "tps": 199.1,
+          "tpf": 3.938,
+          "ms_per_fwd": 19.78,
+          "peak_mlx_mb": 2711.2,
+          "resident_weights_mb": 2000.5,
+          "fwd_weight_mb_upper": 3290.0,
+          "fwd_weight_mb_slc_core": 1732.1,
+          "eff_mb_per_committed_tok_upper": 835.4,
+          "eff_mb_per_committed_tok_slc": 439.8,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula:\n\n\\[\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\\]\n\nHere, \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\)."
+        },
+        "gated_of": {
+          "tokens": 256,
+          "forward_passes": 41,
+          "verify_iters": 27,
+          "total_accepted": 256,
+          "total_free_commits": 72,
+          "total_tree_nodes": 190,
+          "elapsed_s": 0.9770065419725142,
+          "step0_low_ent_015_frac": 0.1797,
+          "step0_low_ent_080_frac": 0.4297,
+          "step0_mean_entropy": 1.5711,
+          "tps": 262.02,
+          "tpf": 6.244,
+          "ms_per_fwd": 23.83,
+          "peak_mlx_mb": 3069.4,
+          "resident_weights_mb": 2000.5,
+          "fwd_weight_mb_upper": 3290.0,
+          "fwd_weight_mb_slc_core": 1732.1,
+          "eff_mb_per_committed_tok_upper": 526.9,
+          "eff_mb_per_committed_tok_slc": 277.4,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula:\n\n\\[\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\\]\n\nHere, \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\)."
+        },
+        "self_of": {
+          "tokens": 256,
+          "forward_passes": 44,
+          "verify_iters": 29,
+          "total_accepted": 256,
+          "total_free_commits": 0,
+          "total_tree_nodes": 268,
+          "elapsed_s": 1.2050072920392267,
+          "step0_low_ent_015_frac": 0.2422,
+          "step0_low_ent_080_frac": 0.5391,
+          "step0_mean_entropy": 1.2906,
+          "tps": 212.45,
+          "tpf": 5.818,
+          "ms_per_fwd": 27.39,
+          "peak_mlx_mb": 3070.9,
+          "resident_weights_mb": 2000.5,
+          "fwd_weight_mb_upper": 3290.0,
+          "fwd_weight_mb_slc_core": 1732.1,
+          "eff_mb_per_committed_tok_upper": 565.5,
+          "eff_mb_per_committed_tok_slc": 297.7,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula:\n\n\\[\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\\]\n\nHere, \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\)."
+        },
+        "tsd_parallel": {
+          "tokens": 256,
+          "forward_passes": 37,
+          "verify_iters": 29,
+          "total_accepted": 256,
+          "total_free_commits": 227,
+          "total_tree_nodes": 0,
+          "elapsed_s": 0.5523616659920663,
+          "step0_low_ent_015_frac": 0.457,
+          "step0_low_ent_080_frac": 0.6641,
+          "step0_mean_entropy": 0.8864,
+          "tps": 463.46,
+          "tpf": 6.919,
+          "ms_per_fwd": 14.93,
+          "peak_mlx_mb": 3070.9,
+          "resident_weights_mb": 2000.5,
+          "fwd_weight_mb_upper": 3290.0,
+          "fwd_weight_mb_slc_core": 1732.1,
+          "eff_mb_per_committed_tok_upper": 475.5,
+          "eff_mb_per_committed_tok_slc": 250.3,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula:\n\n\\[\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\\]\n\nHere, \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\)."
+        },
+        "forward_roofline_ms": {
+          "B1": {
+            "tokens": 32,
+            "p50_ms": 14.98
+          },
+          "B4": {
+            "tokens": 128,
+            "p50_ms": 18.3
+          },
+          "B8": {
+            "tokens": 256,
+            "p50_ms": 24.5
+          },
+          "B12": {
+            "tokens": 384,
+            "p50_ms": 41.16
+          }
+        }
+      },
+      "mlx_q8": {
+        "stepwise": {
+          "tokens": 256,
+          "forward_passes": 264,
+          "verify_iters": 256,
+          "total_accepted": 256,
+          "total_free_commits": 0,
+          "total_tree_nodes": 0,
+          "elapsed_s": 3.876131458033342,
+          "step0_low_ent_015_frac": 0.2656,
+          "step0_low_ent_080_frac": 0.4727,
+          "step0_mean_entropy": 1.5132,
+          "tps": 66.05,
+          "tpf": 0.97,
+          "ms_per_fwd": 14.68,
+          "peak_mlx_mb": 1419.3,
+          "resident_weights_mb": 1210.1,
+          "fwd_weight_mb_upper": 1791.8,
+          "fwd_weight_mb_slc_core": 941.7,
+          "eff_mb_per_committed_tok_upper": 1847.8,
+          "eff_mb_per_committed_tok_slc": 971.1,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula \\(x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\\), where \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\).\n\nFi"
+        },
+        "prefix_eb": {
+          "tokens": 256,
+          "forward_passes": 65,
+          "verify_iters": 53,
+          "total_accepted": 256,
+          "total_free_commits": 148,
+          "total_tree_nodes": 237,
+          "elapsed_s": 1.6240723750088364,
+          "step0_low_ent_015_frac": 0.2695,
+          "step0_low_ent_080_frac": 0.457,
+          "step0_mean_entropy": 1.5511,
+          "tps": 157.63,
+          "tpf": 3.938,
+          "ms_per_fwd": 24.99,
+          "peak_mlx_mb": 1987.5,
+          "resident_weights_mb": 1210.1,
+          "fwd_weight_mb_upper": 1791.8,
+          "fwd_weight_mb_slc_core": 941.7,
+          "eff_mb_per_committed_tok_upper": 455.0,
+          "eff_mb_per_committed_tok_slc": 239.1,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula \\(x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\\), where \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\).\n\nFi"
+        },
+        "gated_of": {
+          "tokens": 256,
+          "forward_passes": 43,
+          "verify_iters": 28,
+          "total_accepted": 256,
+          "total_free_commits": 76,
+          "total_tree_nodes": 197,
+          "elapsed_s": 1.199008083960507,
+          "step0_low_ent_015_frac": 0.1875,
+          "step0_low_ent_080_frac": 0.4062,
+          "step0_mean_entropy": 1.5662,
+          "tps": 213.51,
+          "tpf": 5.953,
+          "ms_per_fwd": 27.88,
+          "peak_mlx_mb": 2423.2,
+          "resident_weights_mb": 1210.1,
+          "fwd_weight_mb_upper": 1791.8,
+          "fwd_weight_mb_slc_core": 941.7,
+          "eff_mb_per_committed_tok_upper": 301.0,
+          "eff_mb_per_committed_tok_slc": 158.2,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula:\n\n\\[\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\\]\n\nHere, \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\)."
+        },
+        "self_of": {
+          "tokens": 256,
+          "forward_passes": 45,
+          "verify_iters": 29,
+          "total_accepted": 256,
+          "total_free_commits": 0,
+          "total_tree_nodes": 286,
+          "elapsed_s": 1.4665634999983013,
+          "step0_low_ent_015_frac": 0.2266,
+          "step0_low_ent_080_frac": 0.4258,
+          "step0_mean_entropy": 1.6187,
+          "tps": 174.56,
+          "tpf": 5.689,
+          "ms_per_fwd": 32.59,
+          "peak_mlx_mb": 2424.6,
+          "resident_weights_mb": 1210.1,
+          "fwd_weight_mb_upper": 1791.8,
+          "fwd_weight_mb_slc_core": 941.7,
+          "eff_mb_per_committed_tok_upper": 315.0,
+          "eff_mb_per_committed_tok_slc": 165.5,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula \\(x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\\), where \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\).\n\nFi"
+        },
+        "tsd_parallel": {
+          "tokens": 256,
+          "forward_passes": 53,
+          "verify_iters": 45,
+          "total_accepted": 256,
+          "total_free_commits": 211,
+          "total_tree_nodes": 0,
+          "elapsed_s": 0.8029150419752114,
+          "step0_low_ent_015_frac": 0.2227,
+          "step0_low_ent_080_frac": 0.4102,
+          "step0_mean_entropy": 1.6884,
+          "tps": 318.84,
+          "tpf": 4.83,
+          "ms_per_fwd": 15.15,
+          "peak_mlx_mb": 2424.6,
+          "resident_weights_mb": 1210.1,
+          "fwd_weight_mb_upper": 1791.8,
+          "fwd_weight_mb_slc_core": 941.7,
+          "eff_mb_per_committed_tok_upper": 371.0,
+          "eff_mb_per_committed_tok_slc": 195.0,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula \\(x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\\), where \\(a = 3,\\) \\(b = -7\\), and \\(c = 2\\).\n\n1."
+        },
+        "forward_roofline_ms": {
+          "B1": {
+            "tokens": 32,
+            "p50_ms": 14.74
+          },
+          "B4": {
+            "tokens": 128,
+            "p50_ms": 28.72
+          },
+          "B8": {
+            "tokens": 256,
+            "p50_ms": 33.63
+          },
+          "B12": {
+            "tokens": 384,
+            "p50_ms": 46.06
+          }
+        }
+      },
+      "mlx_q4": {
+        "stepwise": {
+          "tokens": 256,
+          "forward_passes": 264,
+          "verify_iters": 256,
+          "total_accepted": 256,
+          "total_free_commits": 0,
+          "total_tree_nodes": 0,
+          "elapsed_s": 3.716392833041027,
+          "step0_low_ent_015_frac": 0.2109,
+          "step0_low_ent_080_frac": 0.3125,
+          "step0_mean_entropy": 1.8657,
+          "tps": 68.88,
+          "tpf": 0.97,
+          "ms_per_fwd": 14.08,
+          "peak_mlx_mb": 997.8,
+          "resident_weights_mb": 788.6,
+          "fwd_weight_mb_upper": 992.8,
+          "fwd_weight_mb_slc_core": 520.2,
+          "eff_mb_per_committed_tok_upper": 1023.9,
+          "eff_mb_per_committed_tok_slc": 536.4,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula \\(x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\\), where \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\).\n\nFi"
+        },
+        "prefix_eb": {
+          "tokens": 256,
+          "forward_passes": 67,
+          "verify_iters": 53,
+          "total_accepted": 256,
+          "total_free_commits": 162,
+          "total_tree_nodes": 238,
+          "elapsed_s": 1.5914263330050744,
+          "step0_low_ent_015_frac": 0.25,
+          "step0_low_ent_080_frac": 0.375,
+          "step0_mean_entropy": 1.551,
+          "tps": 160.86,
+          "tpf": 3.821,
+          "ms_per_fwd": 23.75,
+          "peak_mlx_mb": 1605.0,
+          "resident_weights_mb": 788.6,
+          "fwd_weight_mb_upper": 992.8,
+          "fwd_weight_mb_slc_core": 520.2,
+          "eff_mb_per_committed_tok_upper": 259.8,
+          "eff_mb_per_committed_tok_slc": 136.1,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula:\n\n\\[\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\\]\n\nHere, \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\)."
+        },
+        "gated_of": {
+          "tokens": 256,
+          "forward_passes": 49,
+          "verify_iters": 36,
+          "total_accepted": 256,
+          "total_free_commits": 66,
+          "total_tree_nodes": 214,
+          "elapsed_s": 1.2812220419873483,
+          "step0_low_ent_015_frac": 0.1484,
+          "step0_low_ent_080_frac": 0.3125,
+          "step0_mean_entropy": 1.8949,
+          "tps": 199.81,
+          "tpf": 5.224,
+          "ms_per_fwd": 26.15,
+          "peak_mlx_mb": 2001.5,
+          "resident_weights_mb": 788.6,
+          "fwd_weight_mb_upper": 992.8,
+          "fwd_weight_mb_slc_core": 520.2,
+          "eff_mb_per_committed_tok_upper": 190.0,
+          "eff_mb_per_committed_tok_slc": 99.6,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula:\n\n\\[\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\\]\n\nHere, \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\)."
+        },
+        "self_of": {
+          "tokens": 256,
+          "forward_passes": 51,
+          "verify_iters": 36,
+          "total_accepted": 256,
+          "total_free_commits": 0,
+          "total_tree_nodes": 345,
+          "elapsed_s": 1.6997741250088438,
+          "step0_low_ent_015_frac": 0.1953,
+          "step0_low_ent_080_frac": 0.2891,
+          "step0_mean_entropy": 1.917,
+          "tps": 150.61,
+          "tpf": 5.02,
+          "ms_per_fwd": 33.33,
+          "peak_mlx_mb": 2005.6,
+          "resident_weights_mb": 788.6,
+          "fwd_weight_mb_upper": 992.8,
+          "fwd_weight_mb_slc_core": 520.2,
+          "eff_mb_per_committed_tok_upper": 197.8,
+          "eff_mb_per_committed_tok_slc": 103.6,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula:\n\n\\[\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\\]\n\nHere, \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\)."
+        },
+        "tsd_parallel": {
+          "tokens": 256,
+          "forward_passes": 43,
+          "verify_iters": 35,
+          "total_accepted": 256,
+          "total_free_commits": 221,
+          "total_tree_nodes": 0,
+          "elapsed_s": 0.6427915419917554,
+          "step0_low_ent_015_frac": 0.1641,
+          "step0_low_ent_080_frac": 0.2773,
+          "step0_mean_entropy": 1.8653,
+          "tps": 398.26,
+          "tpf": 5.953,
+          "ms_per_fwd": 14.95,
+          "peak_mlx_mb": 2005.6,
+          "resident_weights_mb": 788.6,
+          "fwd_weight_mb_upper": 992.8,
+          "fwd_weight_mb_slc_core": 520.2,
+          "eff_mb_per_committed_tok_upper": 166.8,
+          "eff_mb_per_committed_tok_slc": 87.4,
+          "preview": "<think>\nTo solve the quadratic equation \\(3x^2 - 7x + 2 = 0\\), use the quadratic formula:\n\n\\[\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\\]\n\nHere \\( \\(a = 3\\), \\(b = -7\\), and \\(c = 2\\"
+        },
+        "forward_roofline_ms": {
+          "B1": {
+            "tokens": 32,
+            "p50_ms": 15.57
+          },
+          "B4": {
+            "tokens": 128,
+            "p50_ms": 30.38
+          },
+          "B8": {
+            "tokens": 256,
+            "p50_ms": 34.11
+          },
+          "B12": {
+            "tokens": 384,
+            "p50_ms": 49.54
+          }
+        }
+      }
+    },
+    "loop_ablation_mlx_q4": {
+      "loops_1": {
+        "effective_layers": 14,
+        "tps": 299.12,
+        "tpf": 4.414,
+        "ms_per_fwd": 14.76,
+        "fwd_weight_mb": 520.2,
+        "eff_mb_per_tok": 117.9,
+        "math_probe_pass": "2/4"
+      },
+      "loops_2": {
+        "effective_layers": 19,
+        "tps": 284.58,
+        "tpf": 5.689,
+        "ms_per_fwd": 19.99,
+        "fwd_weight_mb": 677.7,
+        "eff_mb_per_tok": 119.1,
+        "math_probe_pass": "2/4"
+      },
+      "loops_4": {
+        "effective_layers": 29,
+        "tps": 186.42,
+        "tpf": 5.565,
+        "ms_per_fwd": 29.85,
+        "fwd_weight_mb": 992.8,
+        "eff_mb_per_tok": 178.4,
+        "math_probe_pass": "4/4"
+      }
+    },
+    "micro_probe_results": {
+      "pytorch_mps_bf16_prefix_eb": {
+        "passed": 3,
+        "total": 8,
+        "avg_tps": 172.75,
+        "avg_tpf": 4.81,
+        "items": [
+          {
+            "id": "math_quad",
+            "kind": "math",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "extracted": 3.0,
+              "expected": [
+                2.0
+              ]
+            },
+            "tokens": 259,
+            "tps": 166.5,
+            "tpf": 4.54,
+            "elapsed_s": 1.556,
+            "output_tail": "qrt{25}}{6}.\n\\]\n\nSince \\( \\pm 5 =6 \\), the roots are:\n\\[\nx_1 = \\frac{7 + 5}{6} = \\frac{12}{6} = 2, \\quad x_2 = \\frac{7 - 5}{6} = \\frac{2}{6} = \\frac{1}{3}.\n\\]\n\nThe larger root is \\(\\frac{1}{3}\\).\n\n\\dfrac{1}{3}\n</think>\n\n\\boxed{\\dfrac{1}{3}}"
+          },
+          {
+            "id": "math_arith",
+            "kind": "math",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "extracted": 4.0,
+              "expected": [
+                4.0
+              ]
+            },
+            "tokens": 126,
+            "tps": 195.2,
+            "tpf": 5.04,
+            "elapsed_s": 0.646,
+            "output_tail": "  \nShe buys 12 pens at $1.50 each, so the cost for pens is \\(12 \\times 1.50 = 18\\) dollars.  \nThe total cost is \\(28 + 18 = 46\\) dollars.  \nShe pays with a $50 bill, so the change is \\(50 - 46 = 4\\) dollars.  \n\n4 dollars\n</think>\n\n\\boxed{4}"
+          },
+          {
+            "id": "math_comb",
+            "kind": "math",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "extracted": 3.0,
+              "expected": [
+                47.0
+              ]
+            },
+            "tokens": 384,
+            "tps": 174.64,
+            "tpf": 4.99,
+            "elapsed_s": 2.199,
+            "output_tail": "0330.\n\\]\n\nAlternatively, the number of integers divisible by 3 or 5 is:\n\\[\n100 - \\left\\lfloor \\frac{100}{3} \\right\\rfloor3333333333333333 - \\left\\lfloor \\frac{100}{5} \\right\\rfloor333333333333333 + \\left\\lfloor \\frac{100}{15} \\right\\rfloor3"
+          },
+          {
+            "id": "math_logic",
+            "kind": "math",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "extracted": 72.0,
+              "expected": [
+                72.0
+              ]
+            },
+            "tokens": 272,
+            "tps": 183.17,
+            "tpf": 4.86,
+            "elapsed_s": 1.485,
+            "output_tail": " 3 + 2 = 5 \\text{ hours}\n\\]\n\nTotal distance:  \n\\[\nd_{\\text{total}} = 180 + 180 = 360 \\text{ km}\n\\]\n\nAverage speed:  \n\\[\nv_{\\text{avg}} = \\frac{d_{\\text{total}}}{t_{\\text{total}}} = \\frac{360}{5} = 72 \\text{ km/h}\n\\]\n\n72\n</think>\n\n\\boxed{72}"
+          },
+          {
+            "id": "code_two_sum",
+            "kind": "code",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "error": "SyntaxError: unterminated string literal (detected at line 2) (<string>, line 2)"
+            },
+            "tokens": 384,
+            "tps": 168.89,
+            "tpf": 4.86,
+            "elapsed_s": 2.274,
+            "output_tail": "which is in the dictionary, so returns [0,1]. That's correct.\n\nWhat about edge cases?\n\n- if the list is empty, but return probably probably empty. But the problem probably expects that there is at least solution solution.\n\n- if the list has"
+          },
+          {
+            "id": "code_is_prime",
+            "kind": "code",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "error": null
+            },
+            "tokens": 326,
+            "tps": 165.67,
+            "tpf": 4.66,
+            "elapsed_s": 1.968,
+            "output_tail": "n\ndef is_prime(n):\n    if n <= 1:\n        return False\n    if n == 2:\n        return True\n    if n % 2 == 0:\n        return False\n    for i in range(3, int(n**0.5) + 1, 2):\n        if n % i == 0:\n            return False\n    return True\n```"
+          },
+          {
+            "id": "code_rle",
+            "kind": "code",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "error": "SyntaxError: invalid syntax (<string>, line 4)"
+            },
+            "tokens": 269,
+            "tps": 159.31,
+            "tpf": 4.48,
+            "elapsed_s": 1.689,
+            "output_tail": "ncoded = \"\"\n    for char in s:\n        if char == or:1            encoded += char\n        else:\n            prev_char = encoded\n           ]\n            length = encoded(prev)\n            encoded += char + str(length)\n    return encoded\n```"
+          },
+          {
+            "id": "code_parens",
+            "kind": "code",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "error": "SyntaxError: invalid syntax (<string>, line 3)"
+            },
+            "tokens": 384,
+            "tps": 168.61,
+            "tpf": 5.05,
+            "elapsed_s": 2.277,
+            "output_tail": "ed exactly once.\n   - **Space Complexity**: O(m), where `k` is the number of opening brackets in the stack. This worst worst case where all brackets are opening brackets.\n\n### Solution Code\n</think>\n\n```python\ndef is_balanced(s):\n    = = =\n"
+          }
+        ]
+      },
+      "mlx_bf16_tsd_parallel": {
+        "passed": 4,
+        "total": 8,
+        "avg_tps": 258.55,
+        "avg_tpf": 3.98,
+        "items": [
+          {
+            "id": "math_quad",
+            "kind": "math",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "extracted": 3.0,
+              "expected": [
+                2.0
+              ]
+            },
+            "tokens": 259,
+            "tps": 337.07,
+            "tpf": 5.18,
+            "elapsed_s": 0.768
+          },
+          {
+            "id": "math_arith",
+            "kind": "math",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "extracted": 4.0,
+              "expected": [
+                4.0
+              ]
+            },
+            "tokens": 126,
+            "tps": 391.95,
+            "tpf": 6.0,
+            "elapsed_s": 0.321
+          },
+          {
+            "id": "math_comb",
+            "kind": "math",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "extracted": 47.0,
+              "expected": [
+                47.0
+              ]
+            },
+            "tokens": 350,
+            "tps": 322.58,
+            "tpf": 5.0,
+            "elapsed_s": 1.085
+          },
+          {
+            "id": "math_logic",
+            "kind": "math",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "extracted": 72.0,
+              "expected": [
+                72.0
+              ]
+            },
+            "tokens": 266,
+            "tps": 332.5,
+            "tpf": 5.12,
+            "elapsed_s": 0.8
+          },
+          {
+            "id": "code_two_sum",
+            "kind": "code",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "error": "SyntaxError: unterminated string literal (detected at line 2) (<string>, line 2)"
+            },
+            "tokens": 384,
+            "tps": 143.44,
+            "tpf": 2.23,
+            "elapsed_s": 2.677
+          },
+          {
+            "id": "code_is_prime",
+            "kind": "code",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "error": null
+            },
+            "tokens": 317,
+            "tps": 233.41,
+            "tpf": 3.6,
+            "elapsed_s": 1.358
+          },
+          {
+            "id": "code_rle",
+            "kind": "code",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "error": "SyntaxError: unmatched ')' (<string>, line 15)"
+            },
+            "tokens": 348,
+            "tps": 150.68,
+            "tpf": 2.32,
+            "elapsed_s": 2.31
+          },
+          {
+            "id": "code_parens",
+            "kind": "code",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "error": "AssertionError: "
+            },
+            "tokens": 332,
+            "tps": 156.79,
+            "tpf": 2.39,
+            "elapsed_s": 2.117
+          }
+        ]
+      },
+      "mlx_bf16_gated_of": {
+        "passed": 6,
+        "total": 8,
+        "avg_tps": 200.59,
+        "avg_tpf": 4.62,
+        "items": [
+          {
+            "id": "math_quad",
+            "kind": "math",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "extracted": 3.0,
+              "expected": [
+                2.0
+              ]
+            },
+            "tokens": 282,
+            "tps": 220.06,
+            "tpf": 5.76,
+            "elapsed_s": 1.281,
+            "output_tail": "ac{7 \\pm 5}{6}.\n\\]\n\nThis gives two solutions:\n\\[\nx_1 = \\frac{7 + 5}{6} = \\frac{12}{6} = 2, \\quad x_2 = \\frac{7 - 5}{6} = \\frac{2}{6} = \\frac{1}{3}.\n\\]\n\nThe larger root is \\(\\frac{1}{3}\\).\n\n\\boxed{\\dfrac{1}{3}}\n</think>\n\n\\boxed{\\dfrac{1}{3}}"
+          },
+          {
+            "id": "math_arith",
+            "kind": "math",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "extracted": 4.0,
+              "expected": [
+                4.0
+              ]
+            },
+            "tokens": 125,
+            "tps": 255.89,
+            "tpf": 6.58,
+            "elapsed_s": 0.488,
+            "output_tail": " dollars.  \nShe buys 12 pens at $1.50 each, so the cost of pens is \\(12 \\times 1.50 = 18\\) dollars.  \nThe total cost is \\(28 + 18 = 46\\) dollars.  \nShe pays with a $50 bill, so the change is \\(50 - 46 = 4\\) dollars.  \n\n4\n</think>\n\n\\boxed{4}"
+          },
+          {
+            "id": "math_comb",
+            "kind": "math",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "extracted": 83.0,
+              "expected": [
+                47.0
+              ]
+            },
+            "tokens": 227,
+            "tps": 209.96,
+            "tpf": 4.93,
+            "elapsed_s": 1.081,
+            "output_tail": "15) is \\(\\left\\lfloor \\frac{100}{15} \\right\\rfloor = 6\\).\n\nApply the principle of inclusion-exclusion:\n\\[\n100 - 33 + 20 + 6 = 83.\n\\]\n\nThus, there are 83 integers from 1 to 100 inclusive that are divisible by 3 or 5.\n\n83\n</think>\n\n\\boxed{83}"
+          },
+          {
+            "id": "math_logic",
+            "kind": "math",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "extracted": 72.0,
+              "expected": [
+                72.0
+              ]
+            },
+            "tokens": 220,
+            "tps": 234.54,
+            "tpf": 5.24,
+            "elapsed_s": 0.938,
+            "output_tail": "+ t_2 = 3 + 2 = 5 \\) hours.\n\nThe total distance is:  \n\\( d_{\\text{total}} = 180 + 180 = 360 \\) km.\n\nThe average speed is:  \n\\( v_{\\text{avg}} = \\frac{d_{\\text{total}}}{t_{\\text{total}}} = \\frac{360}{5} = 72 \\) km/h.\n\n72\n</think>\n\n\\boxed{72}"
+          },
+          {
+            "id": "code_two_sum",
+            "kind": "code",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "error": null
+            },
+            "tokens": 356,
+            "tps": 162.57,
+            "tpf": 3.56,
+            "elapsed_s": 2.19,
+            "output_tail": "on\ndef two_sum(nums, target):\n    num_dict = {}\n    for i, num in enumerate(nums):\n        complement = target - num\n        if complement in num_dict:\n            return [num_dict[complement], i]\n        num_dict[num] = i\n    return []\n```"
+          },
+          {
+            "id": "code_is_prime",
+            "kind": "code",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "error": null
+            },
+            "tokens": 288,
+            "tps": 163.87,
+            "tpf": 3.43,
+            "elapsed_s": 1.758,
+            "output_tail": "rime.\n\n### Solution Code\n</think>\n\n```python\ndef is_prime(n):\n    if n <= 1:\n        return False\n    if n == 2:\n        return True\n    for i in range(3, int(n**0.5) + 1):\n        if n % i == 0:\n            return False\n    return True\n```"
+          },
+          {
+            "id": "code_rle",
+            "kind": "code",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "error": null
+            },
+            "tokens": 336,
+            "tps": 200.46,
+            "tpf": 4.25,
+            "elapsed_s": 1.676,
+            "output_tail": "[i] == current_char:\n            count += 1\n        else:\n            result.append(current_char + str(count))\n            current_char = s[i]\n            count = 1\n    result.append(current_char + str(count))\n    return ''.join(result)\n```"
+          },
+          {
+            "id": "code_parens",
+            "kind": "code",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "error": null
+            },
+            "tokens": 373,
+            "tps": 157.34,
+            "tpf": 3.24,
+            "elapsed_s": 2.371,
+            "output_tail": "'{'}\n    for char in s:\n        if char in mapping.values():\n            stack.append(char)\n        elif char in mapping.keys():\n            if not stack or mapping[char] != stack.pop():\n                return False\n    return not stack\n```"
+          }
+        ]
+      },
+      "mlx_q4_gated_of": {
+        "passed": 4,
+        "total": 8,
+        "avg_tps": 138.84,
+        "avg_tpf": 3.88,
+        "items": [
+          {
+            "id": "math_quad",
+            "kind": "math",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "extracted": 2.0,
+              "expected": [
+                2.0
+              ]
+            },
+            "tokens": 274,
+            "tps": 204.03,
+            "tpf": 5.71,
+            "elapsed_s": 1.343,
+            "output_tail": "\n\nSimplify \\(\\sqrt{25} = 5\\):\n\\[\nx = \\frac{7 \\pm 5}{6}.\n\\]\n\nThis gives two solutions:\n\\[\nx_1 = \\frac{7 + 5}{6} = \\frac{12}{6} = 2,\n\\]\n\\[\nx_2 = \\frac{7 - 5}{6} = \\frac{2}{6} = \\frac{1}{3}.\n\\]\n\nThe larger root is \\(2\\).\n\n2\n</think>\n\n\\boxed{2}"
+          },
+          {
+            "id": "math_arith",
+            "kind": "math",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "extracted": 4.0,
+              "expected": [
+                4.0
+              ]
+            },
+            "tokens": 127,
+            "tps": 194.05,
+            "tpf": 5.77,
+            "elapsed_s": 0.654,
+            "output_tail": "12 pens at $1.50 each, so she spends \\(12 \\times 1.50 = 18\\) dollars on pens.  \nThe total amount spent is \\(28 + 18 = 46\\) dollars.  \nShe pays with a $50 bill, so the change she gets back is \\(50 - 46 = 4\\) dollars.  \n\n4\n</think>\n\n\\boxed{4}"
+          },
+          {
+            "id": "math_comb",
+            "kind": "math",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "extracted": 47.0,
+              "expected": [
+                47.0
+              ]
+            },
+            "tokens": 326,
+            "tps": 155.32,
+            "tpf": 4.29,
+            "elapsed_s": 2.099,
+            "output_tail": "umber of integers divisible by 3 + number of integers divisible by 5 - number of integers divisible by both.  \n\\(33 + 20 - 6 = 47\\).\n\nThus, there are 47 integers from 1 to 100 inclusive that are divisible by 3 or 5.\n\n47\n</think>\n\n\\boxed{47}"
+          },
+          {
+            "id": "math_logic",
+            "kind": "math",
+            "passed": true,
+            "grade_detail": {
+              "passed": true,
+              "extracted": 72.0,
+              "expected": [
+                72.0
+              ]
+            },
+            "tokens": 186,
+            "tps": 170.58,
+            "tpf": 4.54,
+            "elapsed_s": 1.09,
+            "output_tail": "\n- Time for the second 180 km at 90 km/h: \\(\\frac{180}{90} = 2\\) hours.  \nTotal time: \\(3 + 2 = 5\\) hours.\n\nThe average speed is the total distance divided by the total time:  \n\\[\n\\frac{360}{5} = 72 \\text{ km/h}.\n\\]\n\n72\n</think>\n\n\\boxed{72}"
+          },
+          {
+            "id": "code_two_sum",
+            "kind": "code",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "error": "SyntaxError: unterminated string literal (detected at line 2) (<string>, line 2)"
+            },
+            "tokens": 384,
+            "tps": 93.02,
+            "tpf": 2.54,
+            "elapsed_s": 4.128,
+            "output_tail": "found, return empty list.\n\nYes, that's the straightforward way. Let's test this logic with some examples.\n\nExample 1: nums = [3,2,4,3], target =6. The pairs are 3+3=6 (indices 0 and 3), 2+4=6 (indices 1 and 2). So the function should return"
+          },
+          {
+            "id": "code_is_prime",
+            "kind": "code",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "error": "SyntaxError: unterminated string literal (detected at line 2) (<string>, line 2)"
+            },
+            "tokens": 384,
+            "tps": 111.96,
+            "tpf": 3.1,
+            "elapsed_s": 3.43,
+            "output_tail": ".\n\nWait, but maybe even after checking 2, we can check only odd numbers. Because if n is even and greater than 2, it's not prime. So in the loop, after checking 2, we can skip even numbers. So first, start at 3, step by 2 each time.\n\nSo the"
+          },
+          {
+            "id": "code_rle",
+            "kind": "code",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "error": "SyntaxError: unterminated string literal (detected at line 2) (<string>, line 2)"
+            },
+            "tokens": 384,
+            "tps": 87.67,
+            "tpf": 2.45,
+            "elapsed_s": 4.38,
+            "output_tail": "\nWait, but after the first group, the count is 1. So during the loop, whenever the current character is different from the previous, we add the previous and count to the result.\n\nLet me test this logic with the example 'aaabbc':\n\nInitialize"
+          },
+          {
+            "id": "code_parens",
+            "kind": "code",
+            "passed": false,
+            "grade_detail": {
+              "passed": false,
+              "error": "SyntaxError: unterminated string literal (detected at line 4) (<string>, line 4)"
+            },
+            "tokens": 384,
+            "tps": 94.11,
+            "tpf": 2.61,
+            "elapsed_s": 4.081,
+            "output_tail": " check if it matches the corresponding opening bracket. If not, return False.\n4. Ignore other characters.\n5. After processing all characters, return True if stack is empty, else False.\n\nLet me think about some test cases.\n\nTest case 1: \"()\""
+          }
+        ]
+      }
+    },
+    "loop_ablation_mlx_bf16": {
+      "loops_1": {
+        "effective_layers": 14,
+        "tps": 383.39,
+        "tpf": 5.02,
+        "ms_per_fwd": 13.09,
+        "fwd_weight_mb": 1732.1,
+        "eff_mb_per_tok": 345.1,
+        "math_probe_pass": "3/4"
+      },
+      "loops_2": {
+        "effective_layers": 19,
+        "tps": 344.27,
+        "tpf": 5.565,
+        "ms_per_fwd": 16.17,
+        "fwd_weight_mb": 2251.4,
+        "eff_mb_per_tok": 404.5,
+        "math_probe_pass": "2/4"
+      },
+      "loops_4": {
+        "effective_layers": 29,
+        "tps": 258.47,
+        "tpf": 6.244,
+        "ms_per_fwd": 24.16,
+        "fwd_weight_mb": 3290.0,
+        "eff_mb_per_tok": 526.9,
+        "math_probe_pass": "3/4"
+      }
+    }
+  },
+  "R3_theta_200m_full_results": {
+    "timestamp_utc": "2026-12-10T00:27:42.291754+00:00",
+    "host": "MacBook-Pro-de-Victor.local",
+    "device": "mps",
+    "torch_version": "2.15.0",
+    "theta_params": 216198784,
+    "theta_disk_gb": 2.38,
+    "lape_store_entries": 1589944,
+    "lape_load_sec": 0.27,
+    "pipeline_load_sec": 0.2,
+    "encoded_models": {
+      "photon_jev_prod": {
+        "params": 4580427,
+        "tensors": 63,
+        "windows": 10,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 0.278,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 63,
+          "exact_lape_hits": 1,
+          "zero_lape": false
+        }
+      },
+      "photon_jev_mild_noise": {
+        "params": 4580427,
+        "tensors": 63,
+        "windows": 10,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 0.183,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 63,
+          "exact_lape_hits": 1,
+          "zero_lape": false
+        }
+      },
+      "photon_jev_heavy_noise": {
+        "params": 4580427,
+        "tensors": 63,
+        "windows": 10,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 0.187,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 63,
+          "exact_lape_hits": 1,
+          "zero_lape": false
+        }
+      },
+      "photon_jev_rank1_collapse": {
+        "params": 4580427,
+        "tensors": 63,
+        "windows": 10,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 0.228,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 63,
+          "exact_lape_hits": 1,
+          "zero_lape": false
+        }
+      },
+      "photon_jev_random": {
+        "params": 4580427,
+        "tensors": 63,
+        "windows": 10,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 0.264,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 63,
+          "exact_lape_hits": 1,
+          "zero_lape": false
+        }
+      },
+      "cc_toolcall_v3_step100": {
+        "params": 1625088,
+        "tensors": 76,
+        "windows": 48,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 1.233,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 76,
+          "exact_lape_hits": 0,
+          "zero_lape": false
+        }
+      },
+      "cc_toolcall_v3_step200": {
+        "params": 1625088,
+        "tensors": 76,
+        "windows": 48,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 1.169,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 76,
+          "exact_lape_hits": 0,
+          "zero_lape": false
+        }
+      },
+      "cc_toolcall_v3_final": {
+        "params": 1625088,
+        "tensors": 76,
+        "windows": 48,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 1.144,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 76,
+          "exact_lape_hits": 0,
+          "zero_lape": false
+        }
+      },
+      "cc_toolcall_v3_rank1_collapse": {
+        "params": 1625088,
+        "tensors": 76,
+        "windows": 48,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 1.129,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 76,
+          "exact_lape_hits": 0,
+          "zero_lape": false
+        }
+      },
+      "router_code_m64": {
+        "params": 3540480,
+        "tensors": 48,
+        "windows": 7,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 0.17,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 48,
+          "exact_lape_hits": 0,
+          "zero_lape": false
+        }
+      },
+      "phrase_head_1p5b": {
+        "params": 1842945,
+        "tensors": 8,
+        "windows": 4,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 0.094,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 8,
+          "exact_lape_hits": 0,
+          "zero_lape": false
+        }
+      },
+      "phrase_head_3b": {
+        "params": 2106113,
+        "tensors": 8,
+        "windows": 5,
+        "latent_shape_per_window": [
+          2048,
+          128
+        ],
+        "encode_sec": 0.12,
+        "mps_alloc_mb": 864.8,
+        "lape": {
+          "total_float_tensors": 8,
+          "exact_lape_hits": 0,
+          "zero_lape": false
+        }
+      }
+    },
+    "similarity_and_collapse": {
+      "photon_jev_vs_variants": {
+        "photon_jev_mild_noise": {
+          "raw_weight_cosine": 0.9964,
+          "theta_full_latent_cosine": 0.9065,
+          "theta_pooled_128d_cosine": 0.9986
+        },
+        "photon_jev_heavy_noise": {
+          "raw_weight_cosine": 0.3563,
+          "theta_full_latent_cosine": 0.2141,
+          "theta_pooled_128d_cosine": 0.7109
+        },
+        "photon_jev_rank1_collapse": {
+          "raw_weight_cosine": 0.5735,
+          "theta_full_latent_cosine": 0.1727,
+          "theta_pooled_128d_cosine": -0.0376
+        },
+        "photon_jev_random": {
+          "raw_weight_cosine": 0.0,
+          "theta_full_latent_cosine": 0.0344,
+          "theta_pooled_128d_cosine": 0.9853
+        }
+      },
+      "cc_toolcall_v3_trajectory": {
+        "cc_toolcall_v3_step100__vs__cc_toolcall_v3_step200": {
+          "raw_weight_cosine": 0.9978,
+          "theta_full_latent_cosine": 0.9747,
+          "theta_pooled_128d_cosine": 1.0
+        },
+        "cc_toolcall_v3_step200__vs__cc_toolcall_v3_final": {
+          "raw_weight_cosine": 1.0001,
+          "theta_full_latent_cosine": 0.9796,
+          "theta_pooled_128d_cosine": 1.0
+        },
+        "cc_toolcall_v3_step100__vs__cc_toolcall_v3_final": {
+          "raw_weight_cosine": 0.9976,
+          "theta_full_latent_cosine": 0.9745,
+          "theta_pooled_128d_cosine": 1.0
+        },
+        "cc_toolcall_v3_final__vs__cc_toolcall_v3_rank1_collapse": {
+          "raw_weight_cosine": 0.3775,
+          "theta_full_latent_cosine": 0.7366,
+          "theta_pooled_128d_cosine": 0.9909
+        }
+      },
+      "cross_architecture_pooled_128d_cosine": {
+        "phrase_head_1p5b__vs__phrase_head_3b": 0.9393,
+        "photon_jev_prod__vs__router_code_m64": -0.3713,
+        "photon_jev_prod__vs__cc_toolcall_v3_final": -0.2131,
+        "router_code_m64__vs__cc_toolcall_v3_final": -0.0679
+      },
+      "raw_cosine_baseline_ms_for_4_pairs": 27.36
+    },
+    "reconstructions": {
+      "photon_jev_semantic_lape": {
+        "mse": 0.0008017,
+        "rmse": 0.02831,
+        "relative_l2_error": 0.4956,
+        "global_weight_cosine": 0.8689,
+        "mean_tensor_cosine": 0.7735,
+        "min_tensor_cosine": -1.0,
+        "decode_sec": 0.303
+      },
+      "photon_jev_zero_lape": {
+        "mse": 0.0008004,
+        "rmse": 0.02829,
+        "relative_l2_error": 0.4952,
+        "global_weight_cosine": 0.8695,
+        "mean_tensor_cosine": 0.7742,
+        "min_tensor_cosine": -1.0,
+        "decode_sec": 0.307
+      },
+      "photon_jev_refined_10steps": {
+        "mse": 0.0007609,
+        "rmse": 0.02758,
+        "relative_l2_error": 0.4827,
+        "global_weight_cosine": 0.8761,
+        "mean_tensor_cosine": 0.8124,
+        "min_tensor_cosine": 0.2178,
+        "refine_10_steps_sec": 17.66
+      },
+      "cc_toolcall_v3_lora": {
+        "mse": 4.42e-05,
+        "rmse": 0.00665,
+        "relative_l2_error": 0.826,
+        "global_weight_cosine": 0.637,
+        "mean_tensor_cosine": 0.4048,
+        "min_tensor_cosine": -0.0695,
+        "decode_sec": 1.432
+      },
+      "cc_toolcall_v3_lora_peft_transposed": {
+        "mse": 2.43e-05,
+        "rmse": 0.00493,
+        "relative_l2_error": 0.6125,
+        "global_weight_cosine": 0.8025,
+        "mean_tensor_cosine": 0.4706,
+        "min_tensor_cosine": -0.0425,
+        "decode_sec": 0.13,
+        "windows": 4,
+        "encode_sec": 0.09
+      }
+    },
+    "interpolation_study": {
+      "model_a": "o1_theseus.safetensors",
+      "model_b": "o1_direct_kd.safetensors",
+      "ab_raw_weight_cosine": 0.7396,
+      "ab_theta_full_latent_cosine": 0.4245,
+      "alphas": [
+        {
+          "alpha": 0.0,
+          "theta_vs_linear_weight_cosine": 0.8567,
+          "theta_vs_linear_rel_l2": 0.5161
+        },
+        {
+          "alpha": 0.25,
+          "theta_vs_linear_weight_cosine": 0.828,
+          "theta_vs_linear_rel_l2": 0.5613
+        },
+        {
+          "alpha": 0.5,
+          "theta_vs_linear_weight_cosine": 0.8131,
+          "theta_vs_linear_rel_l2": 0.5835
+        },
+        {
+          "alpha": 0.75,
+          "theta_vs_linear_weight_cosine": 0.8397,
+          "theta_vs_linear_rel_l2": 0.5438
+        },
+        {
+          "alpha": 1.0,
+          "theta_vs_linear_weight_cosine": 0.8659,
+          "theta_vs_linear_rel_l2": 0.5006
+        }
+      ]
+    },
+    "downstream_accuracy_eval": {
+      "photon_jev_roundtrip_and_collapse": {
+        "original_photon_jev": {
+          "composite": 0.9558,
+          "route_acc": 0.9376,
+          "route_f1": 0.9292,
+          "intent_acc": 0.9532,
+          "intent_f1": 0.9513,
+          "spiral_f1": 0.9859,
+          "spiral_auc": 0.9986,
+          "top_cka_vs_guide": 1.0
+        },
+        "mild_noise_sigma0.005": {
+          "composite": 0.9543,
+          "route_acc": 0.9357,
+          "route_f1": 0.9274,
+          "intent_acc": 0.9513,
+          "intent_f1": 0.9471,
+          "spiral_f1": 0.9907,
+          "spiral_auc": 0.9974,
+          "top_cka_vs_guide": 0.9907
+        },
+        "heavy_noise_sigma0.15": {
+          "composite": 0.2608,
+          "route_acc": 0.2476,
+          "route_f1": 0.2239,
+          "intent_acc": 0.1579,
+          "intent_f1": 0.1412,
+          "spiral_f1": 0.3349,
+          "spiral_auc": 0.5516,
+          "top_cka_vs_guide": 0.2004
+        },
+        "rank1_svd_collapse": {
+          "composite": 0.1975,
+          "route_acc": 0.384,
+          "route_f1": 0.1387,
+          "intent_acc": 0.4211,
+          "intent_f1": 0.1087,
+          "spiral_f1": 0.0187,
+          "spiral_auc": 0.7206,
+          "top_cka_vs_guide": 0.2734
+        },
+        "random_init": {
+          "composite": 0.1384,
+          "route_acc": 0.1598,
+          "route_f1": 0.0708,
+          "intent_acc": 0.0546,
+          "intent_f1": 0.0245,
+          "spiral_f1": 0.2508,
+          "spiral_auc": 0.4495,
+          "top_cka_vs_guide": 0.1662
+        },
+        "theta_recon_semantic_lape": {
+          "composite": 0.7857,
+          "route_acc": 0.5712,
+          "route_f1": 0.6101,
+          "intent_acc": 0.8421,
+          "intent_f1": 0.7831,
+          "spiral_f1": 0.9907,
+          "spiral_auc": 0.9964,
+          "top_cka_vs_guide": 0.8171
+        },
+        "theta_recon_zero_lape": {
+          "composite": 0.6581,
+          "route_acc": 0.2749,
+          "route_f1": 0.3035,
+          "intent_acc": 0.8012,
+          "intent_f1": 0.7274,
+          "spiral_f1": 0.986,
+          "spiral_auc": 0.9962,
+          "top_cka_vs_guide": 0.8289
+        },
+        "theta_recon_refined_10steps": {
+          "composite": 0.7477,
+          "route_acc": 0.4717,
+          "route_f1": 0.4833,
+          "intent_acc": 0.848,
+          "intent_f1": 0.801,
+          "spiral_f1": 0.9907,
+          "spiral_auc": 0.9972,
+          "top_cka_vs_guide": 0.8287
+        }
+      },
+      "o1_interpolation": {
+        "linear_weight_space": {
+          "alpha_0.00": {
+            "composite": 0.9608,
+            "route_acc": 0.9376,
+            "route_f1": 0.9281,
+            "intent_acc": 0.963,
+            "intent_f1": 0.96,
+            "spiral_f1": 1.0,
+            "spiral_auc": 1.0,
+            "top_cka_vs_guide": 0.8863
+          },
+          "alpha_0.25": {
+            "composite": 0.9677,
+            "route_acc": 0.9571,
+            "route_f1": 0.9524,
+            "intent_acc": 0.9513,
+            "intent_f1": 0.9572,
+            "spiral_f1": 0.9953,
+            "spiral_auc": 1.0,
+            "top_cka_vs_guide": 0.8588
+          },
+          "alpha_0.50": {
+            "composite": 0.9467,
+            "route_acc": 0.9454,
+            "route_f1": 0.9408,
+            "intent_acc": 0.924,
+            "intent_f1": 0.9193,
+            "spiral_f1": 0.9709,
+            "spiral_auc": 1.0,
+            "top_cka_vs_guide": 0.7497
+          },
+          "alpha_0.75": {
+            "composite": 0.9628,
+            "route_acc": 0.9532,
+            "route_f1": 0.9515,
+            "intent_acc": 0.9454,
+            "intent_f1": 0.9484,
+            "spiral_f1": 0.9856,
+            "spiral_auc": 1.0,
+            "top_cka_vs_guide": 0.7871
+          },
+          "alpha_1.00": {
+            "composite": 0.9726,
+            "route_acc": 0.9649,
+            "route_f1": 0.9609,
+            "intent_acc": 0.963,
+            "intent_f1": 0.9607,
+            "spiral_f1": 1.0,
+            "spiral_auc": 1.0,
+            "top_cka_vs_guide": 0.8856
+          }
+        },
+        "theta_latent_space": {
+          "alpha_0.00": {
+            "composite": 0.4902,
+            "route_acc": 0.1657,
+            "route_f1": 0.0819,
+            "intent_acc": 0.6199,
+            "intent_f1": 0.4676,
+            "spiral_f1": 0.9856,
+            "spiral_auc": 1.0,
+            "top_cka_vs_guide": 0.84
+          },
+          "alpha_0.25": {
+            "composite": 0.3556,
+            "route_acc": 0.1657,
+            "route_f1": 0.0893,
+            "intent_acc": 0.4795,
+            "intent_f1": 0.2454,
+            "spiral_f1": 0.6053,
+            "spiral_auc": 0.9842,
+            "top_cka_vs_guide": 0.6976
+          },
+          "alpha_0.50": {
+            "composite": 0.438,
+            "route_acc": 0.3879,
+            "route_f1": 0.3168,
+            "intent_acc": 0.4854,
+            "intent_f1": 0.2483,
+            "spiral_f1": 0.6282,
+            "spiral_auc": 0.9731,
+            "top_cka_vs_guide": 0.5525
+          },
+          "alpha_0.75": {
+            "composite": 0.504,
+            "route_acc": 0.308,
+            "route_f1": 0.2434,
+            "intent_acc": 0.5926,
+            "intent_f1": 0.3851,
+            "spiral_f1": 0.8958,
+            "spiral_auc": 0.998,
+            "top_cka_vs_guide": 0.6457
+          },
+          "alpha_1.00": {
+            "composite": 0.5188,
+            "route_acc": 0.2437,
+            "route_f1": 0.1662,
+            "intent_acc": 0.692,
+            "intent_f1": 0.4649,
+            "spiral_f1": 0.986,
+            "spiral_auc": 0.9999,
+            "top_cka_vs_guide": 0.8118
+          }
+        }
+      }
+    }
+  }
+}

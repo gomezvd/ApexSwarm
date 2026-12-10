@@ -1025,6 +1025,14 @@ def should_use_component_swarm(prompt: str, kind: str) -> bool:
         for m in _METHOD_SPEC_RE.finditer(clean)
         if m.group(1) not in {"__init__", "__repr__", "__str__", "__eq__"}
     }
+    try:
+        from inkling_lab import sim_verify as _sim_verify
+        _bypass, _ = _sim_verify.should_bypass_component_swarm(clean, classes=tuple(sorted(class_names)))
+        if _bypass:
+            return False
+    except Exception:
+        pass
+
     lowered = clean.lower()
     subsystem_hits = sum(1 for term in _SUBSYSTEM_ROLE_TERMS if term in lowered)
 

@@ -559,6 +559,8 @@ async def call_vision_critic(
     profile: str,
     question: str = "",
     deterministic_defects: list[dict[str, Any]] | None = None,
+    foveated_crops: list[dict[str, Any]] | None = None,
+    foveated_meta: dict[str, Any] | None = None,
     usage_acc: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Invoke the Vision-capable model on a single frame or 2x2 Contact Sheet and return structured JSON defects."""
@@ -584,12 +586,38 @@ async def call_vision_critic(
         '"defects": [{"severity": "P0_CRASH|P1_GAMEPLAY|P2_VISUAL|P3_POLISH", "category": "<slug>", '
         '"description": "<concrete defect in Spanish with exact coordinates/region if visible>", "location_hint": "<e.g. player sprite / HUD top / maze corridor>"}]}.'
     )
+    fov_txt = ""
+    valid_crops = [c for c in (foveated_crops or []) if isinstance(c, dict) and c.get("image_b64")][:2]
+    if valid_crops:
+        crop_lines = [
+            "\nFoveated Visual QA Pyramid: Image 1 is the compact Level-0 Coarse 2x2 Contact Sheet; "
+            f"attached Images 2..{len(valid_crops) + 1} are native-resolution Level-1 Foveal Zoom crops on deterministically flagged regions:"
+        ]
+        for c_idx, c in enumerate(valid_crops, start=2):
+            bb = c.get("bbox_norm") or [0, 0, 1, 1]
+            crop_lines.append(
+                f"- Image {c_idx} [{c.get('crop_id', 'Z' + str(c_idx - 1))}] View {int(c.get('view_index', 0)) + 1} "
+                f"({c.get('view_label', '')}) bbox={[round(float(v), 2) for v in bb[:4]]} "
+                f"type={c.get('defect_type', 'defect')} score={c.get('score', 0)}: {str(c.get('reason', ''))[:140]}"
+            )
+        fov_txt = "\n".join(crop_lines)
+    elif isinstance(foveated_meta, dict) and foveated_meta:
+        fov_txt = "\nFoveated Visual QA: Level-0 compact 2x2 sheet (0 localized high-severity crops flagged)."
+
     user_text = (
         f"App profile: {profile}\n"
         f"User request / task:\n{(prompt or 'Interactive HTML5 app / game')[:1800]}"
-        f"{q_txt}{det_txt}\n\n"
+        f"{q_txt}{det_txt}{fov_txt}\n\n"
         "Inspect the screenshot carefully and return ONLY the JSON object:"
     )
+    user_content: list[dict[str, Any]] = [
+        {"type": "text", "text": user_text},
+        {"type": "image_url", "image_url": {"url": img_url}},
+    ]
+    for c in valid_crops:
+        cb64 = str(c["image_b64"])
+        c_url = cb64 if cb64.startswith("data:image/") else f"data:image/jpeg;base64,{cb64}"
+        user_content.append({"type": "image_url", "image_url": {"url": c_url}})
 
     try:
         resp = await vision_chat(
@@ -598,10 +626,7 @@ async def call_vision_critic(
                     {"role": "system", "content": sys_prompt},
                     {
                         "role": "user",
-                        "content": [
-                            {"type": "text", "text": user_text},
-                            {"type": "image_url", "image_url": {"url": img_url}},
-                        ],
+                        "content": user_content,
                     },
                 ],
                 "max_tokens": 900,
@@ -757,7 +782,13 @@ async def run_review_session(
             or (norm_mode == "auto_fix" and initial_smoke["p0_p1_count"] == 0)
         )
         if should_run_vision:
-            await emit("critic", "Auditando contact sheet 2×2 con Vision Critic...")
+            fov_init_crops = initial_smoke.get("foveated_crops_b64")
+            fov_init_meta = initial_smoke.get("foveated_qa")
+            if isinstance(fov_init_meta, dict):
+                n_fc = len(fov_init_crops or [])
+                await emit("critic", f"Auditando pirámide foveada 2×2 + {n_fc} zoom(s) HD con Vision Critic...")
+            else:
+                await emit("critic", "Auditando contact sheet 2×2 con Vision Critic...")
             critic_q = instruction if norm_mode == "user_edit" else ""
             initial_critic = await call_vision_critic(
                 vision_chat,
@@ -766,6 +797,8 @@ async def run_review_session(
                 profile=resolved_profile,
                 question=critic_q,
                 deterministic_defects=initial_defects,
+                foveated_crops=fov_init_crops,
+                foveated_meta=fov_init_meta,
                 usage_acc=usage,
             )
             if initial_critic.get("available"):
@@ -995,7 +1028,7 @@ async def run_review_session(
                     await emit("tool_call", f"🧪 qa_run_smoke_matrix({prof})")
                     sm = await lab.run_smoke_matrix(ws.code, profile=prof, csp_mode=csp_mode)
                     # Strip huge base64 before putting in tool message
-                    sm_compact = {k: v for k, v in sm.items() if k != "contact_sheet_b64"}
+                    sm_compact = {k: v for k, v in sm.items() if k not in ("contact_sheet_b64", "foveated_crops_b64")}
                     result_obj = sm_compact
                     cand_tuple = _score_health_tuple(sm, None)
                     if cand_tuple >= best_tuple and ws.code != best_code:
@@ -1018,6 +1051,8 @@ async def run_review_session(
                             profile=resolved_profile,
                             question=instruction if norm_mode == "user_edit" else "",
                             deterministic_defects=final_sm.get("defects") or [],
+                            foveated_crops=final_sm.get("foveated_crops_b64"),
+                            foveated_meta=final_sm.get("foveated_qa"),
                             usage_acc=usage,
                         )
                     cand_tuple = _score_health_tuple(final_sm, final_vc if final_vc.get("available") else None)
@@ -1081,6 +1116,8 @@ async def run_review_session(
                     profile=resolved_profile,
                     question=instruction if norm_mode == "user_edit" else "",
                     deterministic_defects=end_sm.get("defects") or [],
+                    foveated_crops=end_sm.get("foveated_crops_b64"),
+                    foveated_meta=end_sm.get("foveated_qa"),
                     usage_acc=usage,
                 )
                 if end_vc.get("available"):

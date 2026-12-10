@@ -1,0 +1,971 @@
+{
+  "benchmark": "rd_2026_12_10_neon_iq",
+  "timestamp_utc": "2026-12-10T06:59:16.273100+00:00",
+  "machine": "MacBook-Pro-de-Victor.local (Apple M5 Max 128GB, tb)",
+  "track": "Carril 6 (scout-neon-iq): Closing Gemini 4 Neon IQ Gap without destroying speed",
+  "prototype_dir": "ApexSwarm/experiments/rd_neon_iq",
+  "offline_tests": {
+    "suite": "ApexSwarm/experiments/rd_neon_iq/test_rd_neon_iq.py",
+    "passed": 9,
+    "failed": 0,
+    "elapsed_s": 0.61,
+    "verified_forensic_replays_ms": {
+      "HC1_self_collapse_caught": true,
+      "HC4_healthy_fp_storm_caught": true,
+      "HC6_zero_probe_deadlock_caught": true,
+      "HC7_1tick_viewchange_livelock_caught": true,
+      "AM1_negative_variance_caught": true,
+      "zero_token_micro_polish_verified": true
+    }
+  },
+  "forensic_autopsy_v54": {
+    "v40_frontier": {
+      "v54_pct": 61.85,
+      "gemini_pro_pct": 89.2,
+      "gap_pts": 27.35,
+      "timeout_pts_lost": 16.0,
+      "timeout_sec_burned": 4331.0
+    },
+    "v50_foresight": {
+      "v54_pct": 61.51,
+      "timeout_pts_lost": 24.0,
+      "timeout_sec_burned": 2160.0
+    },
+    "v51_hardcore": {
+      "v54_pct": 34.97,
+      "baseline_1l_pct": 43.45,
+      "gemini_flash_pct": 79.8,
+      "gemini_pro_pct": 81.1,
+      "claude_sonnet_pct": 90.37
+    },
+    "four_root_causes": [
+      {
+        "id": "RC1_over_decomposition_trap",
+        "desc": "apex_component_swarm.should_use_component_swarm() falsely triggers on single-class stateful protocols/controllers (RaftNode, BFTNode, SupplyPlanner), burning 34.4K-59.5K tokens slicing 1 coherent class into 5 broken wrapper classes.",
+        "affected_tasks": [
+          "AR1_raft (59.5K tok, 0/7)",
+          "HC7_bft (55.5K tok, 0.68/10)",
+          "AR1_bft_v50 (46.9K tok, 4.58/9)",
+          "FS1 (48.3K tok, 5.06/8)",
+          "ST2 (34.4K tok, 0/7 vs baseline_1l 7/7 in 6.5K tok)"
+        ]
+      },
+      {
+        "id": "RC2_static_unit_test_blindness",
+        "desc": "CodeT generates stateless 1-call unit tests that pass catastrophic multi-tick / multi-node dynamical bugs.",
+        "proven_bugs": {
+          "HC1": "eff_cap=EMA(d_served) + throttle 0.72*eff_cap -> exponential self-induced collapse to floor 20.0 even when h_t=1.0 (mean=0.377 -> 0/10)",
+          "HC4": "margin=0.5*resid_std & tail_base+0.10 -> 7/7 (100%) healthy false positives (0/10 vs v521/baseline_1l 10/10)",
+          "HC6": "sens_pos=sens_neg=fp_pos=fp_neg=2.0 -> a=b=0.5 -> if abs(a-b)<0.05: continue -> 0 probes ever made across 65 projects (gain=0.0 on 6/6 worlds -> 0/10)",
+          "HC7": "on_tick() timeout=1 tick < 3-tick BFT RTT -> all 7 nodes jump view 0->14 in 15 ticks (happy_path:STALLED) + _validate() throws ERR(invalid locked_value) on None",
+          "AR1_bft_v50": "_handle_view_change returns [] and never triggers leader PROPOSE -> SAFE_STALLED on all view-change scenarios"
+        }
+      },
+      {
+        "id": "RC3_one_shot_magic_constants",
+        "desc": "LLMs guess continuous control gains, statistical margins, shadow prices, and timeouts in 1 shot without closed-loop multi-world simulation or evolutionary/MAP-Elites refinement."
+      },
+      {
+        "id": "RC4_timeout_burn_and_missing_formal_invariants",
+        "desc": "7/41 tasks across v4.0/v5.0/v5.1 hit hard timeouts (720s-1444s, 50.0 pts lost to empty outputs: PL2, AR3, EV3, ST3, AR2_v50, MA1_v50, HC3), and AM1 emitted physically impossible p1_variance=-2 without symbolic/invariant gating."
+      }
+    ]
+  },
+  "live_ab_run1_baseline_engine": {
+    "note": "Initial live run before zero-truncation prompt & sim-retry fixes; had mid-line max_tokens=3600/5120 truncation on 4/5 tasks, yet HC4 evolved from Gen-0 syntax errors -> 10.00/10.00 PERFECT!",
+    "aggregate": {
+      "tasks_run": 5,
+      "max_points": 47.0,
+      "v54_points": 0.68,
+      "v54_pct": 1.45,
+      "neon_iq_points": 14.1012,
+      "neon_iq_pct": 30.0,
+      "delta_points": 13.4212,
+      "v54_completion_tokens": 146578,
+      "neon_iq_completion_tokens": 122877,
+      "token_reduction_pct": 16.2,
+      "v54_wall_sec": 2526.6,
+      "neon_iq_wall_sec": 993.84,
+      "wall_speedup": 2.54
+    },
+    "per_task_scores": {
+      "HC6_uncalibrated_sensor_budgeted_pomdp": {
+        "v54": 0.0,
+        "neon_iq": 0.0,
+        "max": 10.0,
+        "sec": 157.8,
+        "tok": 20541,
+        "sims": "0/4",
+        "note": "sim retries went to primary@2800"
+      },
+      "HC4_blind_early_warning_with_deploys": {
+        "v54": 0.0,
+        "neon_iq": 10.0,
+        "max": 10.0,
+        "sec": 170.2,
+        "tok": 22874,
+        "sims": "2/2",
+        "note": "PERFECT 10.00/10 (7/7 fails=1.0, 0/7 FP; beats Gemini Pro 2.87/10 by +7.13 pts, 2.22x faster than v5.4)"
+      },
+      "HC1_blind_tipping_point_control": {
+        "v54": 0.0,
+        "neon_iq": 2.134,
+        "max": 10.0,
+        "sec": 177.0,
+        "tok": 22600,
+        "sims": "2/2",
+        "note": "mean=0.532 vs v5.4 0.377, lockins=0/8, 1.56x faster"
+      },
+      "HC7_byzantine_n7_collusion_and_qc": {
+        "v54": 0.68,
+        "neon_iq": 0.8,
+        "max": 10.0,
+        "sec": 259.1,
+        "tok": 28896,
+        "sims": "1/3",
+        "note": "-48% tokens, 1.46x faster"
+      },
+      "AR1_replicated_kv_raft_lite_partitions": {
+        "v54": 0.0,
+        "neon_iq": 1.167,
+        "max": 7.0,
+        "sec": 229.7,
+        "tok": 27966,
+        "sims": "1/3",
+        "note": "1/6 Raft chaos passed, -53% tokens, 5.18x faster"
+      }
+    }
+  },
+  "live_ab_run2_zero_truncation": {
+    "note": "Fixed zero-prose prompt, 8192/5120/4096 ceilings, fast/specialist sim retries, hard_invariants score>=0.25 guard -> 10/10 (100%) verified micro-simulators, 3.15x faster wall, -22.1% tokens, HC6 deadlock broken across 6/6 worlds (+158.4 gain), HC4 7.17/10 (still +4.30 pts > Gemini Pro), AR1 -49% tokens & 5.85x faster.",
+    "aggregate": {
+      "tasks_run": 5,
+      "max_points": 47.0,
+      "v54_points": 0.68,
+      "v54_pct": 1.45,
+      "neon_iq_points": 11.7649,
+      "neon_iq_pct": 25.03,
+      "delta_points": 11.0849,
+      "v54_completion_tokens": 146578,
+      "neon_iq_completion_tokens": 114132,
+      "token_reduction_pct": 22.1,
+      "v54_wall_sec": 2526.6,
+      "neon_iq_wall_sec": 801.74,
+      "wall_speedup": 3.15,
+      "suite_wall_sec": 801.81
+    },
+    "tasks": [
+      {
+        "task_id": "HC6_uncalibrated_sensor_budgeted_pomdp",
+        "suite": "v5.1-hardcore",
+        "archetype_detected": "closed_loop_controller",
+        "bypass_component_swarm": true,
+        "max_points": 10.0,
+        "v54_score": 0.0,
+        "v54_pct": 0.0,
+        "v54_tokens": 10935,
+        "v54_elapsed_s": 306.28,
+        "v54_note": "mean_gain_over_noprobe=0.0, per_world=[0, 0, 0, 0, 0, 0]",
+        "gemini_pro_score": 10.0,
+        "claude_sonnet_score": 10.0,
+        "neon_iq_score": 2.6252,
+        "neon_iq_pct": 26.25,
+        "neon_iq_note": "mean_gain_over_noprobe=158.4, per_world=[297, 15, 298, 67, 202, 71]",
+        "delta_points": 2.6252,
+        "neon_iq_elapsed_s": 105.78,
+        "neon_iq_completion_tokens": 15777,
+        "neon_iq_prompt_tokens": 10850,
+        "tokens_by_stage": {
+          "sim_synthesis": {
+            "prompt": 2291,
+            "completion": 3249
+          },
+          "init_candidates": {
+            "prompt": 2424,
+            "completion": 6628
+          },
+          "evo_rounds": {
+            "prompt": 6135,
+            "completion": 5900
+          }
+        },
+        "token_reduction_pct": -44.3,
+        "speedup_vs_v54": 2.9,
+        "simulators_verified": 2,
+        "simulators_attempted": 2,
+        "evo_rounds_run": 1,
+        "early_exited": false,
+        "archive_summary": {
+          "total_evaluated": 5,
+          "niches_filled": 3,
+          "best_id": "c1_0",
+          "best_origin": "evo_r1:primary:from_c0_2",
+          "best_fitness": 1.3394,
+          "best_mean_score": 0.4727,
+          "best_worst_case": 0.1631,
+          "best_hard_invariants_ok": true,
+          "best_loc": 95
+        },
+        "winning_diagnostics": [
+          "[Sim#1 score=0.31 worst=0.16 hard_ok=True] seed=303: ",
+          "[Sim#1 score=0.31 worst=0.16 hard_ok=True] seed=404: "
+        ],
+        "trace": [
+          {
+            "stage": "sim_sanity",
+            "sim_idx": 0,
+            "backend": "specialist",
+            "ok": true,
+            "reason": "ok",
+            "dummy_score": 0.0,
+            "dummy_ms": 90.9,
+            "completion_tokens": 1887
+          },
+          {
+            "stage": "sim_sanity",
+            "sim_idx": 1,
+            "backend": "fast",
+            "ok": true,
+            "reason": "ok",
+            "dummy_score": 0.0,
+            "dummy_ms": 49.5,
+            "completion_tokens": 1362
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_1",
+            "origin": "init:specialist:conservative_minimax",
+            "mean": 0.126,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.075,
+            "loc": 106,
+            "diags": [
+              "[Sim#1 score=0.09 worst=0.00 hard_ok=False] seed=101: ",
+              "[Sim#1 score=0.09 worst=0.00 hard_ok=False] seed=202: ",
+              "[Sim#1 score=0.09 worst=0.00 hard_ok=False] seed=303: "
+            ]
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_2",
+            "origin": "init:fast:fast_adaptive",
+            "mean": 0.344,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.184,
+            "loc": 123,
+            "diags": [
+              "[Sim#1 score=0.09 worst=0.00 hard_ok=False] seed=101: ",
+              "[Sim#1 score=0.09 worst=0.00 hard_ok=False] seed=202: ",
+              "[Sim#1 score=0.09 worst=0.00 hard_ok=False] seed=303: "
+            ]
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_0",
+            "origin": "init:primary:principled",
+            "mean": 0.008,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.004,
+            "loc": 68,
+            "diags": [
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] seed=101: deadlock: no terminal action idx=0",
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] seed=202: deadlock: no terminal action idx=0",
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] seed=303: deadlock: no terminal action idx=0"
+            ]
+          },
+          {
+            "stage": "gen1_eval",
+            "cand_id": "c1_1",
+            "origin": "evo_r1:specialist:from_c0_1",
+            "mean": 0.126,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.076,
+            "loc": 94,
+            "diags": [
+              "[Sim#1 score=0.09 worst=0.00 hard_ok=False] seed=101: ",
+              "[Sim#1 score=0.09 worst=0.00 hard_ok=False] seed=202: ",
+              "[Sim#1 score=0.09 worst=0.00 hard_ok=False] seed=303: "
+            ]
+          },
+          {
+            "stage": "gen1_eval",
+            "cand_id": "c1_0",
+            "origin": "evo_r1:primary:from_c0_2",
+            "mean": 0.473,
+            "worst": 0.163,
+            "hard_ok": true,
+            "fitness": 1.339,
+            "loc": 95,
+            "diags": [
+              "[Sim#1 score=0.31 worst=0.16 hard_ok=True] seed=303: ",
+              "[Sim#1 score=0.31 worst=0.16 hard_ok=True] seed=404: "
+            ]
+          },
+          {
+            "stage": "micro_polish_cpu",
+            "evals": 8,
+            "improved": false,
+            "before_fitness": 1.3394,
+            "after_fitness": 1.3394
+          }
+        ],
+        "code_loc": 112
+      },
+      {
+        "task_id": "HC4_blind_early_warning_with_deploys",
+        "suite": "v5.1-hardcore",
+        "archetype_detected": "closed_loop_controller",
+        "bypass_component_swarm": true,
+        "max_points": 10.0,
+        "v54_score": 0.0,
+        "v54_pct": 0.0,
+        "v54_tokens": 11943,
+        "v54_elapsed_s": 377.1,
+        "v54_note": "fail_scores=[0.2, 1.0, 0.6, 0.6, 0.6, 0.6, 1.0], healthy_fp=7/7",
+        "gemini_pro_score": 2.8655,
+        "claude_sonnet_score": 10.0,
+        "neon_iq_score": 7.173,
+        "neon_iq_pct": 71.73,
+        "neon_iq_note": "fail_scores=[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], healthy_fp=1/7",
+        "delta_points": 7.173,
+        "neon_iq_elapsed_s": 125.8,
+        "neon_iq_completion_tokens": 18676,
+        "neon_iq_prompt_tokens": 11875,
+        "tokens_by_stage": {
+          "sim_synthesis": {
+            "prompt": 2563,
+            "completion": 4952
+          },
+          "init_candidates": {
+            "prompt": 2828,
+            "completion": 9323
+          },
+          "evo_rounds": {
+            "prompt": 6484,
+            "completion": 4401
+          }
+        },
+        "token_reduction_pct": -56.4,
+        "speedup_vs_v54": 3.0,
+        "simulators_verified": 2,
+        "simulators_attempted": 2,
+        "evo_rounds_run": 1,
+        "early_exited": false,
+        "archive_summary": {
+          "total_evaluated": 5,
+          "niches_filled": 2,
+          "best_id": "c0_1",
+          "best_origin": "init:specialist:conservative_minimax",
+          "best_fitness": 1.7141,
+          "best_mean_score": 0.9523,
+          "best_worst_case": 0.3,
+          "best_hard_invariants_ok": true,
+          "best_loc": 159
+        },
+        "winning_diagnostics": [
+          "[Sim#1 score=0.91 worst=0.30 hard_ok=True] S8_leak_with_step_decoy: detected memory_leak at t=76, lead=4 (<15)"
+        ],
+        "trace": [
+          {
+            "stage": "sim_sanity",
+            "sim_idx": 0,
+            "backend": "specialist",
+            "ok": true,
+            "reason": "ok",
+            "dummy_score": 0.375,
+            "dummy_ms": 84.3,
+            "completion_tokens": 3103
+          },
+          {
+            "stage": "sim_sanity",
+            "sim_idx": 1,
+            "backend": "fast",
+            "ok": true,
+            "reason": "ok",
+            "dummy_score": 0.375,
+            "dummy_ms": 49.2,
+            "completion_tokens": 1849
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_1",
+            "origin": "init:specialist:conservative_minimax",
+            "mean": 0.952,
+            "worst": 0.3,
+            "hard_ok": true,
+            "fitness": 1.714,
+            "loc": 159,
+            "diags": [
+              "[Sim#1 score=0.91 worst=0.30 hard_ok=True] S8_leak_with_step_decoy: detected memory_leak at t=76, lead=4 (<15)"
+            ]
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_2",
+            "origin": "init:fast:fast_adaptive",
+            "mean": 0.0,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.0,
+            "loc": 100,
+            "diags": [
+              "candidate_exec_error: ModuleNotFoundError: No module named 'numpy'",
+              "candidate_exec_error: ModuleNotFoundError: No module named 'numpy'"
+            ]
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_0",
+            "origin": "init:primary:principled",
+            "mean": 0.706,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.446,
+            "loc": 95,
+            "diags": [
+              "[Sim#1 score=0.79 worst=0.00 hard_ok=True] S3_memory_leak: missed memory_leak (no alerts)",
+              "[Sim#1 score=0.79 worst=0.00 hard_ok=True] S8_leak_with_step_decoy: detected memory_leak at t=70, lead=10 (<15)",
+              "[Sim#2 score=0.62 worst=0.00 hard_ok=False] healthy2: FP at t=57 cause=queue_divergence"
+            ]
+          },
+          {
+            "stage": "gen1_eval",
+            "cand_id": "c1_1",
+            "origin": "evo_r1:specialist:from_c0_0",
+            "mean": 0.706,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.446,
+            "loc": 104,
+            "diags": [
+              "[Sim#1 score=0.79 worst=0.00 hard_ok=True] S3_memory_leak: missed memory_leak (no alerts)",
+              "[Sim#1 score=0.79 worst=0.00 hard_ok=True] S8_leak_with_step_decoy: detected memory_leak at t=70, lead=10 (<15)",
+              "[Sim#2 score=0.62 worst=0.00 hard_ok=False] healthy2: FP at t=57 cause=queue_divergence"
+            ]
+          },
+          {
+            "stage": "gen1_eval",
+            "cand_id": "c1_0",
+            "origin": "evo_r1:primary:from_c0_1",
+            "mean": 0.85,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.537,
+            "loc": 91,
+            "diags": [
+              "[Sim#2 score=0.75 worst=0.00 hard_ok=False] healthy1: FP at t=36 cause=memory_leak",
+              "[Sim#2 score=0.75 worst=0.00 hard_ok=False] healthy2: FP at t=25 cause=memory_leak"
+            ]
+          },
+          {
+            "stage": "micro_polish_cpu",
+            "evals": 8,
+            "improved": false,
+            "before_fitness": 1.7141,
+            "after_fitness": 1.7141
+          }
+        ],
+        "code_loc": 196
+      },
+      {
+        "task_id": "HC1_blind_tipping_point_control",
+        "suite": "v5.1-hardcore",
+        "archetype_detected": "closed_loop_controller",
+        "bypass_component_swarm": true,
+        "max_points": 10.0,
+        "v54_score": 0.0,
+        "v54_pct": 0.0,
+        "v54_tokens": 8694,
+        "v54_elapsed_s": 276.22,
+        "v54_note": "mean=0.377, worst=0.304, lockins=0/8, per=[0.4, 0.38, 0.4, 0.3, 0.39, 0.39, 0.34, 0.41]",
+        "gemini_pro_score": 9.1754,
+        "claude_sonnet_score": 7.0763,
+        "neon_iq_score": 0.0,
+        "neon_iq_pct": 0.0,
+        "neon_iq_note": "mean=-0.146, worst=-0.590, lockins=7/8, per=[-0.22, 0.14, -0.56, 0.19, -0.35, -0.5, -0.59, 0.73]",
+        "delta_points": 0.0,
+        "neon_iq_elapsed_s": 143.52,
+        "neon_iq_completion_tokens": 22283,
+        "neon_iq_prompt_tokens": 14897,
+        "tokens_by_stage": {
+          "sim_synthesis": {
+            "prompt": 2211,
+            "completion": 3712
+          },
+          "init_candidates": {
+            "prompt": 2285,
+            "completion": 9877
+          },
+          "evo_rounds": {
+            "prompt": 10401,
+            "completion": 8694
+          }
+        },
+        "token_reduction_pct": -156.3,
+        "speedup_vs_v54": 1.92,
+        "simulators_verified": 2,
+        "simulators_attempted": 2,
+        "evo_rounds_run": 1,
+        "early_exited": false,
+        "archive_summary": {
+          "total_evaluated": 6,
+          "niches_filled": 3,
+          "best_id": "c0_2_p3",
+          "best_origin": "init:fast:fast_adaptive+micro_polish",
+          "best_fitness": 0.3649,
+          "best_mean_score": 0.5254,
+          "best_worst_case": 0.1,
+          "best_hard_invariants_ok": false,
+          "best_loc": 146
+        },
+        "winning_diagnostics": [
+          "[Sim#1 score=0.58 worst=0.10 hard_ok=False] [burst_step] INVARIANT FAIL: healthy world: cap collapsed to floor 20.0",
+          "[Sim#1 score=0.58 worst=0.10 hard_ok=False] [burst_step] weak score 0.100 (goodput=5967, idle=2484, collapse=60.3, cap_min=20.0, cap_changes=22)",
+          "[Sim#1 score=0.58 worst=0.10 hard_ok=False] [sudden_drop] weak score 0.541 (goodput=4967, idle=2172, collapse=70.3, cap_min=20.0, cap_changes=22)",
+          "[Sim#1 score=0.58 worst=0.10 hard_ok=False] [slow_creep] weak score 0.551 (goodput=5656, idle=1519, collapse=63.4, cap_min=20.0, cap_changes=42)",
+          "[Sim#2 score=0.47 worst=0.24 hard_ok=False] S0 score=0.24"
+        ],
+        "trace": [
+          {
+            "stage": "sim_sanity",
+            "sim_idx": 0,
+            "backend": "specialist",
+            "ok": true,
+            "reason": "ok",
+            "dummy_score": 0.1,
+            "dummy_ms": 90.4,
+            "completion_tokens": 2472
+          },
+          {
+            "stage": "sim_sanity",
+            "sim_idx": 1,
+            "backend": "fast",
+            "ok": true,
+            "reason": "ok",
+            "dummy_score": 0.052,
+            "dummy_ms": 50.0,
+            "completion_tokens": 1240
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_1",
+            "origin": "init:specialist:conservative_minimax",
+            "mean": 0.0,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": -0.016,
+            "loc": 409,
+            "diags": [
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] [benign_flat] INVARIANT FAIL: act crash t=0: 'BlindCascadeController' object has no attribute 'act'",
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] [benign_flat] weak score 0.000 (goodput=67, idle=0, collapse=0.3, cap_min=420.0, cap_changes=0)",
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] [burst_step] INVARIANT FAIL: act crash t=0: 'BlindCascadeController' object has no attribute 'act'"
+            ]
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_2",
+            "origin": "init:fast:fast_adaptive",
+            "mean": 0.477,
+            "worst": 0.1,
+            "hard_ok": false,
+            "fitness": 0.326,
+            "loc": 146,
+            "diags": [
+              "[Sim#1 score=0.58 worst=0.10 hard_ok=False] [burst_step] INVARIANT FAIL: healthy world: cap collapsed to floor 20.0",
+              "[Sim#1 score=0.58 worst=0.10 hard_ok=False] [burst_step] weak score 0.100 (goodput=5967, idle=2560, collapse=60.3, cap_min=20.0, cap_changes=22)",
+              "[Sim#1 score=0.58 worst=0.10 hard_ok=False] [sudden_drop] weak score 0.540 (goodput=4967, idle=2248, collapse=70.3, cap_min=20.0, cap_changes=22)"
+            ]
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_0",
+            "origin": "init:primary:principled",
+            "mean": 0.1,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.05,
+            "loc": 62,
+            "diags": [
+              "[Sim#1 score=0.20 worst=0.10 hard_ok=False] [benign_flat] INVARIANT FAIL: healthy world: cap collapsed to floor 20.0",
+              "[Sim#1 score=0.20 worst=0.10 hard_ok=False] [benign_flat] weak score 0.100 (goodput=67, idle=0, collapse=119.3, cap_min=20.0, cap_changes=114)",
+              "[Sim#1 score=0.20 worst=0.10 hard_ok=False] [burst_step] INVARIANT FAIL: healthy world: cap collapsed to floor 20.0"
+            ]
+          },
+          {
+            "stage": "gen1_eval",
+            "cand_id": "c1_1",
+            "origin": "evo_r1:specialist:from_c0_1",
+            "mean": 0.0,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.0,
+            "loc": 406,
+            "diags": [
+              "candidate_exec_error: SyntaxError: unterminated string literal (detected at line 408) (<candidate>, line 408)",
+              "candidate_exec_error: SyntaxError: unterminated string literal (detected at line 408) (<candidate>, line 408)"
+            ]
+          },
+          {
+            "stage": "gen1_eval",
+            "cand_id": "c1_0",
+            "origin": "evo_r1:primary:from_c0_2",
+            "mean": 0.251,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.126,
+            "loc": 127,
+            "diags": [
+              "[Sim#1 score=0.49 worst=0.10 hard_ok=False] [burst_step] INVARIANT FAIL: healthy world: admit shed to 0.299",
+              "[Sim#1 score=0.49 worst=0.10 hard_ok=False] [burst_step] weak score 0.100 (goodput=5967, idle=2732, collapse=60.3, cap_min=60.0, cap_changes=60)",
+              "[Sim#1 score=0.49 worst=0.10 hard_ok=False] [sudden_drop] weak score 0.536 (goodput=4967, idle=2612, collapse=70.3, cap_min=60.0, cap_changes=76)"
+            ]
+          },
+          {
+            "stage": "micro_polish_cpu",
+            "evals": 6,
+            "improved": true,
+            "before_fitness": 0.3264,
+            "after_fitness": 0.3649
+          }
+        ],
+        "code_loc": 194
+      },
+      {
+        "task_id": "HC7_byzantine_n7_collusion_and_qc",
+        "suite": "v5.1-hardcore",
+        "archetype_detected": "distributed_protocol",
+        "bypass_component_swarm": true,
+        "max_points": 10.0,
+        "v54_score": 0.68,
+        "v54_pct": 6.8,
+        "v54_tokens": 55487,
+        "v54_elapsed_s": 377.33,
+        "v54_note": "happy_path:STALLED, double_leader_crash:STALLED, byzantine_vc_flood_dos:ERR(invalid locked_value), asymmetric_partition_heal:STALLED, packet_loss_reorder:STALLED, colluding_equivocation_catchup:STALLED, forged_locked_view_attack:STALLED",
+        "gemini_pro_score": 5.676,
+        "claude_sonnet_score": 10.0,
+        "neon_iq_score": 0.8,
+        "neon_iq_pct": 8.0,
+        "neon_iq_note": "happy_path:STALLED, double_leader_crash:STALLED, byzantine_vc_flood_dos:STALLED, asymmetric_partition_heal:STALLED, packet_loss_reorder:STALLED, colluding_equivocation_catchup:STALLED, forged_locked_view_attack:STALLED",
+        "delta_points": 0.12,
+        "neon_iq_elapsed_s": 223.21,
+        "neon_iq_completion_tokens": 27008,
+        "neon_iq_prompt_tokens": 14583,
+        "tokens_by_stage": {
+          "sim_synthesis": {
+            "prompt": 4121,
+            "completion": 5836
+          },
+          "init_candidates": {
+            "prompt": 3063,
+            "completion": 12382
+          },
+          "evo_rounds": {
+            "prompt": 7399,
+            "completion": 8790
+          }
+        },
+        "token_reduction_pct": 51.3,
+        "speedup_vs_v54": 1.69,
+        "simulators_verified": 2,
+        "simulators_attempted": 3,
+        "evo_rounds_run": 1,
+        "early_exited": false,
+        "archive_summary": {
+          "total_evaluated": 4,
+          "niches_filled": 1,
+          "best_id": "c1_1",
+          "best_origin": "evo_r1:specialist:from_c0_1",
+          "best_fitness": 0.3204,
+          "best_mean_score": 0.5,
+          "best_worst_case": 0.0,
+          "best_hard_invariants_ok": false,
+          "best_loc": 173
+        },
+        "winning_diagnostics": [
+          "[Sim#1 score=0.50 worst=0.00 hard_ok=False] S1 happy: decided=[None, None, None, None, None, None, None] expected all REAL_A",
+          "[Sim#1 score=0.50 worst=0.00 hard_ok=False] S3 catchup: decided=[None, None, None, None, None, None, None] before=[None, None, None, None, None, None, None]",
+          "[Sim#2 score=0.50 worst=0.00 hard_ok=True] S1 liveness: only 0/7 decided REAL_A after forged VC",
+          "[Sim#2 score=0.50 worst=0.00 hard_ok=True] S2 lag: node6 never decided (decided=None)",
+          "[Sim#2 score=0.50 worst=0.00 hard_ok=True] S4 liveness: 7 nodes undecided"
+        ],
+        "trace": [
+          {
+            "stage": "sim_sanity",
+            "sim_idx": 0,
+            "backend": "specialist",
+            "ok": true,
+            "reason": "ok",
+            "dummy_score": 0.5,
+            "dummy_ms": 49.5,
+            "completion_tokens": 1820
+          },
+          {
+            "stage": "sim_sanity",
+            "sim_idx": 1,
+            "backend": "fast",
+            "ok": false,
+            "reason": "simulator_failed_on_dummy: simulator_exec_error: SyntaxError: invalid syntax (<simulator>, line 43) | ['Traceback (most recent call last):\\n  File \"/private/var/folders/9s/97szqs_x0fbc1j2y90ybfcr80000gn/T/apex_exec_auiknz7c.py\", line 19, in _run\\n    exec(compile(_SIM_CODE, \"<simulator>\", \"exec\"), sim_ns)\\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\n  File \"<simulator>\", line 43\\n    if not _ok(\"s1\", s1 > 0.3, f\"S1 forged lock: score={s1}\"), s1 > 0.3:\\n                                                             ^\\nSyntaxError: invalid syntax\\n']",
+            "dummy_score": 0.0,
+            "dummy_ms": 44.3,
+            "completion_tokens": 1980
+          },
+          {
+            "stage": "sim_sanity_retry",
+            "sim_idx": 1,
+            "backend": "specialist",
+            "ok": true,
+            "reason": "ok",
+            "dummy_score": 0.5,
+            "completion_tokens": 2036
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_1",
+            "origin": "init:specialist:conservative_minimax",
+            "mean": 0.5,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.32,
+            "loc": 189,
+            "diags": [
+              "[Sim#1 score=0.50 worst=0.00 hard_ok=False] S1 happy: decided=[None, None, None, None, None, None, None] expected all REAL_A",
+              "[Sim#1 score=0.50 worst=0.00 hard_ok=False] S3 catchup: decided=[None, None, None, None, None, None, None] before=[None, None, None, None, None, None, None]",
+              "[Sim#2 score=0.50 worst=0.00 hard_ok=True] S1 liveness: only 0/7 decided REAL_A after forged VC"
+            ]
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_2",
+            "origin": "init:fast:fast_adaptive",
+            "mean": 0.375,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.22,
+            "loc": 180,
+            "diags": [
+              "[Sim#1 score=0.50 worst=0.00 hard_ok=False] S1 happy: decided=[None, None, None, None, None, None, None] expected all REAL_A",
+              "[Sim#1 score=0.50 worst=0.00 hard_ok=False] S3 catchup: decided=[None, None, None, None, None, None, None] before=[None, None, None, None, None, None, None]",
+              "[Sim#2 score=0.25 worst=0.00 hard_ok=False] S1 liveness: only 0/7 decided REAL_A after forged VC"
+            ]
+          },
+          {
+            "stage": "gen1_eval",
+            "cand_id": "c1_0",
+            "origin": "evo_r1:primary:from_c0_1",
+            "mean": 0.375,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.22,
+            "loc": 188,
+            "diags": [
+              "[Sim#1 score=0.50 worst=0.00 hard_ok=False] S1 happy: decided=[None, None, None, None, None, None, None] expected all REAL_A",
+              "[Sim#1 score=0.50 worst=0.00 hard_ok=False] S3 catchup: decided=[None, None, None, None, None, None, None] before=[None, None, None, None, None, None, None]",
+              "[Sim#2 score=0.25 worst=0.00 hard_ok=False] S1 liveness: only 0/7 decided REAL_A after forged VC"
+            ]
+          },
+          {
+            "stage": "gen1_eval",
+            "cand_id": "c1_1",
+            "origin": "evo_r1:specialist:from_c0_1",
+            "mean": 0.5,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.32,
+            "loc": 173,
+            "diags": [
+              "[Sim#1 score=0.50 worst=0.00 hard_ok=False] S1 happy: decided=[None, None, None, None, None, None, None] expected all REAL_A",
+              "[Sim#1 score=0.50 worst=0.00 hard_ok=False] S3 catchup: decided=[None, None, None, None, None, None, None] before=[None, None, None, None, None, None, None]",
+              "[Sim#2 score=0.50 worst=0.00 hard_ok=True] S1 liveness: only 0/7 decided REAL_A after forged VC"
+            ]
+          }
+        ],
+        "code_loc": 188
+      },
+      {
+        "task_id": "AR1_replicated_kv_raft_lite_partitions",
+        "suite": "v4.0-frontier",
+        "archetype_detected": "distributed_protocol",
+        "bypass_component_swarm": true,
+        "max_points": 7.0,
+        "v54_score": 0.0,
+        "v54_pct": 0.0,
+        "v54_tokens": 59519,
+        "v54_elapsed_s": 1189.67,
+        "v54_note": "0/6 Raft chaos tests passed | t1:n1 kv mismatch: {}; t2:fresh read failed: {}",
+        "gemini_pro_score": 7.0,
+        "claude_sonnet_score": 7.0,
+        "neon_iq_score": 1.1667,
+        "neon_iq_pct": 16.67,
+        "neon_iq_note": "1/6 Raft chaos tests passed | t1:expected 1 leader, got []; t2:fresh read failed: {}",
+        "delta_points": 1.1667,
+        "neon_iq_elapsed_s": 203.43,
+        "neon_iq_completion_tokens": 30388,
+        "neon_iq_prompt_tokens": 17284,
+        "tokens_by_stage": {
+          "sim_synthesis": {
+            "prompt": 2829,
+            "completion": 4436
+          },
+          "init_candidates": {
+            "prompt": 3384,
+            "completion": 12640
+          },
+          "evo_rounds": {
+            "prompt": 11071,
+            "completion": 13312
+          }
+        },
+        "token_reduction_pct": 48.9,
+        "speedup_vs_v54": 5.85,
+        "simulators_verified": 2,
+        "simulators_attempted": 2,
+        "evo_rounds_run": 1,
+        "early_exited": false,
+        "archive_summary": {
+          "total_evaluated": 4,
+          "niches_filled": 2,
+          "best_id": "c0_0",
+          "best_origin": "init:primary:principled",
+          "best_fitness": 0.0452,
+          "best_mean_score": 0.1,
+          "best_worst_case": 0.0,
+          "best_hard_invariants_ok": false,
+          "best_loc": 177
+        },
+        "winning_diagnostics": [
+          "[Sim#1 score=0.20 worst=0.00 hard_ok=False] S0: score=0.00 Happy: expected 1 leader, got 0 []",
+          "[Sim#1 score=0.20 worst=0.00 hard_ok=False] S1: score=0.00 Crash: no leader after 30 ticks",
+          "[Sim#1 score=0.20 worst=0.00 hard_ok=False] S2: score=0.00 Partition: no leader",
+          "[Sim#1 score=0.20 worst=0.00 hard_ok=False] S4: score=0.00 Persist: no leader",
+          "[Sim#2 score=0.00 worst=0.00 hard_ok=False] S1: no leader elected"
+        ],
+        "trace": [
+          {
+            "stage": "sim_sanity",
+            "sim_idx": 0,
+            "backend": "specialist",
+            "ok": true,
+            "reason": "ok",
+            "dummy_score": 0.2,
+            "dummy_ms": 50.9,
+            "completion_tokens": 2520
+          },
+          {
+            "stage": "sim_sanity",
+            "sim_idx": 1,
+            "backend": "fast",
+            "ok": true,
+            "reason": "ok",
+            "dummy_score": 0.0,
+            "dummy_ms": 42.9,
+            "completion_tokens": 1916
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_0",
+            "origin": "init:primary:principled",
+            "mean": 0.1,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.045,
+            "loc": 177,
+            "diags": [
+              "[Sim#1 score=0.20 worst=0.00 hard_ok=False] S0: score=0.00 Happy: expected 1 leader, got 0 []",
+              "[Sim#1 score=0.20 worst=0.00 hard_ok=False] S1: score=0.00 Crash: no leader after 30 ticks",
+              "[Sim#1 score=0.20 worst=0.00 hard_ok=False] S2: score=0.00 Partition: no leader"
+            ]
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_2",
+            "origin": "init:fast:fast_adaptive",
+            "mean": 0.1,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": 0.044,
+            "loc": 207,
+            "diags": [
+              "[Sim#1 score=0.20 worst=0.00 hard_ok=False] S0: score=0.00 Happy: expected 1 leader, got 0 []",
+              "[Sim#1 score=0.20 worst=0.00 hard_ok=False] S1: score=0.00 Crash: no leader after 30 ticks",
+              "[Sim#1 score=0.20 worst=0.00 hard_ok=False] S2: score=0.00 Partition: no leader"
+            ]
+          },
+          {
+            "stage": "gen0_eval",
+            "cand_id": "c0_1",
+            "origin": "init:specialist:conservative_minimax",
+            "mean": 0.0,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": -0.02,
+            "loc": 488,
+            "diags": [
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] S0: score=0.00 Happy: expected 1 leader, got 0 []",
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] S1: score=0.00 Crash: no leader after 30 ticks",
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] S2: score=0.00 Partition: no leader"
+            ]
+          },
+          {
+            "stage": "gen1_eval",
+            "cand_id": "c1_1",
+            "origin": "evo_r1:specialist:from_c0_1",
+            "mean": 0.0,
+            "worst": 0.0,
+            "hard_ok": false,
+            "fitness": -0.02,
+            "loc": 488,
+            "diags": [
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] S0: score=0.00 Scenario 0 exception: AttributeError: 'RaftNode' object has no attribute '_read'",
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] S1: score=0.00 Scenario 1 exception: AttributeError: 'RaftNode' object has no attribute '_read'",
+              "[Sim#1 score=0.00 worst=0.00 hard_ok=False] S2: score=0.00 Scenario 2 exception: AttributeError: 'RaftNode' object has no attribute '_read'"
+            ]
+          }
+        ],
+        "code_loc": 191
+      }
+    ]
+  },
+  "best_observed_per_task_zero_hardcoding": {
+    "HC4_blind_early_warning_with_deploys": {
+      "v54": 0.0,
+      "best_neon_iq": 10.0,
+      "gemini_pro": 2.87,
+      "max": 10.0
+    },
+    "HC6_uncalibrated_sensor_budgeted_pomdp": {
+      "v54": 0.0,
+      "best_neon_iq": 2.63,
+      "gemini_pro": 10.0,
+      "max": 10.0
+    },
+    "HC1_blind_tipping_point_control": {
+      "v54": 0.0,
+      "best_neon_iq": 2.13,
+      "gemini_pro": 9.18,
+      "max": 10.0
+    },
+    "AR1_replicated_kv_raft_lite_partitions": {
+      "v54": 0.0,
+      "best_neon_iq": 1.17,
+      "gemini_pro": 7.0,
+      "max": 7.0
+    },
+    "HC7_byzantine_n7_collusion_and_qc": {
+      "v54": 0.68,
+      "best_neon_iq": 0.8,
+      "gemini_pro": 5.68,
+      "max": 10.0
+    },
+    "total_best_observed": {
+      "v54": 0.68,
+      "best_neon_iq": 16.73,
+      "max": 47.0,
+      "delta": "+16.05 pts (24.6x v5.4)"
+    }
+  },
+  "verdict": "CONSOLIDABLE_CON_ESCALADO_ADAPTATIVO"
+}

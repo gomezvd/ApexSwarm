@@ -1488,6 +1488,7 @@ class StudioBrowserLab:
         *,
         profile: str = "auto",
         csp_mode: str = "studio_strict",
+        foveated: bool | None = None,
     ) -> dict[str, Any]:
         """Run deterministic multi-stage QA matrix tailored to games vs 3D vs business web apps."""
         t0 = time.perf_counter()
@@ -1517,9 +1518,28 @@ class StudioBrowserLab:
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
             }
 
+        if foveated is None:
+            from inkling_lab import foveated_qa as _fqa
+            use_foveated = _fqa.is_foveated_qa_enabled()
+        else:
+            use_foveated = bool(foveated)
+        fov_dom_boxes: dict[int, list[dict[str, Any]]] = {}
+        fov_webgl_boxes: dict[int, list[dict[str, Any]]] = {}
+
         frames: list[tuple[str, bytes]] = []
         f0, _ = await self.capture_screenshot("1_boot")
         frames.append(("Boot", f0))
+        if use_foveated and self._page is not None:
+            try:
+                from inkling_lab.foveated_qa import FOVEATED_DOM_DEFECT_BOXES_JS, FOVEATED_WEBGL_DEFECT_BOXES_JS
+                dom0 = await self._page.evaluate(FOVEATED_DOM_DEFECT_BOXES_JS)
+                fov_dom_boxes[0] = list(dom0.get("boxes") or []) if isinstance(dom0, dict) else []
+                if resolved_profile == "3d_scene":
+                    wb0 = await self._page.evaluate(FOVEATED_WEBGL_DEFECT_BOXES_JS, True)
+                    if isinstance(wb0, dict) and wb0.get("boxes"):
+                        fov_webgl_boxes[0] = list(wb0["boxes"])
+            except Exception:
+                pass
 
         defects: list[dict[str, str]] = []
         if reload_rep.page_errors:
@@ -1677,6 +1697,13 @@ class StudioBrowserLab:
             mobile_layout = mob_rep.layout_summary
             f2, _ = await self.capture_screenshot("3_mobile_390px")
             frames.append(("Mobile 390px", f2))
+            if use_foveated and self._page is not None:
+                try:
+                    from inkling_lab.foveated_qa import FOVEATED_DOM_DEFECT_BOXES_JS
+                    dom_m = await self._page.evaluate(FOVEATED_DOM_DEFECT_BOXES_JS)
+                    fov_dom_boxes[len(frames) - 1] = list(dom_m.get("boxes") or []) if isinstance(dom_m, dict) else []
+                except Exception:
+                    pass
             if int(mobile_layout.get("horizontal_overflow_px") or 0) > 12:
                 defects.append({
                     "severity": "P2_VISUAL",
@@ -1726,12 +1753,30 @@ class StudioBrowserLab:
         else:
             ui_smell_audit = {"smell_count": 0, "score": 10.0, "by_category": {}, "smells": [], "elapsed_ms": 0.0}
 
-        sheet_bytes = stitch_contact_sheet(frames)
+        foveated_meta: dict[str, Any] | None = None
+        foveated_crops_b64: list[dict[str, Any]] | None = None
+        if use_foveated:
+            from inkling_lab.foveated_qa import build_foveated_qa_pyramid
+            fov_res = build_foveated_qa_pyramid(
+                frames,
+                profile=resolved_profile,
+                dom_defect_boxes=fov_dom_boxes if fov_dom_boxes else None,
+                webgl_defect_boxes=fov_webgl_boxes if fov_webgl_boxes else None,
+                layout_summary=la,
+            )
+            sheet_bytes = fov_res.coarse_sheet_bytes
+            sheet_b64 = fov_res.coarse_sheet_b64
+            foveated_meta = fov_res.to_compact_dict()
+            foveated_crops_b64 = [{**c.to_meta_dict(), "image_b64": c.image_b64} for c in fov_res.crops]
+            for c in fov_res.crops:
+                self.screenshots[f"foveal_{c.crop_id}"] = c.image_bytes
+        else:
+            sheet_bytes = stitch_contact_sheet(frames)
+            sheet_b64 = base64.b64encode(sheet_bytes).decode("ascii") if sheet_bytes else ""
         self.screenshots["contact_sheet"] = sheet_bytes
-        sheet_b64 = base64.b64encode(sheet_bytes).decode("ascii") if sheet_bytes else ""
 
         p0_p1 = [d for d in defects if d["severity"].startswith(("P0", "P1"))]
-        return {
+        out: dict[str, Any] = {
             "ok": len(p0_p1) == 0,
             "profile": resolved_profile,
             "reload": reload_rep.to_compact_dict(),
@@ -1743,3 +1788,7 @@ class StudioBrowserLab:
             "contact_sheet_b64": sheet_b64,
             "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
         }
+        if use_foveated and foveated_meta is not None:
+            out["foveated_qa"] = foveated_meta
+            out["foveated_crops_b64"] = foveated_crops_b64 or []
+        return out

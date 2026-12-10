@@ -367,6 +367,20 @@ class Model(nn.Module):
         z_amateur = both_logits[:, L_seq:, :]
         return compute_loopcd_logits(z_final, z_amateur, loop_cd, policies=loop_cd_policies)
 
+    def set_moespec_budget(self, budget: int) -> int:
+        """Set verification-time MoE-Spec expert budget across all routed MoE layers (0 disables)."""
+        b = max(0, int(budget))
+        for layer in self.language_model.layers:
+            if hasattr(layer, "mlp") and hasattr(layer.mlp, "moespec_budget"):
+                layer.mlp.moespec_budget = b
+        return b
+
+    def get_moespec_budget(self) -> int:
+        for layer in self.language_model.layers:
+            if hasattr(layer, "mlp") and hasattr(layer.mlp, "moespec_budget"):
+                return int(layer.mlp.moespec_budget)
+        return 0
+
     def prune_experts_physical(self, keep_map: dict[int | str, list[int]]) -> dict[int, int]:
         """Physically slice routed experts per layer along axis 0 (e.g. 128 -> 64 saves ~7.3 GiB)."""
         kept: dict[int, int] = {}

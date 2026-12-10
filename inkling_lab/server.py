@@ -135,6 +135,7 @@ class InklingEngine:
         use_suffix: bool = False,
         default_loop_cd: LoopCDConfig | None = None,
         expert_adapter: str | None = None,
+        moespec_budget: int | None = None,
         model_name: str = "inkling-2-mini-lab",
     ):
         self.max_lanes = max_lanes
@@ -158,6 +159,9 @@ class InklingEngine:
         eff_adapter = expert_adapter or os.environ.get("APEX_MLX_EXPERT_ADAPTER")
         if eff_adapter:
             apply_expert_adapter(self.model, eff_adapter, verbose=True)
+        if moespec_budget is not None:
+            self.model.set_moespec_budget(moespec_budget)
+        self.moespec_budget = self.model.get_moespec_budget()
         self.dspark: DSparkDrafter | DFlash2Drafter | None = None
         self.photon_drafter: Any | None = None
         self.phrase_drafter: Any | None = None
@@ -267,6 +271,7 @@ def create_app(engine: InklingEngine) -> FastAPI:
             "sliding_kv_mode": engine.sliding_kv_mode,
             "prefix_cached_tokens": engine.batcher.active_prefix.length if engine.batcher.active_prefix else 0,
             "drafter": engine.drafter_kind,
+            "moespec_budget": int(getattr(engine, "moespec_budget", 0)),
             "photon_adaptive_k": bool(engine.photon_adaptive_k and engine.photon_drafter is not None),
             "pool_kv_gb": round(engine.batcher.pool_memory_gb, 2),
             "active_memory_gb": round(mx.get_active_memory() / 1e9, 2),
@@ -615,12 +620,14 @@ def main():
     p.add_argument("--use-suffix", action="store_true")
     p.add_argument("--default-loop-cd", default=None, help="Optional default LoopCD mode (off, post_think, logits_skip_coda, logits)")
     p.add_argument("--expert-adapter", default=None, help="Optional path to compact KL-healed MoE router adapter (.safetensors or dir)")
+    p.add_argument("--moespec-budget", type=int, default=None, help="Verification-time MoE-Spec expert budget for M>=24 NAX regime (default env APEX_MOESPEC_BUDGET=32; 0 disables)")
     args = p.parse_args()
 
     engine = InklingEngine(
         args.model_dir,
         default_loop_cd=parse_loopcd_config(args.default_loop_cd),
         expert_adapter=args.expert_adapter,
+        moespec_budget=args.moespec_budget,
         max_lanes=args.max_lanes,
         kv_mode=args.kv_mode,
         sliding_kv_mode=args.sliding_kv_mode,
