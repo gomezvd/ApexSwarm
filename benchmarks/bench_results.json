@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-10T11:37:14+01:00",
+  "updated_at": "2026-12-10T12:23:45+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -8338,6 +8338,66 @@
             "max": 30.0,
             "sec": 39.23,
             "notes": "complete_html, smoke_ok(bonus=1.0), controls=6"
+          }
+        }
+      }
+    },
+    {
+      "record_id": "realwork_m5max-128gb-tb_apexswarm-v5-5-apexforge-jev-gate-m5-max-128gb",
+      "date": "2026-12-10",
+      "timestamp": "2026-12-10 12:23:28",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v0.5.2-v5.5+apexforge-jevgate",
+        "git_commit": "8dde48f",
+        "engine": "ApexSwarm Hybrid/Council"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v5.5 + ApexForge JEV-Gate (M5 Max 128GB)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "real-work-v1",
+        "profile": "full",
+        "scope": "4-daily-workflows",
+        "tasks_count": 4,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 100.0,
+        "max_score": 100.0,
+        "wall_sec": 399.74,
+        "subtasks": {
+          "R4_fast_dev_turn": {
+            "pts": 15.0,
+            "max": 15.0,
+            "sec": 1.66,
+            "notes": "dt=1.66s"
+          },
+          "R2_tool_bugfix": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 123.0,
+            "notes": "schema+match_ok, unit=3/3"
+          },
+          "R3_arch_synthesis_es": {
+            "pts": 25.0,
+            "max": 25.0,
+            "sec": 239.72,
+            "notes": "checks=5/5, ttr=0.82, chars=7967"
+          },
+          "R1_webapp_orbital_sim": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 35.22,
+            "notes": "complete_html, smoke_ok(bonus=1.0), controls=5"
           }
         }
       }

@@ -1,0 +1,42 @@
+[
+  {
+    "label": "ApexSwarm v5.5 + ApexForge JEV-Gate (M5 Max 128GB)",
+    "score": 100.0,
+    "total_sec": 399.74,
+    "ts": "2026-12-10 12:23:28",
+    "tasks": [
+      {
+        "id": "R4_fast_dev_turn",
+        "pts": 15.0,
+        "max": 15.0,
+        "sec": 1.66,
+        "toks": 319,
+        "notes": "dt=1.66s"
+      },
+      {
+        "id": "R2_tool_bugfix",
+        "pts": 30.0,
+        "max": 30.0,
+        "sec": 123.0,
+        "toks": 433,
+        "notes": "schema+match_ok, unit=3/3"
+      },
+      {
+        "id": "R3_arch_synthesis_es",
+        "pts": 25.0,
+        "max": 25.0,
+        "sec": 239.72,
+        "toks": 13461,
+        "notes": "checks=5/5, ttr=0.82, chars=7967"
+      },
+      {
+        "id": "R1_webapp_orbital_sim",
+        "pts": 30.0,
+        "max": 30.0,
+        "sec": 35.22,
+        "toks": 2347,
+        "notes": "complete_html, smoke_ok(bonus=1.0), controls=5"
+      }
+    ]
+  }
+]
