@@ -4975,7 +4975,7 @@ class Swarm:
                                 _ev = _pbe.FailureEvidence.from_sim_verify(
                                     archetype=outcome.archetype,
                                     summary=f"{outcome.action}: {outcome.initial_score:.2f} -> {outcome.final_score:.2f}",
-                                    counterexample=str(getattr(outcome, "stop_reason", "")),
+                                    counterexample_trace=str(getattr(outcome, "stop_reason", "")),
                                 )
                                 _pbe.PlaybookStore().record_verified_lesson(
                                     _pb_pid,
@@ -4986,7 +4986,7 @@ class Swarm:
                             except Exception:
                                 pass
                     await self._progress(
-                        f"[ApexSwarm · SimVerify ({outcome.archetype})] {outcome.action} (rounds={getattr(outcome, rounds_run, 0)}): "
+                        f"[ApexSwarm · SimVerify ({outcome.archetype})] {outcome.action} (rounds={getattr(outcome, 'rounds_run', 0)}): "
                         f"behavioral score {outcome.initial_score:.2f} -> {outcome.final_score:.2f}!\n"
                     )
                     return _sanitize_cand(outcome.selected_code)

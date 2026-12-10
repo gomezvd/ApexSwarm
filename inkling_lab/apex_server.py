@@ -2338,9 +2338,10 @@ class ApexSwarmProxy:
                     if _pb_proj:
                         try:
                             from inkling_lab import playbook_evolution as _pbe
-                            _pb_xml = _pbe.PlaybookStore().retrieve_relevant_playbooks(
+                            _pb_res = _pbe.PlaybookStore().retrieve_relevant_playbooks(
                                 _pb_proj, prompt, archetype="", max_chars=1200
                             )
+                            _pb_xml = str(getattr(_pb_res, "prompt_block", "") or "").strip() if not isinstance(_pb_res, str) else _pb_res.strip()
                             if _pb_xml:
                                 _z4_parts.append(_pb_xml)
                         except Exception:
