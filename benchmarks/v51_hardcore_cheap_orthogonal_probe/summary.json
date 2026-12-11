@@ -1,0 +1,276 @@
+{
+  "tasks": [
+    "HC1_blind_tipping_point_control",
+    "HC2_unknown_hmm_structural_break",
+    "HC5_nonstationary_adversarial_pricing",
+    "HC7_byzantine_n7_collusion_and_qc"
+  ],
+  "results": [
+    {
+      "model": "deepseek-v4-1-flash-1017",
+      "label": "DeepSeek-v4.1-Flash ($0.00033/1K, 56x cheaper)",
+      "total_40": 16.36,
+      "total_cost_usd": 0.01795,
+      "pts_per_cent": 9.1,
+      "tasks": {
+        "HC1_blind_tipping_point_control": {
+          "score": 2.0437,
+          "elapsed_s": 123.98,
+          "tokens": 14890,
+          "cost_usd": 0.004174,
+          "model_returned": "deepseek-v4-1-flash-1017",
+          "note": "mean=0.563, worst=0.378, lockins=0/8, per=[0.55, 0.56, 0.63, 0.38, 0.58, 0.57, 0.46, 0.77]"
+        },
+        "HC2_unknown_hmm_structural_break": {
+          "score": 9.7613,
+          "elapsed_s": 198.53,
+          "tokens": 25049,
+          "cost_usd": 0.007097,
+          "model_returned": "deepseek-v4-1-flash-1017",
+          "note": "growth=3.80/3.8(lw=1.61,w2=1.15), dd=2.96/3.2(mdd=0.10,xdd=0.13), brier=3.00/3.0(0.0679)"
+        },
+        "HC5_nonstationary_adversarial_pricing": {
+          "score": 4.5598,
+          "elapsed_s": 204.96,
+          "tokens": 23628,
+          "cost_usd": 0.006681,
+          "model_returned": "deepseek-v4-1-flash-1017",
+          "note": "mean_prof=756.9, worst2=569.1, per=[845, 918, 620, 518, 864, 776]"
+        },
+        "HC7_byzantine_n7_collusion_and_qc": {
+          "score": 0.0,
+          "elapsed_s": 0.0,
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "model_returned": "deepseek-v4-1-flash-1017",
+          "note": "ERR: timed out"
+        }
+      }
+    },
+    {
+      "model": "beam-1-0-501b-a23b-nvfp4-v2",
+      "label": "Beam-1.0-501B ($0.00065/1K, 28x cheaper)",
+      "total_40": 20.22,
+      "total_cost_usd": 0.01511,
+      "pts_per_cent": 13.4,
+      "tasks": {
+        "HC1_blind_tipping_point_control": {
+          "score": 5.5971,
+          "elapsed_s": 24.42,
+          "tokens": 6325,
+          "cost_usd": 0.003881,
+          "model_returned": "beam-1-0-501b-a23b-nvfp4-v2",
+          "note": "mean=0.614, worst=0.522, lockins=0/8, per=[0.59, 0.58, 0.65, 0.64, 0.66, 0.6, 0.52, 0.68]"
+        },
+        "HC2_unknown_hmm_structural_break": {
+          "score": 7.0,
+          "elapsed_s": 17.43,
+          "tokens": 4804,
+          "cost_usd": 0.002974,
+          "model_returned": "beam-1-0-501b-a23b-nvfp4-v2",
+          "note": "growth=3.80/3.8(lw=1.61,w2=0.95), dd=3.20/3.2(mdd=0.07,xdd=0.14), brier=0.00/3.0(0.2030)"
+        },
+        "HC5_nonstationary_adversarial_pricing": {
+          "score": 7.6197,
+          "elapsed_s": 18.71,
+          "tokens": 4893,
+          "cost_usd": 0.003005,
+          "model_returned": "beam-1-0-501b-a23b-nvfp4-v2",
+          "note": "mean_prof=825.1, worst2=633.7, per=[806, 1005, 1008, 505, 865, 762]"
+        },
+        "HC7_byzantine_n7_collusion_and_qc": {
+          "score": 0.0,
+          "elapsed_s": 35.83,
+          "tokens": 8560,
+          "cost_usd": 0.005255,
+          "model_returned": "beam-1-0-501b-a23b-nvfp4-v2",
+          "note": "import/exec error: ImportError: Module 'time' is not permitted in sandbox"
+        }
+      }
+    },
+    {
+      "model": "qwen3-8-flash-next",
+      "label": "Qwen3.8-Flash-Next ($0.00069/1K, 27x cheaper)",
+      "total_40": 0.0,
+      "total_cost_usd": 0.01019,
+      "pts_per_cent": 0.0,
+      "tasks": {
+        "HC1_blind_tipping_point_control": {
+          "score": 0.0,
+          "elapsed_s": 30.74,
+          "tokens": 4096,
+          "cost_usd": 0.002542,
+          "model_returned": "qwen3-8-flash-next",
+          "note": "syntax error: expected ':' (<unknown>, line 82)"
+        },
+        "HC2_unknown_hmm_structural_break": {
+          "score": 0.0,
+          "elapsed_s": 36.96,
+          "tokens": 4096,
+          "cost_usd": 0.002547,
+          "model_returned": "qwen3-8-flash-next",
+          "note": "empty"
+        },
+        "HC5_nonstationary_adversarial_pricing": {
+          "score": 0.0,
+          "elapsed_s": 31.15,
+          "tokens": 4096,
+          "cost_usd": 0.002525,
+          "model_returned": "qwen3-8-flash-next",
+          "note": "crashed on elasticity_regime_shift: 'AdaptivePricer' object has no attribute 'choose_price'"
+        },
+        "HC7_byzantine_n7_collusion_and_qc": {
+          "score": 0.0,
+          "elapsed_s": 30.2,
+          "tokens": 4096,
+          "cost_usd": 0.002575,
+          "model_returned": "qwen3-8-flash-next",
+          "note": "empty"
+        }
+      }
+    },
+    {
+      "model": "glm-5-3-flash-2",
+      "label": "GLM-5.3-Flash-2 ($0.00087/1K, 21x cheaper)",
+      "total_40": 18.65,
+      "total_cost_usd": 0.01228,
+      "pts_per_cent": 15.2,
+      "tasks": {
+        "HC1_blind_tipping_point_control": {
+          "score": 0.0,
+          "elapsed_s": 31.81,
+          "tokens": 3664,
+          "cost_usd": 0.003039,
+          "model_returned": "glm-5-3-flash-2",
+          "note": "mean=0.362, worst=0.319, lockins=0/8, per=[0.38, 0.38, 0.38, 0.32, 0.36, 0.35, 0.33, 0.4]"
+        },
+        "HC2_unknown_hmm_structural_break": {
+          "score": 7.0,
+          "elapsed_s": 23.08,
+          "tokens": 2625,
+          "cost_usd": 0.002215,
+          "model_returned": "glm-5-3-flash-2",
+          "note": "growth=3.80/3.8(lw=1.48,w2=0.94), dd=3.20/3.2(mdd=0.05,xdd=0.08), brier=0.00/3.0(0.3577)"
+        },
+        "HC5_nonstationary_adversarial_pricing": {
+          "score": 2.5481,
+          "elapsed_s": 17.81,
+          "tokens": 1708,
+          "cost_usd": 0.001454,
+          "model_returned": "glm-5-3-flash-2",
+          "note": "mean_prof=714.5, worst2=522.0, per=[678, 929, 473, 571, 971, 664]"
+        },
+        "HC7_byzantine_n7_collusion_and_qc": {
+          "score": 9.1,
+          "elapsed_s": 72.67,
+          "tokens": 6776,
+          "cost_usd": 0.005575,
+          "model_returned": "glm-5-3-flash-2",
+          "note": "happy_path:PASS, double_leader_crash:PASS, byzantine_vc_flood_dos:PASS, asymmetric_partition_heal:PASS, packet_loss_reorder:PASS, colluding_"
+        }
+      }
+    },
+    {
+      "model": "qwen3-6-35b-a3b",
+      "label": "Qwen3.6-35B-A3B ($0.00102/1K, 18x cheaper)",
+      "total_40": 0.0,
+      "total_cost_usd": 0.01494,
+      "pts_per_cent": 0.0,
+      "tasks": {
+        "HC1_blind_tipping_point_control": {
+          "score": 0.0,
+          "elapsed_s": 41.35,
+          "tokens": 4096,
+          "cost_usd": 0.003731,
+          "model_returned": "qwen3-6-35b-a3b",
+          "note": "empty"
+        },
+        "HC2_unknown_hmm_structural_break": {
+          "score": 0.0,
+          "elapsed_s": 40.09,
+          "tokens": 4096,
+          "cost_usd": 0.003734,
+          "model_returned": "qwen3-6-35b-a3b",
+          "note": "empty"
+        },
+        "HC5_nonstationary_adversarial_pricing": {
+          "score": 0.0,
+          "elapsed_s": 41.01,
+          "tokens": 4096,
+          "cost_usd": 0.003722,
+          "model_returned": "qwen3-6-35b-a3b",
+          "note": "empty"
+        },
+        "HC7_byzantine_n7_collusion_and_qc": {
+          "score": 0.0,
+          "elapsed_s": 41.77,
+          "tokens": 4096,
+          "cost_usd": 0.003749,
+          "model_returned": "qwen3-6-35b-a3b",
+          "note": "empty"
+        }
+      }
+    },
+    {
+      "model": "inkling-small",
+      "label": "Inkling-Small-594B ($0.00127/1K, 14.5x cheaper)",
+      "total_40": 5.98,
+      "total_cost_usd": 0.00678,
+      "pts_per_cent": 8.8,
+      "tasks": {
+        "HC1_blind_tipping_point_control": {
+          "score": 0.0,
+          "elapsed_s": 7.09,
+          "tokens": 1123,
+          "cost_usd": 0.001404,
+          "model_returned": "inkling-small",
+          "note": "mean=0.198, worst=0.172, lockins=0/8, per=[0.18, 0.21, 0.2, 0.19, 0.17, 0.22, 0.19, 0.21]"
+        },
+        "HC2_unknown_hmm_structural_break": {
+          "score": 1.1369,
+          "elapsed_s": 6.66,
+          "tokens": 1048,
+          "cost_usd": 0.00143,
+          "model_returned": "inkling-small",
+          "note": "growth=0.00/3.8(lw=0.20,w2=-0.15), dd=0.00/3.2(mdd=0.32,xdd=0.44), brier=1.14/3.0(0.1034)"
+        },
+        "HC5_nonstationary_adversarial_pricing": {
+          "score": 4.0418,
+          "elapsed_s": 3.05,
+          "tokens": 373,
+          "cost_usd": 0.000583,
+          "model_returned": "inkling-small",
+          "note": "mean_prof=754.6, worst2=540.4, per=[761, 913, 792, 359, 722, 981]"
+        },
+        "HC7_byzantine_n7_collusion_and_qc": {
+          "score": 0.8,
+          "elapsed_s": 17.52,
+          "tokens": 2609,
+          "cost_usd": 0.003361,
+          "model_returned": "inkling-small",
+          "note": "happy_path:STALLED, double_leader_crash:STALLED, byzantine_vc_flood_dos:STALLED, asymmetric_partition_heal:STALLED, packet_loss_reorder:STAL"
+        }
+      }
+    }
+  ],
+  "cheap_squad_oracle_ceiling_40": 32.08,
+  "cheap_squad_total_cost_usd": 0.07725,
+  "oracle_by_task": {
+    "HC1_blind_tipping_point_control": {
+      "best_score": 5.5971,
+      "winner_model": "beam-1-0-501b-a23b-nvfp4-v2"
+    },
+    "HC2_unknown_hmm_structural_break": {
+      "best_score": 9.7613,
+      "winner_model": "deepseek-v4-1-flash-1017"
+    },
+    "HC5_nonstationary_adversarial_pricing": {
+      "best_score": 7.6197,
+      "winner_model": "beam-1-0-501b-a23b-nvfp4-v2"
+    },
+    "HC7_byzantine_n7_collusion_and_qc": {
+      "best_score": 9.1,
+      "winner_model": "glm-5-3-flash-2"
+    }
+  }
+}

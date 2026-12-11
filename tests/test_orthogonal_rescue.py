@@ -86,3 +86,18 @@ def test_swarm_ask_accepts_endpoint_override() -> None:
     sig = inspect.signature(apex_swarm.Swarm.ask)
     assert "endpoint_override" in sig.parameters
     assert "model_override" in sig.parameters
+
+
+def test_orthogonal_rescue_supports_cheap_glm53_flash() -> None:
+    """Cheap GLM-5.3-Flash-2 (21x cheaper than Kimi K3) gets direct-primary routing & medium effort."""
+    route = apex_swarm.resolve_orthogonal_rescue_route(
+        round_idx=2,
+        rep_prompt="STRUCTURAL MECHANISM PIVOT: Byzantine n=7 consensus.",
+        rescue_used=0,
+        rescue_model="glm-5-3-flash-2",
+        fallback_endpoint="http://127.0.0.1:18944/v1/chat/completions",
+    )
+    assert route is not None
+    assert route["model_override"] == "glm-5-3-flash-2"
+    assert route["effort"] == "medium"
+    assert route["extra_req"] == {"x_apex_direct_primary": True}

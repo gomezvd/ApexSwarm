@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-11T04:47:37Z",
+  "updated_at": "2026-12-11T08:16:27Z",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -9145,6 +9145,93 @@
         "benchmarks/gemma4_26b_a4b_speed.json",
         "benchmarks/v51_hardcore_gemma4_26b_a4b/gemma4_26b_a4b_solo/summary.json"
       ]
+    },
+    {
+      "id": "five_free_htmls_cloud_inkling_small_probe_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T08:16:27Z",
+      "suite": {
+        "id": "five_free_htmls_taste_1440x900",
+        "name": "Five Free Htmls Taste 1440x900"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.2",
+      "git_commit": "574ce3a",
+      "engine": "Cloud Model-IQ inkling-small (Gen-1 text-only) + Muse-816B VLM Vision Gate",
+      "metrics": {
+        "mean_craft_100": 85.83,
+        "mean_art_direction": 52.0,
+        "html_bytes_range": "3.4-5.2 KB",
+        "total_cost_usd": 0.0501,
+        "verdict": "REJECTED_VS_MUSE_816B (Gen-1 text-only inkling-small trails Muse-816B AD 87.6 and local Gen-2 Inkling-2-Mini)"
+      },
+      "artifact": "benchmarks/five_htmls_cloud_inkling_small_v572/summary.json"
+    },
+    {
+      "id": "v51_hardcore_cheap_orthogonal_pareto_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T08:16:27Z",
+      "suite": {
+        "id": "v51_hardcore_orthogonal_probe",
+        "name": "V51 Hardcore Orthogonal Probe"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.2",
+      "git_commit": "574ce3a",
+      "engine": "Model-IQ Cheap Orthogonal Squad (Beam-501B med + GLM-5.3-Flash-2 + DeepSeek-v4.1-Flash med + Inkling-Small + Qwen3.8/3.6)",
+      "metrics": {
+        "beam_501b_med": {
+          "total_40": 20.22,
+          "HC1": 5.6,
+          "HC2": 7.0,
+          "HC5": 7.62,
+          "HC7": 0.0,
+          "cost_usd": 0.01511,
+          "pts_per_cent": 13.4
+        },
+        "glm_53_flash_2": {
+          "total_40": 18.65,
+          "HC1": 0.0,
+          "HC2": 7.0,
+          "HC5": 2.55,
+          "HC7": 9.1,
+          "cost_usd": 0.01228,
+          "pts_per_cent": 15.2
+        },
+        "deepseek_v41_flash_med": {
+          "total_40": 16.36,
+          "HC1": 2.04,
+          "HC2": 9.76,
+          "HC5": 4.56,
+          "HC7": 0.0,
+          "cost_usd": 0.01795,
+          "pts_per_cent": 9.1
+        },
+        "inkling_small_med": {
+          "total_40": 5.98,
+          "HC1": 0.0,
+          "HC2": 1.14,
+          "HC5": 4.04,
+          "HC7": 0.8,
+          "cost_usd": 0.00678,
+          "pts_per_cent": 8.8
+        },
+        "qwen38_flash_next": {
+          "total_40": 0.0,
+          "cost_usd": 0.01019,
+          "note": "4096 max_out cap exhausted thinking"
+        },
+        "qwen36_35b_a3b": {
+          "total_40": 0.0,
+          "cost_usd": 0.01494,
+          "note": "4096 max_out cap exhausted thinking"
+        },
+        "cheap_triad_ceiling_40": 32.08,
+        "cheap_triad_cost_usd": 0.04534,
+        "projected_full_v51_hardcore_100": 90.47,
+        "cost_savings_vs_kimi_k3": "21x-56x cheaper per output token"
+      },
+      "artifact": "benchmarks/v51_hardcore_cheap_orthogonal_probe/summary.json"
     }
   ],
   "photon_experiments": [

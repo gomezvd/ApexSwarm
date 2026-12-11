@@ -747,14 +747,16 @@ def resolve_orthogonal_rescue_route(
     is_pivot = round_idx >= 2 or "STRUCTURAL MECHANISM PIVOT" in str(rep_prompt or "")
     if not (is_pivot and model and rescue_used == 0):
         return None
-    is_kimi = "kimi" in model.lower()
+    ml = model.lower()
+    is_kimi = "kimi" in ml
+    needs_direct_primary = any(h in ml for h in ("kimi", "glm-5-3", "beam-", "deepseek-v4", "inkling-small"))
     return {
         "model_override": model,
         "endpoint_override": str(rescue_url or "").strip() or str(fallback_endpoint or "").strip(),
         "max_tokens": int(max_tokens),
         "timeout_s": float(timeout_s),
         "effort": "high" if is_kimi else "medium",
-        "extra_req": {"x_apex_direct_primary": True} if is_kimi else None,
+        "extra_req": {"x_apex_direct_primary": True} if needs_direct_primary else None,
     }
 
 

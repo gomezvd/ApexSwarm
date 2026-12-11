@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **167** · Última actualización: `2026-12-11T04:47:37Z`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **169** · Última actualización: `2026-12-11T08:16:27Z`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -771,3 +771,21 @@ _Arquitectura `v5.7.2`: Torneo Visual de 2 composiciones + Auto-Refinado Multimo
 | **Cloud · Rescate Ortogonal 1-Llamada Acotado** (`HC1, HC2, HC5, HC7`) | `ApexSwarm Cloud` (`Muse-816B + DS4.1 + Beam-501B`) + **`Kimi K3`** en pivote Ronda 2+ (`APEX_ORTHOGONAL_RESCUE_MODEL=kimi-k3`) | `31–182s/tarea` (`0%` GPU local) | **`21.78 / 40.0`** (`HC1 2.66`, `HC2 7.00`, **`HC5 4.86`**, `HC7 7.26`) | **`+2.48 pts`** vs `v5.5.1` (`19.30/40`, **`HC5 +4.36 pts`** superando Sonnet 5.5 `3.4` y Gemini Pro `3.6`); proyecta **`80.17 / 100`** |
 | **Local 128 GB · Sonda `Gemma 4 26B-A4B-it-4bit`** (`HC1, HC5, HC6, HC7`) | `mlx_lm 0.32.2` (shim `gather_qmm` `global_scale=None`, 0% GPU previo) | **`111.7 tok/s`** HTTP (`141.1 tok/s` nativo) · **`+13.75 GB`** VRAM | `0.71 / 40.0` (`HC1 0.71`, `HC5/6/7 0.0`) | **DESCARTADO** para Hardcore (corrupción UTF-8 `U+FFFD` y sintaxis en 4-bit con solo 4B activos; siguiente candidato real: `Gemma 4 31B` denso o `gpt-oss-120b` MXFP4) |
 <!-- TASTE-V572-ORTHOGONAL-2026-12-11:END -->
+
+<!-- CHEAP-ORTHOGONAL-PARETO-2026-12-11:START -->
+#### E. Sondeo `inkling-small` (Cloud) y Frontera de Pareto «Coste vs IQ Ortogonal» en `v5.1-Hardcore` (`2026-12-11`)
+
+- **Prueba visual `inkling-small` en Cloud (5 HTMLs `H1–H5`, coste total `\$0.050`):** el modelo servido en `Model-IQ` como `inkling-small` es **Gen-1 solo texto** (sin la visión nativa ni el entrenamiento frontend de `Inkling-2-Mini` local), generando esqueletos mínimos de `3.4–5.2 KB` con media **`Art-Direction = 52.0 / 100`** (`0/5` `VGR 8/8`) frente a **`87.6 / 100`** de `Muse-816B v5.7.2`. **Conclusión:** mantener `Muse-816B` en Cloud hasta que `Model-IQ` despliegue `Inkling-2-Small` multimodal.
+- **Matriz Pareto Coste-Efectividad en `v5.1-Hardcore` (`HC1, HC2, HC5, HC7` · `14.5×–56×` más baratos que `Kimi K3` a `\$18.49/1M out`):**
+
+| Modelo (Model-IQ · esfuerzo) | Coste / `1K out` (vs Kimi K3) | `HC1` | `HC2` | `HC5` | `HC7` | Total `/40` | Coste 4 tareas | Eficiencia (`pts/¢`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`beam-1-0-501b` (`medium`)** | **`\$0.00065` (`28×` más barato)** | **`5.60`** | `7.00` | **`7.62`** | `0.00`* | **`20.22`** | **`\$0.0151`** | **`13.4 pts/¢`** |
+| **`glm-5-3-flash-2` (`low`)** | **`\$0.00087` (`21×` más barato)** | `0.00` | `7.00` | `2.55` | **`9.10`** | **`18.65`** | **`\$0.0123`** | **`15.2 pts/¢`** *(Líder!)* |
+| **`deepseek-v4-1-flash` (`medium`)** | **`\$0.00033` (`56×` más barato)** | `2.04` | **`9.76`** | `4.56` | `0.00` (TO) | **`16.36`** | **`\$0.0180`** | **`9.1 pts/¢`** |
+| `inkling-small` (`low/med`) | `\$0.00127` (`14.5×` más barato) | `0.00` | `1.14` | `4.04` *(3s)* | `0.80` | `5.98` | `\$0.0068` | `8.8 pts/¢` |
+| `qwen3-8-flash-next` / `qwen3-6-35b` | `\$0.00069` / `\$0.00102` | `0.00` | `0.00` | `0.00` | `0.00` | `0.00` | `\$0.010–\$0.015` | Cap `4096t` agota CoT |
+| **Techo Tríada Ultrabarata (`Beam med + DS4.1 med + GLM-5.3-Flash`)** | **`21×–56×` más barata que Kimi K3** | **`5.60`** | **`9.76`** | **`7.62`** | **`9.10`** | **`32.08 / 40.0`** | **`\$0.045` (los 3)** | **Proyecta `90.47 / 100`** *(nivel Sonnet 5.5 `90.38`)* |
+
+_(*) `Beam-501B` en `HC7` crudo falló solo por `import time` (en ApexSwarm lo limpia `_sanitize_cand`). `GLM-5.3-Flash-2` además lidera `HC4` (`7.17`) en Phase 0._
+<!-- CHEAP-ORTHOGONAL-PARETO-2026-12-11:END -->
