@@ -1,0 +1,90 @@
+{
+  "label": "inkling_exl3_250_idle_speed",
+  "mean_visible_tps": 172.59,
+  "mean_e2e_tps": 159.0,
+  "prompts": {
+    "python_code": {
+      "tokens": 256,
+      "visible_tps": 196.97,
+      "e2e_tps": 180.46,
+      "ttft_ms": 123.8,
+      "timings": {}
+    },
+    "json_toolcall": {
+      "tokens": 256,
+      "visible_tps": 190.88,
+      "e2e_tps": 173.62,
+      "ttft_ms": 138.5,
+      "timings": {}
+    },
+    "git_diff_refactor": {
+      "tokens": 256,
+      "visible_tps": 154.73,
+      "e2e_tps": 144.36,
+      "ttft_ms": 125.2,
+      "timings": {}
+    },
+    "technical_prose": {
+      "tokens": 256,
+      "visible_tps": 147.8,
+      "e2e_tps": 137.56,
+      "ttft_ms": 135.6,
+      "timings": {}
+    }
+  },
+  "metrics": [
+    "tensorfold:generation_tokens_running 0",
+    "tensorfold:prompt_tokens_total 389",
+    "tensorfold:prompt_tokens_cached_total 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"none\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"cold\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"too_short\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"bypass\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"prompt_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"reply_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"image_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"frame_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"rows_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"ends_inside\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"off_grid\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"between_marks\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"evicted\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"shed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"expired\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"cleared\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"not_kept\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"restore_failed\"} 0",
+    "tensorfold:generation_tokens_total 1056",
+    "tensorfold:mtp_drafted_total 1923",
+    "tensorfold:mtp_accepted_total 776",
+    "tensorfold:time_to_first_token_seconds_bucket{le=\"0.01\"} 0"
+  ],
+  "load_sec": 5.59,
+  "server_log_head": [
+    "info: inkling2_loop: Metal device Apple M5 Max (gen=17, tensorUnits=true)",
+    "info: inkling2_loop: fast profile active (tensor_units=true, prompt_rows=4096, sliding_ring=5120)",
+    "info: exl3 rotate hoist: 24 of 24 layers share their gate and up input scales",
+    "info: exl3 units: codebook 1 computed in registers",
+    "info: exl3 units: O(1) simd_match 4KB-TG group+compact enabled (rows<=64, 0-ULP)",
+    "info: exl3 units: 32-TG parallel group + natural-order compact enabled",
+    "info: exl3 units: prefill W6 trellis-prefetched 8KB-TG 0-ULP NAX kernel compiled over 256 rows",
+    "info: exl3 units: 2D-tiled M=128 (N=64 gate/up, N=32 down) 8-SG 8KB-TG sorted-IO exact 8-slice NAX prefill + vec4 FP32 epilogues compiled over 256 rows",
+    "info: exl3 units: hybrid SLC 8x8 hot-expert M=64 NAX + overlapped cold M=128 EXL3 prefill compiled over 1024 rows",
+    "info: exl3 units: per-halves compiled kernels for 2 expert formats in 1709 ms; 0 of 72 launches mix formats and keep the general kernels",
+    "info: inkling2_loop: native exact Block-FP8 enabled (Metal 4 NAX, attn=true, unembed=true, embed=fp8)",
+    "info: inkling2: prompt attention uses zero-TG-memory 64-pair M5 tensor-unit kernels",
+    "info: inkling2: global prompt attention uses sub-chunk tensor-unit kernel at >=4096 keys",
+    "info: inkling2: GQA3 V2 decode attention enabled (R=2 6-lane-SFU, 1-lane merge, bfloat4 rel_tab, rows<=64)",
+    "info: inkling2: GQA3 V2 direct + R=2 tree V2 attention enabled (0B-TG direct1/tree_v2, rows<=64)",
+    "info: inkling2: exact 0-TG GQA 3:1 decode KV reuse and multi-stream batched attention enabled",
+    "info: inkling2: M5+ NAX 4-SG 13KB-TG cooperative matmul2d prompt attention enabled (0-ULP)",
+    "info: inkling2: high-grid decode loop controllers enabled (rows<=64)",
+    "info: inkling2: decode W10 tree post-conv enabled (32-thr high-grid post_conv)",
+    "info: inkling2_loop: prefill loop W7 enabled (8x16 zeta + 32x32 blend + 8-entry messages)",
+    "info: inkling2_loop: --drafter-bits 4 is not wired for DFlash2 on Metal; loading bf16",
+    "info: inkling2 DFlash2: drafter head on a 32768-word shortlist (TF_INK_DF2_VOCAB=/Users/gomezvd/next-lm_v1.0/models/Inkling-2-Mini-EXL3/dflash2/df2-vocab-32k.u32)",
+    "info: inkling2 DFlash2: linear weights in MLX affine 4-bit group 64 (NVFP4 auto-load)",
+    "info: inkling2 DFlash2: draft head in MLX affine 4-bit group 64",
+    "info: inkling2 DFlash2: fused Q4 ops enabled (fast_hold=true, q4_8kb=true)"
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "label": "inkling_exl3_250_iq_probe",
+  "mean_visible_tps": 165.59,
+  "mean_e2e_tps": 162.78,
+  "prompts": {
+    "python_code": {
+      "tokens": 1600,
+      "visible_tps": 174.57,
+      "e2e_tps": 172.31,
+      "ttft_ms": 125.4,
+      "timings": {}
+    },
+    "json_toolcall": {
+      "tokens": 835,
+      "visible_tps": 168.99,
+      "e2e_tps": 164.42,
+      "ttft_ms": 143.1,
+      "timings": {}
+    },
+    "git_diff_refactor": {
+      "tokens": 1600,
+      "visible_tps": 191.06,
+      "e2e_tps": 188.05,
+      "ttft_ms": 139.4,
+      "timings": {}
+    },
+    "technical_prose": {
+      "tokens": 1600,
+      "visible_tps": 127.74,
+      "e2e_tps": 126.33,
+      "ttft_ms": 147.8,
+      "timings": {}
+    }
+  },
+  "metrics": [
+    "tensorfold:generation_tokens_running 0",
+    "tensorfold:prompt_tokens_total 399",
+    "tensorfold:prompt_tokens_cached_total 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"none\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"cold\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"too_short\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"bypass\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"prompt_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"reply_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"image_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"frame_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"rows_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"ends_inside\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"off_grid\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"between_marks\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"evicted\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"shed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"expired\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"cleared\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"not_kept\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"restore_failed\"} 0",
+    "tensorfold:generation_tokens_total 5719",
+    "tensorfold:mtp_drafted_total 10336",
+    "tensorfold:mtp_accepted_total 4327",
+    "tensorfold:time_to_first_token_seconds_bucket{le=\"0.01\"} 0"
+  ],
+  "load_sec": 3.56,
+  "server_log_head": [
+    "info: inkling2_loop: Metal device Apple M5 Max (gen=17, tensorUnits=true)",
+    "info: inkling2_loop: fast profile active (tensor_units=true, prompt_rows=4096, sliding_ring=5120)",
+    "info: exl3 rotate hoist: 24 of 24 layers share their gate and up input scales",
+    "info: exl3 units: codebook 1 computed in registers",
+    "info: exl3 units: O(1) simd_match 4KB-TG group+compact enabled (rows<=64, 0-ULP)",
+    "info: exl3 units: 32-TG parallel group + natural-order compact enabled",
+    "info: exl3 units: prefill W6 trellis-prefetched 8KB-TG 0-ULP NAX kernel compiled over 256 rows",
+    "info: exl3 units: 2D-tiled M=128 (N=64 gate/up, N=32 down) 8-SG 8KB-TG sorted-IO exact 8-slice NAX prefill + vec4 FP32 epilogues compiled over 256 rows",
+    "info: exl3 units: hybrid SLC 8x8 hot-expert M=64 NAX + overlapped cold M=128 EXL3 prefill compiled over 1024 rows",
+    "info: exl3 units: per-halves compiled kernels for 2 expert formats in 2 ms; 0 of 72 launches mix formats and keep the general kernels",
+    "info: inkling2_loop: native exact Block-FP8 enabled (Metal 4 NAX, attn=true, unembed=true, embed=fp8)",
+    "info: inkling2: prompt attention uses zero-TG-memory 64-pair M5 tensor-unit kernels",
+    "info: inkling2: global prompt attention uses sub-chunk tensor-unit kernel at >=4096 keys",
+    "info: inkling2: GQA3 V2 decode attention enabled (R=2 6-lane-SFU, 1-lane merge, bfloat4 rel_tab, rows<=64)",
+    "info: inkling2: GQA3 V2 direct + R=2 tree V2 attention enabled (0B-TG direct1/tree_v2, rows<=64)",
+    "info: inkling2: exact 0-TG GQA 3:1 decode KV reuse and multi-stream batched attention enabled",
+    "info: inkling2: M5+ NAX 4-SG 13KB-TG cooperative matmul2d prompt attention enabled (0-ULP)",
+    "info: inkling2: high-grid decode loop controllers enabled (rows<=64)",
+    "info: inkling2: decode W10 tree post-conv enabled (32-thr high-grid post_conv)",
+    "info: inkling2_loop: prefill loop W7 enabled (8x16 zeta + 32x32 blend + 8-entry messages)",
+    "info: inkling2_loop: --drafter-bits 4 is not wired for DFlash2 on Metal; loading bf16",
+    "info: inkling2 DFlash2: drafter head on a 32768-word shortlist (TF_INK_DF2_VOCAB=/Users/gomezvd/next-lm_v1.0/models/Inkling-2-Mini-EXL3/dflash2/df2-vocab-32k.u32)",
+    "info: inkling2 DFlash2: linear weights in MLX affine 4-bit group 64 (NVFP4 auto-load)",
+    "info: inkling2 DFlash2: draft head in MLX affine 4-bit group 64",
+    "info: inkling2 DFlash2: fused Q4 ops enabled (fast_hold=true, q4_8kb=true)"
+  ],
+  "frontier_probe_rc": 0,
+  "frontier_probe_tail": "=== IALocal Logic & Code Eval Catalog (v3.1-extreme) ===\nModelo: inkling_exl3_250_iq_probe (off) | ID: inkling_exl3_250_iq_probe | Motor: strata | Endpoint: http://127.0.0.1:18991/v1/chat/completions\nPerfil: full (4 tareas) | Thinking: off\n------------------------------------------------------------------------------\n[01/04] A3_functional_lang_closures    (algo   ) ... FAIL  0.0/ 5.0 |  182.0 tok/s | 29.80s | 0/5 passed | lexical_closure: SyntaxError: Expected =>, got ('=', \n[02/04] B2_sliding_window_limiter      (debug  ) ... PASS  5.0/ 5.0 |  171.6 tok/s | 13.06s | 4/4 passed\n[03/04] S1_mini_sql_having             (swe    ) ... PART  2.0/ 4.0 |  169.8 tok/s | 38.13s | 2/4 passed | select_where_order_limit: AssertionError: ; and_or_li\n[04/04] S3_three_way_merge             (swe    ) ... PASS  4.0/ 4.0 |  127.2 tok/s | 29.63s | 5/5 passed\n------------------------------------------------------------------------------\nRESULTADO FINAL (v3.1-extreme): inkling_exl3_250_iq_probe (off)\n  Inteligencia : 61.1 / 100  (B-Tier (S\u00f3lido))\n  Velocidad    : 170.7 tok/s decode mediana | 160.9 tok/s wall | TTFT 252 ms  (\ud83d\ude80 Turbo (150-299))\n  Tiempo total : 110.7 s (17744 tokens generados)\n  Cat\u00e1logo     : B-Tier \u00b7 \ud83d\ude80 Turbo (150-299) | Eficiencia=48.8\n  Reportes     : /Users/gomezvd/next-lm_v1.0/ApexSwarm/benchmarks/probe_inkling_exl3_250_iq_probe/runs/20261211-013241_v3.1-extreme_inkling_exl3_250_iq_probe_off/report.md\n  Leaderboard  : /Users/gomezvd/next-lm_v1.0/ApexSwarm/benchmarks/probe_inkling_exl3_250_iq_probe/leaderboard.md  (/Users/gomezvd/next-lm_v1.0/ApexSwarm/benchmarks/probe_inkling_exl3_250_iq_probe/catalog.json)\n"
+}

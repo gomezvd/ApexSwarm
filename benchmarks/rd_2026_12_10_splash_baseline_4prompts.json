@@ -1,0 +1,70 @@
+{
+  "qwen4_ud_q4_k_xl_splash178": {
+    "mean_visible_tps": 219.31,
+    "mean_e2e_tps": 206.0,
+    "prompts": {
+      "python_code": {
+        "tokens": 256,
+        "visible_tps": 273.69,
+        "e2e_tps": 251.41,
+        "ttft_ms": 86.3,
+        "chars": 1039
+      },
+      "json_toolcall": {
+        "tokens": 256,
+        "visible_tps": 307.38,
+        "e2e_tps": 286.02,
+        "ttft_ms": 65.3,
+        "chars": 744
+      },
+      "git_diff_refactor": {
+        "tokens": 256,
+        "visible_tps": 171.32,
+        "e2e_tps": 165.14,
+        "ttft_ms": 61.7,
+        "chars": 800
+      },
+      "technical_prose": {
+        "tokens": 256,
+        "visible_tps": 124.86,
+        "e2e_tps": 121.45,
+        "ttft_ms": 65.4,
+        "chars": 1086
+      }
+    }
+  },
+  "inkling_nvfp4_splash178": {
+    "mean_visible_tps": 114.66,
+    "mean_e2e_tps": 95.04,
+    "prompts": {
+      "python_code": {
+        "tokens": 256,
+        "visible_tps": 110.93,
+        "e2e_tps": 47.96,
+        "ttft_ms": 3039.1,
+        "chars": 1047
+      },
+      "json_toolcall": {
+        "tokens": 256,
+        "visible_tps": 124.52,
+        "e2e_tps": 118.53,
+        "ttft_ms": 111.7,
+        "chars": 1014
+      },
+      "git_diff_refactor": {
+        "tokens": 256,
+        "visible_tps": 114.83,
+        "e2e_tps": 109.65,
+        "ttft_ms": 113.8,
+        "chars": 1097
+      },
+      "technical_prose": {
+        "tokens": 256,
+        "visible_tps": 108.37,
+        "e2e_tps": 104.02,
+        "ttft_ms": 107.7,
+        "chars": 1068
+      }
+    }
+  }
+}

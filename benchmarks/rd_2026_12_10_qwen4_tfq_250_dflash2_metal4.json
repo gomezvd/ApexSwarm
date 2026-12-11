@@ -1,0 +1,73 @@
+{
+  "label": "qwen4_tfq_250_dflash2_metal4",
+  "mean_visible_tps": 12.32,
+  "mean_e2e_tps": 11.38,
+  "prompts": {
+    "python_code": {
+      "tokens": 256,
+      "visible_tps": 14.52,
+      "e2e_tps": 13.33,
+      "ttft_ms": 1650.3,
+      "timings": {}
+    },
+    "json_toolcall": {
+      "tokens": 256,
+      "visible_tps": 13.12,
+      "e2e_tps": 11.98,
+      "ttft_ms": 1932.9,
+      "timings": {}
+    },
+    "git_diff_refactor": {
+      "tokens": 256,
+      "visible_tps": 10.23,
+      "e2e_tps": 9.64,
+      "ttft_ms": 1644.2,
+      "timings": {}
+    },
+    "technical_prose": {
+      "tokens": 256,
+      "visible_tps": 11.41,
+      "e2e_tps": 10.59,
+      "ttft_ms": 1811.6,
+      "timings": {}
+    }
+  },
+  "metrics": [
+    "tensorfold:generation_tokens_running 0",
+    "tensorfold:prompt_tokens_total 396",
+    "tensorfold:prompt_tokens_cached_total 64",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"none\"} 2",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"cold\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"too_short\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"bypass\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"prompt_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"reply_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"image_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"frame_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"rows_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"ends_inside\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"off_grid\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"between_marks\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"evicted\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"shed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"expired\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"cleared\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"not_kept\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"restore_failed\"} 0",
+    "tensorfold:generation_tokens_total 1035",
+    "tensorfold:mtp_drafted_total 875",
+    "tensorfold:mtp_accepted_total 571",
+    "tensorfold:time_to_first_token_seconds_bucket{le=\"0.01\"} 0"
+  ],
+  "load_sec": 10.68,
+  "server_log_head": [
+    "info: qwen4 metal: Metal 4 command queue",
+    "[tensorfold] chat template: the Qwen4 Ultra release assets or checkpoint override",
+    "[tensorfold] prompt chunks of up to 16 tokens, cut at replies 256+ tokens apart",
+    "[tensorfold] open-file limit raised: soft 2048 -> 4096",
+    "[tensorfold] profile: stable; registered overrides: none",
+    "[tensorfold] serving qwen4_tfq_250_dflash2_metal4 at http://127.0.0.1:18991/v1 (sampling: temperature 1.0, top_k 20, top_p 0.95; drafts: DFlash2 (/Users/gomezvd/.cache/huggingface/hub/models--RadixArk--Qwen4-35B-A3B-Dflash2/snapshots/162f0a55c9d0649a91eaf7d4514df15f6c5c95c8) + copies; context: 16384; loaded in 10.5s)",
+    "[tensorfold] request limits: images none, videos none; context 16384 tokens; reply at most 16383 tokens (4096 without max_tokens); tools accepted, tool_choice \"required\" too",
+    "[tensorfold] 127.0.0.1 \"GET /v1/models HTTP/1.1\" 200 -"
+  ]
+}

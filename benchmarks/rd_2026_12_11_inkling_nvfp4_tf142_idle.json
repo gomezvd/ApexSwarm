@@ -1,0 +1,74 @@
+{
+  "label": "inkling_nvfp4_tf142_idle",
+  "mean_visible_tps": 51.05,
+  "mean_e2e_tps": 48.47,
+  "prompts": {
+    "python_code": {
+      "tokens": 256,
+      "visible_tps": 43.83,
+      "e2e_tps": 42.15,
+      "ttft_ms": 255.1,
+      "timings": {}
+    },
+    "json_toolcall": {
+      "tokens": 256,
+      "visible_tps": 59.52,
+      "e2e_tps": 55.74,
+      "ttft_ms": 308.6,
+      "timings": {}
+    },
+    "git_diff_refactor": {
+      "tokens": 256,
+      "visible_tps": 51.46,
+      "e2e_tps": 48.98,
+      "ttft_ms": 270.9,
+      "timings": {}
+    },
+    "technical_prose": {
+      "tokens": 256,
+      "visible_tps": 49.38,
+      "e2e_tps": 47.02,
+      "ttft_ms": 279.6,
+      "timings": {}
+    }
+  },
+  "metrics": [
+    "tensorfold:generation_tokens_running 0",
+    "tensorfold:prompt_tokens_total 389",
+    "tensorfold:prompt_tokens_cached_total 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"none\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"cold\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"too_short\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"bypass\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"prompt_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"reply_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"image_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"frame_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"rows_changed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"ends_inside\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"off_grid\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"between_marks\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"evicted\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"shed\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"expired\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"cleared\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"not_kept\"} 0",
+    "tensorfold:prompt_cache_lost_tokens_total{reason=\"restore_failed\"} 0",
+    "tensorfold:generation_tokens_total 1056",
+    "tensorfold:mtp_drafted_total 1458",
+    "tensorfold:mtp_accepted_total 708",
+    "tensorfold:time_to_first_token_seconds_bucket{le=\"0.01\"} 0"
+  ],
+  "load_sec": 7.61,
+  "server_log_head": [
+    "info: inkling2_loop DFlash2: loaded /Users/gomezvd/.cache/huggingface/hub/models--incoai--Inkling-2-Mini-DFlash2/snapshots/4f9088ea66c21f2b99ed657d1941c306b03e84d2 (block=8, top_k=16, block_ms=3.83)",
+    "info: inkling2_loop: 72.7 GiB for stream and prompt state, context up to 16384 tokens; 1 streams ask 22.18 GiB (21.28 GiB weights, dense layers and scratch, 1 x 0.90 GiB a stream, 0.00 GiB shared)",
+    "[tensorfold] chat template: the checkpoint's",
+    "[tensorfold] prompt chunks of up to 256 tokens, cut at replies 256+ tokens apart",
+    "[tensorfold] open-file limit raised: soft 2048 -> 4096",
+    "[tensorfold] profile: stable; registered overrides: none",
+    "[tensorfold] serving inkling_nvfp4_tf142_idle at http://127.0.0.1:18991/v1 (sampling: temperature 1.0; drafts: DFlash2 (/Users/gomezvd/.cache/huggingface/hub/models--incoai--Inkling-2-Mini-DFlash2/snapshots/4f9088ea66c21f2b99ed657d1941c306b03e84d2) + copies; context: 16384; loaded in 7.3s)",
+    "[tensorfold] request limits: images none, videos none; context 16384 tokens; reply at most 16383 tokens (4096 without max_tokens); tools accepted, tool_choice \"required\" too",
+    "[tensorfold] 127.0.0.1 \"GET /v1/models HTTP/1.1\" 200 -"
+  ]
+}
