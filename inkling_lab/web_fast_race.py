@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import json
 import os
 import re
 import sys
@@ -197,8 +196,23 @@ def score_playtested_candidate(
     if "<canvas" in low or "<svg" in low:
         score += 15.0
     ctrl_cnt = low.count("<button") + low.count("<input") + low.count("<select")
-    score += min(18.0, ctrl_cnt * 1.5)
-    score += min(30.0, len(html_text) / 1000.0)
+    score += min(14.0, ctrl_cnt * 1.2)
+    score += min(16.0, len(html_text) / 1500.0)
+    # Fuse deterministic Layer-1 Aesthetic Oracle + empirical WebDev-Arena human taste prior (<1ms CPU)
+    try:
+        from inkling_lab import aesthetic_oracle as _ao  # noqa: PLC0415
+        _ao_rep = _ao.evaluate_visual_code_aesthetics(html_text)
+        score += float(_ao_rep.overall_score) * 14.0  # up to +140 pts for verified visual taste!
+        if _ao_rep.hard_fails:
+            score -= len(_ao_rep.hard_fails) * 35.0
+        try:
+            _ui_prior = _ao.PersonalTasteOracle.from_public_prior("empirical_webdev_arena_ui")
+            if _ao_rep.feature_vector:
+                score += max(-15.0, min(25.0, float(_ui_prior.score(_ao_rep.feature_vector)) * 12.0))
+        except Exception:
+            pass
+    except Exception:
+        pass
     return round(score, 2), is_clean
 
 

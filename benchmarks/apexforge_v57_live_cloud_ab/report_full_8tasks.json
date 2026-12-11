@@ -1,0 +1,194 @@
+{
+  "arms": {
+    "arm1_v57_mapelites": {
+      "n_tasks": 8,
+      "wins": 3,
+      "ties": 3,
+      "losses": 2,
+      "strict_win_rate": 0.375,
+      "non_loss_parity_rate": 0.5625,
+      "mean_length_ratio": 0.8321,
+      "mean_latency_ratio": 1.4195,
+      "mean_token_ratio": 1.9049,
+      "base_slop": 0,
+      "arm_slop": 0,
+      "gates": {
+        "G1_len": true,
+        "G2_strict_win_60": false,
+        "G2_parity_60": false,
+        "G3_antislop": true,
+        "G4_lat": true
+      },
+      "all_strict_passed": false,
+      "per_task": {
+        "C1_payment_ledger_arch": {
+          "short_id": "C1",
+          "held_out": false,
+          "verdict": "TIE",
+          "avg_score_arm": 0.0,
+          "avg_score_v56": 0.0,
+          "len_ratio": 0.597,
+          "lat_ratio": 0.591
+        },
+        "C2_saas_existential_strategy": {
+          "short_id": "C2",
+          "held_out": false,
+          "verdict": "X",
+          "avg_score_arm": 8.0,
+          "avg_score_v56": 5.49,
+          "len_ratio": 0.698,
+          "lat_ratio": 2.332
+        },
+        "C3_novelty_cache_algo": {
+          "short_id": "C3",
+          "held_out": false,
+          "verdict": "TIE",
+          "avg_score_arm": 6.0,
+          "avg_score_v56": 5.5,
+          "len_ratio": 0.824,
+          "lat_ratio": 0.724
+        },
+        "C4_acoustic_wave_lab_html": {
+          "short_id": "C4",
+          "held_out": false,
+          "verdict": "TIE",
+          "avg_score_arm": 0.0,
+          "avg_score_v56": 0.0,
+          "len_ratio": 1.051,
+          "lat_ratio": 1.541
+        },
+        "C5_editorial_ui_showcase": {
+          "short_id": "C5",
+          "held_out": true,
+          "verdict": "Y",
+          "avg_score_arm": 6.0,
+          "avg_score_v56": 8.0,
+          "len_ratio": 0.955,
+          "lat_ratio": 1.666
+        },
+        "C6_architectural_botanical_svg": {
+          "short_id": "C6",
+          "held_out": true,
+          "verdict": "Y",
+          "avg_score_arm": 5.5,
+          "avg_score_v56": 7.17,
+          "len_ratio": 0.733,
+          "lat_ratio": 1.316
+        },
+        "C7_antislop_literary_essay": {
+          "short_id": "C7",
+          "held_out": true,
+          "verdict": "X",
+          "avg_score_arm": 6.5,
+          "avg_score_v56": 5.5,
+          "len_ratio": 1.01,
+          "lat_ratio": 1.637
+        },
+        "C8_contrarian_compute_protocol": {
+          "short_id": "C8",
+          "held_out": true,
+          "verdict": "X",
+          "avg_score_arm": 6.5,
+          "avg_score_v56": 4.94,
+          "len_ratio": 0.788,
+          "lat_ratio": 1.549
+        }
+      }
+    },
+    "arm2_v57_aesthetic4l": {
+      "n_tasks": 8,
+      "wins": 3,
+      "ties": 3,
+      "losses": 2,
+      "strict_win_rate": 0.375,
+      "non_loss_parity_rate": 0.5625,
+      "mean_length_ratio": 0.7768,
+      "mean_latency_ratio": 1.3333,
+      "mean_token_ratio": 1.7915,
+      "base_slop": 0,
+      "arm_slop": 0,
+      "gates": {
+        "G1_len": true,
+        "G2_strict_win_60": false,
+        "G2_parity_60": false,
+        "G3_antislop": true,
+        "G4_lat": true
+      },
+      "all_strict_passed": false,
+      "per_task": {
+        "C1_payment_ledger_arch": {
+          "short_id": "C1",
+          "held_out": false,
+          "verdict": "Y",
+          "avg_score_arm": 6.5,
+          "avg_score_v56": 7.1,
+          "len_ratio": 0.623,
+          "lat_ratio": 0.72
+        },
+        "C2_saas_existential_strategy": {
+          "short_id": "C2",
+          "held_out": false,
+          "verdict": "TIE",
+          "avg_score_arm": 7.0,
+          "avg_score_v56": 6.95,
+          "len_ratio": 0.69,
+          "lat_ratio": 1.319
+        },
+        "C3_novelty_cache_algo": {
+          "short_id": "C3",
+          "held_out": false,
+          "verdict": "Y",
+          "avg_score_arm": 6.5,
+          "avg_score_v56": 8.5,
+          "len_ratio": 0.969,
+          "lat_ratio": 0.574
+        },
+        "C4_acoustic_wave_lab_html": {
+          "short_id": "C4",
+          "held_out": false,
+          "verdict": "TIE",
+          "avg_score_arm": 0.0,
+          "avg_score_v56": 0.0,
+          "len_ratio": 0.961,
+          "lat_ratio": 2.151
+        },
+        "C5_editorial_ui_showcase": {
+          "short_id": "C5",
+          "held_out": true,
+          "verdict": "X",
+          "avg_score_arm": 8.0,
+          "avg_score_v56": 6.0,
+          "len_ratio": 0.851,
+          "lat_ratio": 1.702
+        },
+        "C6_architectural_botanical_svg": {
+          "short_id": "C6",
+          "held_out": true,
+          "verdict": "TIE",
+          "avg_score_arm": 5.5,
+          "avg_score_v56": 5.66,
+          "len_ratio": 0.633,
+          "lat_ratio": 1.279
+        },
+        "C7_antislop_literary_essay": {
+          "short_id": "C7",
+          "held_out": true,
+          "verdict": "X",
+          "avg_score_arm": 8.0,
+          "avg_score_v56": 6.0,
+          "len_ratio": 0.915,
+          "lat_ratio": 1.601
+        },
+        "C8_contrarian_compute_protocol": {
+          "short_id": "C8",
+          "held_out": true,
+          "verdict": "X",
+          "avg_score_arm": 6.5,
+          "avg_score_v56": 3.84,
+          "len_ratio": 0.571,
+          "lat_ratio": 1.321
+        }
+      }
+    }
+  }
+}

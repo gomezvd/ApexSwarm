@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MERIDIAN IV — Astrolabio Celestial y Efemérides Keplerianas</title>
+<style>
+  :root {
+    --sky: #0b1320;
+    --sky-deep: #070d16;
+    --panel: rgba(13, 21, 35, 0.88);
+    --brass: #d5ab60;
+    --brass-soft: rgba(213, 171, 96, 0.24);
+    --ivory: #efeae0;
+    --muted: #93a1b5;
+    --teal: #58b8b0;
+    --font-serif: "Iowan Old Style", "Baskerville", "Georgia", serif;
+    --font-sans: "Helvetica Neue", "Avenir Next", system-ui, sans-serif;
+    --font-mono: "SF Mono", "Menlo", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--sky-deep); color: var(--ivory);
+    font-family: var(--font-sans); -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  .atlas {
+    width: 100vw; height: 100vh;
+    display: grid;
+    grid-template-columns: 310px 1fr 290px;
+    grid-template-rows: 58px 1fr 70px;
+    background: radial-gradient(circle at 52% 48%, #122036 0%, var(--sky) 55%, var(--sky-deep) 100%);
+  }
+
+  header {
+    grid-column: 1 / -1;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 28px;
+    border-bottom: 1px solid var(--brass-soft);
+    background: rgba(7, 13, 22, 0.86); z-index: 20;
+  }
+  .title-wrap { display: flex; align-items: baseline; gap: 14px; }
+  .title-wrap h1 {
+    font-family: var(--font-serif); font-size: 20px; font-weight: 500;
+    letter-spacing: 0.14em; color: var(--ivory);
+  }
+  .title-wrap span {
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.14em;
+    color: var(--brass); text-transform: uppercase;
+  }
+  .epoch-bar {
+    display: flex; align-items: center; gap: 18px;
+    font-family: var(--font-mono); font-size: 11px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .epoch-bar strong { color: var(--ivory); }
+
+  aside.left, aside.right {
+    padding: 22px 22px; background: var(--panel);
+    display: flex; flex-direction: column; justify-content: space-between;
+    z-index: 10;
+  }
+  aside.left { border-right: 1px solid var(--brass-soft); }
+  aside.right { border-left: 1px solid var(--brass-soft); }
+
+  .sec-tag {
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.15em;
+    color: var(--brass); text-transform: uppercase; margin-bottom: 10px;
+  }
+  .editorial-note {
+    font-family: var(--font-serif); font-size: 14px; line-height: 1.55;
+    color: var(--muted); margin-bottom: 18px;
+  }
+  .planet-list { display: flex; flex-direction: column; gap: 7px; }
+  .planet-row {
+    appearance: none; background: transparent; border: 1px solid rgba(213, 171, 96, 0.16);
+    padding: 9px 12px; cursor: pointer; color: var(--ivory);
+    display: grid; grid-template-columns: 16px 1fr auto; gap: 10px; align-items: center;
+    text-align: left; transition: all 140ms ease;
+  }
+  .planet-row:hover { border-color: var(--brass); background: rgba(213, 171, 96, 0.08); }
+  .planet-row.active {
+    border-color: var(--brass); background: rgba(213, 171, 96, 0.16);
+  }
+  .p-dot { width: 9px; height: 9px; border-radius: 50%; }
+  .p-name { font-size: 13px; font-weight: 500; letter-spacing: 0.03em; }
+  .p-au { font-family: var(--font-mono); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .proj-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .proj-btn {
+    border: 1px solid var(--brass-soft); background: transparent; color: var(--muted);
+    padding: 8px 6px; font-family: var(--font-mono); font-size: 10.5px;
+    letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
+    transition: all 140ms ease;
+  }
+  .proj-btn.active { background: var(--brass); color: var(--sky-deep); border-color: var(--brass); font-weight: 700; }
+
+  main.stage { position: relative; overflow: hidden; cursor: move; }
+  canvas#celestial { width: 100%; height: 100%; display: block; }
+  .compass-note {
+    position: absolute; bottom: 16px; left: 20px; z-index: 5;
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.1em;
+    color: var(--muted); background: rgba(7, 13, 22, 0.78);
+    border: 1px solid var(--brass-soft); padding: 6px 11px; pointer-events: none;
+  }
+
+  .inspector-card {
+    border: 1px solid var(--brass-soft); padding: 14px;
+    background: rgba(7, 13, 22, 0.52); margin-bottom: 16px;
+  }
+  .inspector-card h2 {
+    font-family: var(--font-serif); font-size: 22px; font-weight: 500;
+    color: var(--ivory); margin-bottom: 4px;
+  }
+  .inspector-sub {
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--brass);
+    letter-spacing: 0.1em; margin-bottom: 12px;
+  }
+  .kv {
+    display: flex; justify-content: space-between; padding: 6px 0;
+    border-bottom: 1px solid rgba(213, 171, 96, 0.12);
+    font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums;
+  }
+  .kv span:first-child { color: var(--muted); }
+  .kv span:last-child { color: var(--ivory); font-weight: 600; }
+
+  .layer-list { display: flex; flex-direction: column; gap: 8px; }
+  .chk-row {
+    display: flex; justify-content: space-between; align-items: center;
+    font-family: var(--font-mono); font-size: 11px; color: var(--muted);
+    cursor: pointer;
+  }
+  .chk-row input { accent-color: var(--brass); width: 14px; height: 14px; cursor: pointer; }
+
+  footer {
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--brass-soft);
+    background: rgba(7, 13, 22, 0.92);
+    padding: 0 28px;
+    display: flex; align-items: center; gap: 22px; z-index: 20;
+  }
+  .time-btn {
+    border: 1px solid var(--brass); background: transparent; color: var(--brass);
+    padding: 7px 14px; font-family: var(--font-mono); font-size: 11px;
+    letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
+  }
+  .time-btn.active { background: var(--brass); color: var(--sky-deep); font-weight: 700; }
+  .scrubber-wrap { flex: 1; display: flex; flex-direction: column; gap: 5px; }
+  .scrubber-head {
+    display: flex; justify-content: space-between;
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 2px;
+    background: var(--brass-soft); outline: none; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--brass); border: 1px solid var(--sky-deep);
+  }
+</style>
+</head>
+<body>
+<div class="atlas">
+  <header>
+    <div class="title-wrap">
+      <h1>MERIDIAN IV</h1>
+      <span>Atlas Heliocéntrico & Astrolabio Kepleriano · J2000</span>
+    </div>
+    <div class="epoch-bar">
+      <span>ÉPOCA <strong id="dateLabel">2026-12-11</strong></span>
+      <span>DÍA JULIANO <strong id="jdLabel">2461386.5</strong></span>
+      <span>OBLICUIDAD <strong>23° 26′ 12″</strong></span>
+    </div>
+  </header>
+
+  <aside class="left">
+    <div>
+      <div class="sec-tag">Carta Orbital · Sistema Interior y Exterior</div>
+      <p class="editorial-note">Solución numérica de la ecuación de Kepler $M = E - e\sin E$ proyectada sobre un astrolabio de latón grabado.</p>
+      <div class="planet-list" id="planetList"></div>
+    </div>
+    <div>
+      <div class="sec-tag">Proyección Cartográfica</div>
+      <div class="proj-btns" id="projBtns">
+        <button class="proj-btn active" data-proj="helio">Heliocéntrica</button>
+        <button class="proj-btn" data-proj="geo">Geocéntrica</button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="stage" id="stage">
+    <canvas id="celestial"></canvas>
+    <div class="compass-note">Arrastra para rotar el astrolabio · Rueda del ratón para zoom · Clic en un planeta para inspeccionar</div>
+  </main>
+
+  <aside class="right">
+    <div>
+      <div class="sec-tag">Efemérides del Cuerpo Seleccionado</div>
+      <div class="inspector-card">
+        <h2 id="insName">Tierra</h2>
+        <div class="inspector-sub" id="insClass">PLANETA TELÚRICO · 3.ª ÓRBITA</div>
+        <div class="kv"><span>Semieje Mayor (a)</span><span id="insA">1.000 UA</span></div>
+        <div class="kv"><span>Excentricidad (e)</span><span id="insE">0.0167</span></div>
+        <div class="kv"><span>Periodo Orbital</span><span id="insP">365.25 d</span></div>
+        <div class="kv"><span>Longitud Eclíptica</span><span id="insLon">79.4°</span></div>
+        <div class="kv"><span>Radio Vector r(t)</span><span id="insR">0.985 UA</span></div>
+        <div class="kv"><span>Velocidad Vis-Viva</span><span id="insV">30.21 km/s</span></div>
+      </div>
+
+      <div class="sec-tag">Capas del Astrolabio</div>
+      <div class="layer-list">
+        <label class="chk-row"><span>Retícula Eclíptica 30°</span><input type="checkbox" id="chkGrid" checked /></label>
+        <label class="chk-row"><span>Constelaciones Zodiacales</span><input type="checkbox" id="chkZodiac" checked /></label>
+        <label class="chk-row"><span>Trazas de Resonancia</span><input type="checkbox" id="chkTrails" checked /></label>
+        <label class="chk-row"><span>Vectores de Conjunción</span><input type="checkbox" id="chkChords" checked /></label>
+      </div>
+    </div>
+    <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--muted);line-height:1.5;border-top:1px solid var(--brass-soft);padding-top:12px;">
+      OBSERVATORIO MERIDIAN · ESCALA LOG-COMPRIMIDA PARA COHERENCIA INTERIOR/EXTERIOR
+    </div>
+  </aside>
+
+  <footer>
+    <button class="time-btn active" id="btnPlay">❚❚ Pausar</button>
+    <div class="scrubber-wrap">
+      <div class="scrubber-head">
+        <span>ÉPOCA DE EFEMÉRIDES (DÍAS DESDE J2000)</span>
+        <span id="speedLabel">+45 días / s</span>
+      </div>
+      <input type="range" id="slEpoch" min="0" max="18250" value="9842" />
+    </div>
+    <button class="time-btn" id="btnNow">Hoy 2026</button>
+  </footer>
+</div>
+
+<script>
+(() => {
+  // Replace LaTeX literal in editorial note cleanly
+  document.querySelector(".editorial-note").textContent =
+    "Solución numérica de la ecuación de Kepler (M = E − e·sin E) proyectada sobre un astrolabio de latón grabado en tiempo real.";
+
+  const PLANETS = [
+    { id: "mercurio", name: "Mercurio", cls: "PLANETA TELÚRICO · 1.ª ÓRBITA", a: 0.387, e: 0.2056, P: 87.97,  L0: 252.25, color: "#c2b6a3", rad: 4.5, rDisp: 0.14 },
+    { id: "venus",    name: "Venus",    cls: "PLANETA TELÚRICO · 2.ª ÓRBITA", a: 0.723, e: 0.0068, P: 224.70, L0: 181.98, color: "#e8ca8a", rad: 6.2, rDisp: 0.22 },
+    { id: "tierra",   name: "Tierra",   cls: "PLANETA TELÚRICO · 3.ª ÓRBITA", a: 1.000, e: 0.0167, P: 365.25, L0: 100.46, color: "#58b8b0", rad: 6.8, rDisp: 0.32 },
+    { id: "marte",    name: "Marte",    cls: "PLANETA TELÚRICO · 4.ª ÓRBITA", a: 1.524, e: 0.0934, P: 686.98, L0: 355.45, color: "#d96a43", rad: 5.4, rDisp: 0.43 },
+    { id: "jupiter",  name: "Júpiter",  cls: "GIGANTE GASEOSO · 5.ª ÓRBITA",  a: 5.204, e: 0.0489, P: 4332.6, L0: 34.40,  color: "#d9a976", rad: 10.5, rDisp: 0.59 },
+    { id: "saturno",  name: "Saturno",  cls: "GIGANTE ANILLADO · 6.ª ÓRBITA", a: 9.582, e: 0.0565, P: 10759,  L0: 49.94,  color: "#e2cd96", rad: 9.0, rDisp: 0.74, rings: true },
+    { id: "urano",    name: "Urano",    cls: "GIGANTE DE HIELO · 7.ª ÓRBITA", a: 19.20, e: 0.0457, P: 30688,  L0: 313.23, color: "#88c9d4", rad: 7.2, rDisp: 0.87 }
+  ];
+
+  const ZODIAC = ["ARIES","TAURO","GÉMINIS","CÁNCER","LEO","VIRGO","LIBRA","ESCORPIO","SAGITARIO","CAPRICORNIO","ACUARIO","PISCIS"];
+
+  // Deterministic starfield
+  const STARS = Array.from({ length: 240 }, (_, i) => {
+    const s1 = Math.sin(i * 12.9898) * 43758.5453;
+    const s2 = Math.sin(i * 78.233) * 19341.231;
+    const s3 = Math.sin(i * 37.719) * 91823.11;
+    return { x: s1 - Math.floor(s1), y: s2 - Math.floor(s2), r: 0.5 + (s3 - Math.floor(s3)) * 1.4, a: 0.25 + (s3 - Math.floor(s3)) * 0.6 };
+  });
+
+  const state = {
+    daysSinceJ2000: 9842,
+    playing: true,
+    speed: 45,
+    selected: 2,
+    proj: "helio",
+    rot: 0,
+    zoom: 1.0,
+    drag: null,
+    showGrid: true,
+    showZodiac: true,
+    showTrails: true,
+    showChords: true
+  };
+
+  function solveKepler(M, e) {
+    let E = M;
+    for (let i = 0; i < 6; i++) {
+      E = E - (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+    }
+    return E;
+  }
+
+  function planetState(p, days) {
+    const n = (Math.PI * 2) / p.P;
+    const M = ((p.L0 * Math.PI) / 180 + n * days) % (Math.PI * 2);
+    const E = solveKepler(M, p.e);
+    const nu = 2 * Math.atan2(Math.sqrt(1 + p.e) * Math.sin(E / 2), Math.sqrt(1 - p.e) * Math.cos(E / 2));
+    const r = p.a * (1 - p.e * Math.cos(E));
+    const v = 29.78 * Math.sqrt(2 / r - 1 / p.a);
+    const lonDeg = ((nu * 180) / Math.PI + 360) % 360;
+    return { nu, r, v, lonDeg, xNorm: Math.cos(nu) * p.rDisp * (1 - p.e * Math.cos(E)), yNorm: Math.sin(nu) * p.rDisp * (1 - p.e * Math.cos(E)) };
+  }
+
+  // Build Planet List UI
+  const listEl = document.getElementById("planetList");
+  const rowEls = [];
+  PLANETS.forEach((p, idx) => {
+    const btn = document.createElement("button");
+    btn.className = "planet-row" + (idx === state.selected ? " active" : "");
+    btn.innerHTML = `<span class="p-dot" style="background:${p.color}"></span><span class="p-name">${p.name}</span><span class="p-au">${p.a.toFixed(2)} UA</span>`;
+    btn.addEventListener("click", () => selectPlanet(idx));
+    listEl.appendChild(btn);
+    rowEls.push(btn);
+  });
+
+  function selectPlanet(idx) {
+    state.selected = idx;
+    rowEls.forEach((el, i) => el.classList.toggle("active", i === idx));
+    updateInspector();
+  }
+
+  function formatDate(daysSinceJ2000) {
+    const ms = Date.UTC(2000, 0, 1, 12, 0, 0) + daysSinceJ2000 * 86400000;
+    const d = new Date(ms);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function updateInspector() {
+    const p = PLANETS[state.selected];
+    const st = planetState(p, state.daysSinceJ2000);
+    document.getElementById("insName").textContent = p.name;
+    document.getElementById("insClass").textContent = p.cls;
+    document.getElementById("insA").textContent = `${p.a.toFixed(3)} UA`;
+    document.getElementById("insE").textContent = p.e.toFixed(4);
+    document.getElementById("insP").textContent = `${p.P.toLocaleString("en-US")} d`;
+    document.getElementById("insLon").textContent = `${st.lonDeg.toFixed(1)}°`;
+    document.getElementById("insR").textContent = `${st.r.toFixed(3)} UA`;
+    document.getElementById("insV").textContent = `${st.v.toFixed(2)} km/s`;
+    document.getElementById("dateLabel").textContent = formatDate(state.daysSinceJ2000);
+    document.getElementById("jdLabel").textContent = (2451545.0 + state.daysSinceJ2000).toFixed(1);
+  }
+
+  // Controls
+  document.querySelectorAll("#projBtns .proj-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#projBtns .proj-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.proj = btn.dataset.proj;
+    });
+  });
+  document.getElementById("btnPlay").addEventListener("click", function() {
+    state.playing = !state.playing;
+    this.textContent = state.playing ? "❚❚ Pausar" : "▶ Reanudar";
+    this.classList.toggle("active", state.playing);
+  });
+  document.getElementById("btnNow").addEventListener("click", () => {
+    state.daysSinceJ2000 = 9842;
+    document.getElementById("slEpoch").value = 9842;
+    updateInspector();
+  });
+  document.getElementById("slEpoch").addEventListener("input", e => {
+    state.daysSinceJ2000 = Number(e.target.value);
+    updateInspector();
+  });
+  ["Grid", "Zodiac", "Trails", "Chords"].forEach(k => {
+    document.getElementById("chk" + k).addEventListener("change", e => {
+      state["show" + k] = e.target.checked;
+    });
+  });
+
+  // Canvas & Interaction
+  const canvas = document.getElementById("celestial");
+  const ctx = canvas.getContext("2d");
+  const stage = document.getElementById("stage");
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  let W = 800, H = 600, screenPositions = [];
+
+  function resize() {
+    const r = stage.getBoundingClientRect();
+    W = Math.max(300, r.width); H = Math.max(300, r.height);
+    canvas.width = Math.floor(W * DPR); canvas.height = Math.floor(H * DPR);
+  }
+  window.addEventListener("resize", resize);
+
+  canvas.addEventListener("pointerdown", e => {
+    const r = canvas.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    for (let i = 0; i < screenPositions.length; i++) {
+      if (Math.hypot(mx - screenPositions[i].x, my - screenPositions[i].y) < 18) {
+        selectPlanet(i);
+        return;
+      }
+    }
+    state.drag = { x: e.clientX, rot0: state.rot };
+  });
+  window.addEventListener("pointermove", e => {
+    if (!state.drag) return;
+    state.rot = state.drag.rot0 + (e.clientX - state.drag.x) * 0.004;
+  });
+  window.addEventListener("pointerup", () => { state.drag = null; });
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    state.zoom = Math.max(0.7, Math.min(1.6, state.zoom - e.deltaY * 0.0008));
+  }, { passive: false });
+
+  let lastTs = performance.now();
+  function draw(now) {
+    const dt = Math.min(0.05, (now - lastTs) / 1000);
+    lastTs = now;
+    if (state.playing) {
+      state.daysSinceJ2000 = (state.daysSinceJ2000 + dt * state.speed) % 18250;
+      document.getElementById("slEpoch").value = Math.round(state.daysSinceJ2000);
+    }
+    updateInspector();
+
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    // Starfield
+    for (const s of STARS) {
+      ctx.fillStyle = `rgba(239, 234, 224, ${s.a * (0.75 + 0.25 * Math.sin(now * 0.0015 + s.x * 30))})`;
+      ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r, 0, Math.PI * 2); ctx.fill();
+    }
+
+    const cx = W * 0.5, cy = H * 0.5;
+    const R = Math.min(W, H) * 0.43 * state.zoom;
+
+    // Outer engraved brass astrolabe bezel
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(state.rot);
+
+    ctx.strokeStyle = "rgba(213, 171, 96, 0.55)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(0, 0, R * 1.04, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "rgba(213, 171, 96, 0.28)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(0, 0, R * 0.96, 0, Math.PI * 2); ctx.stroke();
+
+    // Degree ticks every 5 degrees
+    for (let deg = 0; deg < 360; deg += 5) {
+      const a = (deg * Math.PI) / 180;
+      const major = deg % 30 === 0;
+      const r0 = major ? R * 0.96 : R * 1.00;
+      const r1 = R * 1.04;
+      ctx.strokeStyle = major ? "rgba(213, 171, 96, 0.72)" : "rgba(213, 171, 96, 0.28)";
+      ctx.lineWidth = major ? 1.4 : 0.8;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+      ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      ctx.stroke();
+
+      if (state.showGrid && major) {
+        ctx.strokeStyle = "rgba(213, 171, 96, 0.08)";
+        ctx.beginPath();
+        ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * R * 0.96, Math.sin(a) * R * 0.96);
+        ctx.stroke();
+      }
+      if (state.showZodiac && major) {
+        const zIdx = (deg / 30) % 12;
+        const midA = a + Math.PI / 12;
+        ctx.save();
+        ctx.rotate(midA + Math.PI / 2);
+        ctx.fillStyle = "rgba(213, 171, 96, 0.72)";
+        ctx.font = `600 9.5px "SF Mono", Menlo, monospace`;
+        ctx.textAlign = "center";
+        ctx.fillText(ZODIAC[zIdx], 0, -R * 0.992);
+        ctx.restore();
+      }
+    }
+
+    // Compute positions (Heliocentric or Geocentric offset)
+    const states = PLANETS.map(p => planetState(p, state.daysSinceJ2000));
+    const earthPos = states[2];
+    const ox = state.proj === "geo" ? earthPos.xNorm * R : 0;
+    const oy = state.proj === "geo" ? earthPos.yNorm * R : 0;
+
+    // Draw planetary orbits
+    PLANETS.forEach((p, idx) => {
+      const sel = idx === state.selected;
+      ctx.strokeStyle = sel ? "rgba(213, 171, 96, 0.65)" : "rgba(239, 234, 224, 0.14)";
+      ctx.lineWidth = sel ? 1.4 : 0.9;
+      ctx.beginPath();
+      for (let k = 0; k <= 96; k++) {
+        const a = (k / 96) * Math.PI * 2;
+        const rr = p.rDisp * (1 - p.e * Math.cos(a)) * R;
+        const px = Math.cos(a) * rr - ox;
+        const py = Math.sin(a) * rr - oy;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath(); ctx.stroke();
+    });
+
+    // Conjunction chords between Earth & Venus / Mars / Selected
+    if (state.showChords) {
+      const pEarth = { x: states[2].xNorm * R - ox, y: states[2].yNorm * R - oy };
+      const pSel = { x: states[state.selected].xNorm * R - ox, y: states[state.selected].yNorm * R - oy };
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = "rgba(88, 184, 176, 0.42)";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(pEarth.x, pEarth.y); ctx.lineTo(pSel.x, pSel.y); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Sun glow
+    const sx = -ox, sy = -oy;
+    const sunG = ctx.createRadialGradient(sx, sy, 2, sx, sy, 32);
+    sunG.addColorStop(0, "#fff8e1");
+    sunG.addColorStop(0.35, "rgba(229, 181, 103, 0.72)");
+    sunG.addColorStop(1, "rgba(229, 181, 103, 0)");
+    ctx.fillStyle = sunG;
+    ctx.beginPath(); ctx.arc(sx, sy, 32, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#fff8dc";
+    ctx.beginPath(); ctx.arc(sx, sy, 7.5, 0, Math.PI * 2); ctx.fill();
+
+    // Planets & Ephemeris Resonance Trails
+    screenPositions = [];
+    PLANETS.forEach((p, idx) => {
+      const st = states[idx];
+      const px = st.xNorm * R - ox;
+      const py = st.yNorm * R - oy;
+
+      if (state.showTrails) {
+        ctx.beginPath();
+        for (let k = 0; k < 22; k++) {
+          const hist = planetState(p, state.daysSinceJ2000 - k * (p.P / 140));
+          const hx = hist.xNorm * R - ox;
+          const hy = hist.yNorm * R - oy;
+          if (k === 0) ctx.moveTo(hx, hy); else ctx.lineTo(hx, hy);
+        }
+        ctx.strokeStyle = p.color;
+        ctx.globalAlpha = 0.42;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      if (p.rings) {
+        ctx.save();
+        ctx.translate(px, py); ctx.rotate(0.45);
+        ctx.strokeStyle = "rgba(226, 205, 150, 0.72)";
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(0, 0, p.rad * 1.9, p.rad * 0.65, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
+
+      if (idx === state.selected) {
+        ctx.strokeStyle = "rgba(213, 171, 96, 0.9)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(px, py, p.rad + 6.5, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(px, py, p.rad, 0, Math.PI * 2); ctx.fill();
+
+      // Label upright in screen space
+      const cR = Math.cos(state.rot), sR = Math.sin(state.rot);
+      const gx = cx + px * cR - py * sR;
+      const gy = cy + px * sR + py * cR;
+      screenPositions.push({ x: gx, y: gy });
+    });
+
+    ctx.restore();
+
+    // Draw crisp upright planet labels outside rotated matrix
+    PLANETS.forEach((p, idx) => {
+      const sp = screenPositions[idx];
+      ctx.fillStyle = idx === state.selected ? "#efeae0" : "rgba(239, 234, 224, 0.72)";
+      ctx.font = `${idx === state.selected ? 600 : 400} 11px "SF Mono", Menlo, monospace`;
+      ctx.fillText(p.name.toUpperCase(), sp.x + p.rad + 9, sp.y + 4);
+    });
+
+    requestAnimationFrame(draw);
+  }
+
+  resize();
+  updateInspector();
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

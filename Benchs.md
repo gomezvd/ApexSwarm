@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **162** · Última actualización: `2026-12-11T02:00:00+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **167** · Última actualización: `2026-12-11T04:47:37Z`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
@@ -728,3 +728,46 @@ _Fecha: `2026-12-11` · Máquina: `Apple M5 Max · 128 GB (tb, 0% GPU idle, 90 G
 | **`Qwen4-35B-A3B` · Splash 1.7.8 · `UD-Q6_K_XL` + DFlash2** | `~28 GB` | `210.65 tok/s` | `257.16` | `255.04` | `151.67` | `178.73` | Solo `-3.9%` vs Q4 con precisión 6-bit (`+18 pts` IQ solo, `178.7` prosa) |
 | `Qwen4-35B-A3B` · TensorFold 1.4.2 · `TFQ-2.50` (`*.tffp6`) | `13.2 GB` | `12.32 tok/s` | `14.52` | `13.12` | `10.23` | `11.41` | Sin kernel Metal `TFQ6` en 1.4.2 (`81.5%` aceptación DFlash2); `turboderp`/`Mia-AiLab` EXL3 rechazados en Metal por `embed_tokens`/`lm_head` trellis → usar **`EXLR8`** en Metal |
 <!-- QUANT-MATRIX-TF142-SPLASH178-2026-12-11:END -->
+
+<!-- TASTE-V572-ORTHOGONAL-2026-12-11:START -->
+### Evolución `v5.7.2` — Oráculos Empíricos de Gusto, Auto-Refinado Visual Multimodal (`Cloud` + `100% Local`), `ApexForge v5.7` A/B y Sondeos Ortogonales (`2026-12-11`)
+
+_Fecha: `2026-12-11` · Máquina: `Apple M5 Max · 128 GB (tb)` · Versión: `ApexSwarm v5.7.2` (commit base `7cc10c0`) · Protocolo: 100% evaluaciones en vivo, intercambio de posición `A/B + B/A` doble ciego y Playwright `1440×900` real._
+
+#### A. Calibración Empírica de Vectores Públicos de Gusto (`assets/taste_priors/public_taste_priors.json`, `n=2,392` pares humanos reales · split estricto 80/20 held-out)
+
+| Prior Empírico Calibrado | Dataset Fuente (HF) | Pares | Held-Out Acc | vs Baseline Longitud | Hallazgo Clave |
+|---|---|---:|---:|---:|---|
+| `empirical_litbench_prose` | `SAA-Lab/LitBench-Train` | `1,380` | **`58.70%`** | **`+23.19 pp`** (`35.51%`) | Supera heurística manual `literary_antislop` (`56.88%`); top pesos: `structural_clarity (+0.76)`, `anti_slop_clean (+0.47)`, `concrete_specificity (+0.40)` |
+| `empirical_webdev_arena_ui` | `lmarena-ai/webdev-arena-preference-10k` | `1,012` | **`66.83%`** | **`+8.89 pp`** en control de longitud (`57.78%` vs `48.89%`) | Supera `balanced_craft` (`+6.93 pp`) y `editorial_swiss` (`+4.95 pp`); fusionado en `web_fast_race.py` y `visual_taste_refiner.py` |
+| `empirical_blended_craft` | Mezcla calibrada Prosa + UI | `2,392` | **`61.51%`** | **`+12.14 pp`** | Prior por defecto generalista para dominios mixtos |
+
+#### B. Benchmark «5 HTMLs Libres» (`H1–H5` · Playwright `1440×900` + Juez Visual Doble Ciego `A/B + B/A`)
+
+_Arquitectura `v5.7.2`: Torneo Visual de 2 composiciones + Auto-Refinado Multimodal viendo su propio screenshot `1440×900` + Puerta `art_direction_score >= 87` + Candado Visual Monotónico Anti-Regresión — funcionando tanto en **Cloud** (`Muse-816B`) como **100% Local Offline** (`Inkling-2-Mini` con visión nativa en `:18888` + `Qwen4-35B-A3B` en `:18970`)._
+
+| Enfrentamiento Doble Ciego (`A/B + B/A`, 5 briefs `H1–H5`) | Resultado (`W–T–L`) | Paridad / Win | Media Visual A vs B | Delta | Hitos por Brief |
+|---|---|---:|---:|---:|---|
+| **`100% Local Triad v5.7.2 (+Visión Local)` vs `Local v5.6`** | **`5W–0T–0L`** | **`100.0%`** | **`88.3` vs `39.9`** | **`+48.4 pts`** | `H1 89.0`, `H2 92.5 (+69.5)`, `H3 82.0`, `H4 89.0 (+61.0)`, `H5 89.0 (+56.0)` · `0` canvas muertos, `0` JS errors |
+| **`100% Local Triad v5.7.2 (+Visión Local)` vs `Local v5.7.1`** | **`4W–1T–0L`** | **`90.0%`** | **`87.7` vs `66.2`** | **`+21.5 pts`** | Elimina el clipping de `H1` (`50.0 → 89.0`) y eleva `H3` (`47.0 → 84.0`) y `H4` (`71.0 → 90.5`) 100% offline |
+| **`Cloud v5.7.2` vs `Cloud v5.6`** | **`4W–1T–0L`** | **`90.0%`** | **`86.9` vs `47.8`** | **`+39.1 pts`** | `H1 90.5`, `H2 92.0 (+50.5)`, `H3 94.0 (+57.0)`, `H4 92.5 (+44.5)` · `4/5` `VGR 8/8` (`AD 87.6`) |
+| **`Cloud v5.7.2` vs `Cloud v5.7.1`** | **`4W–0T–1L`** | **`80.0%`** | **`84.7` vs `76.9`** | **`+7.8 pts`** | Recupera `H2` de `57.0 → 93.0 (+36.0)` con `studio-elevation` multimodal + candado visual monotónico |
+| **`Cloud v5.7.2` vs `Antigravity Gold Bar`** | **`1W–0T–4L`** | `20.0%` | **`77.4` vs `91.2`** *(H1–H4: `84.3 vs 91.1`)* | `-13.8 pts` | **`H3` (`BRAUN AUDIO · OP-1 STUDIO`) VENCE al Gold Bar en ambos órdenes (`92.5 vs 86.0`)**; `H4 84.0`, `H1 82.0`, `H2 78.5` |
+| **`100% Local Triad v5.7.2` vs `Antigravity Gold Bar`** | `0W–0T–5L` | `0.0%` | **`71.0` vs `91.7`** | `-20.7 pts` | **100% Local iguala a Cloud `v5.7.1` (`71.1`) sin nube** (`H2 79.0`, `H4 78.5`, `H5 70.5`) |
+
+#### C. `ApexForge v5.7` A/B en Vivo (`C1–C8` · Juez Cruzado Ciego `Beam-1-0-501B` sobre `Muse-816B + DS4.1`)
+
+| Subconjunto & Brazo (vs `arm0_v56`) | `W–T–L` | Win Estricto / Paridad | Ratio Longitud (`<=1.25×`) | Anti-Slop | Ratio Latencia (`<=2.50×`) | Kill-Gates (4/4) |
+|---|---|---:|---:|---:|---:|---|
+| **Held-Out Creativo/Diseño/Ideación `C5–C8` · `arm2_v57_aesthetic4l`** | **`3W–1T–0L`** | **`75.0%` / `87.5%`** | **`0.743×`** (`-25.7%`) | `100%` (`0`) | **`1.476×`** | **PASS (4/4)** (`C5 8v6`, `C6 TIE`, `C7 8v6`, `C8 6.5v3.8`) |
+| Held-Out `C5–C8` · `arm1_v57_mapelites` | `2W–0T–2L` | `50.0%` / `50.0%` | `0.872×` | `100%` (`0`) | `1.542×` | FAIL (Gate 2 `< 60%`) |
+| Completo `C1–C8` (incl. sistemas puros `C1–C4`) · `arm2_v57_aesthetic4l` | `3W–3T–2L` | `37.5%` / `56.2%` | `0.777×` | `100%` (`0`) | `1.333×` | FAIL global (`APEX_FORGE_V57` sigue opt-in en sistemas `C1–C4`) |
+| Completo `C1–C8` · `arm1_v57_mapelites` | `3W–3T–2L` | `37.5%` / `56.2%` | `0.832×` | `100%` (`0`) | `1.420×` | FAIL global |
+
+#### D. Sondeos Ortogonales de Razonamiento (`ApexBench v5.1-Hardcore` · Subset Sangrante)
+
+| Entorno & Experimento | Modelo / Motor | Velocidad / VRAM | Subset Hardcore | Delta / Veredicto |
+|---|---|---|---:|---|
+| **Cloud · Rescate Ortogonal 1-Llamada Acotado** (`HC1, HC2, HC5, HC7`) | `ApexSwarm Cloud` (`Muse-816B + DS4.1 + Beam-501B`) + **`Kimi K3`** en pivote Ronda 2+ (`APEX_ORTHOGONAL_RESCUE_MODEL=kimi-k3`) | `31–182s/tarea` (`0%` GPU local) | **`21.78 / 40.0`** (`HC1 2.66`, `HC2 7.00`, **`HC5 4.86`**, `HC7 7.26`) | **`+2.48 pts`** vs `v5.5.1` (`19.30/40`, **`HC5 +4.36 pts`** superando Sonnet 5.5 `3.4` y Gemini Pro `3.6`); proyecta **`80.17 / 100`** |
+| **Local 128 GB · Sonda `Gemma 4 26B-A4B-it-4bit`** (`HC1, HC5, HC6, HC7`) | `mlx_lm 0.32.2` (shim `gather_qmm` `global_scale=None`, 0% GPU previo) | **`111.7 tok/s`** HTTP (`141.1 tok/s` nativo) · **`+13.75 GB`** VRAM | `0.71 / 40.0` (`HC1 0.71`, `HC5/6/7 0.0`) | **DESCARTADO** para Hardcore (corrupción UTF-8 `U+FFFD` y sintaxis en 4-bit con solo 4B activos; siguiente candidato real: `Gemma 4 31B` denso o `gpt-oss-120b` MXFP4) |
+<!-- TASTE-V572-ORTHOGONAL-2026-12-11:END -->

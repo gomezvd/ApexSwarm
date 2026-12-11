@@ -826,6 +826,34 @@ async def run_web_app_pipeline(
                     _already_clean = True
             except Exception:
                 pass
+        if (
+            html_out
+            and not os.environ.get("PYTEST_CURRENT_TEST")
+            and os.environ.get("APEX_VISUAL_TASTE_RATCHET", "1").strip().lower() not in ("0", "false", "no", "off")
+        ):
+            try:
+                from inkling_lab import visual_taste_refiner as _vtr  # noqa: PLC0415
+                _vtr_max_rounds = 2 if str(cprof.get("level") or "balanced").strip().lower() in ("deep", "ultra") else 1
+                _vtr_res = await _vtr.refine_html_taste_ratchet(
+                    html_out,
+                    prompt,
+                    chat_fn=lambda pl: proxy._backend_chat(pl, use_fast=False),
+                    model_name=proxy.backend_model,
+                    vision_chat=getattr(proxy, "vision_backend_chat", None),
+                    max_rounds=_vtr_max_rounds,
+                    target_craft=87.5,
+                    wall_budget_s=140.0 if _vtr_max_rounds >= 2 else 85.0,
+                    prefer_surgical_diff=not any(h in str(proxy.backend_model or "").lower() for h in ("muse", "beam-", "deepseek", "kimi")),
+                    on_progress=on_progress,
+                )
+                if isinstance(_vtr_res.get("usage"), dict):
+                    _add_swarm_usage(agg_usage, _vtr_res["usage"])
+                if _vtr_res.get("changed") and _vtr_res.get("html"):
+                    html_out = str(_vtr_res["html"])
+                if bool((_vtr_res.get("final_audit") and _vtr_res["final_audit"].is_ship_ready)):
+                    _already_clean = True
+            except Exception:
+                pass
         if html_out:
             msg_res: dict[str, Any] = {"role": "assistant", "content": f"```html\n{html_out}\n```"}
             if ref_list:

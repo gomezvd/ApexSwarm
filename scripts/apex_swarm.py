@@ -731,6 +731,33 @@ def judgefolio_family_weight(model_name: str | None) -> float:
     return 1.0
 
 
+def resolve_orthogonal_rescue_route(
+    *,
+    round_idx: int,
+    rep_prompt: str,
+    rescue_used: int,
+    rescue_model: str,
+    rescue_url: str = "",
+    fallback_endpoint: str = "",
+    max_tokens: int = 16384,
+    timeout_s: float = 165.0,
+) -> dict | None:
+    """Return bounded 1-call orthogonal reasoning route on Round 2+ mechanism pivot, or None."""
+    model = str(rescue_model or "").strip()
+    is_pivot = round_idx >= 2 or "STRUCTURAL MECHANISM PIVOT" in str(rep_prompt or "")
+    if not (is_pivot and model and rescue_used == 0):
+        return None
+    is_kimi = "kimi" in model.lower()
+    return {
+        "model_override": model,
+        "endpoint_override": str(rescue_url or "").strip() or str(fallback_endpoint or "").strip(),
+        "max_tokens": int(max_tokens),
+        "timeout_s": float(timeout_s),
+        "effort": "high" if is_kimi else "medium",
+        "extra_req": {"x_apex_direct_primary": True} if is_kimi else None,
+    }
+
+
 class Swarm:
     def __init__(
         self,
@@ -1227,6 +1254,7 @@ class Swarm:
         use_specialist: bool = False,
         use_accent: bool = False,
         model_override: str | None = None,
+        endpoint_override: str | None = None,
         extra_req: dict | None = None,
         prompt_override: str | None = None,
         system_override: str | None = None,
@@ -1346,7 +1374,11 @@ class Swarm:
             )
         )
         routed_accent = bool(use_accent and self.accent_endpoint and self.accent_model)
-        if model_override and self.v4_enabled:
+        if endpoint_override and model_override:
+            target_endpoint = endpoint_override
+            target_model = model_override
+            routed_specialist = True
+        elif model_override and self.v4_enabled:
             target_endpoint = self.specialist_endpoint or self.endpoint
             target_model = model_override
             routed_specialist = True
@@ -4877,7 +4909,9 @@ class Swarm:
                     timeout=25.0,
                 )
 
-            _sim_rep_state = {"round": 0}
+            _sim_rep_state = {"round": 0, "rescue_used": 0}
+            _orth_rescue_model = str(os.environ.get("APEX_ORTHOGONAL_RESCUE_MODEL") or "").strip()
+            _orth_rescue_url = str(os.environ.get("APEX_ORTHOGONAL_RESCUE_URL") or "").strip()
 
             async def _ask_repair(rep_prompt: str) -> str:
                 _sim_rep_state["round"] += 1
@@ -4885,7 +4919,14 @@ class Swarm:
                     _sim_rep_state["round"] >= 2
                     or "STRUCTURAL MECHANISM PIVOT" in rep_prompt
                 )
-                # Round 1: fast/specialist surgical repair; Round 2+ pivot: primary deep reasoning!
+                # Bounded 1-call orthogonal reasoning rescue (e.g. kimi-k3 on Cloud or gemma-4 on Local):
+                # Triggers STRICTLY ONCE on Round 2+ mechanism pivot when Round 1 failed to close the oracle gap!
+                _use_orth_rescue = bool(
+                    _is_pivot
+                    and _orth_rescue_model
+                    and _sim_rep_state["rescue_used"] == 0
+                )
+                # Round 1: fast/specialist surgical repair; Round 2+ pivot: orthogonal rescue (if configured) or primary deep reasoning!
                 _use_spec = bool(
                     (not _is_pivot)
                     and _arch != _sim_verify.PromptArchetype.DISTRIBUTED_PROTOCOL
@@ -4896,6 +4937,39 @@ class Swarm:
                 _rep_bud = 1536 if _is_pivot else 512
                 _rep_eff = "medium" if _is_pivot else ("none" if _use_spec else "low")
                 _rep_to = 75.0 if _is_pivot else 55.0
+                _rep_model_ov = None
+                _rep_ep_ov = None
+                _rep_extra = None
+                _orth_route = resolve_orthogonal_rescue_route(
+                    round_idx=_sim_rep_state["round"],
+                    rep_prompt=rep_prompt,
+                    rescue_used=_sim_rep_state["rescue_used"],
+                    rescue_model=_orth_rescue_model,
+                    rescue_url=_orth_rescue_url,
+                    fallback_endpoint=self.specialist_endpoint or self.endpoint,
+                    max_tokens=int(os.environ.get("APEX_ORTHOGONAL_RESCUE_MAX_TOKENS", "16384") or "16384"),
+                    timeout_s=float(os.environ.get("APEX_ORTHOGONAL_RESCUE_TIMEOUT", "165.0") or "165.0"),
+                )
+                if _orth_route is not None:
+                    _sim_rep_state["rescue_used"] = 1
+                    _rep_model_ov = _orth_route["model_override"]
+                    _rep_ep_ov = _orth_route["endpoint_override"]
+                    _rep_max = _orth_route["max_tokens"]
+                    _rep_to = _orth_route["timeout_s"]
+                    _rep_eff = _orth_route["effort"]
+                    _rep_extra = _orth_route["extra_req"]
+                    self.trace.append(
+                        dict(
+                            stage="sim_verify_orthogonal_rescue",
+                            round=_sim_rep_state["round"],
+                            rescue_model=_orth_rescue_model,
+                            rescue_endpoint=_rep_ep_ov,
+                        )
+                    )
+                    if self._progress is not None:
+                        await self._progress(
+                            f"[ApexSwarm · Orthogonal Rescue] Escalating Round {_sim_rep_state['round']} pivot to {_orth_rescue_model} (bounded 1-call)...\n"
+                        )
                 _rep_prompt_clean = (
                     rep_prompt
                     + "\nStrict sandbox constraint: use pure deterministic Python stdlib only; NEVER emit `from __future__ import ...`, `os`, `sys`, or `time`."
@@ -4910,6 +4984,9 @@ class Swarm:
                         _rep_bud,
                         effort=_rep_eff,
                         use_specialist=_use_spec,
+                        model_override=_rep_model_ov,
+                        endpoint_override=_rep_ep_ov,
+                        extra_req=_rep_extra,
                     ),
                     timeout=_rep_to,
                 )
@@ -4944,7 +5021,7 @@ class Swarm:
                     executor=apex_sandbox.execute,
                     on_progress=self._progress,
                     max_repair_rounds=3,
-                    wall_budget_s=135.0 if self.parallel_specialist else 90.0,
+                    wall_budget_s=(240.0 if _orth_rescue_model else (135.0 if self.parallel_specialist else 90.0)),
                 )
             except Exception as _sim_exc:
                 self.trace.append(dict(stage="sim_verify_error", error=str(_sim_exc)[:180]))

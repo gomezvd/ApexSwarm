@@ -1,0 +1,297 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-11T02:29:04Z",
+  "split_seed": 42,
+  "feature_names": [
+    "anti_slop_clean",
+    "lexical_richness",
+    "cadence_rhythm",
+    "wundt_complexity",
+    "compression_progress",
+    "structural_clarity",
+    "concrete_specificity",
+    "conciseness",
+    "color_harmony_oklch",
+    "contrast_apca",
+    "palette_restraint",
+    "whitespace_balance",
+    "typographic_hierarchy",
+    "visual_symmetry",
+    "layer_depth",
+    "originality_signal"
+  ],
+  "datasets": {
+    "litbench_prose": {
+      "dataset": "SAA-Lab/LitBench-Train",
+      "config": "default",
+      "split": "train",
+      "num_rows_total": 43827,
+      "rows_fetched": 1400,
+      "n_pairs": 1380,
+      "n_train": 1104,
+      "n_test": 276,
+      "n_test_length_controlled": 80,
+      "split_seed": 42,
+      "best_l2_reg": 20.0,
+      "regularization_prior": "literary_antislop"
+    },
+    "webdev_arena_ui": {
+      "dataset": "lmarena-ai/webdev-arena-preference-10k",
+      "config": "default",
+      "split": "test",
+      "num_rows_total": 10501,
+      "rows_fetched": 1400,
+      "n_pairs": 1012,
+      "n_train": 810,
+      "n_test": 202,
+      "n_test_length_controlled": 45,
+      "split_seed": 42,
+      "best_l2_reg": 20.0,
+      "regularization_prior": "balanced_craft"
+    }
+  },
+  "priors": {
+    "empirical_litbench_prose": {
+      "domain": "prose",
+      "dataset": "SAA-Lab/LitBench-Train",
+      "n_train": 1104,
+      "n_test": 276,
+      "n_test_length_controlled": 80,
+      "best_l2_reg": 20.0,
+      "cv_acc": 0.5761,
+      "cv_logloss": 0.6819,
+      "heldout_acc": 0.587,
+      "heldout_logloss": 0.6768,
+      "length_controlled_acc": 0.525,
+      "handcrafted_prior_name": "literary_antislop",
+      "handcrafted_prior_acc": 0.5688,
+      "handcrafted_length_controlled_acc": 0.525,
+      "balanced_craft_acc": 0.5761,
+      "length_baseline_acc": 0.3551,
+      "length_baseline_length_controlled_acc": 0.325,
+      "top_positive_features": [
+        [
+          "structural_clarity",
+          0.7636
+        ],
+        [
+          "anti_slop_clean",
+          0.4664
+        ],
+        [
+          "concrete_specificity",
+          0.3984
+        ],
+        [
+          "cadence_rhythm",
+          0.3621
+        ],
+        [
+          "originality_signal",
+          0.3526
+        ]
+      ],
+      "top_negative_features": [],
+      "feature_names": [
+        "anti_slop_clean",
+        "lexical_richness",
+        "cadence_rhythm",
+        "wundt_complexity",
+        "compression_progress",
+        "structural_clarity",
+        "concrete_specificity",
+        "conciseness",
+        "color_harmony_oklch",
+        "contrast_apca",
+        "palette_restraint",
+        "whitespace_balance",
+        "typographic_hierarchy",
+        "visual_symmetry",
+        "layer_depth",
+        "originality_signal"
+      ],
+      "weights": {
+        "anti_slop_clean": 0.46645,
+        "lexical_richness": 0.19499,
+        "cadence_rhythm": 0.36213,
+        "wundt_complexity": 0.27033,
+        "compression_progress": 0.21263,
+        "structural_clarity": 0.76358,
+        "concrete_specificity": 0.39841,
+        "conciseness": 0.2624,
+        "color_harmony_oklch": 0.0,
+        "contrast_apca": 0.0,
+        "palette_restraint": 0.0,
+        "whitespace_balance": 0.0,
+        "typographic_hierarchy": 0.0,
+        "visual_symmetry": 0.0,
+        "layer_depth": 0.0,
+        "originality_signal": 0.35261
+      }
+    },
+    "empirical_webdev_arena_ui": {
+      "domain": "html_ui",
+      "dataset": "lmarena-ai/webdev-arena-preference-10k",
+      "n_train": 810,
+      "n_test": 202,
+      "n_test_length_controlled": 45,
+      "best_l2_reg": 20.0,
+      "cv_acc": 0.6728,
+      "cv_logloss": 0.6382,
+      "heldout_acc": 0.6683,
+      "heldout_logloss": 0.6314,
+      "length_controlled_acc": 0.5778,
+      "handcrafted_prior_name": "editorial_swiss",
+      "handcrafted_prior_acc": 0.6188,
+      "handcrafted_length_controlled_acc": 0.5556,
+      "balanced_craft_acc": 0.599,
+      "length_baseline_acc": 0.6832,
+      "length_baseline_length_controlled_acc": 0.4889,
+      "top_positive_features": [
+        [
+          "concrete_specificity",
+          0.6136
+        ],
+        [
+          "typographic_hierarchy",
+          0.4986
+        ],
+        [
+          "structural_clarity",
+          0.4539
+        ],
+        [
+          "compression_progress",
+          0.3386
+        ],
+        [
+          "whitespace_balance",
+          0.3104
+        ]
+      ],
+      "top_negative_features": [
+        [
+          "contrast_apca",
+          -0.0677
+        ]
+      ],
+      "feature_names": [
+        "anti_slop_clean",
+        "lexical_richness",
+        "cadence_rhythm",
+        "wundt_complexity",
+        "compression_progress",
+        "structural_clarity",
+        "concrete_specificity",
+        "conciseness",
+        "color_harmony_oklch",
+        "contrast_apca",
+        "palette_restraint",
+        "whitespace_balance",
+        "typographic_hierarchy",
+        "visual_symmetry",
+        "layer_depth",
+        "originality_signal"
+      ],
+      "weights": {
+        "anti_slop_clean": 0.29276,
+        "lexical_richness": 0.0,
+        "cadence_rhythm": 0.0,
+        "wundt_complexity": 0.24545,
+        "compression_progress": 0.33862,
+        "structural_clarity": 0.45387,
+        "concrete_specificity": 0.6136,
+        "conciseness": 0.0,
+        "color_harmony_oklch": 0.22331,
+        "contrast_apca": -0.06771,
+        "palette_restraint": 0.2215,
+        "whitespace_balance": 0.31041,
+        "typographic_hierarchy": 0.49865,
+        "visual_symmetry": 0.25542,
+        "layer_depth": 0.1618,
+        "originality_signal": 0.23862
+      }
+    },
+    "empirical_blended_craft": {
+      "domain": "blended",
+      "dataset": "SAA-Lab/LitBench-Train + lmarena-ai/webdev-arena-preference-10k",
+      "n_train": 1914,
+      "n_test": 478,
+      "n_test_length_controlled": 125,
+      "heldout_acc": 0.6151,
+      "heldout_logloss": 0.6593,
+      "prose_heldout_acc": 0.5761,
+      "ui_heldout_acc": 0.6683,
+      "length_controlled_acc": 0.536,
+      "handcrafted_prior_name": "balanced_craft",
+      "handcrafted_prior_acc": 0.5858,
+      "handcrafted_length_controlled_acc": 0.544,
+      "length_baseline_acc": 0.4937,
+      "length_baseline_length_controlled_acc": 0.384,
+      "top_positive_features": [
+        [
+          "structural_clarity",
+          0.5477
+        ],
+        [
+          "concrete_specificity",
+          0.4553
+        ],
+        [
+          "typographic_hierarchy",
+          0.4487
+        ],
+        [
+          "anti_slop_clean",
+          0.3416
+        ],
+        [
+          "cadence_rhythm",
+          0.3258
+        ]
+      ],
+      "top_negative_features": [
+        [
+          "contrast_apca",
+          -0.0609
+        ]
+      ],
+      "feature_names": [
+        "anti_slop_clean",
+        "lexical_richness",
+        "cadence_rhythm",
+        "wundt_complexity",
+        "compression_progress",
+        "structural_clarity",
+        "concrete_specificity",
+        "conciseness",
+        "color_harmony_oklch",
+        "contrast_apca",
+        "palette_restraint",
+        "whitespace_balance",
+        "typographic_hierarchy",
+        "visual_symmetry",
+        "layer_depth",
+        "originality_signal"
+      ],
+      "weights": {
+        "anti_slop_clean": 0.34157,
+        "lexical_richness": 0.17546,
+        "cadence_rhythm": 0.32585,
+        "wundt_complexity": 0.23205,
+        "compression_progress": 0.24801,
+        "structural_clarity": 0.54774,
+        "concrete_specificity": 0.45531,
+        "conciseness": 0.23611,
+        "color_harmony_oklch": 0.20094,
+        "contrast_apca": -0.06093,
+        "palette_restraint": 0.19931,
+        "whitespace_balance": 0.27931,
+        "typographic_hierarchy": 0.44869,
+        "visual_symmetry": 0.22983,
+        "layer_depth": 0.14559,
+        "originality_signal": 0.266
+      }
+    }
+  }
+}

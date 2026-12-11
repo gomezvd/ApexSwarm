@@ -1,0 +1,250 @@
+{
+  "cloud_v571_vs_gold_bar": {
+    "arm_a": "cloud_v571",
+    "arm_b": "gold_bar",
+    "wins_a": 0,
+    "wins_b": 4,
+    "ties": 1,
+    "parity_win_rate_pct": 10.0,
+    "mean_score_a": 71.1,
+    "mean_score_b": 91.4,
+    "per_brief": {
+      "H1": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_cloud_v571": 75.0,
+        "score_gold_bar": 91.0,
+        "reason_ab": "Y delivers a true Swiss monograph poster with rigorous grid, bold kinetic raster letterforms and refined Spanish editorial UI, while X feels like a generic 3D demo with weaker hierarchy and less gallery-grade Swiss fidelity.",
+        "reason_ba": "X nails the Monograph Swiss poster brief with authentic grid, vermillion/black/cream palette and refined editorial hierarchy, while Y feels like a busy demo with weaker typographic discipline and less gallery-grade restraint."
+      },
+      "H2": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_cloud_v571": 49.0,
+        "score_gold_bar": 94.0,
+        "reason_ab": "Y delivers true dark optical lab with luminous dispersive caustics and refined Spanish UI, while X shows garish flat green interference lacking lab atmosphere and craft.",
+        "reason_ba": "X nails the dark optical lab brief with luminous caustic dispersion, refined typography and Spanish UI, while Y breaks brief with garish lime interference and cluttered low-craft panels."
+      },
+      "H3": {
+        "verdict": "TIE",
+        "consistent": false,
+        "order1_winner": "cloud_v571",
+        "order2_winner": "gold_bar",
+        "score_cloud_v571": 88.5,
+        "score_gold_bar": 87.0,
+        "reason_ab": "X nails the warm alabaster Braun/TE hardware language with a dominant live LUMEN CRT oscilloscope, tactile knobs and full Spanish hierarchy, while Y is clean but smaller-canvas and less industrially tactile.",
+        "reason_ba": "X nails the warm alabaster Braun/TE hardware minimalism with superior hierarchy, legibility and restrained studio polish, while Y is competent but denser and more cluttered."
+      },
+      "H4": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_cloud_v571": 85.0,
+        "score_gold_bar": 92.0,
+        "reason_ab": "Y delivers a true brass-engraved orrery with cleaner hierarchy, authentic astrolabe rings and superior legibility, while X is rich but more cluttered and less instrument-authentic.",
+        "reason_ba": "X delivers the full brief — glowing heliocentric orrery + engraved zodiac astrolabe + dense starfield in a cohesive dark archival palette with flawless hierarchy and Spanish UI — while Y is a strong star atlas but weaker on planetary orbital mechanics and visual refinement."
+      },
+      "H5": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_cloud_v571": 58.0,
+        "score_gold_bar": 93.0,
+        "reason_ab": "Y perfectly executes warm washi Sumi-e ink poster with elegant hierarchy and Spanish UI, while X is a cluttered dashboard with small generic illustration and no gallery poster craft.",
+        "reason_ba": "X nails warm washi Sumi-e ink botanical poster with elegant hierarchy and Spanish UI, while Y is a cluttered technical dashboard with weak Sumi-e fidelity and a small, flat specimen."
+      }
+    }
+  },
+  "local_v571_vs_gold_bar": {
+    "arm_a": "local_v571",
+    "arm_b": "gold_bar",
+    "wins_a": 0,
+    "wins_b": 5,
+    "ties": 0,
+    "parity_win_rate_pct": 0.0,
+    "mean_score_a": 54.7,
+    "mean_score_b": 91.5,
+    "per_brief": {
+      "H1": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_local_v571": 46.0,
+        "score_gold_bar": 91.0,
+        "reason_ab": "Y delivers authentic Swiss poster kinetic typography with rich live raster distortion and refined hierarchy, while X shows clipped, flat marquee text with dead canvas and weak craft.",
+        "reason_ba": "X delivers authentic Swiss kinetic poster with rich live glitch canvas and complete Spanish UI, while Y shows clipped, flat, mostly empty canvas with poor craft and legibility."
+      },
+      "H2": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_local_v571": 73.0,
+        "score_gold_bar": 94.0,
+        "reason_ab": "Y delivers true dark-lab prismatic dispersion with luminous spectral caustics, glass refraction and precise Spanish optical controls, while X shows only a flat blue interference blob lacking prism/caustic fidelity and studio polish.",
+        "reason_ba": "X delivers a true dark optical lab with luminous chromatic caustics, glass refraction and refined Spanish controls, while Y's bright blue interference field feels flatter and less premium."
+      },
+      "H3": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_local_v571": 39.0,
+        "score_gold_bar": 90.5,
+        "reason_ab": "Y delivers a rich live oscilloscope/Lissajous, complete tactile keyboard and 4x16 sequencer with perfect Braun/TE hardware craft and Spanish UI, while X shows a dead flatline canvas and missing/broken keyboard.",
+        "reason_ba": "X delivers warm alabaster Braun/TE hardware with rich live waveform + Lissajous and dense tactile sequencer/keyboard, while Y shows a dead flat oscilloscope and large blank broken void failing craft and gallery quality."
+      },
+      "H4": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_local_v571": 74.0,
+        "score_gold_bar": 92.5,
+        "reason_ab": "Y fully delivers the planetary orrery + Keplerian astrolabe brief with rich zodiac ring, multi-planet glowing orbits and dense Spanish archival UI, while X is a simpler local-sky sun/moon view that omits the planetary system.",
+        "reason_ba": "X delivers a true glowing planetary orrery with zodiac astrolabe rings, starfield and complete Spanish data panels, while Y is a sparse sun/moon azimuth plot with empty center and weaker brief fidelity."
+      },
+      "H5": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_local_v571": 41.5,
+        "score_gold_bar": 89.5,
+        "reason_ab": "Y nails warm washi sumi-e botanical herbarium with exquisite ink branching, falling petals and refined Spanish gallery UI, while X is abstract translucent blobs with weak botanical fidelity and flat poster craft.",
+        "reason_ba": "X delivers a refined warm washi Sumi-e herbarium with legible Spanish UI and living botanical ink rendering, while Y's canvas is broken by massive overlapping translucent blobs obscuring the specimen and destroying gallery quality."
+      }
+    }
+  },
+  "local_v571_vs_local_v56": {
+    "arm_a": "local_v571",
+    "arm_b": "local_v56",
+    "wins_a": 4,
+    "wins_b": 1,
+    "ties": 0,
+    "parity_win_rate_pct": 80.0,
+    "mean_score_a": 81.4,
+    "mean_score_b": 44.7,
+    "per_brief": {
+      "H1": {
+        "verdict": "local_v56",
+        "consistent": true,
+        "order1_winner": "local_v56",
+        "order2_winner": "local_v56",
+        "score_local_v571": 55.0,
+        "score_local_v56": 88.5,
+        "reason_ab": "Y delivers intact kinetic letterforms with Swiss grid fidelity and zero clipping, while X suffers severe canvas cropping and broken marquee legibility.",
+        "reason_ba": "X delivers a clean, legible kinetic Swiss poster with full Spanish UI and intact live typography, while Y suffers critical canvas clipping cropping TIPOGRAFÍA and feels flat/broken."
+      },
+      "H2": {
+        "verdict": "local_v571",
+        "consistent": true,
+        "order1_winner": "local_v571",
+        "order2_winner": "local_v571",
+        "score_local_v571": 89.0,
+        "score_local_v56": 20.0,
+        "reason_ab": "X delivers a luminous, full-bleed interference caustic canvas with polished dark-lab hierarchy and Spanish controls, while Y shows a dead black blank canvas with zero optical simulation, failing brief fidelity and craft.",
+        "reason_ba": "Y delivers a luminous live interference/caustic canvas with dark-lab Spanish UI while X shows a dead black canvas failing the core real-time physics brief."
+      },
+      "H3": {
+        "verdict": "local_v571",
+        "consistent": true,
+        "order1_winner": "local_v571",
+        "order2_winner": "local_v571",
+        "score_local_v571": 85.0,
+        "score_local_v56": 48.0,
+        "reason_ab": "X nails the warm alabaster #F4F2EE Braun/TE industrial hardware brief with Spanish UI and live oscilloscope, while Y is a dark generic DAW that completely misses the requested palette and Dieter Rams tactility.",
+        "reason_ba": "Y nails the warm alabaster #F4F2EE Braun/TE industrial hardware brief with Spanish UI and tactile controls, while X is a dark neon sequencer that violates the palette and shows a dead flat oscilloscope."
+      },
+      "H4": {
+        "verdict": "local_v571",
+        "consistent": true,
+        "order1_winner": "local_v571",
+        "order2_winner": "local_v571",
+        "score_local_v571": 89.0,
+        "score_local_v56": 25.5,
+        "reason_ab": "X delivers a rich, legible dark archival astrolabe with glowing rings, starfield and Spanish UI while Y shows a dead blank canvas with zero celestial graphics, failing brief fidelity and craft.",
+        "reason_ba": "Y delivers a rich live starfield with glowing astrolabe rings and orbital mechanics in Spanish, while X shows a dead blank canvas failing the core brief."
+      },
+      "H5": {
+        "verdict": "local_v571",
+        "consistent": true,
+        "order1_winner": "local_v571",
+        "order2_winner": "local_v571",
+        "score_local_v571": 89.0,
+        "score_local_v56": 41.5,
+        "reason_ab": "X delivers warm washi, authentic sumi-e ink tree with red sun/petals and polished Spanish gallery UI, while Y shows a sparse, fragmented blue skeleton that reads as broken prototype, not a sumi-e herbarium poster.",
+        "reason_ba": "Y delivers a complete warm washi gallery poster with rich Sumi-e ink wash, red sun and living petals in Spanish UI, while X shows a sparse, fragmented blue skeleton with broken canvas and weak hierarchy."
+      }
+    }
+  },
+  "cloud_v571_vs_cloud_v56": {
+    "arm_a": "cloud_v571",
+    "arm_b": "cloud_v56",
+    "wins_a": 4,
+    "wins_b": 1,
+    "ties": 0,
+    "parity_win_rate_pct": 80.0,
+    "mean_score_a": 81.0,
+    "mean_score_b": 50.2,
+    "per_brief": {
+      "H1": {
+        "verdict": "cloud_v571",
+        "consistent": true,
+        "order1_winner": "cloud_v571",
+        "order2_winner": "cloud_v571",
+        "score_cloud_v571": 90.5,
+        "score_cloud_v56": 61.0,
+        "reason_ab": "X delivers true Swiss kinetic poster craft with rich extruded letterform physics, layered grid/caustic canvas and complete Spanish UI, while Y is flat, sparse and gallery-weak with a near-empty canvas.",
+        "reason_ba": "Y delivers true Swiss poster kinetic typography with rich live 3D letterform physics, precise grid/telemetry and polished Spanish UI, while X is flat, sparse and editorially underwhelming."
+      },
+      "H2": {
+        "verdict": "cloud_v56",
+        "consistent": true,
+        "order1_winner": "cloud_v56",
+        "order2_winner": "cloud_v56",
+        "score_cloud_v571": 40.0,
+        "score_cloud_v56": 83.5,
+        "reason_ab": "Y nails the dark optical lab brief with elegant prism dispersion and luminous physics on a true black canvas, while X fails with garish neon-green noise and cheap panel hierarchy.",
+        "reason_ba": "X nails the dark optical-lab palette, Spanish UI and refined hierarchy with a legible prism-beam canvas, while Y's garish lime interference field violates the dark brief and looks like a cluttered amateur demo despite a busy canvas."
+      },
+      "H3": {
+        "verdict": "cloud_v571",
+        "consistent": true,
+        "order1_winner": "cloud_v571",
+        "order2_winner": "cloud_v571",
+        "score_cloud_v571": 93.0,
+        "score_cloud_v56": 35.0,
+        "reason_ab": "X delivers warm alabaster Braun/TE hardware with rich live orange oscilloscope, dense Spanish UI and tactile hierarchy, while Y shows dead black canvases, flat empty keyboard and broken visualizer.",
+        "reason_ba": "Y delivers warm alabaster Braun/TE hardware with live orange CRT oscilloscope and complete Spanish UI, while X shows a dead black visualizer, flat unfinished hierarchy and weak brief fidelity."
+      },
+      "H4": {
+        "verdict": "cloud_v571",
+        "consistent": true,
+        "order1_winner": "cloud_v571",
+        "order2_winner": "cloud_v571",
+        "score_cloud_v571": 92.5,
+        "score_cloud_v56": 45.0,
+        "reason_ab": "X delivers a rich, glowing archival astrolabe with dense starfield, luminous rings and complete Spanish UI, while Y is sparse, empty and lacks instrument fidelity and visual density.",
+        "reason_ba": "Y delivers a rich, archival astrolabe/orrery with dense glowing starfield, precise rings and full Spanish UI, while X is sparse, empty and unfinished with a dead canvas."
+      },
+      "H5": {
+        "verdict": "cloud_v571",
+        "consistent": true,
+        "order1_winner": "cloud_v571",
+        "order2_winner": "cloud_v571",
+        "score_cloud_v571": 89.0,
+        "score_cloud_v56": 26.5,
+        "reason_ab": "X delivers a complete warm washi herbarium with rich living procedural specimen and fully Spanish gallery UI, while Y shows a near-blank dead canvas with faint clipped strokes and fails brief fidelity and craft.",
+        "reason_ba": "Y delivers a rich living Sumi-e botanical specimen on warm washi with complete Spanish gallery UI and hierarchy, while X is a near-blank broken canvas with clipped faint marks failing brief fidelity and craft."
+      }
+    }
+  }
+}

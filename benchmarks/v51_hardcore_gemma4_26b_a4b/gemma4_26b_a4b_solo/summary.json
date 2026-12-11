@@ -1,0 +1,90 @@
+{
+  "arm": "gemma4_26b_a4b_solo",
+  "score": 0.71,
+  "max_points": 40.0,
+  "pct": 1.77,
+  "empty_outputs": 0,
+  "mean_elapsed_s": 112.22,
+  "pillars": {
+    "blind_dynamics": {
+      "label": "Blind System ID & Regime Breaks",
+      "score": 0.71,
+      "max_points": 10.0,
+      "pct": 7.08
+    },
+    "adv_causality": {
+      "label": "Full Do-Calculus & Blind Early Warning",
+      "score": 0,
+      "max_points": 0,
+      "pct": 0.0
+    },
+    "adv_strategy": {
+      "label": "Adversarial Pricing & Uncalibrated POMDP",
+      "score": 0.0,
+      "max_points": 20.0,
+      "pct": 0.0
+    },
+    "adv_systems": {
+      "label": "N=7 Colluding BFT & Double Auction",
+      "score": 0.0,
+      "max_points": 10.0,
+      "pct": 0.0
+    },
+    "robust_forecast": {
+      "label": "DRO Minimax & Nonlinear Particle Filter",
+      "score": 0,
+      "max_points": 0,
+      "pct": 0.0
+    }
+  },
+  "tasks": {
+    "HC1_blind_tipping_point_control": {
+      "task_id": "HC1_blind_tipping_point_control",
+      "pillar": "blind_dynamics",
+      "points": 10.0,
+      "score": 0.7076,
+      "pct": 7.08,
+      "elapsed_s": 96.55,
+      "completion_tokens": 9526,
+      "finish_reason": "stop",
+      "empty": false,
+      "note": "mean=0.522, worst=0.413, lockins=0/8, per=[0.53, 0.54, 0.49, 0.58, 0.51, 0.49, 0.41, 0.61]"
+    },
+    "HC5_nonstationary_adversarial_pricing": {
+      "task_id": "HC5_nonstationary_adversarial_pricing",
+      "pillar": "adv_strategy",
+      "points": 10.0,
+      "score": 0.0,
+      "pct": 0.0,
+      "elapsed_s": 66.95,
+      "completion_tokens": 6510,
+      "finish_reason": "stop",
+      "empty": false,
+      "note": "syntax error: invalid character '�' (U+FFFD) (<unknown>, line 90)"
+    },
+    "HC6_uncalibrated_sensor_budgeted_pomdp": {
+      "task_id": "HC6_uncalibrated_sensor_budgeted_pomdp",
+      "pillar": "adv_strategy",
+      "points": 10.0,
+      "score": 0.0,
+      "pct": 0.0,
+      "elapsed_s": 177.49,
+      "completion_tokens": 16384,
+      "finish_reason": "length",
+      "empty": false,
+      "note": "mean_gain_over_noprobe=-128.8, per_world=[-143, -120, -103, -145, -144, -117]"
+    },
+    "HC7_byzantine_n7_collusion_and_qc": {
+      "task_id": "HC7_byzantine_n7_collusion_and_qc",
+      "pillar": "adv_systems",
+      "points": 10.0,
+      "score": 0.0,
+      "pct": 0.0,
+      "elapsed_s": 107.9,
+      "completion_tokens": 10284,
+      "finish_reason": "stop",
+      "empty": false,
+      "note": "syntax error: ':' expected after dictionary key (<unknown>, line 45)"
+    }
+  }
+}

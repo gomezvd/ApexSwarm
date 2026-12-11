@@ -1,0 +1,188 @@
+{
+  "cloud_v572_vs_gold_bar": {
+    "arm_a": "cloud_v572",
+    "arm_b": "gold_bar",
+    "wins_a": 1,
+    "wins_b": 4,
+    "ties": 0,
+    "parity_win_rate_pct": 20.0,
+    "mean_score_a": 77.4,
+    "mean_score_b": 91.2,
+    "per_brief": {
+      "H1": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_cloud_v572": 82.0,
+        "score_gold_bar": 92.5,
+        "reason_ab": "Y delivers a true editorial Swiss monograph poster with authentic grid, vermillion accent, and live raster-sliced letterform physics, while X is a competent but sparser 3D extrusion demo with less editorial depth.",
+        "reason_ba": "X delivers a truer Swiss monograph poster with perfect red/black/cream hierarchy, raster kinetic letterforms and flawless Spanish editorial system, while Y's extruded FORMA feels more tool-demo than gallery poster."
+      },
+      "H2": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_cloud_v572": 78.5,
+        "score_gold_bar": 94.0,
+        "reason_ab": "Y achieves true dark-lab gallery minimalism with photoreal luminous caustics and refined typography, while X feels like a cluttered dashboard with weaker hierarchy and less realistic light physics.",
+        "reason_ba": "X delivers a true dark optical lab with luminous caustic dispersion and refined Spanish hierarchy, while Y is a cluttered grey dashboard with weaker canvas presence and lower gallery polish."
+      },
+      "H3": {
+        "verdict": "cloud_v572",
+        "consistent": true,
+        "order1_winner": "cloud_v572",
+        "order2_winner": "cloud_v572",
+        "score_cloud_v572": 92.5,
+        "score_gold_bar": 86.0,
+        "reason_ab": "X nails the warm alabaster Braun/Dieter Rams hardware language with fully Spanish industrial controls and a rich glowing live oscilloscope, while Y mixes English/Spanish and reads more playful than strict Braun gallery-grade.",
+        "reason_ba": "Y delivers full Spanish UI and a dominant glowing live oscilloscope in perfect warm alabaster Braun hardware language, while X mixes English labels and a smaller scope, making Y the more complete brief-faithful gallery piece."
+      },
+      "H4": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_cloud_v572": 84.0,
+        "score_gold_bar": 92.0,
+        "reason_ab": "Y delivers a true glowing orrery + engraved astrolabe ring system with superior archival hierarchy and spacious studio craft, while X is a competent but more cluttered star-chart without planetary orbital mechanics.",
+        "reason_ba": "X perfectly executes the dark archival orrery brief with luminous orbital mechanics, engraved zodiac astrolabe ring and cohesive Spanish hierarchy, while Y is a competent star-chart but leans dashboard-busy and dilutes the glowing orrery focus."
+      },
+      "H5": {
+        "verdict": "gold_bar",
+        "consistent": true,
+        "order1_winner": "gold_bar",
+        "order2_winner": "gold_bar",
+        "score_cloud_v572": 50.0,
+        "score_gold_bar": 91.5,
+        "reason_ab": "Y perfectly executes warm washi Sumi-e ink botanical poster with elegant hierarchy and Spanish UI, while X is a generic dense green 3D forest with no ink/washi/gallery poster craft.",
+        "reason_ba": "X perfectly executes warm washi Sumi-e ink botanical poster with refined hierarchy and Spanish UI, while Y abandons Sumi-e for generic dense green foliage that violates the brief's ink aesthetic."
+      }
+    }
+  },
+  "cloud_v572_vs_cloud_v571": {
+    "arm_a": "cloud_v572",
+    "arm_b": "cloud_v571",
+    "wins_a": 4,
+    "wins_b": 1,
+    "ties": 0,
+    "parity_win_rate_pct": 80.0,
+    "mean_score_a": 84.7,
+    "mean_score_b": 76.9,
+    "per_brief": {
+      "H1": {
+        "verdict": "cloud_v572",
+        "consistent": true,
+        "order1_winner": "cloud_v572",
+        "order2_winner": "cloud_v572",
+        "score_cloud_v572": 91.0,
+        "score_cloud_v571": 81.0,
+        "reason_ab": "X delivers flawless Swiss monograph fidelity with perfect hierarchy, legible extruded FORMA and clean 12-col grid, while Y's richer kinetic wave sacrifices legibility and poster restraint for demonstrative effects.",
+        "reason_ba": "Y delivers superior Swiss poster discipline with perfect grid, extruded FORMA legibility and refined physics, while X's wavy chromatic text suffers overlap and weaker hierarchy."
+      },
+      "H2": {
+        "verdict": "cloud_v572",
+        "consistent": true,
+        "order1_winner": "cloud_v572",
+        "order2_winner": "cloud_v572",
+        "score_cloud_v572": 93.0,
+        "score_cloud_v571": 57.0,
+        "reason_ab": "X delivers true dark optical lab with luminous prism dispersion/caustics and refined hierarchy, while Y breaks brief with garish lime canvas and poor legibility.",
+        "reason_ba": "Y delivers true dark optical lab with luminous prism dispersion/caustics and refined hierarchy/typography, while X is a garish flat green interference field lacking gallery polish and legibility."
+      },
+      "H3": {
+        "verdict": "cloud_v572",
+        "consistent": true,
+        "order1_winner": "cloud_v572",
+        "order2_winner": "cloud_v572",
+        "score_cloud_v572": 90.0,
+        "score_cloud_v571": 78.5,
+        "reason_ab": "X nails the brief with fully Spanish UI, warm alabaster Braun hardware palette and clean live oscilloscope, while Y breaks brief fidelity with English labels (CUTOFF/RESONANCE/RELEASE) despite a richer canvas.",
+        "reason_ba": "Y nails full Spanish UI (CORTE/RESONANCIA/LIBERACIÓN) and warm alabaster Braun hierarchy with clean legible oscilloscope, while X breaks brief with English CUTOFF/RESONANCE/DRIVE/HOLD and mixed language despite richer trace."
+      },
+      "H4": {
+        "verdict": "cloud_v572",
+        "consistent": true,
+        "order1_winner": "cloud_v572",
+        "order2_winner": "cloud_v572",
+        "score_cloud_v572": 91.5,
+        "score_cloud_v571": 80.0,
+        "reason_ab": "X nails the dark archival astrolabe brief with authentic gold-on-black palette, glowing Milky Way/ecliptic mechanics and refined Spanish editorial hierarchy, while Y reads as a generic blue digital star map with weaker archival fidelity and less gallery polish.",
+        "reason_ba": "Y delivers superior archival-instrument fidelity with richer editorial hierarchy, cleaner typography and a more luminous, legible orrery canvas versus X's heavier, less refined rings and looser controls."
+      },
+      "H5": {
+        "verdict": "cloud_v571",
+        "consistent": true,
+        "order1_winner": "cloud_v571",
+        "order2_winner": "cloud_v571",
+        "score_cloud_v572": 58.0,
+        "score_cloud_v571": 88.0,
+        "reason_ab": "Y delivers true warm washi Sumi-e herbarium poster craft with elegant ink specimen, refined Spanish gallery UI and hierarchy, while X is a dense flat green mass lacking Sumi-e ink poetry and curatorial finesse.",
+        "reason_ba": "X nails warm washi, delicate sumi-e ink specimen with legible Spanish hierarchy and living canvas, while Y is an overcrowded flat green monoculture with no ink nuance, poor hierarchy and gallery clipping."
+      }
+    }
+  },
+  "cloud_v572_vs_cloud_v56": {
+    "arm_a": "cloud_v572",
+    "arm_b": "cloud_v56",
+    "wins_a": 4,
+    "wins_b": 0,
+    "ties": 1,
+    "parity_win_rate_pct": 90.0,
+    "mean_score_a": 86.9,
+    "mean_score_b": 47.8,
+    "per_brief": {
+      "H1": {
+        "verdict": "cloud_v572",
+        "consistent": true,
+        "order1_winner": "cloud_v572",
+        "order2_winner": "cloud_v572",
+        "score_cloud_v572": 90.5,
+        "score_cloud_v56": 64.5,
+        "reason_ab": "X delivers authentic Swiss poster craft with extruded kinetic FORMA, precise grid/particle physics and fully Spanish controls, while Y is flat, serif-wavy and lacks Swiss rigor and visual richness.",
+        "reason_ba": "Y delivers true Swiss poster rigor with extruded kinetic FORMA, precise grid, particle physics and refined Spanish controls, while X feels loose, low-contrast and editorially unfinished."
+      },
+      "H2": {
+        "verdict": "cloud_v572",
+        "consistent": true,
+        "order1_winner": "cloud_v572",
+        "order2_winner": "cloud_v572",
+        "score_cloud_v572": 92.0,
+        "score_cloud_v56": 41.5,
+        "reason_ab": "X delivers a rich, luminous real-time dispersion/caustic canvas with full dark-lab hierarchy and Spanish UI, while Y shows a sparse single-beam with dead canvas and minimal brief fidelity.",
+        "reason_ba": "Y delivers rich real-time spectral dispersion/caustics with dense Spanish lab UI and gallery craft, while X shows a sparse single-beam canvas that fails brief fidelity and visual richness."
+      },
+      "H3": {
+        "verdict": "cloud_v572",
+        "consistent": true,
+        "order1_winner": "cloud_v572",
+        "order2_winner": "cloud_v572",
+        "score_cloud_v572": 94.0,
+        "score_cloud_v56": 37.0,
+        "reason_ab": "X delivers authentic warm alabaster Braun/TE hardware craft with vivid live oscilloscope and fully realized Spanish UI, while Y is sparse with dead blank canvases and flat, unfinished hierarchy.",
+        "reason_ba": "Y delivers true Braun/TE alabaster hardware craft with live glowing oscilloscope and complete Spanish UI, while X is sparse, flat, and shows a dead blank visualizer failing the core brief."
+      },
+      "H4": {
+        "verdict": "cloud_v572",
+        "consistent": true,
+        "order1_winner": "cloud_v572",
+        "order2_winner": "cloud_v572",
+        "score_cloud_v572": 92.5,
+        "score_cloud_v56": 48.0,
+        "reason_ab": "X delivers a rich, archival dark astrolabe with glowing rings, dense starfield and complete Spanish UI hierarchy, while Y is sparse, flat and unfinished by comparison.",
+        "reason_ba": "Y delivers a rich, archival astrolabe/orrery with glowing rings, starfield, and complete Spanish UI while X is sparse, flat, and lacks instrument fidelity."
+      },
+      "H5": {
+        "verdict": "TIE",
+        "consistent": false,
+        "order1_winner": "cloud_v56",
+        "order2_winner": "cloud_v572",
+        "score_cloud_v572": 65.5,
+        "score_cloud_v56": 48.0,
+        "reason_ab": "X delivers a dense but flat vector forest that completely misses the Sumi-e ink/washi brief, while Y nails warm washi paper, authentic ink wash procedural specimen and Spanish UI with gallery-grade minimal hierarchy despite sparse canvas.",
+        "reason_ba": "Y delivers a lush, living sumi-e botanical canvas on warm washi with refined Spanish gallery UI, while X shows a dead, clipped, near-blank canvas failing craft and brief fidelity."
+      }
+    }
+  }
+}

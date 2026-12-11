@@ -59,16 +59,21 @@ except Exception:  # pragma: no cover - optional dependency fallback
 __all__ = [
     "FEATURE_NAMES",
     "PUBLIC_TASTE_PRIORS",
+    "DEFAULT_EMPIRICAL_PRIORS_PATH",
     "ArtifactKind",
     "AestheticReport",
     "PersonalTasteOracle",
     "is_aesthetic_oracle_enabled",
+    "load_empirical_public_priors",
+    "list_public_taste_priors",
+    "get_public_taste_prior",
     "detect_artifact_kind",
     "rgb_to_oklch",
     "wcag_contrast_ratio",
     "apca_contrast_lc",
     "evaluate_prose_aesthetics",
     "evaluate_visual_code_aesthetics",
+    "extract_feature_vector",
     "score_artifact",
     "build_vgr_binary_checklist",
     "parse_vgr_json_response",
@@ -208,6 +213,105 @@ PUBLIC_TASTE_PRIORS: dict[str, dict[str, float]] = {
         }
     ),
 }
+
+DEFAULT_EMPIRICAL_PRIORS_PATH: Path = (
+    Path(__file__).resolve().parent.parent / "assets" / "taste_priors" / "public_taste_priors.json"
+)
+
+_EMPIRICAL_PRIORS_CACHE: dict[str, tuple[float, dict[str, dict[str, Any]]]] = {}
+
+
+def load_empirical_public_priors(
+    path: str | Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Load calibrated empirical public taste priors from JSON.
+
+    Gracefully returns ``{}`` if the file is missing, unreadable, or malformed so
+    callers never crash when empirical prior assets have not been generated.
+    """
+    target = Path(path) if path is not None else DEFAULT_EMPIRICAL_PRIORS_PATH
+    try:
+        stat = target.stat()
+    except OSError:
+        return {}
+
+    cache_key = str(target.resolve())
+    cached = _EMPIRICAL_PRIORS_CACHE.get(cache_key)
+    if cached is not None and cached[0] == stat.st_mtime:
+        return {
+            name: {**meta, "weights": dict(meta["weights"])}
+            for name, meta in cached[1].items()
+        }
+
+    try:
+        with open(target, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:
+        return {}
+
+    raw_priors = raw.get("priors") if isinstance(raw, dict) else None
+    if not isinstance(raw_priors, dict):
+        return {}
+
+    loaded: dict[str, dict[str, Any]] = {}
+    for name, entry in raw_priors.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(entry, dict):
+            continue
+        raw_w = entry.get("weights")
+        if not isinstance(raw_w, dict):
+            continue
+        weights: dict[str, float] = {}
+        valid = True
+        for feat in FEATURE_NAMES:
+            try:
+                fval = float(raw_w.get(feat, 0.0))
+            except (TypeError, ValueError):
+                valid = False
+                break
+            if not math.isfinite(fval):
+                valid = False
+                break
+            weights[feat] = fval
+        if not valid:
+            continue
+        clean_entry = dict(entry)
+        clean_entry["weights"] = weights
+        loaded[name] = clean_entry
+
+    _EMPIRICAL_PRIORS_CACHE[cache_key] = (stat.st_mtime, loaded)
+    return {
+        name: {**meta, "weights": dict(meta["weights"])}
+        for name, meta in loaded.items()
+    }
+
+
+def list_public_taste_priors(
+    *,
+    include_empirical: bool = True,
+    empirical_path: str | Path | None = None,
+) -> list[str]:
+    """Return all available public taste prior names (hand-crafted + empirical)."""
+    names = list(PUBLIC_TASTE_PRIORS.keys())
+    if include_empirical:
+        for emp_name in load_empirical_public_priors(empirical_path):
+            if emp_name not in PUBLIC_TASTE_PRIORS:
+                names.append(emp_name)
+    return names
+
+
+def get_public_taste_prior(
+    name: str,
+    *,
+    empirical_path: str | Path | None = None,
+) -> dict[str, float]:
+    """Resolve a public taste prior vector by name (hand-crafted or empirical)."""
+    if name in PUBLIC_TASTE_PRIORS:
+        return dict(PUBLIC_TASTE_PRIORS[name])
+    empirical = load_empirical_public_priors(empirical_path)
+    if name in empirical:
+        return dict(empirical[name]["weights"])
+    valid = sorted(set(PUBLIC_TASTE_PRIORS) | set(empirical))
+    raise ValueError(f"Unknown prior_name={name!r}. Valid priors: {valid}")
 
 
 class ArtifactKind(str, Enum):
@@ -1476,6 +1580,228 @@ def _analyze_screenshot(screenshot_path: str) -> dict[str, float] | None:
         return None
 
 
+# Tailwind CSS v3 exact perceptual palette & utility extractors (activated only when Tailwind classes appear)
+_TW_SHADE_HEX: dict[str, dict[str, str]] = {
+    "slate": {"50": "#f8fafc", "100": "#f1f5f9", "200": "#e2e8f0", "300": "#cbd5e1", "400": "#94a3b8", "500": "#64748b", "600": "#475569", "700": "#334155", "800": "#1e293b", "900": "#0f172a", "950": "#020617"},
+    "gray": {"50": "#f9fafb", "100": "#f3f4f6", "200": "#e5e7eb", "300": "#d1d5db", "400": "#9ca3af", "500": "#6b7280", "600": "#4b5563", "700": "#374151", "800": "#1f2937", "900": "#111827", "950": "#030712"},
+    "zinc": {"50": "#fafafa", "100": "#f4f4f5", "200": "#e4e4e7", "300": "#d4d4d8", "400": "#a1a1aa", "500": "#71717a", "600": "#52525b", "700": "#3f3f46", "800": "#27272a", "900": "#18181b", "950": "#09090b"},
+    "neutral": {"50": "#fafafa", "100": "#f5f5f5", "200": "#e5e5e5", "300": "#d4d4d4", "400": "#a3a3a3", "500": "#737373", "600": "#525252", "700": "#404040", "800": "#262626", "900": "#171717", "950": "#0a0a0a"},
+    "stone": {"50": "#fafaf9", "100": "#f5f5f4", "200": "#e7e5e4", "300": "#d6d3d1", "400": "#a8a29e", "500": "#78716c", "600": "#57534e", "700": "#44403c", "800": "#292524", "900": "#1c1917", "950": "#0c0a09"},
+    "red": {"50": "#fef2f2", "100": "#fee2e2", "200": "#fecaca", "300": "#fca5a5", "400": "#f87171", "500": "#ef4444", "600": "#dc2626", "700": "#b91c1c", "800": "#991b1b", "900": "#7f1d1d", "950": "#450a0a"},
+    "orange": {"50": "#fff7ed", "100": "#ffedd5", "200": "#fed7aa", "300": "#fdba74", "400": "#fb923c", "500": "#f97316", "600": "#ea580c", "700": "#c2410c", "800": "#9a3412", "900": "#7c2d12", "950": "#431407"},
+    "amber": {"50": "#fffbeb", "100": "#fef3c7", "200": "#fde68a", "300": "#fcd34d", "400": "#fbbf24", "500": "#f59e0b", "600": "#d97706", "700": "#b45309", "800": "#92400e", "900": "#78350f", "950": "#451a03"},
+    "yellow": {"50": "#fefce8", "100": "#fef9c3", "200": "#fef08a", "300": "#fde047", "400": "#facc15", "500": "#eab308", "600": "#ca8a04", "700": "#a16207", "800": "#854d0e", "900": "#713f12", "950": "#422006"},
+    "lime": {"50": "#f7fee7", "100": "#ecfccb", "200": "#d9f99d", "300": "#bef264", "400": "#a3e635", "500": "#84cc16", "600": "#65a30d", "700": "#4d7c0f", "800": "#3f6212", "900": "#365314", "950": "#1a2e05"},
+    "green": {"50": "#f0fdf4", "100": "#dcfce7", "200": "#bbf7d0", "300": "#86efac", "400": "#4ade80", "500": "#22c55e", "600": "#16a34a", "700": "#15803d", "800": "#166534", "900": "#14532d", "950": "#052e16"},
+    "emerald": {"50": "#ecfdf5", "100": "#d1fae5", "200": "#a7f3d0", "300": "#6ee7b7", "400": "#34d399", "500": "#10b981", "600": "#059669", "700": "#047857", "800": "#065f46", "900": "#064e3b", "950": "#022c22"},
+    "teal": {"50": "#f0fdfa", "100": "#ccfbf1", "200": "#99f6e4", "300": "#5eead4", "400": "#2dd4bf", "500": "#14b8a6", "600": "#0d9488", "700": "#0f766e", "800": "#115e59", "900": "#134e4a", "950": "#042f2e"},
+    "cyan": {"50": "#ecfeff", "100": "#cffafe", "200": "#a5f3fc", "300": "#67e8f9", "400": "#22d3ee", "500": "#06b6d4", "600": "#0891b2", "700": "#0e7490", "800": "#155e75", "900": "#164e63", "950": "#083344"},
+    "sky": {"50": "#f0f9ff", "100": "#e0f2fe", "200": "#bae6fd", "300": "#7dd3fc", "400": "#38bdf8", "500": "#0ea5e9", "600": "#0284c7", "700": "#0369a1", "800": "#075985", "900": "#0c4a6e", "950": "#082f49"},
+    "blue": {"50": "#eff6ff", "100": "#dbeafe", "200": "#bfdbfe", "300": "#93c5fd", "400": "#60a5fa", "500": "#3b82f6", "600": "#2563eb", "700": "#1d4ed8", "800": "#1e40af", "900": "#1e3a8a", "950": "#172554"},
+    "indigo": {"50": "#eef2ff", "100": "#e0e7ff", "200": "#c7d2fe", "300": "#a5b4fc", "400": "#818cf8", "500": "#6366f1", "600": "#4f46e5", "700": "#4338ca", "800": "#3730a3", "900": "#312e81", "950": "#1e1b4b"},
+    "violet": {"50": "#f5f3ff", "100": "#ede9fe", "200": "#ddd6fe", "300": "#c4b5fd", "400": "#a78bfa", "500": "#8b5cf6", "600": "#7c3aed", "700": "#6d28d9", "800": "#5b21b6", "900": "#4c1d95", "950": "#2e1065"},
+    "purple": {"50": "#faf5ff", "100": "#f3e8ff", "200": "#e9d5ff", "300": "#d8b4fe", "400": "#c084fc", "500": "#a855f7", "600": "#9333ea", "700": "#7e22ce", "800": "#6b21a8", "900": "#581c87", "950": "#3b0764"},
+    "fuchsia": {"50": "#fdf4ff", "100": "#fae8ff", "200": "#f5d0fe", "300": "#f0abfc", "400": "#e879f9", "500": "#d946ef", "600": "#c026d3", "700": "#a21caf", "800": "#86198f", "900": "#701a75", "950": "#4a044e"},
+    "pink": {"50": "#fdf2f8", "100": "#fce7f3", "200": "#fbcfe8", "300": "#f9a8d4", "400": "#f472b6", "500": "#ec4899", "600": "#db2777", "700": "#be185d", "800": "#9d174d", "900": "#831843", "950": "#500724"},
+    "rose": {"50": "#fff1f2", "100": "#ffe4e6", "200": "#fecdd3", "300": "#fda4af", "400": "#fb7185", "500": "#f43f5e", "600": "#e11d48", "700": "#be123c", "800": "#9f1239", "900": "#881337", "950": "#4c0519"},
+}
+_TW_TEXT_SIZES_PX: dict[str, float] = {
+    "text-xs": 12.0,
+    "text-sm": 14.0,
+    "text-base": 16.0,
+    "text-lg": 18.0,
+    "text-xl": 20.0,
+    "text-2xl": 24.0,
+    "text-3xl": 30.0,
+    "text-4xl": 36.0,
+    "text-5xl": 48.0,
+    "text-6xl": 60.0,
+    "text-7xl": 72.0,
+    "text-8xl": 96.0,
+    "text-9xl": 128.0,
+}
+_TW_TAG_STREAM_RE = re.compile(
+    r"<(/?)([a-zA-Z][a-zA-Z0-9_-]*)([^>]*?)(/?)>",
+    re.S,
+)
+_TW_CLASS_ATTR_RE = re.compile(
+    r"\b(?:className|class)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|\{\s*`([^`]*)`\s*\})",
+    re.S,
+)
+_TW_VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"})
+_TW_COLOR_TOKEN_RE = re.compile(
+    r"^(bg|text|border|from|via|to|fill|stroke|ring)-(white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|100|200|300|400|500|600|700|800|900|950)|\[#[0-9a-fA-F]{3,6}\])$"
+)
+_TW_LAYOUT_TOKEN_RE = re.compile(
+    r"^(?:flex|inline-flex|grid|inline-grid|grid-cols-\S+|gap-[xy0-9]\S*|space-[xy]-\S+|p[xytrbl]?-\d\S*|m[xytrbl]?-\d\S*|max-w-\S+|container)$"
+)
+_TW_ELEVATION_TOKEN_RE = re.compile(
+    r"^(?:shadow(?:-(?:sm|md|lg|xl|2xl|inner))?|backdrop-blur(?:-\S+)?|bg-gradient-to-\S+|rounded(?:-(?:md|lg|xl|2xl|3xl|full))?|ring-\d\S*|border(?:-[248])?)$"
+)
+_TW_STATE_PREFIXES = ("hover:", "focus:", "active:", "disabled:", "group-hover:", "focus-within:", "focus-visible:")
+
+
+def _resolve_tw_color(spec: str) -> tuple[int, int, int] | None:
+    if spec == "white":
+        return (255, 255, 255)
+    if spec == "black":
+        return (0, 0, 0)
+    if spec.startswith("[#") and spec.endswith("]"):
+        return _parse_single_color(spec[1:-1])
+    if "-" in spec:
+        fam, shade = spec.rsplit("-", 1)
+        hx = _TW_SHADE_HEX.get(fam, {}).get(shade)
+        if hx:
+            return _parse_single_color(hx)
+    return None
+
+
+def _extract_tailwind_signals(markup: str) -> dict[str, Any]:
+    """Extract perceptual colors, DOM-nested contrast pairs, typography, layout, and depth from Tailwind classes."""
+    colors: list[tuple[int, int, int]] = []
+    contrast_pairs: list[tuple[tuple[int, int, int], tuple[int, int, int], str]] = []
+    bg_stack: list[tuple[str, tuple[int, int, int] | None]] = []
+    default_bg: tuple[int, int, int] | None = None
+    font_sizes: list[float] = []
+    heading_sizes: list[float] = []
+    body_sizes: list[float] = []
+    has_font_family = False
+    has_good_lh = False
+    layout_hits = 0
+    elevation_hits = 0
+    has_grid_or_flex = False
+    has_spacing = False
+    design_tokens: set[str] = set()
+    grad_families: set[str] = set()
+    matched_any_tw = False
+
+    def _inherited_bg() -> tuple[int, int, int] | None:
+        for _t, bg_val in reversed(bg_stack):
+            if bg_val is not None:
+                return bg_val
+        return default_bg
+
+    for m in _TW_TAG_STREAM_RE.finditer(markup):
+        is_close = bool(m.group(1))
+        tag = m.group(2).lower()
+        attrs = m.group(3) or ""
+        is_self_close = bool(m.group(4)) or (tag in _TW_VOID_TAGS)
+
+        if is_close:
+            for idx in range(len(bg_stack) - 1, -1, -1):
+                if bg_stack[idx][0] == tag:
+                    del bg_stack[idx:]
+                    break
+            continue
+
+        mc_attr = _TW_CLASS_ATTR_RE.search(attrs)
+        raw_cls = (mc_attr.group(1) or mc_attr.group(2) or mc_attr.group(3) or "") if mc_attr else ""
+        elem_bg: tuple[int, int, int] | None = None
+        grad_bg: tuple[int, int, int] | None = None
+        elem_fg: tuple[int, int, int] | None = None
+        has_dynamic_cls = "${" in raw_cls
+
+        if raw_cls:
+            cleaned = re.sub(r"[\$\{\}\?\:\'\"`]", " ", raw_cls)
+            is_page_shell = tag in ("body", "html", "main") or ("min-h-screen" in raw_cls)
+
+            for tok in cleaned.split():
+                is_state = tok.startswith(_TW_STATE_PREFIXES) or tok.startswith("dark:")
+                base = tok.split(":")[-1]
+                if "/" in base and not base.startswith("w-") and not base.startswith("h-"):
+                    base = base.split("/", 1)[0]
+
+                mc = _TW_COLOR_TOKEN_RE.match(base)
+                if mc:
+                    matched_any_tw = True
+                    kind_prefix, spec = mc.group(1), mc.group(2)
+                    rgb = _resolve_tw_color(spec)
+                    if rgb is not None:
+                        colors.append(rgb)
+                        design_tokens.add(f"{kind_prefix}:{spec.split('-')[0]}")
+                        if kind_prefix in ("from", "via", "to") and "-" in spec:
+                            grad_families.add(spec.split("-", 1)[0])
+                        if not is_state:
+                            if kind_prefix == "bg":
+                                elem_bg = rgb
+                                if is_page_shell and default_bg is None:
+                                    default_bg = rgb
+                            elif kind_prefix in ("from", "to") and grad_bg is None:
+                                grad_bg = rgb
+                            elif kind_prefix == "text":
+                                elem_fg = rgb
+                    continue
+
+                if base in _TW_TEXT_SIZES_PX:
+                    matched_any_tw = True
+                    px = _TW_TEXT_SIZES_PX[base]
+                    font_sizes.append(px)
+                    design_tokens.add(base)
+                    if tag in ("h1", "h2") or px >= 24.0:
+                        heading_sizes.append(px)
+                    elif tag in ("p", "body", "span", "li", "div", "a", "td") and px <= 18.0:
+                        body_sizes.append(px)
+                    continue
+
+                if base in ("font-sans", "font-serif", "font-mono"):
+                    matched_any_tw = True
+                    has_font_family = True
+                    design_tokens.add(base)
+                    continue
+
+                if base in ("leading-normal", "leading-relaxed", "leading-loose", "leading-6", "leading-7"):
+                    matched_any_tw = True
+                    has_good_lh = True
+                    continue
+
+                if _TW_LAYOUT_TOKEN_RE.match(base):
+                    matched_any_tw = True
+                    layout_hits += 1
+                    if base in ("flex", "inline-flex", "grid", "inline-grid") or base.startswith("grid-cols-"):
+                        has_grid_or_flex = True
+                    if base.startswith(("p-", "px-", "py-", "gap-", "space-", "max-w-")):
+                        has_spacing = True
+                    continue
+
+                if _TW_ELEVATION_TOKEN_RE.match(base):
+                    matched_any_tw = True
+                    elevation_hits += 1
+                    design_tokens.add(base.split("-", 1)[0])
+
+        eff_bg = elem_bg if elem_bg is not None else grad_bg
+        if elem_fg is not None and not has_dynamic_cls:
+            pair_bg = eff_bg if eff_bg is not None else _inherited_bg()
+            if pair_bg is not None and len(contrast_pairs) < 32:
+                contrast_pairs.append((elem_fg, pair_bg, f"tw:{tag}"))
+
+        if not is_self_close:
+            bg_stack.append((tag, eff_bg))
+
+    tw_purple_slop = bool(
+        (grad_families & {"indigo", "purple", "violet"})
+        and (grad_families & {"purple", "pink", "fuchsia"})
+        and len(grad_families & {"indigo", "purple", "violet", "pink", "fuchsia"}) >= 2
+    )
+
+    return {
+        "active": matched_any_tw,
+        "colors": colors,
+        "contrast_pairs": contrast_pairs,
+        "default_bg": default_bg,
+        "font_sizes": font_sizes,
+        "heading_sizes": heading_sizes,
+        "body_sizes": body_sizes,
+        "has_font_family": has_font_family,
+        "has_good_lh": has_good_lh,
+        "layout_hits": layout_hits,
+        "elevation_hits": elevation_hits,
+        "has_grid_or_flex": has_grid_or_flex,
+        "has_spacing": has_spacing,
+        "design_token_count": len(design_tokens),
+        "ai_purple_slop": tw_purple_slop,
+    }
+
+
 def evaluate_visual_code_aesthetics(
     code: str,
     *,
@@ -1512,13 +1838,16 @@ def evaluate_visual_code_aesthetics(
     css_text = _CSS_COMMENT_RE.sub(" ", "\n".join(style_blocks))
     inline_styles = _INLINE_STYLE_RE.findall(no_script)
 
-    # 1. CSS custom properties / design tokens
+    # 1. CSS custom properties / design tokens (+ optional Tailwind utility signals for React/JSX/HTML)
+    tw_info = _extract_tailwind_signals(no_script) if eff_kind == ArtifactKind.HTML_UI else {"active": False}
     var_map: dict[str, str] = {}
     for m in _CSS_VAR_DEF_RE.finditer(css_text):
         var_map[m.group(1).strip()] = m.group(2).strip()
     token_count = len(var_map)
+    if tw_info["active"] and token_count == 0:
+        token_count = min(12, int(tw_info["design_token_count"] // 2))
 
-    # 2. Extract colors across CSS, inline styles, and SVG attributes
+    # 2. Extract colors across CSS, inline styles, Tailwind classes, and SVG attributes
     color_source = css_text + "\n" + "\n".join(inline_styles)
     if eff_kind == ArtifactKind.SVG or "<svg" in no_script.lower():
         svg_color_attrs = re.findall(
@@ -1528,12 +1857,17 @@ def evaluate_visual_code_aesthetics(
         )
         color_source += "\n" + "\n".join(svg_color_attrs)
     all_colors = _extract_all_colors(color_source)
+    if tw_info["active"]:
+        all_colors.extend(tw_info["colors"])
     for attr_val in re.findall(r"(?:fill|stroke|stop-color)\s*=\s*['\"]([a-zA-Z]+)['\"]", no_script, re.I):
         rgb = _NAMED_CSS_COLORS.get(attr_val.lower())
         if rgb is not None:
             all_colors.append(rgb)
 
     pal_info = _evaluate_oklch_palette(all_colors)
+    if tw_info["active"] and tw_info["ai_purple_slop"] and not pal_info["ai_purple_slop"]:
+        pal_info["ai_purple_slop"] = True
+        pal_info["harmony"] = _clamp(float(pal_info["harmony"]) - 0.08, 0.0, 1.0)
     color_harmony = float(pal_info["harmony"])
     palette_restraint = float(pal_info["restraint"])
     if pal_info["distinct_chromatic"] >= 6:
@@ -1549,8 +1883,12 @@ def evaluate_visual_code_aesthetics(
         diagnostics.append("Generic AI purple-indigo gradient detected; choose a purposeful domain palette.")
 
     # 3. Extract foreground/background pairs & compute APCA Lc + WCAG 2.1 contrast
-    contrast_pairs: list[tuple[tuple[int, int, int], tuple[int, int, int], str]] = []
+    # Distinguish explicit same-rule/DOM-paired colors from inferred-on-body colors so
+    # nested light-on-dark panels (e.g. `.crt-head`, `.btn.active small`) never trigger
+    # false-positive hard-fails against a light `body` background.
+    contrast_pairs: list[tuple[tuple[int, int, int], tuple[int, int, int], str, bool]] = []
     default_bg: tuple[int, int, int] | None = None
+    declared_bgs: list[tuple[int, int, int]] = []
     body_text_colors: list[tuple[tuple[int, int, int], str]] = []
 
     for m in _CSS_RULE_RE.finditer(css_text):
@@ -1558,10 +1896,12 @@ def evaluate_visual_code_aesthetics(
         decls = _parse_css_declarations(m.group(2), var_map)
         bg = _parse_single_color(decls.get("background-color", "") or decls.get("background", ""))
         fg = _parse_single_color(decls.get("color", ""))
+        if bg is not None:
+            declared_bgs.append(bg)
         if any(s in sel for s in ("body", ":root", "html")) and bg is not None and default_bg is None:
             default_bg = bg
         if fg is not None and bg is not None:
-            contrast_pairs.append((fg, bg, sel[:40]))
+            contrast_pairs.append((fg, bg, sel[:40], True))
         elif fg is not None:
             body_text_colors.append((fg, sel[:40]))
 
@@ -1569,14 +1909,32 @@ def evaluate_visual_code_aesthetics(
         decls = _parse_css_declarations(style_val, var_map)
         bg = _parse_single_color(decls.get("background-color", "") or decls.get("background", ""))
         fg = _parse_single_color(decls.get("color", ""))
+        if bg is not None:
+            declared_bgs.append(bg)
         if fg is not None and bg is not None:
-            contrast_pairs.append((fg, bg, "inline"))
+            contrast_pairs.append((fg, bg, "inline", True))
         elif fg is not None and default_bg is not None:
-            contrast_pairs.append((fg, default_bg, "inline-on-body"))
+            contrast_pairs.append((fg, default_bg, "inline-on-body", False))
 
     if default_bg is not None:
         for fg, sel in body_text_colors[:16]:
-            contrast_pairs.append((fg, default_bg, sel))
+            is_root_text = any(
+                tok in sel.split() or sel.startswith(tok)
+                for tok in ("body", "html", "main", "article")
+            ) and "." not in sel and ":" not in sel
+            # If a nested/component selector has strong contrast against another declared
+            # surface background in the same stylesheet, it belongs to that container rather
+            # than `body` (e.g. dark CRT bezel or active inverted pill).
+            if not is_root_text and declared_bgs:
+                w_def = wcag_contrast_ratio(fg, default_bg)
+                best_alt_bg = max(declared_bgs, key=lambda b: wcag_contrast_ratio(fg, b))
+                if w_def < 3.0 and wcag_contrast_ratio(fg, best_alt_bg) >= 4.5:
+                    contrast_pairs.append((fg, best_alt_bg, sel, False))
+                    continue
+            contrast_pairs.append((fg, default_bg, sel, is_root_text))
+    if tw_info["active"]:
+        for _fg, _bg, _ctx in tw_info["contrast_pairs"]:
+            contrast_pairs.append((_fg, _bg, _ctx, True))
 
     if eff_kind == ArtifactKind.SVG:
         svg_bg: tuple[int, int, int] | None = default_bg
@@ -1599,21 +1957,24 @@ def evaluate_visual_code_aesthetics(
             for fill_val in _SVG_TEXT_FILL_RE.findall(no_script):
                 fg = _parse_single_color(fill_val)
                 if fg is not None:
-                    contrast_pairs.append((fg, svg_bg, "svg-text"))
+                    contrast_pairs.append((fg, svg_bg, "svg-text", True))
 
     wcag_ratios: list[float] = []
     apca_lcs: list[float] = []
     failing_pairs = 0
+    explicit_failing_pairs = 0
     worst_pair_msg = ""
     worst_wcag = 21.0
-    for fg, bg, ctx in contrast_pairs:
+    for fg, bg, ctx, is_explicit in contrast_pairs:
         w_ratio = wcag_contrast_ratio(fg, bg)
         lc = abs(apca_contrast_lc(fg, bg))
         wcag_ratios.append(w_ratio)
         apca_lcs.append(lc)
-        is_primary = any(t in ctx for t in ("body", "html", "main", "p", "svg-text", "inline"))
+        is_primary = is_explicit and (ctx in ("inline", "svg-text") or any(t in ctx for t in ("body", "html", "main", "p")))
         if (w_ratio < 3.0 or lc < 35.0) or (is_primary and (w_ratio < 4.5 or lc < 45.0)):
             failing_pairs += 1
+            if is_explicit:
+                explicit_failing_pairs += 1
             if w_ratio < worst_wcag:
                 worst_wcag = w_ratio
                 worst_pair_msg = (
@@ -1632,7 +1993,7 @@ def evaluate_visual_code_aesthetics(
         apca_min_score = _clamp((min_apca - 15.0) / 55.0, 0.0, 1.0)
         wcag_score = _clamp((med_wcag - 1.5) / 7.5, 0.0, 1.0)
         contrast_score = _clamp(0.45 * apca_med_score + 0.35 * apca_min_score + 0.20 * wcag_score, 0.0, 1.0)
-        if failing_pairs > 0:
+        if explicit_failing_pairs > 0:
             hard_fails.append("wcag_contrast_fail")
             contrast_score = min(contrast_score, 0.35)
             diagnostics.append(
@@ -1677,6 +2038,11 @@ def evaluate_visual_code_aesthetics(
         if px is not None and 6.0 <= px <= 200.0:
             font_sizes.append(px)
 
+    if tw_info["active"]:
+        font_sizes.extend(tw_info["font_sizes"])
+        heading_sizes.extend(tw_info["heading_sizes"])
+        body_sizes.extend(tw_info["body_sizes"])
+
     if heading_sizes and body_sizes:
         h1_body_ratio = max(heading_sizes) / max(10.0, min(body_sizes))
     elif len(font_sizes) >= 2:
@@ -1685,8 +2051,12 @@ def evaluate_visual_code_aesthetics(
         h1_body_ratio = 1.0
 
     font_families = _FONT_FAMILY_RE.findall(css_text + " " + " ".join(inline_styles))
+    if tw_info["active"] and tw_info["has_font_family"] and not font_families:
+        font_families = ["tailwind-system"]
     line_heights = [float(x) for x in _LINE_HEIGHT_RE.findall(css_text) if 0.8 <= float(x) <= 3.0]
-    has_good_lh = any(1.35 <= lh <= 1.8 for lh in line_heights)
+    has_good_lh = any(1.35 <= lh <= 1.8 for lh in line_heights) or (
+        tw_info["active"] and bool(tw_info["has_good_lh"])
+    )
 
     if eff_kind == ArtifactKind.HTML_UI:
         scale_score = (
@@ -1715,6 +2085,8 @@ def evaluate_visual_code_aesthetics(
 
     # 5. Structure, Layer Depth, SVG Craft & Whitespace signals
     layout_hits = len(_LAYOUT_TOKENS_RE.findall(css_text + " " + " ".join(inline_styles)))
+    if tw_info["active"]:
+        layout_hits += int(tw_info["layout_hits"])
     svg_primitives = 0
     svg_g_depth = 0
     svg_g_count = 0
@@ -1796,7 +2168,7 @@ def evaluate_visual_code_aesthetics(
         )
         has_elevation = bool(
             re.search(r"box-shadow|backdrop-filter|linear-gradient|radial-gradient|border-radius", css_text, re.I)
-        )
+        ) or (tw_info["active"] and int(tw_info["elevation_hits"]) > 0)
         layer_depth = _clamp(
             0.40 * min(1.0, token_count / 6.0)
             + 0.35 * min(1.0, layout_hits / 10.0)
@@ -1807,14 +2179,29 @@ def evaluate_visual_code_aesthetics(
         whitespace_balance = _clamp(
             0.35
             + 0.45 * min(1.0, layout_hits / 8.0)
-            + (0.15 if re.search(r"padding|gap|max-width", css_text, re.I) else 0.0),
+            + (
+                0.15
+                if (
+                    re.search(r"padding|gap|max-width", css_text, re.I)
+                    or (tw_info["active"] and bool(tw_info["has_spacing"]))
+                )
+                else 0.0
+            ),
             0.15,
             0.92,
         )
         visual_symmetry = _clamp(
             0.45
             + 0.35 * min(1.0, layout_hits / 8.0)
-            + (0.12 if ("grid" in css_text.lower() or "flex" in css_text.lower()) else 0.0),
+            + (
+                0.12
+                if (
+                    "grid" in css_text.lower()
+                    or "flex" in css_text.lower()
+                    or (tw_info["active"] and bool(tw_info["has_grid_or_flex"]))
+                )
+                else 0.0
+            ),
             0.20,
             0.90,
         )
@@ -2041,6 +2428,24 @@ def _gdpo_composite_score(
             cap = hf_cap
 
     return round(_clamp(min(score, cap), 0.0, 10.0), 3)
+
+
+def extract_feature_vector(
+    content: str,
+    *,
+    kind: ArtifactKind = ArtifactKind.AUTO,
+    reference_len: int | None = None,
+    screenshot_path: str | None = None,
+    token_logprobs: Sequence[float] | None = None,
+) -> dict[str, float]:
+    """Extract the canonical 16-D signed feature vector in [-1, 1] for an artifact."""
+    return score_artifact(
+        content,
+        kind=kind,
+        reference_len=reference_len,
+        screenshot_path=screenshot_path,
+        token_logprobs=token_logprobs,
+    ).feature_vector
 
 
 def score_artifact(
@@ -2514,12 +2919,8 @@ class PersonalTasteOracle:
                 k: float(prior_weights.get(k, 0.0)) for k in FEATURE_NAMES
             }
         else:
-            if prior_name not in PUBLIC_TASTE_PRIORS:
-                raise ValueError(
-                    f"Unknown prior_name={prior_name!r}. Valid priors: {sorted(PUBLIC_TASTE_PRIORS)}"
-                )
             self.prior_name = prior_name
-            self.prior_weights = dict(PUBLIC_TASTE_PRIORS[prior_name])
+            self.prior_weights = get_public_taste_prior(prior_name)
 
         self.weights: dict[str, float] = dict(self.prior_weights)
         self.pairs: list[dict[str, Any]] = []
@@ -2764,7 +3165,10 @@ class PersonalTasteOracle:
         prior_name = str(raw.get("prior_name") or "balanced_craft")
         prior_weights = raw.get("prior_weights")
         if not isinstance(prior_weights, dict):
-            prior_weights = PUBLIC_TASTE_PRIORS.get(prior_name, PUBLIC_TASTE_PRIORS["balanced_craft"])
+            try:
+                prior_weights = get_public_taste_prior(prior_name)
+            except ValueError:
+                prior_weights = dict(PUBLIC_TASTE_PRIORS["balanced_craft"])
         oracle = cls(
             path=p,
             prior_name=prior_name,
@@ -2783,6 +3187,24 @@ class PersonalTasteOracle:
         elif oracle.pairs:
             oracle.fit(l2_reg=oracle.l2_reg)
         return oracle
+
+    @classmethod
+    def from_public_prior(
+        cls,
+        name: str,
+        *,
+        path: str | Path | None = None,
+        l2_reg: float = 0.5,
+        empirical_path: str | Path | None = None,
+    ) -> PersonalTasteOracle:
+        """Construct a cold-start PersonalTasteOracle from a hand-crafted or empirical public prior."""
+        weights = get_public_taste_prior(name, empirical_path=empirical_path)
+        return cls(
+            path=path,
+            prior_name=name,
+            prior_weights=weights,
+            l2_reg=l2_reg,
+        )
 
     @classmethod
     def fit_from_corpus(

@@ -18,6 +18,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from inkling_lab.aesthetic_oracle import (  # noqa: E402
+    DEFAULT_EMPIRICAL_PRIORS_PATH,
     FEATURE_NAMES,
     PUBLIC_TASTE_PRIORS,
     AestheticReport,
@@ -30,7 +31,11 @@ from inkling_lab.aesthetic_oracle import (  # noqa: E402
     evaluate_prose_aesthetics,
     evaluate_vgr_binary,
     evaluate_visual_code_aesthetics,
+    extract_feature_vector,
+    get_public_taste_prior,
     is_aesthetic_oracle_enabled,
+    list_public_taste_priors,
+    load_empirical_public_priors,
     parse_vgr_json_response,
     rgb_to_oklch,
     score_artifact,
@@ -765,6 +770,94 @@ def test_fit_from_corpus_produces_empirical_prior_json(tmp_path: Path) -> None:
         kind=ArtifactKind.PROSE,
     )
     assert reloaded.predict_win_prob(unseen_good.feature_vector, unseen_slop.feature_vector) > 0.85
+
+
+def test_empirical_public_taste_priors_load_and_ranking(tmp_path: Path) -> None:
+    # Graceful fallback when asset file does not exist or is malformed
+    assert load_empirical_public_priors(tmp_path / "nonexistent.json") == {}
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_text("{not valid json", encoding="utf-8")
+    assert load_empirical_public_priors(bad_json) == {}
+
+    # Canonical asset loads cleanly with all 3 calibrated empirical priors
+    assert DEFAULT_EMPIRICAL_PRIORS_PATH.is_file()
+    empirical = load_empirical_public_priors()
+    expected_emp = {
+        "empirical_litbench_prose",
+        "empirical_webdev_arena_ui",
+        "empirical_blended_craft",
+    }
+    assert expected_emp.issubset(set(empirical.keys()))
+
+    available = list_public_taste_priors()
+    for name in expected_emp | set(PUBLIC_TASTE_PRIORS.keys()):
+        assert name in available
+        vec = get_public_taste_prior(name)
+        assert list(vec.keys()) == list(FEATURE_NAMES)
+        assert all(math.isfinite(v) for v in vec.values())
+        l2_norm = math.sqrt(sum(v * v for v in vec.values()))
+        assert l2_norm > 0.5, f"Prior {name} unexpectedly near-zero (norm={l2_norm})"
+
+    # Empirical WebDev Arena UI prior scores clean bespoke HTML higher than AI-slop neon template
+    ai_slop_neon_html = """<!doctype html>
+<html lang="en"><head><style>
+body { background: #090014; color: #ff00ff; font-size: 16px; }
+.hero { background: linear-gradient(135deg, #667eea, #764ba2, #8b5cf6, #ec4899); }
+h1 { font-size: 17px; color: #00ffff; }
+p { color: #ff00ff; background: #ff33cc; }
+</style></head><body><div class="hero">
+<h1>Delve into the Pivotal Tapestry of AI Synergy</h1>
+<p>In today's fast-paced world, it's not just a dashboard, it's a vibrant beacon of holistic innovation.</p>
+</div></body></html>"""
+
+    ui_oracle = PersonalTasteOracle.from_public_prior("empirical_webdev_arena_ui")
+    phi_good_html = extract_feature_vector(GOOD_HTML_UI, kind=ArtifactKind.HTML_UI)
+    phi_slop_html = extract_feature_vector(ai_slop_neon_html, kind=ArtifactKind.HTML_UI)
+    assert ui_oracle.score_features(phi_good_html) > ui_oracle.score_features(phi_slop_html)
+    assert ui_oracle.predict_win_prob(phi_good_html, phi_slop_html) > 0.70
+
+    # Empirical LitBench prose prior scores human literary prose higher than AI-slop prose
+    prose_oracle = PersonalTasteOracle.from_public_prior("empirical_litbench_prose")
+    phi_human = extract_feature_vector(HUMAN_CRISP_PROSE, kind=ArtifactKind.PROSE)
+    phi_slop = extract_feature_vector(AI_SLOP_BILINGUAL_PROSE, kind=ArtifactKind.PROSE)
+    assert prose_oracle.score_features(phi_human) > prose_oracle.score_features(phi_slop)
+    assert prose_oracle.predict_win_prob(phi_human, phi_slop) > 0.70
+
+    # Blended empirical prior also works seamlessly via PersonalTasteOracle(prior_name=...)
+    blended = PersonalTasteOracle(prior_name="empirical_blended_craft")
+    assert blended.score_features(phi_human) > blended.score_features(phi_slop)
+    assert blended.score_features(phi_good_html) > blended.score_features(phi_slop_html)
+
+
+def test_tailwind_jsx_visual_code_extraction_and_scoring() -> None:
+    clean_tw_jsx = """import React from 'react';
+export default function TideLedger() {
+  return (
+    <div className="min-h-screen bg-stone-50 text-stone-900 font-sans p-8">
+      <header className="max-w-5xl mx-auto flex justify-between items-baseline pb-6 border-b border-stone-200">
+        <h1 className="text-4xl font-bold text-stone-900">Cantabrian Tide Ledger</h1>
+        <span className="text-sm text-stone-600">Santander Gauge 04</span>
+      </header>
+      <main className="max-w-5xl mx-auto grid grid-cols-2 gap-6 mt-8">
+        <section className="bg-white rounded-xl shadow-md p-6 border border-stone-200">
+          <h2 className="text-2xl font-semibold text-teal-700">High Water 06:42</h2>
+          <p className="text-base leading-relaxed text-stone-700 mt-2">Spring swell 1.8m at outer breakwater.</p>
+        </section>
+        <section className="bg-slate-900 rounded-xl shadow-md p-6">
+          <h2 className="text-2xl font-semibold text-white">Night Shift Watch</h2>
+          <p className="text-base leading-relaxed text-slate-200 mt-2">Two tugs moored at berth 4.</p>
+        </section>
+      </main>
+    </div>
+  );
+}"""
+    rep = evaluate_visual_code_aesthetics(clean_tw_jsx, kind=ArtifactKind.HTML_UI)
+    assert rep.metrics["color_count"] >= 6
+    assert rep.metrics["contrast_pair_count"] >= 4
+    assert rep.metrics["h1_body_ratio"] >= 2.0
+    assert "wcag_contrast_fail" not in rep.hard_fails
+    assert rep.overall_score >= 6.5
+    assert rep.elapsed_ms < 20.0
 
 
 # ---------------------------------------------------------------------------

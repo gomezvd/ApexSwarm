@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CAUSTICA — Escultura Óptica de Dispersión y Ondas</title>
+<style>
+  :root {
+    --obsidian: #07080c;
+    --glass: rgba(13, 15, 22, 0.82);
+    --hairline: rgba(235, 232, 222, 0.14);
+    --ivory: #ece8df;
+    --muted: #9a978f;
+    --gold: #e5b567;
+    --font-sans: "Helvetica Neue", "Avenir Next", system-ui, sans-serif;
+    --font-mono: "SF Mono", "Menlo", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--obsidian); color: var(--ivory);
+    font-family: var(--font-sans); -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  canvas#optCanvas {
+    position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
+    cursor: grab;
+  }
+  canvas#optCanvas:active { cursor: grabbing; }
+
+  .placard {
+    position: fixed; top: 24px; left: 28px; z-index: 20;
+    background: var(--glass); backdrop-filter: blur(14px);
+    border: 1px solid var(--hairline); padding: 16px 20px;
+    max-width: 340px;
+  }
+  .placard-tag {
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.16em;
+    color: var(--gold); text-transform: uppercase; margin-bottom: 6px;
+  }
+  .placard h1 {
+    font-size: 20px; font-weight: 500; letter-spacing: 0.04em; margin-bottom: 6px;
+  }
+  .placard p {
+    font-size: 12.5px; line-height: 1.5; color: var(--muted);
+  }
+
+  .telemetry {
+    position: fixed; top: 24px; right: 28px; z-index: 20;
+    background: var(--glass); backdrop-filter: blur(14px);
+    border: 1px solid var(--hairline); padding: 14px 18px;
+    font-family: var(--font-mono); font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    display: flex; flex-direction: column; gap: 6px; min-width: 215px;
+  }
+  .tel-row { display: flex; justify-content: space-between; gap: 18px; }
+  .tel-row span:first-child { color: var(--muted); }
+  .tel-row span:last-child { color: var(--ivory); font-weight: 600; }
+
+  .dock {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 20;
+    background: var(--glass); backdrop-filter: blur(16px);
+    border: 1px solid var(--hairline);
+    padding: 12px 18px;
+    display: flex; align-items: center; gap: 20px;
+  }
+  .seg-group { display: flex; gap: 6px; }
+  .seg-btn {
+    appearance: none; background: transparent; color: var(--muted);
+    border: 1px solid var(--hairline); padding: 8px 13px;
+    font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em;
+    text-transform: uppercase; cursor: pointer; transition: all 150ms ease;
+  }
+  .seg-btn:hover { color: var(--ivory); border-color: rgba(236, 232, 223, 0.45); }
+  .seg-btn.active {
+    background: var(--ivory); color: var(--obsidian); border-color: var(--ivory);
+    font-weight: 600;
+  }
+  .divider { width: 1px; height: 28px; background: var(--hairline); }
+  .slider-box { display: flex; flex-direction: column; gap: 4px; min-width: 132px; }
+  .slider-head {
+    display: flex; justify-content: space-between;
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--muted);
+  }
+  .slider-head strong { color: var(--gold); font-weight: 600; }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 2px;
+    background: rgba(236, 232, 223, 0.28); outline: none; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 11px; height: 11px; border-radius: 50%;
+    background: var(--gold); border: 1px solid var(--obsidian);
+  }
+  .action-btn {
+    background: transparent; color: var(--gold); border: 1px solid rgba(229, 181, 103, 0.5);
+    padding: 8px 12px; font-family: var(--font-mono); font-size: 11px;
+    letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .action-btn:hover { background: var(--gold); color: var(--obsidian); }
+</style>
+</head>
+<body>
+<canvas id="optCanvas"></canvas>
+
+<section class="placard">
+  <div class="placard-tag">INSTALACIÓN ÓPTICA · CAUCHY 420–680 NM</div>
+  <h1>CAUSTICA</h1>
+  <p>Trazado físico de dispersión cromática y cáusticas espectrales. Arrastra las lentes de cristal o el emisor solar para esculpir la refracción en tiempo real.</p>
+</section>
+
+<aside class="telemetry">
+  <div class="tel-row"><span>RAYOS ESPECTRALES</span><span id="tRays">1,680</span></div>
+  <div class="tel-row"><span>ÍNDICE BASE n₀</span><span id="tIor">1.520</span></div>
+  <div class="tel-row"><span>DISPERSIÓN ABBE</span><span id="tDisp">0.048</span></div>
+  <div class="tel-row"><span>ELEMENTOS ÓPTICOS</span><span id="tLenses">3 LENTES</span></div>
+</aside>
+
+<nav class="dock" aria-label="Controles ópticos">
+  <div class="seg-group" id="sceneBtns">
+    <button class="seg-btn active" data-scene="caustics">Cáusticas</button>
+    <button class="seg-btn" data-scene="prism">Prisma</button>
+    <button class="seg-btn" data-scene="interferometer">Interferencia</button>
+  </div>
+  <div class="divider"></div>
+  <div class="slider-box">
+    <div class="slider-head"><span>ÍNDICE n₀</span><strong id="vIor">1.52</strong></div>
+    <input type="range" id="slIor" min="115" max="210" value="152" />
+  </div>
+  <div class="slider-box">
+    <div class="slider-head"><span>DISPERSIÓN</span><strong id="vDisp">4.8%</strong></div>
+    <input type="range" id="slDisp" min="10" max="120" value="48" />
+  </div>
+  <div class="slider-box">
+    <div class="slider-head"><span>APERTURA</span><strong id="vSpread">26°</strong></div>
+    <input type="range" id="slSpread" min="6" max="65" value="26" />
+  </div>
+  <div class="divider"></div>
+  <button class="action-btn" id="btnAddLens">+ Lente</button>
+  <button class="action-btn" id="btnReset">Reset</button>
+</nav>
+
+<script>
+(() => {
+  const canvas = document.getElementById("optCanvas");
+  const ctx = canvas.getContext("2d");
+  let W = window.innerWidth, H = window.innerHeight;
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  // Physically calibrated 7-band visible spectrum (430nm violet -> 665nm crimson)
+  const SPECTRUM = [
+    { wl: 0.43, r: 108, g: 82,  b: 255 },
+    { wl: 0.47, r: 58,  g: 156, b: 255 },
+    { wl: 0.51, r: 46,  g: 230, b: 205 },
+    { wl: 0.55, r: 140, g: 245, b: 120 },
+    { wl: 0.59, r: 255, g: 214, b: 92  },
+    { wl: 0.63, r: 255, g: 132, b: 64  },
+    { wl: 0.67, r: 242, g: 64,  b: 76  },
+  ];
+
+  const state = {
+    scene: "caustics",
+    ior: 1.52,
+    disp: 0.048,
+    spreadDeg: 26,
+    t: 0,
+    emitter: { x: 0.14, y: 0.50, angle: -0.04 },
+    lenses: [],
+    drag: null
+  };
+
+  function setupScene(name) {
+    state.scene = name;
+    if (name === "caustics") {
+      state.emitter = { x: W * 0.14, y: H * 0.50, angle: 0.0 };
+      state.lenses = [
+        { x: W * 0.42, y: H * 0.48, r: Math.min(W, H) * 0.155, kind: "sphere", iorMul: 1.0 },
+        { x: W * 0.67, y: H * 0.37, r: Math.min(W, H) * 0.105, kind: "sphere", iorMul: 1.06 },
+        { x: W * 0.68, y: H * 0.64, r: Math.min(W, H) * 0.095, kind: "sphere", iorMul: 0.96 },
+      ];
+    } else if (name === "prism") {
+      state.emitter = { x: W * 0.14, y: H * 0.56, angle: -0.15 };
+      state.lenses = [
+        { x: W * 0.47, y: H * 0.48, r: Math.min(W, H) * 0.175, kind: "prism", rot: -0.18, iorMul: 1.04 },
+        { x: W * 0.74, y: H * 0.50, r: Math.min(W, H) * 0.11, kind: "sphere", iorMul: 1.0 },
+      ];
+    } else {
+      state.emitter = { x: W * 0.50, y: H * 0.50, angle: 0 };
+      state.lenses = [
+        { x: W * 0.34, y: H * 0.42, r: Math.min(W, H) * 0.115, kind: "sphere", iorMul: 1.0 },
+        { x: W * 0.66, y: H * 0.42, r: Math.min(W, H) * 0.115, kind: "sphere", iorMul: 1.0 },
+        { x: W * 0.50, y: H * 0.68, r: Math.min(W, H) * 0.105, kind: "sphere", iorMul: 1.08 },
+      ];
+    }
+    updateTelemetry();
+  }
+
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    setupScene(state.scene);
+  }
+  window.addEventListener("resize", resize);
+
+  function updateTelemetry() {
+    const bundles = state.scene === "interferometer" ? 180 : 140;
+    document.getElementById("tRays").textContent = (bundles * SPECTRUM.length).toLocaleString("en-US");
+    document.getElementById("tIor").textContent = state.ior.toFixed(3);
+    document.getElementById("tDisp").textContent = state.disp.toFixed(3);
+    document.getElementById("tLenses").textContent = `${state.lenses.length} LENTES`;
+  }
+
+  // Geometry helpers
+  function intersectCircle(ox, oy, dx, dy, cx, cy, r) {
+    const fx = ox - cx, fy = oy - cy;
+    const b = 2 * (fx * dx + fy * dy);
+    const c = fx * fx + fy * fy - r * r;
+    const disc = b * b - 4 * c;
+    if (disc < 0) return null;
+    const sq = Math.sqrt(disc);
+    const t1 = (-b - sq) * 0.5;
+    const t2 = (-b + sq) * 0.5;
+    const t = t1 > 0.5 ? t1 : (t2 > 0.5 ? t2 : -1);
+    if (t <= 0.5) return null;
+    const hx = ox + dx * t, hy = oy + dy * t;
+    let nx = (hx - cx) / r, ny = (hy - cy) / r;
+    const entering = (dx * nx + dy * ny) < 0;
+    if (!entering) { nx = -nx; ny = -ny; }
+    return { t, x: hx, y: hy, nx, ny, entering };
+  }
+
+  function prismVertices(lens) {
+    const pts = [];
+    for (let i = 0; i < 3; i++) {
+      const a = (lens.rot || 0) - Math.PI / 2 + (i * Math.PI * 2) / 3;
+      pts.push({ x: lens.x + Math.cos(a) * lens.r, y: lens.y + Math.sin(a) * lens.r });
+    }
+    return pts;
+  }
+
+  function intersectPrism(ox, oy, dx, dy, lens) {
+    const v = prismVertices(lens);
+    let best = null;
+    for (let i = 0; i < 3; i++) {
+      const a = v[i], b = v[(i + 1) % 3];
+      const ex = b.x - a.x, ey = b.y - a.y;
+      const denom = dx * ey - dy * ex;
+      if (Math.abs(denom) < 1e-7) continue;
+      const t = ((a.x - ox) * ey - (a.y - oy) * ex) / denom;
+      const u = ((a.x - ox) * dy - (a.y - oy) * dx) / denom;
+      if (t > 0.6 && u >= 0 && u <= 1) {
+        if (!best || t < best.t) {
+          const elen = Math.hypot(ex, ey) || 1;
+          // Outward normal
+          let nx = ey / elen, ny = -ex / elen;
+          const midx = (a.x + b.x) * 0.5 - lens.x, midy = (a.y + b.y) * 0.5 - lens.y;
+          if (nx * midx + ny * midy < 0) { nx = -nx; ny = -ny; }
+          const entering = (dx * nx + dy * ny) < 0;
+          if (!entering) { nx = -nx; ny = -ny; }
+          best = { t, x: ox + dx * t, y: oy + dy * t, nx, ny, entering };
+        }
+      }
+    }
+    return best;
+  }
+
+  function traceRay(ox, oy, dx, dy, nBase, colorStr, alpha) {
+    let x = ox, y = oy, vx = dx, vy = dy;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let bounce = 0; bounce < 5; bounce++) {
+      let bestHit = null, bestLens = null;
+      for (const lens of state.lenses) {
+        const hit = lens.kind === "prism"
+          ? intersectPrism(x, y, vx, vy, lens)
+          : intersectCircle(x, y, vx, vy, lens.x, lens.y, lens.r);
+        if (hit && (!bestHit || hit.t < bestHit.t)) {
+          bestHit = hit; bestLens = lens;
+        }
+      }
+      if (!bestHit) {
+        ctx.lineTo(x + vx * 1800, y + vy * 1800);
+        break;
+      }
+      ctx.lineTo(bestHit.x, bestHit.y);
+      const nGlass = nBase * (bestLens.iorMul || 1.0);
+      const eta = bestHit.entering ? (1.0 / nGlass) : nGlass;
+      const cosi = -(vx * bestHit.nx + vy * bestHit.ny);
+      const k = 1.0 - eta * eta * (1.0 - cosi * cosi);
+      if (k < 0) {
+        // Total internal reflection
+        vx = vx + 2 * cosi * bestHit.nx;
+        vy = vy + 2 * cosi * bestHit.ny;
+      } else {
+        const sq = Math.sqrt(k);
+        vx = eta * vx + (eta * cosi - sq) * bestHit.nx;
+        vy = eta * vy + (eta * cosi - sq) * bestHit.ny;
+      }
+      const len = Math.hypot(vx, vy) || 1;
+      vx /= len; vy /= len;
+      x = bestHit.x + vx * 0.9;
+      y = bestHit.y + vy * 0.9;
+    }
+    ctx.strokeStyle = `rgba(${colorStr}, ${alpha})`;
+    ctx.stroke();
+  }
+
+  // Controls
+  document.querySelectorAll("#sceneBtns .seg-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#sceneBtns .seg-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      setupScene(btn.dataset.scene);
+    });
+  });
+  document.getElementById("slIor").addEventListener("input", e => {
+    state.ior = Number(e.target.value) / 100;
+    document.getElementById("vIor").textContent = state.ior.toFixed(2);
+    updateTelemetry();
+  });
+  document.getElementById("slDisp").addEventListener("input", e => {
+    state.disp = Number(e.target.value) / 1000;
+    document.getElementById("vDisp").textContent = (state.disp * 100).toFixed(1) + "%";
+    updateTelemetry();
+  });
+  document.getElementById("slSpread").addEventListener("input", e => {
+    state.spreadDeg = Number(e.target.value);
+    document.getElementById("vSpread").textContent = state.spreadDeg + "°";
+  });
+  document.getElementById("btnAddLens").addEventListener("click", () => {
+    if (state.lenses.length >= 6) return;
+    state.lenses.push({
+      x: W * (0.35 + Math.random() * 0.42),
+      y: H * (0.28 + Math.random() * 0.42),
+      r: Math.min(W, H) * (0.075 + Math.random() * 0.05),
+      kind: Math.random() > 0.72 ? "prism" : "sphere",
+      rot: Math.random() * 0.6,
+      iorMul: 0.95 + Math.random() * 0.14
+    });
+    updateTelemetry();
+  });
+  document.getElementById("btnReset").addEventListener("click", () => setupScene(state.scene));
+
+  // Pointer dragging for lenses & emitter
+  canvas.addEventListener("pointerdown", e => {
+    const mx = e.clientX, my = e.clientY;
+    if (Math.hypot(mx - state.emitter.x, my - state.emitter.y) < 34) {
+      state.drag = { type: "emitter", ox: mx - state.emitter.x, oy: my - state.emitter.y };
+      return;
+    }
+    for (let i = state.lenses.length - 1; i >= 0; i--) {
+      const L = state.lenses[i];
+      if (Math.hypot(mx - L.x, my - L.y) < L.r) {
+        state.drag = { type: "lens", idx: i, ox: mx - L.x, oy: my - L.y };
+        return;
+      }
+    }
+    // Click empty space aims emitter toward click
+    state.emitter.angle = Math.atan2(my - state.emitter.y, mx - state.emitter.x);
+  });
+  window.addEventListener("pointermove", e => {
+    if (!state.drag) return;
+    if (state.drag.type === "emitter") {
+      state.emitter.x = Math.max(40, Math.min(W - 40, e.clientX - state.drag.ox));
+      state.emitter.y = Math.max(90, Math.min(H - 110, e.clientY - state.drag.oy));
+    } else if (state.drag.type === "lens") {
+      const L = state.lenses[state.drag.idx];
+      L.x = Math.max(60, Math.min(W - 60, e.clientX - state.drag.ox));
+      L.y = Math.max(90, Math.min(H - 110, e.clientY - state.drag.oy));
+    }
+  });
+  window.addEventListener("pointerup", () => { state.drag = null; });
+
+  function drawScene(now) {
+    state.t = now * 0.001;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    // Subtle deep gallery vignette
+    const bg = ctx.createRadialGradient(W * 0.52, H * 0.48, 40, W * 0.52, H * 0.48, Math.max(W, H) * 0.78);
+    bg.addColorStop(0, "#10131c");
+    bg.addColorStop(1, "#06070a");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle calibration hairlines
+    ctx.strokeStyle = "rgba(236, 232, 223, 0.035)";
+    ctx.lineWidth = 1;
+    const step = 72;
+    for (let x = step; x < W; x += step) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    for (let y = step; y < H; y += step) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+
+    // Gentle living micro-drift on non-dragged scene
+    const breath = Math.sin(state.t * 0.55) * 0.025;
+
+    // Additive spectral ray tracing
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineWidth = 1.05;
+
+    if (state.scene === "interferometer") {
+      const bundles = 140;
+      for (let i = 0; i < bundles; i++) {
+        const a = (i / bundles) * Math.PI * 2 + breath * 1.4;
+        const dx = Math.cos(a), dy = Math.sin(a);
+        for (let s = 0; s < SPECTRUM.length; s++) {
+          const sp = SPECTRUM[s];
+          // Cauchy n(lambda) = n0 + B / lambda^2
+          const nLam = state.ior + state.disp * (1.0 / (sp.wl * sp.wl) - 3.3);
+          traceRay(state.emitter.x, state.emitter.y, dx, dy, Math.max(1.05, nLam), `${sp.r},${sp.g},${sp.b}`, 0.078);
+        }
+      }
+    } else {
+      const bundles = 115;
+      const spreadRad = (state.spreadDeg * Math.PI) / 180;
+      const baseAngle = state.emitter.angle + breath;
+      for (let i = 0; i < bundles; i++) {
+        const u = (i / (bundles - 1)) - 0.5;
+        const a = baseAngle + u * spreadRad;
+        const dx = Math.cos(a), dy = Math.sin(a);
+        const oy = state.scene === "prism" ? state.emitter.y + u * 28 : state.emitter.y + u * 64;
+        for (let s = 0; s < SPECTRUM.length; s++) {
+          const sp = SPECTRUM[s];
+          const nLam = state.ior + state.disp * (1.0 / (sp.wl * sp.wl) - 3.3);
+          traceRay(state.emitter.x, oy, dx, dy, Math.max(1.05, nLam), `${sp.r},${sp.g},${sp.b}`, 0.095);
+        }
+      }
+    }
+    ctx.restore();
+
+    // Render crystal optical lenses with Fresnel rim & specular glint
+    for (const L of state.lenses) {
+      ctx.save();
+      if (L.kind === "prism") {
+        const pts = prismVertices(L);
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        ctx.lineTo(pts[1].x, pts[1].y);
+        ctx.lineTo(pts[2].x, pts[2].y);
+        ctx.closePath();
+        const grad = ctx.createLinearGradient(L.x - L.r, L.y - L.r, L.x + L.r, L.y + L.r);
+        grad.addColorStop(0, "rgba(255, 252, 245, 0.11)");
+        grad.addColorStop(0.5, "rgba(180, 210, 255, 0.03)");
+        grad.addColorStop(1, "rgba(255, 232, 195, 0.09)");
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.strokeStyle = "rgba(236, 232, 223, 0.55)";
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      } else {
+        const grad = ctx.createRadialGradient(L.x - L.r * 0.35, L.y - L.r * 0.35, L.r * 0.08, L.x, L.y, L.r);
+        grad.addColorStop(0, "rgba(255, 255, 255, 0.15)");
+        grad.addColorStop(0.65, "rgba(180, 200, 235, 0.03)");
+        grad.addColorStop(0.94, "rgba(236, 232, 223, 0.18)");
+        grad.addColorStop(1, "rgba(236, 232, 223, 0.45)");
+        ctx.beginPath();
+        ctx.arc(L.x, L.y, L.r, 0, Math.PI * 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.strokeStyle = "rgba(236, 232, 223, 0.42)";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      // Subtle center reticle
+      ctx.strokeStyle = "rgba(229, 181, 103, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(L.x - 5, L.y); ctx.lineTo(L.x + 5, L.y);
+      ctx.moveTo(L.x, L.y - 5); ctx.lineTo(L.x, L.y + 5);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Emitter beacon
+    const emG = ctx.createRadialGradient(state.emitter.x, state.emitter.y, 2, state.emitter.x, state.emitter.y, 28);
+    emG.addColorStop(0, "rgba(255, 250, 235, 0.98)");
+    emG.addColorStop(0.35, "rgba(229, 181, 103, 0.45)");
+    emG.addColorStop(1, "rgba(229, 181, 103, 0)");
+    ctx.fillStyle = emG;
+    ctx.beginPath(); ctx.arc(state.emitter.x, state.emitter.y, 28, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(229, 181, 103, 0.7)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(state.emitter.x, state.emitter.y, 13, 0, Math.PI * 2); ctx.stroke();
+
+    requestAnimationFrame(drawScene);
+  }
+
+  resize();
+  requestAnimationFrame(drawScene);
+})();
+</script>
+</body>
+</html>

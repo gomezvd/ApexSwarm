@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SUMI BOTANICA — Instalación de Arte Generativo Vivo</title>
+<style>
+  :root {
+    --washi: #f5f0e6;
+    --washi-edge: #eae2d3;
+    --sumi: #171614;
+    --sumi-soft: #5c574e;
+    --hanko: #c63623;
+    --indigo: #2b445e;
+    --moss: #48634a;
+    --rule: rgba(23, 22, 20, 0.14);
+    --font-serif: "Iowan Old Style", "Baskerville", "Georgia", serif;
+    --font-sans: "Helvetica Neue", "Avenir Next", system-ui, sans-serif;
+    --font-mono: "SF Mono", "Menlo", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--washi-edge); color: var(--sumi);
+    font-family: var(--font-sans); -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  .gallery {
+    width: 100vw; height: 100vh; padding: 24px 28px;
+    display: grid; grid-template-columns: 1fr 300px; gap: 24px;
+  }
+
+  .canvas-frame {
+    position: relative; background: var(--washi);
+    border: 1px solid rgba(23, 22, 20, 0.22);
+    box-shadow: 0 22px 54px rgba(23, 22, 20, 0.12), inset 0 0 80px rgba(170, 152, 122, 0.18);
+    overflow: hidden; cursor: crosshair;
+  }
+  canvas#artCanvas { width: 100%; height: 100%; display: block; }
+
+  .hanko-seal {
+    position: absolute; right: 28px; bottom: 26px; z-index: 10;
+    width: 46px; height: 46px; border: 2px solid var(--hanko);
+    color: var(--hanko); background: rgba(245, 240, 230, 0.85);
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--font-serif); font-size: 15px; font-weight: 700;
+    letter-spacing: 0.08em; line-height: 1.05; text-align: center;
+    pointer-events: none;
+  }
+  .plate-caption {
+    position: absolute; left: 26px; top: 24px; z-index: 10;
+    pointer-events: none;
+  }
+  .plate-num {
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.16em;
+    color: var(--hanko); text-transform: uppercase;
+  }
+  .plate-title {
+    font-family: var(--font-serif); font-size: 24px; font-weight: 400;
+    letter-spacing: 0.02em; margin-top: 3px;
+  }
+
+  aside.curator {
+    background: var(--washi); border: 1px solid var(--rule);
+    padding: 24px 22px;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .kicker {
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.15em;
+    color: var(--sumi-soft); text-transform: uppercase; margin-bottom: 10px;
+  }
+  .curator h1 {
+    font-family: var(--font-serif); font-size: 26px; font-weight: 400;
+    line-height: 1.1; margin-bottom: 10px;
+  }
+  .curator p {
+    font-family: var(--font-serif); font-size: 13.5px; line-height: 1.55;
+    color: var(--sumi-soft); margin-bottom: 20px;
+  }
+
+  .editions { display: flex; flex-direction: column; gap: 7px; margin-bottom: 20px; }
+  .ed-btn {
+    appearance: none; background: transparent; border: 1px solid var(--rule);
+    padding: 10px 12px; text-align: left; cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center;
+    color: var(--sumi); transition: all 140ms ease;
+  }
+  .ed-btn:hover { background: var(--washi-edge); border-color: var(--sumi); }
+  .ed-btn.active { background: var(--sumi); color: var(--washi); border-color: var(--sumi); }
+  .ed-btn span { font-size: 12.5px; font-weight: 500; }
+  .ed-btn small { font-family: var(--font-mono); font-size: 10px; opacity: 0.7; }
+  .ed-btn.active small { color: #eb7a67; opacity: 1; }
+
+  .slider-row { margin-bottom: 15px; }
+  .slider-head {
+    display: flex; justify-content: space-between; margin-bottom: 5px;
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--sumi-soft);
+    font-variant-numeric: tabular-nums;
+  }
+  .slider-head strong { color: var(--sumi); }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 2px;
+    background: rgba(23, 22, 20, 0.3); outline: none; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 11px; height: 11px; border-radius: 50%;
+    background: var(--hanko); border: 1px solid var(--sumi);
+  }
+
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .act-btn {
+    border: 1px solid var(--sumi); background: transparent; color: var(--sumi);
+    padding: 9px 8px; font-family: var(--font-mono); font-size: 10.5px;
+    letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
+    transition: all 130ms ease;
+  }
+  .act-btn:hover { background: var(--sumi); color: var(--washi); }
+  .act-btn.primary { background: var(--hanko); border-color: var(--hanko); color: #fff; }
+  .act-btn.primary:hover { background: #a82a1a; }
+
+  .seed-meta {
+    border-top: 1px solid var(--rule); padding-top: 12px;
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--sumi-soft);
+    display: flex; justify-content: space-between; font-variant-numeric: tabular-nums;
+  }
+</style>
+</head>
+<body>
+<div class="gallery">
+  <main class="canvas-frame" id="frame">
+    <div class="plate-caption">
+      <div class="plate-num" id="plateNum">EDICIÓN 01 · SEMILLA #4091</div>
+      <div class="plate-title" id="plateTitle">Sauce de Kioto al Alba</div>
+    </div>
+    <canvas id="artCanvas"></canvas>
+    <div class="hanko-seal" aria-hidden="true">墨<br/>花</div>
+  </main>
+
+  <aside class="curator">
+    <div>
+      <div class="kicker">Herbario Algorítmico · Tinta Sumi</div>
+      <h1>Sumi Botanica</h1>
+      <p>Morfogénesis botánica en tiempo real con física elástica de viento. Mueve el cursor sobre el papel washi para mecer las ramas o haz clic para sembrar brotes nuevos.</p>
+
+      <div class="kicker">Ediciones Comisariadas</div>
+      <div class="editions" id="editions">
+        <button class="ed-btn active" data-ed="0"><span>Sauce de Kioto</span><small>01 · SUMI</small></button>
+        <button class="ed-btn" data-ed="1"><span>Ciruelo Bermellón</span><small>02 · UME</small></button>
+        <button class="ed-btn" data-ed="2"><span>Pino Índigo Alpino</span><small>03 · MATSU</small></button>
+        <button class="ed-btn" data-ed="3"><span>Coral del Estuario</span><small>04 · SANGO</small></button>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>BRISA ESTACIONAL</span><strong id="vWind">1.2 m/s</strong></div>
+        <input type="range" id="slWind" min="0" max="30" value="12" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>FLORACIÓN</span><strong id="vBloom">72%</strong></div>
+        <input type="range" id="slBloom" min="15" max="100" value="72" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>COMPLEJIDAD RAMAS</span><strong id="vDepth">7 niveles</strong></div>
+        <input type="range" id="slDepth" min="5" max="8" value="7" />
+      </div>
+
+      <div class="actions">
+        <button class="act-btn primary" id="btnSeed">Nueva Semilla</button>
+        <button class="act-btn" id="btnRegrow">Rebrote</button>
+      </div>
+    </div>
+
+    <div class="seed-meta">
+      <span id="branchCount">RAMAS: 284</span>
+      <span id="petalCount">PÉTALOS: 64</span>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("artCanvas");
+  const ctx = canvas.getContext("2d");
+  const frameEl = document.getElementById("frame");
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  let W = 900, H = 760;
+
+  const EDITIONS = [
+    { name: "Sauce de Kioto al Alba", ink: "#1b1a17", wash: "rgba(43, 68, 94, 0.14)", blossom: "#c63623", leaf: "#48634a", spread: 0.44, droop: 0.14, sunColor: "rgba(198, 54, 35, 0.11)" },
+    { name: "Ciruelo Bermellón en Invierno", ink: "#1a1715", wash: "rgba(198, 54, 35, 0.10)", blossom: "#d63b29", leaf: "#2b2522", spread: 0.62, droop: -0.04, sunColor: "rgba(214, 59, 41, 0.15)" },
+    { name: "Pino Índigo del Monte Hiei", ink: "#192635", wash: "rgba(43, 68, 94, 0.16)", blossom: "#c89d46", leaf: "#2d4c5c", spread: 0.56, droop: 0.02, sunColor: "rgba(43, 68, 94, 0.12)" },
+    { name: "Coral del Estuario Interior", ink: "#24201c", wash: "rgba(72, 99, 74, 0.14)", blossom: "#d96a43", leaf: "#5c7a67", spread: 0.72, droop: -0.09, sunColor: "rgba(217, 106, 67, 0.13)" },
+  ];
+
+  // Seeded PRNG (Mulberry32)
+  function mulberry32(a) {
+    return function() {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const state = {
+    edition: 0,
+    seed: 4091,
+    wind: 1.2,
+    bloom: 0.72,
+    maxDepth: 7,
+    growth: 1.0,
+    mx: -999, my: -999,
+    mvx: 0,
+    trees: [],
+    petals: []
+  };
+
+  function generateTree(baseX, baseY, scale, seedOffset) {
+    const ed = EDITIONS[state.edition];
+    const rand = mulberry32(state.seed + seedOffset * 997);
+    const branches = [];
+
+    function build(parentIdx, x, y, len, angle, depth, thick) {
+      const idx = branches.length;
+      const curve = (rand() - 0.5) * 0.28;
+      const phase = rand() * Math.PI * 2;
+      const hasBlossom = depth <= 3 && rand() < state.bloom;
+      const blossomSize = 4.2 + rand() * 6.4;
+      const isLeaf = depth <= 3 && rand() < 0.75;
+      branches.push({
+        parent: parentIdx, ox: x, oy: y, len, baseAngle: angle,
+        depth, thick, curve, phase, hasBlossom, blossomSize, isLeaf,
+        ex: x, ey: y, growStart: (state.maxDepth - depth) / (state.maxDepth + 1)
+      });
+      if (depth <= 1) return;
+      const children = depth === state.maxDepth ? 2 : (rand() > 0.34 ? 2 : 3);
+      for (let i = 0; i < children; i++) {
+        const frac = children === 1 ? 0 : (i / (children - 1) - 0.5);
+        const da = frac * ed.spread * 2.1 + (rand() - 0.5) * 0.25 + ed.droop * (state.maxDepth - depth) * 0.15;
+        const nLen = len * (0.68 + rand() * 0.15);
+        build(idx, 0, 0, nLen, da, depth - 1, thick * 0.68);
+      }
+    }
+
+    build(-1, baseX, baseY, Math.min(W, H) * 0.19 * scale, -Math.PI * 0.5 + (rand() - 0.5) * 0.22, state.maxDepth, 13 * scale);
+    return branches;
+  }
+
+  function rebuildGarden() {
+    state.trees = [
+      generateTree(W * 0.34, H * 0.90, 1.18, 0),
+      generateTree(W * 0.68, H * 0.91, 0.88, 1)
+    ];
+    const totalB = state.trees.reduce((s, tr) => s + tr.length, 0);
+    state.petals = Array.from({ length: 48 }, (_, i) => ({
+      x: (i * 197) % W, y: (i * 131) % H,
+      vx: 0.3 + (i % 5) * 0.15, vy: 0.25 + (i % 4) * 0.12,
+      r: 2.2 + (i % 4) * 1.1, a: i * 0.7, va: 0.015 + (i % 3) * 0.008
+    }));
+    state.growth = 1.0;
+    const ed = EDITIONS[state.edition];
+    document.getElementById("plateNum").textContent = `EDICIÓN 0${state.edition + 1} · SEMILLA #${state.seed}`;
+    document.getElementById("plateTitle").textContent = ed.name;
+    document.getElementById("branchCount").textContent = `RAMAS: ${totalB}`;
+    document.getElementById("petalCount").textContent = `PÉTALOS: ${state.petals.length}`;
+  }
+
+  function resize() {
+    const r = frameEl.getBoundingClientRect();
+    W = Math.max(360, r.width); H = Math.max(360, r.height);
+    canvas.width = Math.floor(W * DPR); canvas.height = Math.floor(H * DPR);
+    rebuildGarden();
+  }
+  window.addEventListener("resize", resize);
+
+  // UI Events
+  document.querySelectorAll(".ed-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".ed-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.edition = Number(btn.dataset.ed);
+      rebuildGarden();
+    });
+  });
+  document.getElementById("slWind").addEventListener("input", e => {
+    state.wind = Number(e.target.value) / 10;
+    document.getElementById("vWind").textContent = `${state.wind.toFixed(1)} m/s`;
+  });
+  document.getElementById("slBloom").addEventListener("input", e => {
+    state.bloom = Number(e.target.value) / 100;
+    document.getElementById("vBloom").textContent = `${e.target.value}%`;
+    rebuildGarden();
+  });
+  document.getElementById("slDepth").addEventListener("input", e => {
+    state.maxDepth = Number(e.target.value);
+    document.getElementById("vDepth").textContent = `${state.maxDepth} niveles`;
+    rebuildGarden();
+  });
+  document.getElementById("btnSeed").addEventListener("click", () => {
+    state.seed = 1000 + Math.floor(Math.random() * 8999);
+    rebuildGarden();
+  });
+  document.getElementById("btnRegrow").addEventListener("click", () => { state.growth = 0.02; });
+
+  canvas.addEventListener("pointermove", e => {
+    const r = canvas.getBoundingClientRect();
+    const nx = e.clientX - r.left, ny = e.clientY - r.top;
+    state.mvx = Math.max(-25, Math.min(25, nx - state.mx));
+    state.mx = nx; state.my = ny;
+  });
+  canvas.addEventListener("pointerdown", e => {
+    const r = canvas.getBoundingClientRect();
+    const cx = e.clientX - r.left;
+    if (state.trees.length >= 4) state.trees.pop();
+    state.trees.push(generateTree(cx, H * 0.91, 0.58 + Math.random() * 0.25, state.trees.length + 7));
+    state.growth = 0.25;
+  });
+
+  function drawWashiBackdrop(ed) {
+    ctx.fillStyle = "#f5f0e6";
+    ctx.fillRect(0, 0, W, H);
+
+    // Distant Sumi-e mountain ink wash silhouettes
+    ctx.fillStyle = ed.wash;
+    ctx.beginPath();
+    ctx.moveTo(0, H * 0.80);
+    for (let x = 0; x <= W; x += 40) {
+      const y = H * 0.74 - Math.sin(x * 0.0045 + state.edition) * 58 - Math.cos(x * 0.011) * 22;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
+    ctx.fill();
+
+    // Subtle rising sun/moon geometric disk
+    ctx.fillStyle = ed.sunColor;
+    ctx.beginPath();
+    ctx.arc(W * 0.72, H * 0.28, Math.min(W, H) * 0.145, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Delicate horizon ink ground line
+    ctx.strokeStyle = "rgba(23, 22, 20, 0.20)";
+    ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(W * 0.08, H * 0.90); ctx.lineTo(W * 0.92, H * 0.90); ctx.stroke();
+  }
+
+  let lastTs = performance.now();
+  function render(now) {
+    const dt = Math.min(0.05, (now - lastTs) / 1000);
+    lastTs = now;
+    const t = now * 0.001;
+    state.growth = Math.min(1.0, state.growth + dt * 0.42);
+    state.mvx *= 0.92;
+
+    const ed = EDITIONS[state.edition];
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawWashiBackdrop(ed);
+
+    // Render living elastic trees
+    for (const tree of state.trees) {
+      const worldAngles = new Float32Array(tree.length);
+      for (let i = 0; i < tree.length; i++) {
+        const b = tree[i];
+        const localG = Math.max(0, Math.min(1, (state.growth - b.growStart) * 2.8));
+        if (localG <= 0.001) continue;
+
+        const sx = b.parent < 0 ? b.ox : tree[b.parent].ex;
+        const sy = b.parent < 0 ? b.oy : tree[b.parent].ey;
+        const flex = (state.maxDepth - b.depth + 1) * 0.018;
+        const sway = Math.sin(t * 1.45 + b.phase) * state.wind * flex;
+
+        // Cursor breeze impulse near branch
+        const distM = Math.hypot(sx - state.mx, sy - state.my);
+        const cursorBend = distM < 180 ? (1 - distM / 180) * state.mvx * 0.016 : 0;
+
+        const ang = (b.parent < 0 ? b.baseAngle : worldAngles[b.parent] + b.baseAngle) + sway + cursorBend;
+        worldAngles[i] = ang;
+
+        const L = b.len * localG;
+        const ex = sx + Math.cos(ang) * L;
+        const ey = sy + Math.sin(ang) * L;
+        b.ex = ex; b.ey = ey;
+
+        // Tapered calligraphic brush stroke
+        const mx = (sx + ex) * 0.5 - Math.sin(ang) * L * b.curve;
+        const my = (sy + ey) * 0.5 + Math.cos(ang) * L * b.curve;
+        ctx.strokeStyle = ed.ink;
+        ctx.lineWidth = Math.max(0.75, b.thick * localG);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.quadraticCurveTo(mx, my, ex, ey);
+        ctx.stroke();
+
+        // Botanical leaves & blossoms on outer twigs
+        if (localG > 0.72) {
+          if (b.isLeaf && b.depth <= 2) {
+            ctx.save();
+            ctx.translate(ex, ey);
+            ctx.rotate(ang + 0.5);
+            ctx.fillStyle = ed.leaf;
+            ctx.globalAlpha = 0.72;
+            ctx.beginPath(); ctx.ellipse(6, 0, 8.5, 3.0, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
+          }
+          if (b.hasBlossom) {
+            ctx.fillStyle = ed.blossom;
+            ctx.globalAlpha = 0.86;
+            ctx.beginPath(); ctx.arc(ex, ey, b.blossomSize * localG, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = "rgba(255, 245, 230, 0.75)";
+            ctx.beginPath(); ctx.arc(ex - 1, ey - 1, b.blossomSize * 0.28, 0, Math.PI * 2); ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+        }
+      }
+    }
+
+    // Floating drifting petals
+    for (const p of state.petals) {
+      p.x += (p.vx * (0.4 + state.wind * 0.85)) + Math.sin(t + p.a) * 0.35;
+      p.y += p.vy * 0.9;
+      p.a += p.va;
+      if (p.x > W + 12) p.x = -10;
+      if (p.y > H + 12) { p.y = -10; p.x = (p.x + 173) % W; }
+      ctx.save();
+      ctx.translate(p.x, p.y); ctx.rotate(p.a);
+      ctx.fillStyle = ed.blossom;
+      ctx.globalAlpha = 0.62;
+      ctx.beginPath(); ctx.ellipse(0, 0, p.r * 1.4, p.r * 0.7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    requestAnimationFrame(render);
+  }
+
+  resize();
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

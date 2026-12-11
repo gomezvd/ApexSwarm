@@ -1,0 +1,57 @@
+{
+  "model": "mlx-community/gemma-4-26b-a4b-it-4bit",
+  "served_model_id": "default_model",
+  "engine": "mlx_lm 0.32.2 (gather_qmm global_scale=None shim)",
+  "machine": "Apple M5 Max 128 GB",
+  "mean_tok_per_s": 98.11,
+  "warm_mean_tok_per_s": 111.74,
+  "metal_mem_before_gb": 56.59,
+  "metal_mem_after_gb": 70.34,
+  "metal_mem_delta_gb": 13.75,
+  "runs": [
+    {
+      "idx": 1,
+      "prompt_tokens": 35,
+      "completion_tokens": 256,
+      "elapsed_s": 4.474,
+      "tok_per_s": 57.22,
+      "content_len": 0,
+      "reasoning_len": 702,
+      "sample_content": "",
+      "sample_reasoning": "\n\n*   Goal: Implement a 2-state Hidden Markov Model (HMM) Viterbi decoder.\n*   Language: Python.\n*   Constraint: \"Concis"
+    },
+    {
+      "idx": 2,
+      "prompt_tokens": 33,
+      "completion_tokens": 256,
+      "elapsed_s": 2.261,
+      "tok_per_s": 113.25,
+      "content_len": 0,
+      "reasoning_len": 989,
+      "sample_content": "",
+      "sample_reasoning": "\nThompson Sampling (TS) vs. UCB1 (Upper Confidence Bound).\nNon-stationary bandits (where reward distributions change ove"
+    },
+    {
+      "idx": 3,
+      "prompt_tokens": 40,
+      "completion_tokens": 256,
+      "elapsed_s": 2.276,
+      "tok_per_s": 112.5,
+      "content_len": 0,
+      "reasoning_len": 856,
+      "sample_content": "",
+      "sample_reasoning": "\n\n*   Goal: Design a clean, event-driven state machine in Python.\n*   Context: Byzantine Quorum Collector.\n*   Parameter"
+    },
+    {
+      "idx": 4,
+      "prompt_tokens": 55,
+      "completion_tokens": 256,
+      "elapsed_s": 2.338,
+      "tok_per_s": 109.48,
+      "content_len": 0,
+      "reasoning_len": 765,
+      "sample_content": "",
+      "sample_reasoning": "\n\n    *   Equation: $\\frac{dx}{dt} = r x (1 - x) - \\frac{h x^2}{1 + x^2}$\n    *   Goal: Derive the steady-state conditio"
+    }
+  ]
+}

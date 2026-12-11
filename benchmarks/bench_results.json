@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-11T02:00:00+01:00",
+  "updated_at": "2026-12-11T04:47:37Z",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -8930,6 +8930,221 @@
         "qwen4_tfq_250_tf142_visible_tps": 12.32,
         "decode_tok_s": 219.31
       }
+    },
+    {
+      "id": "public_taste_priors_calibration_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T04:47:37Z",
+      "suite": {
+        "id": "public_taste_priors_calibration",
+        "name": "Public Taste Priors Calibration"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.2",
+      "git_commit": "7cc10c0",
+      "engine": "sklearn-logistic-cv5",
+      "datasets": [
+        "SAA-Lab/LitBench-Train (n=1380)",
+        "lmarena-ai/webdev-arena-preference-10k (n=1012)"
+      ],
+      "metrics": {
+        "total_human_pairs": 2392,
+        "litbench_heldout_acc_pct": 58.7,
+        "litbench_length_baseline_pct": 35.51,
+        "webdev_arena_heldout_acc_pct": 66.83,
+        "webdev_arena_len_controlled_acc_pct": 57.78,
+        "blended_heldout_acc_pct": 61.51
+      },
+      "artifact": "assets/taste_priors/public_taste_priors.json"
+    },
+    {
+      "id": "five_free_htmls_taste_benchmark_v572_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T04:47:37Z",
+      "suite": {
+        "id": "five_free_htmls_taste_1440x900",
+        "name": "Five Free Htmls Taste 1440X900"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.2",
+      "git_commit": "7cc10c0",
+      "engine": "Playwright-1440x900 + VisualTasteRefiner-v5.7.2 + Position-Swapped-VLM-Blind-Judge",
+      "metrics": {
+        "gold_bar_craft_100": 88.75,
+        "cloud_v56_vs_v572_blind": {
+          "wins": 4,
+          "ties": 1,
+          "losses": 0,
+          "parity_pct": 90.0,
+          "score_v572": 86.9,
+          "score_v56": 47.8
+        },
+        "cloud_v572_vs_v571_blind": {
+          "wins": 4,
+          "ties": 0,
+          "losses": 1,
+          "parity_pct": 80.0,
+          "score_v572": 84.7,
+          "score_v571": 76.9
+        },
+        "cloud_v572_vs_gold_bar_blind": {
+          "wins": 1,
+          "ties": 0,
+          "losses": 4,
+          "parity_pct": 20.0,
+          "score_v572": 77.4,
+          "score_gold": 91.2,
+          "h1_h4_mean": 84.25,
+          "h3_win_score": "92.5 vs 86.0"
+        },
+        "local_v572_vs_local_v56_blind": {
+          "wins": 5,
+          "ties": 0,
+          "losses": 0,
+          "parity_pct": 100.0,
+          "score_v572": 88.3,
+          "score_v56": 39.9
+        },
+        "local_v572_vs_local_v571_blind": {
+          "wins": 4,
+          "ties": 1,
+          "losses": 0,
+          "parity_pct": 90.0,
+          "score_v572": 87.7,
+          "score_v571": 66.2
+        },
+        "local_v572_vs_gold_bar_blind": {
+          "wins": 0,
+          "ties": 0,
+          "losses": 5,
+          "parity_pct": 0.0,
+          "score_v572": 71.0,
+          "score_gold": 91.7
+        },
+        "local_v56_craft_100": 63.3,
+        "local_v571_craft_100": 90.0,
+        "local_v572_craft_100": 87.07,
+        "cloud_v572_craft_100": 87.06,
+        "cloud_v572_mean_art_direction": 87.6
+      },
+      "artifacts": [
+        "benchmarks/blind_vision_judge_5htmls.json",
+        "benchmarks/blind_vision_judge_cloud_v572.json",
+        "benchmarks/blind_vision_judge_local_v572.json"
+      ]
+    },
+    {
+      "id": "apexforge_v57_live_cloud_ab_c1_c8_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T04:47:37Z",
+      "suite": {
+        "id": "apexforge_v57_ab_c1_c8",
+        "name": "Apexforge V57 Ab C1 C8"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.2",
+      "git_commit": "7cc10c0",
+      "engine": "Muse-816B + DeepSeek-v4.1-Flash + Orthogonal-Judge-Beam-501B",
+      "metrics": {
+        "heldout_c5_c8_arm2_aesthetic4l": {
+          "wins": 3,
+          "ties": 1,
+          "losses": 0,
+          "strict_win_rate": 0.75,
+          "parity_rate": 0.875,
+          "len_ratio": 0.7426,
+          "lat_ratio": 1.4756,
+          "all_4_kill_gates_passed": true
+        },
+        "heldout_c5_c8_arm1_mapelites": {
+          "wins": 2,
+          "ties": 0,
+          "losses": 2,
+          "strict_win_rate": 0.5,
+          "len_ratio": 0.8717,
+          "lat_ratio": 1.5421,
+          "all_4_kill_gates_passed": false
+        },
+        "full_c1_c8_arm2_aesthetic4l": {
+          "wins": 3,
+          "ties": 3,
+          "losses": 2,
+          "strict_win_rate": 0.375,
+          "parity_rate": 0.5625,
+          "len_ratio": 0.777,
+          "lat_ratio": 1.333,
+          "all_4_kill_gates_passed": false
+        },
+        "full_c1_c8_arm1_mapelites": {
+          "wins": 3,
+          "ties": 3,
+          "losses": 2,
+          "strict_win_rate": 0.375,
+          "parity_rate": 0.5625,
+          "len_ratio": 0.832,
+          "lat_ratio": 1.42,
+          "all_4_kill_gates_passed": false
+        }
+      },
+      "artifact": "benchmarks/apexforge_v57_live_cloud_ab/report_full_8tasks.json"
+    },
+    {
+      "id": "v51_hardcore_cloud_kimi_k3_bounded_rescue_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T04:47:37Z",
+      "suite": {
+        "id": "v51_hardcore_orthogonal_probe",
+        "name": "V51 Hardcore Orthogonal Probe"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.2",
+      "git_commit": "7cc10c0",
+      "engine": "ApexSwarm Cloud (Muse-816B + DS4.1 + Beam-501B + Bounded-1Call-Kimi-K3-Rescue)",
+      "metrics": {
+        "tasks": [
+          "HC1",
+          "HC2",
+          "HC5",
+          "HC7"
+        ],
+        "HC1": 2.66,
+        "HC2": 7.0,
+        "HC5": 4.86,
+        "HC7": 7.26,
+        "subset_total_40": 21.78,
+        "baseline_v551_subset_40": 19.3,
+        "delta_pts": 2.48,
+        "projected_full_100": 80.17
+      },
+      "artifact": "benchmarks/v51_hardcore_kimi_rescue/apex_v57_kimi_rescue/summary.json"
+    },
+    {
+      "id": "v51_hardcore_local_gemma4_26b_a4b_probe_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T04:47:37Z",
+      "suite": {
+        "id": "v51_hardcore_orthogonal_probe",
+        "name": "V51 Hardcore Orthogonal Probe"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.2",
+      "git_commit": "7cc10c0",
+      "engine": "mlx_lm 0.32.2 (gather_qmm global_scale=None shim) · Gemma-4-26B-A4B-it-4bit",
+      "metrics": {
+        "warm_http_tok_per_s": 111.74,
+        "native_inproc_tok_per_s": 141.07,
+        "metal_vram_delta_gb": 13.75,
+        "HC1": 0.71,
+        "HC5": 0.0,
+        "HC6": 0.0,
+        "HC7": 0.0,
+        "subset_total_40": 0.71,
+        "verdict": "REJECTED_FOR_HARDCORE_REASONING"
+      },
+      "artifacts": [
+        "benchmarks/gemma4_26b_a4b_speed.json",
+        "benchmarks/v51_hardcore_gemma4_26b_a4b/gemma4_26b_a4b_solo/summary.json"
+      ]
     }
   ],
   "photon_experiments": [

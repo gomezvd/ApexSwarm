@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MONOGRAPH 09 — Estudio Tipográfico Cinético</title>
+<style>
+  :root {
+    --paper: #f3efe6;
+    --paper-elev: #ebe5d8;
+    --ink: #141311;
+    --ink-muted: #57524a;
+    --rule: rgba(20, 19, 17, 0.16);
+    --rule-strong: rgba(20, 19, 17, 0.85);
+    --vermilion: #d6361c;
+    --vermilion-soft: rgba(214, 54, 28, 0.12);
+    --font-display: "Helvetica Neue", "Neue Haas Grotesk", "Avenir Next", Helvetica, Arial, sans-serif;
+    --font-editorial: "Iowan Old Style", "Baskerville", "Georgia", serif;
+    --font-mono: "SF Mono", "JetBrains Mono", "Menlo", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--paper); color: var(--ink);
+    font-family: var(--font-display);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  .shell {
+    position: relative; width: 100vw; height: 100vh;
+    display: grid;
+    grid-template-rows: 52px 1fr 78px;
+    grid-template-columns: 280px 1fr 270px;
+    background: var(--paper);
+  }
+  .grid-overlay {
+    pointer-events: none; position: fixed; inset: 0; z-index: 40;
+    opacity: 0; transition: opacity 220ms ease;
+    background-image:
+      linear-gradient(to right, rgba(214, 54, 28, 0.12) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(214, 54, 28, 0.09) 1px, transparent 1px);
+    background-size: 60px 24px;
+  }
+  .grid-overlay.visible { opacity: 1; }
+
+  /* Top Masthead */
+  header {
+    grid-column: 1 / -1;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 28px;
+    border-bottom: 1px solid var(--rule-strong);
+    background: var(--paper); z-index: 20;
+  }
+  .brand {
+    display: flex; align-items: baseline; gap: 14px;
+  }
+  .brand-code {
+    font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.14em;
+    color: var(--vermilion); font-weight: 600;
+  }
+  .brand-title {
+    font-size: 14px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  }
+  .masthead-meta {
+    display: flex; align-items: center; gap: 22px;
+    font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em;
+    color: var(--ink-muted); font-variant-numeric: tabular-nums;
+  }
+  .dot-live {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--vermilion); margin-right: 7px; vertical-align: middle;
+  }
+
+  /* Left Index Rail */
+  aside.left {
+    border-right: 1px solid var(--rule);
+    padding: 24px 22px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    background: var(--paper); z-index: 10;
+  }
+  .kicker {
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--ink-muted); margin-bottom: 10px;
+  }
+  .manifesto h1 {
+    font-size: 32px; line-height: 0.96; font-weight: 700; letter-spacing: -0.03em;
+    margin-bottom: 14px;
+  }
+  .manifesto h1 em {
+    font-family: var(--font-editorial); font-style: italic; font-weight: 400;
+    color: var(--vermilion);
+  }
+  .manifesto p {
+    font-family: var(--font-editorial); font-size: 13.5px; line-height: 1.55;
+    color: var(--ink-muted);
+  }
+  .mode-list {
+    display: flex; flex-direction: column; gap: 6px; margin-top: 22px;
+  }
+  .mode-btn {
+    appearance: none; background: transparent; border: 1px solid var(--rule);
+    padding: 10px 12px; text-align: left; cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center;
+    color: var(--ink); font-family: var(--font-display);
+    transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+  }
+  .mode-btn:hover { background: var(--paper-elev); border-color: var(--ink); }
+  .mode-btn:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 2px; }
+  .mode-btn.active {
+    background: var(--ink); color: var(--paper); border-color: var(--ink);
+  }
+  .mode-btn .num {
+    font-family: var(--font-mono); font-size: 10.5px; opacity: 0.65;
+  }
+  .mode-btn .label { font-size: 12.5px; font-weight: 600; letter-spacing: 0.02em; }
+  .mode-btn.active .num { color: var(--vermilion); opacity: 1; }
+
+  .specimen-input-wrap {
+    border-top: 1px solid var(--rule); padding-top: 14px;
+  }
+  .specimen-input {
+    width: 100%; background: var(--paper-elev); border: 1px solid var(--rule-strong);
+    padding: 9px 11px; font-family: var(--font-mono); font-size: 13px;
+    font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--ink); outline: none;
+  }
+  .specimen-input:focus { border-color: var(--vermilion); background: #fffdf8; }
+
+  /* Center Exhibition Stage */
+  main.stage {
+    position: relative; overflow: hidden; background: var(--paper);
+    cursor: crosshair;
+  }
+  canvas#typoCanvas {
+    display: block; width: 100%; height: 100%;
+  }
+  .stage-caption {
+    position: absolute; left: 22px; bottom: 18px; z-index: 5;
+    display: flex; align-items: center; gap: 12px;
+    background: rgba(243, 239, 230, 0.92);
+    border: 1px solid var(--rule); padding: 6px 12px;
+    font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted);
+    letter-spacing: 0.05em; pointer-events: none;
+  }
+  .stage-badge {
+    position: absolute; right: 22px; top: 18px; z-index: 5;
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.14em;
+    color: var(--vermilion); border: 1px solid var(--vermilion);
+    padding: 4px 9px; background: rgba(243, 239, 230, 0.92);
+    text-transform: uppercase; pointer-events: none;
+  }
+
+  /* Right Precision Controls & Telemetry */
+  aside.right {
+    border-left: 1px solid var(--rule);
+    padding: 24px 20px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    background: var(--paper); z-index: 10;
+  }
+  .control-group { margin-bottom: 18px; }
+  .ctrl-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    margin-bottom: 6px;
+  }
+  .ctrl-name {
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.1em;
+    text-transform: uppercase; color: var(--ink-muted);
+  }
+  .ctrl-val {
+    font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+    font-variant-numeric: tabular-nums; color: var(--ink);
+  }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 2px;
+    background: var(--rule-strong); outline: none; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 12px; height: 12px; border-radius: 0;
+    background: var(--vermilion); border: 1px solid var(--ink);
+  }
+  .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .toggle-btn {
+    border: 1px solid var(--rule-strong); background: transparent;
+    padding: 8px 6px; font-family: var(--font-mono); font-size: 10.5px;
+    letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
+    color: var(--ink); transition: all 140ms ease;
+  }
+  .toggle-btn:hover { background: var(--paper-elev); }
+  .toggle-btn.active { background: var(--vermilion); color: #fff; border-color: var(--vermilion); }
+
+  .telemetry-card {
+    border-top: 1px solid var(--rule-strong); padding-top: 14px;
+  }
+  .metric-row {
+    display: flex; justify-content: space-between; padding: 5px 0;
+    border-bottom: 1px solid var(--rule);
+    font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums;
+  }
+  .metric-row span:first-child { color: var(--ink-muted); }
+  .metric-row span:last-child { font-weight: 600; color: var(--ink); }
+
+  /* Bottom Editorial Colophon Bar */
+  footer {
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--rule-strong);
+    display: grid; grid-template-columns: 280px 1fr 270px;
+    align-items: center; background: var(--paper); z-index: 20;
+  }
+  .foot-cell {
+    padding: 0 22px; height: 100%; display: flex; align-items: center;
+    justify-content: space-between;
+  }
+  .foot-cell + .foot-cell { border-left: 1px solid var(--rule); }
+  .scale-strip {
+    display: flex; align-items: baseline; gap: 22px; overflow: hidden;
+  }
+  .scale-item { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+  .scale-item small {
+    font-family: var(--font-mono); font-size: 10px; color: var(--vermilion);
+  }
+  .scale-item span { font-weight: 700; letter-spacing: -0.02em; }
+  .colophon {
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-muted);
+    letter-spacing: 0.06em; line-height: 1.4;
+  }
+</style>
+</head>
+<body>
+<div class="grid-overlay" id="gridOverlay"></div>
+<div class="shell">
+  <header>
+    <div class="brand">
+      <span class="brand-code">EXHIBITION · NO. 09</span>
+      <span class="brand-title">Monograph — International Kinetic Typography</span>
+    </div>
+    <div class="masthead-meta">
+      <span><span class="dot-live"></span>ZÜRICH / BASEL GRID 12×8</span>
+      <span id="coordReadout">X 0.50 · Y 0.50</span>
+      <span>APCA Lc 96 · 60 FPS</span>
+    </div>
+  </header>
+
+  <aside class="left">
+    <div>
+      <div class="kicker">Manifiesto Óptico · 1957–2026</div>
+      <div class="manifesto">
+        <h1>Forma,<br/><em>ritmo</em> y<br/>tensión.</h1>
+        <p>Composición suiza interactiva donde la geometría de los glifos responde en tiempo real a un campo armónico de fuerzas tipográficas.</p>
+      </div>
+      <div class="mode-list" id="modeList">
+        <button class="mode-btn active" data-mode="0"><span class="label">Raster Armónico</span><span class="num">01</span></button>
+        <button class="mode-btn" data-mode="1"><span class="label">Cizalla Cinética</span><span class="num">02</span></button>
+        <button class="mode-btn" data-mode="2"><span class="label">Interferencia Moiré</span><span class="num">03</span></button>
+        <button class="mode-btn" data-mode="3"><span class="label">Corte Constructivista</span><span class="num">04</span></button>
+      </div>
+    </div>
+
+    <div class="specimen-input-wrap">
+      <div class="kicker">Texto Espécimen en Vivo</div>
+      <input class="specimen-input" id="specimenInput" maxlength="10" value="AXIOM 09" aria-label="Texto espécimen" />
+    </div>
+  </aside>
+
+  <main class="stage" id="stage">
+    <span class="stage-badge" id="modeBadge">01 · RASTER ARMÓNICO</span>
+    <canvas id="typoCanvas"></canvas>
+    <div class="stage-caption">
+      <span>Arrastra o mueve el cursor sobre la lámina para modular el campo tipográfico · Clic para pulso</span>
+    </div>
+  </main>
+
+  <aside class="right">
+    <div>
+      <div class="kicker">Parámetros del Campo</div>
+      <div class="control-group">
+        <div class="ctrl-head"><span class="ctrl-name">Frecuencia Óptica</span><span class="ctrl-val" id="valFreq">3.2 Hz</span></div>
+        <input type="range" id="slFreq" min="10" max="80" value="32" />
+      </div>
+      <div class="control-group">
+        <div class="ctrl-head"><span class="ctrl-name">Amplitud Cinética</span><span class="ctrl-val" id="valAmp">42 px</span></div>
+        <input type="range" id="slAmp" min="8" max="90" value="42" />
+      </div>
+      <div class="control-group">
+        <div class="ctrl-head"><span class="ctrl-name">Densidad de Trama</span><span class="ctrl-val" id="valSlices">26 capas</span></div>
+        <input type="range" id="slSlices" min="10" max="48" value="26" />
+      </div>
+      <div class="control-group">
+        <div class="ctrl-head"><span class="ctrl-name">Contraste Bermellón</span><span class="ctrl-val" id="valAccent">28%</span></div>
+        <input type="range" id="slAccent" min="0" max="100" value="28" />
+      </div>
+      <div class="toggles">
+        <button class="toggle-btn" id="btnGrid">Retícula</button>
+        <button class="toggle-btn" id="btnInvert">Negativo</button>
+        <button class="toggle-btn" id="btnFreeze">Pausa</button>
+        <button class="toggle-btn" id="btnReset">Reset</button>
+      </div>
+    </div>
+
+    <div class="telemetry-card">
+      <div class="kicker">Telemetría Tipográfica</div>
+      <div class="metric-row"><span>Proporción Áurea</span><span>1 : 1.618</span></div>
+      <div class="metric-row"><span>Energía de Pulso</span><span id="mPulse">0.00</span></div>
+      <div class="metric-row"><span>Velocidad Cursor</span><span id="mVel">0.0 px/f</span></div>
+      <div class="metric-row"><span>Módulo Base</span><span>8 px · 12 col</span></div>
+    </div>
+  </aside>
+
+  <footer>
+    <div class="foot-cell">
+      <div class="colophon">COLECCIÓN EDITORIAL<br/>EDICIÓN ARCHIVO 2026</div>
+    </div>
+    <div class="foot-cell">
+      <div class="scale-strip">
+        <div class="scale-item"><small>72pt</small><span style="font-size:28px;">Aa</span></div>
+        <div class="scale-item"><small>48pt</small><span style="font-size:22px;">Bb</span></div>
+        <div class="scale-item"><small>32pt</small><span style="font-size:17px;">Cc</span></div>
+        <div class="scale-item"><small>18pt</small><span style="font-size:14px;">0123456789</span></div>
+        <div class="scale-item"><small>ITALIC</small><span style="font-family:var(--font-editorial);font-style:italic;font-weight:400;font-size:18px;">Neue Gestaltung</span></div>
+      </div>
+    </div>
+    <div class="foot-cell">
+      <div class="colophon">OKLCH 3-TONE PALETTE<br/>ZERO EXTERNAL ASSETS</div>
+    </div>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("typoCanvas");
+  const ctx = canvas.getContext("2d");
+  const stage = document.getElementById("stage");
+  const off = document.createElement("canvas");
+  const octx = off.getContext("2d");
+
+  const state = {
+    mode: 0,
+    text: "AXIOM 09",
+    freq: 3.2,
+    amp: 42,
+    slices: 26,
+    accentMix: 0.28,
+    invert: false,
+    frozen: false,
+    t: 0,
+    mx: 0.5, my: 0.5,
+    tx: 0.5, ty: 0.5,
+    vel: 0,
+    pulse: 0
+  };
+
+  const modeNames = [
+    "01 · RASTER ARMÓNICO",
+    "02 · CIZALLA CINÉTICA",
+    "03 · INTERFERENCIA MOIRÉ",
+    "04 · CORTE CONSTRUCTIVISTA"
+  ];
+
+  let W = 800, H = 600, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  function renderOffscreen() {
+    off.width = Math.max(1, Math.floor(W * DPR));
+    off.height = Math.max(1, Math.floor(H * DPR));
+    octx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    octx.clearRect(0, 0, W, H);
+    const ink = state.invert ? "#f3efe6" : "#141311";
+    const lines = state.text.trim().split(/\s+/).filter(Boolean);
+    const displayLines = lines.length >= 2 ? [lines[0], lines.slice(1).join(" ")] : [state.text || "AXIOM"];
+
+    octx.fillStyle = ink;
+    octx.textAlign = "center";
+    octx.textBaseline = "middle";
+    const maxW = W * 0.82;
+    const baseSize = displayLines.length === 1 ? Math.min(H * 0.42, 230) : Math.min(H * 0.30, 178);
+
+    displayLines.forEach((line, idx) => {
+      let fs = baseSize;
+      octx.font = `800 ${fs}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
+      const mw = octx.measureText(line).width;
+      if (mw > maxW && mw > 0) fs = fs * (maxW / mw);
+      octx.font = `800 ${fs}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
+      const cy = displayLines.length === 1 ? H * 0.50 : H * (0.37 + idx * 0.29);
+      octx.fillText(line, W * 0.5, cy);
+    });
+  }
+
+  function resize() {
+    const r = stage.getBoundingClientRect();
+    W = Math.max(320, r.width);
+    H = Math.max(320, r.height);
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    renderOffscreen();
+  }
+  window.addEventListener("resize", resize);
+
+  // Wire UI
+  document.querySelectorAll(".mode-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.mode = Number(btn.dataset.mode);
+      document.getElementById("modeBadge").textContent = modeNames[state.mode];
+      state.pulse = 1.0;
+    });
+  });
+
+  document.getElementById("specimenInput").addEventListener("input", e => {
+    state.text = (e.target.value || "AXIOM").toUpperCase();
+    renderOffscreen();
+  });
+  document.getElementById("slFreq").addEventListener("input", e => {
+    state.freq = Number(e.target.value) / 10;
+    document.getElementById("valFreq").textContent = state.freq.toFixed(1) + " Hz";
+  });
+  document.getElementById("slAmp").addEventListener("input", e => {
+    state.amp = Number(e.target.value);
+    document.getElementById("valAmp").textContent = state.amp + " px";
+  });
+  document.getElementById("slSlices").addEventListener("input", e => {
+    state.slices = Number(e.target.value);
+    document.getElementById("valSlices").textContent = state.slices + " capas";
+  });
+  document.getElementById("slAccent").addEventListener("input", e => {
+    state.accentMix = Number(e.target.value) / 100;
+    document.getElementById("valAccent").textContent = e.target.value + "%";
+  });
+
+  document.getElementById("btnGrid").addEventListener("click", function() {
+    this.classList.toggle("active");
+    document.getElementById("gridOverlay").classList.toggle("visible");
+  });
+  document.getElementById("btnInvert").addEventListener("click", function() {
+    state.invert = !state.invert;
+    this.classList.toggle("active", state.invert);
+    renderOffscreen();
+  });
+  document.getElementById("btnFreeze").addEventListener("click", function() {
+    state.frozen = !state.frozen;
+    this.classList.toggle("active", state.frozen);
+  });
+  document.getElementById("btnReset").addEventListener("click", () => {
+    state.freq = 3.2; state.amp = 42; state.slices = 26; state.accentMix = 0.28;
+    state.text = "AXIOM 09"; state.invert = false; state.frozen = false; state.pulse = 0.8;
+    document.getElementById("specimenInput").value = state.text;
+    document.getElementById("slFreq").value = 32; document.getElementById("valFreq").textContent = "3.2 Hz";
+    document.getElementById("slAmp").value = 42; document.getElementById("valAmp").textContent = "42 px";
+    document.getElementById("slSlices").value = 26; document.getElementById("valSlices").textContent = "26 capas";
+    document.getElementById("slAccent").value = 28; document.getElementById("valAccent").textContent = "28%";
+    document.getElementById("btnInvert").classList.remove("active");
+    document.getElementById("btnFreeze").classList.remove("active");
+    renderOffscreen();
+  });
+
+  stage.addEventListener("pointermove", e => {
+    const r = stage.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+    const dx = (nx - state.tx) * r.width, dy = (ny - state.ty) * r.height;
+    state.vel = Math.min(90, Math.hypot(dx, dy));
+    state.tx = nx; state.ty = ny;
+    document.getElementById("coordReadout").textContent = `X ${nx.toFixed(2)} · Y ${ny.toFixed(2)}`;
+  });
+  stage.addEventListener("pointerdown", () => { state.pulse = 1.0; });
+
+  function drawSwissBackground(bg, rule, accent) {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle registration marks & Swiss modular circles
+    ctx.strokeStyle = rule;
+    ctx.lineWidth = 1;
+    const cols = 6;
+    for (let i = 1; i < cols; i++) {
+      const x = (W / cols) * i;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    // Golden proportion architectural circle
+    const rad = Math.min(W, H) * 0.34 * (1 + state.pulse * 0.06);
+    const cx = W * (0.5 + (state.mx - 0.5) * 0.14);
+    const cy = H * (0.5 + (state.my - 0.5) * 0.14);
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(214, 54, 28, ${0.14 + state.accentMix * 0.55})`;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Accent vermilion geometric disk (Swiss poster motif)
+    const diskR = Math.min(W, H) * (0.065 + state.accentMix * 0.055);
+    ctx.beginPath();
+    ctx.arc(W * 0.17 + (state.mx - 0.5) * 34, H * 0.22 + (state.my - 0.5) * 24, diskR, 0, Math.PI * 2);
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.88;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Crosshairs at 4 corners
+    ctx.strokeStyle = rule;
+    const m = 24;
+    [[m, m], [W - m, m], [m, H - m], [W - m, H - m]].forEach(([x, y]) => {
+      ctx.beginPath();
+      ctx.moveTo(x - 7, y); ctx.lineTo(x + 7, y);
+      ctx.moveTo(x, y - 7); ctx.lineTo(x, y + 7);
+      ctx.stroke();
+    });
+  }
+
+  let lastTs = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - lastTs) / 1000);
+    lastTs = now;
+    if (!state.frozen) state.t += dt;
+    state.mx += (state.tx - state.mx) * 0.1;
+    state.my += (state.ty - state.my) * 0.1;
+    state.vel *= 0.9;
+    state.pulse *= 0.93;
+
+    document.getElementById("mPulse").textContent = state.pulse.toFixed(2);
+    document.getElementById("mVel").textContent = state.vel.toFixed(1) + " px/f";
+
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const bg = state.invert ? "#141311" : "#f3efe6";
+    const rule = state.invert ? "rgba(243,239,230,0.12)" : "rgba(20,19,17,0.10)";
+    const accent = "#d6361c";
+    drawSwissBackground(bg, rule, accent);
+
+    const N = state.slices;
+    const sliceH = H / N;
+    const amp = state.amp * (1 + state.pulse * 0.85 + state.vel * 0.008);
+    const phase = state.t * state.freq;
+
+    if (state.mode === 0) {
+      // 01: Harmonic Raster Wave Slicing
+      for (let i = 0; i < N; i++) {
+        const y = i * sliceH;
+        const normY = i / N;
+        const dist = Math.abs(normY - state.my);
+        const env = Math.exp(-dist * dist * 7.5);
+        const dx = Math.sin(normY * Math.PI * 3.0 - phase) * amp * (0.35 + env * 1.1) + (state.mx - 0.5) * 40 * env;
+        ctx.drawImage(off, 0, y * DPR, W * DPR, sliceH * DPR, dx, y, W, sliceH + 0.5);
+      }
+    } else if (state.mode === 1) {
+      // 02: Kinetic Bauhaus Shear Columns
+      const sliceW = W / N;
+      for (let i = 0; i < N; i++) {
+        const x = i * sliceW;
+        const normX = i / N;
+        const dist = Math.abs(normX - state.mx);
+        const dy = Math.cos(normX * Math.PI * 4.0 + phase * 1.15) * amp * (0.4 + Math.exp(-dist * 5) * 1.2);
+        ctx.drawImage(off, x * DPR, 0, sliceW * DPR, H * DPR, x, dy, sliceW + 0.5, H);
+      }
+    } else if (state.mode === 2) {
+      // 03: Optical Moiré Interference Echoes
+      const echoes = Math.max(5, Math.floor(N / 3));
+      for (let k = echoes; k >= 0; k--) {
+        const frac = k / echoes;
+        const angle = (state.mx - 0.5) * 0.14 * frac + Math.sin(phase * 0.7 + k * 0.4) * 0.025;
+        const sc = 1 - frac * 0.14 + state.pulse * 0.04 * frac;
+        const ox = Math.sin(phase + k * 0.6) * amp * 0.55 * frac;
+        const oy = (state.my - 0.5) * 44 * frac;
+        ctx.save();
+        ctx.translate(W * 0.5 + ox, H * 0.5 + oy);
+        ctx.rotate(angle);
+        ctx.scale(sc, sc);
+        ctx.globalAlpha = k === 0 ? 1 : (0.09 + 0.24 * (1 - frac));
+        ctx.drawImage(off, -W * 0.5, -H * 0.5, W, H);
+        ctx.restore();
+      }
+    } else {
+      // 04: Constructivist Diagonal Cut & Vermilion Offset
+      const splitY = H * (0.35 + state.my * 0.3);
+      const shift = Math.sin(phase * 0.85) * amp * 0.9 + (state.mx - 0.5) * 65;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, W, splitY); ctx.clip();
+      ctx.drawImage(off, shift, 0, W, H);
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, splitY, W, H - splitY); ctx.clip();
+      ctx.drawImage(off, -shift * 0.85, 0, W, H);
+      ctx.restore();
+
+      // Vermilion constructivist rule across the cut
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(0, splitY); ctx.lineTo(W, splitY); ctx.stroke();
+
+      // Micro index block at cut
+      ctx.fillStyle = accent;
+      ctx.fillRect(W - 92, splitY - 12, 68, 24);
+      ctx.fillStyle = "#fff";
+      ctx.font = `600 10px "SF Mono", Menlo, monospace`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(`Δ ${Math.round(shift)}PX`, W - 58, splitY);
+    }
+
+    // Subtle Swiss editorial rule framing
+    ctx.strokeStyle = state.invert ? "rgba(243,239,230,0.22)" : "rgba(20,19,17,0.2)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(20, 20, W - 40, H - 40);
+
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

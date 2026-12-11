@@ -111,6 +111,39 @@ DIRECTIONS: tuple[DesignDirection, ...] = (
         best_for=("neon", "cyberpunk", "poster", "experimental", "brutal", "brutalist", "led", "rain", "synthwave"),
     ),
     DesignDirection(
+        key="dark_optical_lab",
+        name="Gallery Obsidian Optics & Observatory",
+        palette=("#07080C", "#0D121D", "#ECE8DF", "#E5B567", "#58B8B0"),
+        fonts="refined editorial serif or clean grotesk headings paired with crisp tabular mono (`SF Mono`) >=11px",
+        composition="full-bleed dark gallery/observatory stage with luminous spectral caustics or engraved antique-brass astrolabe rings and floating translucent smoked-glass HUD placards/docks",
+        texture="deep obsidian/Prussian navy depth, 1px hairline brass/glass borders, Fresnel specular rims, additive polychromatic light dispersion",
+        interaction="direct dragging of optical crystal lenses/prisms/emitters or interactive orbital epoch scrubbing with live numerical Kepler/Snell telemetry",
+        avoid=("bright white/beige outer page framing optical light", "single thin laser line missing lenses", "blurry low-res color blobs", "unstyled browser blue range sliders", "empty date inputs causing NaN"),
+        best_for=("optica", "óptica", "caustica", "cáustica", "causticas", "cáusticas", "dispersion", "dispersión", "prisma", "refraccion", "refracción", "interferencia", "astrolabio", "astronomico", "astronómico", "observatorio", "efemerides", "efemérides", "kepler", "celestial", "cartografico", "cartográfico"),
+    ),
+    DesignDirection(
+        key="industrial_braun",
+        name="Industrial Braun / Teenage Engineering",
+        palette=("#E5E1D8", "#EFECE4", "#1E1F22", "#E04F1A", "#2E7D58"),
+        fonts="precision grotesk sans (`Helvetica Neue`, `Avenir Next`) + crisp tabular mono (`SF Mono`) for hardware markings",
+        composition="machined anodized ceramic/aluminum hardware unit centered in viewport, recessed matte-black CRT oscilloscope bezel, tactile rotary encoders, 4x16 step matrix, and playable keyboard deck",
+        texture="machined 1px specular bevels, subtle speaker-grille dot matrix, matte physical keycaps, zero neon glow",
+        interaction="draggable rotary encoders, clickable sequencer pads, playable keyboard + computer keys, live Web Audio API synthesis + animated waveform/Lissajous scope even on standby",
+        avoid=("dark-navy neon cyan/purple slop", "empty black spectrum boxes", "flat dead oscilloscope lines", "microscopic <11px labels"),
+        best_for=("dieter rams", "braun", "teenage engineering", "sintetizador", "synthesizer", "instrumento", "web audio", "secuenciador", "diseno industrial", "diseño industrial"),
+    ),
+    DesignDirection(
+        key="gallery_archival",
+        name="Archival Gallery / Swiss Exhibition",
+        palette=("#F3EFE6", "#EBE5D8", "#141311", "#D6361C", "#2B445E"),
+        fonts="authoritative grotesk display (`Helvetica Neue`) paired with editorial serif (`Iowan Old Style`, `Baskerville`, Georgia) and tabular mono (`SF Mono`) >=11px",
+        composition="integrated full-viewport architectural CSS Grid (masthead + curated side index rail + framed interactive exhibition stage with Swiss registration hairlines + precision control/telemetry rail + colophon)",
+        texture="warm archival/washi paper ground, 1px hairline rules, hanko/vermilion focal accent, generous intentional negative space without empty orphan cards",
+        interaction="direct pointer modulation of kinetic offscreen glyph slicing / Moiré / shear or connected organic brush canopies fully bloomed at Frame 0",
+        avoid=("plain bouncing text in empty void", "disconnected floating twig segments", "growth=0 bare stick on load", "orphan neo-brutalist boxes", "microscopic <11px labels"),
+        best_for=("tipografia", "tipografía", "cinetica", "cinética", "reticula suiza", "retícula suiza", "swiss", "museo", "galeria", "galería", "washi", "sumi", "herbario", "botanico", "botánico", "arte generativo"),
+    ),
+    DesignDirection(
         key="swiss_data",
         name="Swiss Data",
         palette=("#F7F7F2", "#151515", "#0057FF", "#FFB000", "#D9D9D2"),
@@ -763,7 +796,8 @@ def build_web_craft_guidance(
         f"{CRAFT_HINT_HEADER} (DEFAULT DIRECTION — USER CONSTRAINTS ALWAYS OVERRIDE)\n"
         f"- Art Direction: {direction.name} (`{direction.key}`).{pol_note} {user_override_note}\n"
         f"- Typography Stack (native crisp offline rendering — DO NOT fall back to generic Inter/slate): {font_line}; 6-8 type sizes, `tabular-nums` metrics, tracked caps labels.\n"
-        f"- Layout & Craft: {layout_motif}.{sig_note} 4-layer CSS-var surfaces, real `:hover/:focus-visible/:active` states, zero HUD overlap (sticky/fixed headers MUST have solid opaque background + z-index >= 20).\n"
+        f"- Layout & Craft: {layout_motif}.{sig_note} 4-layer CSS-var surfaces, real `:hover/:focus-visible/:active` states, zero HUD overlap (sticky/fixed headers MUST have solid opaque background + z-index >= 20), CSS Grid `min-height: 0; overflow: hidden;` on stage/deck rows, >=14px vertical gap between range sliders, and `flex-wrap: wrap` so buttons NEVER clip inside sidebars.\n"
+        f"- Legibility, Language & Frame-0 Exhibition Guardrails: match the EXACT language of the user prompt across 100% of visible titles/buttons/controls (NEVER leak internal spec slogans like FRAME 0 LIVE or APCA into visible copy); custom-style ALL `<input type=\"range\">` sliders (`appearance: none` + `-webkit-slider-thumb`); EVERY visible UI label/badge/button MUST have `font-size >= 11px` with APCA Lc >= 60 contrast; EVERY `<input type=\"date\">`/`time` MUST set an explicit default `value=\"...\"` (preventing NaN blank canvases); EVERY `<canvas>` MUST call `resize()` and draw a rich, bold, high-contrast living centerpiece artwork on Frame 0 (never empty black canvas, washed-out ghost text, flat dead scope, growth=0 bare stick, or plain static word).\n"
         f"- Ban AI Tells: NO generic `#0f172a` dark-navy rounded-pill header bars, purple-blue SaaS gradients, emoji-as-icons, lorem/fake KPIs, or `ctx.arc` stick-figure art ({avoid_str}).\n"
         f"{domain_block}"
     )
