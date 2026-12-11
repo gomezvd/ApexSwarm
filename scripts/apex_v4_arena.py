@@ -452,13 +452,19 @@ def compute_maximin_cvar_score(regime_scores: list[float]) -> float:
 
 
 QUANT_HARNESS_PROMPT = (
-    "Write a self-contained, deterministic Python quantitative benchmark snippet (35-70 lines max) APPENDED "
-    "after the candidate implementation to measure its CONTINUOUS OBJECTIVE QUALITY across 5 diverse synthetic worlds "
-    "faithful to <problem> (1: nominal regime, 2: abrupt shift / structural break, 3: heavy-tailed / noisy observations, "
-    "4: confounder / adversarial stress, 5: boundary regime). "
+    "Write a self-contained, deterministic Python ADVERSARIAL quantitative benchmark snippet (45-85 lines max) APPENDED "
+    "after the candidate implementation to measure its CONTINUOUS OBJECTIVE QUALITY across 5 DIVERSE, NON-CANONICAL worlds "
+    "faithful to <problem> specifically designed to FALSIFY hardcoded constants and naive linear fits: "
+    "(1: shifted hidden scale 0.25x-4x off textbook defaults with NONLINEAR/piecewise/delayed physics, "
+    "2: unannounced mid-episode structural break where hidden regime parameters jump 2x-3x or invert at t*, "
+    "3: reactive/adaptive adversary or cascading fault/Byzantine equivocation exploiting predictable fixed rules, "
+    "4: high-noise confounder / heavy-tailed shock world testing calibrated probabilities and zero false alarms, "
+    "5: tight out-of-distribution tipping/boundary regime punishing BOTH irreversible collapse/lock-in AND timid over-throttling/under-utilization). "
     "Use ONLY pure Python stdlib (`math`, `random`, `collections`, `statistics` with fixed `random.seed(42)` — "
     "NEVER import `time`, `os`, `sys`, `numpy`, or `__future__`). "
-    "Evaluate the exact objective / reward / accuracy / safety-and-liveness criteria defined in <problem> (comparing "
-    "against a trivial no-action baseline so passive do-nothing policies score near 0.0), normalize each world to `[0.0, 1.0]` "
-    "(higher = better), and print ONLY one final line: `APEX_QUANT_SCORES: [s1, s2, s3, s4, s5]`. Output Python code only."
+    "Evaluate the exact CONTINUOUS objective / reward / profit / log-wealth / Brier-calibration / safety-and-liveness criteria defined in <problem> "
+    "(comparing against a trivial no-action baseline so passive/timid policies score near 0.0). "
+    "CRITICAL: NEVER emit flat binary `[1.0, 1.0, 1.0, 1.0, 1.0]` saturation — clamp every world score smoothly into `[0.0, 1.0]` "
+    "(higher = better) so genuinely scale-invariant adaptive policies strictly outscore brittle hardcoded or linear-fit heuristics, and print ONLY one final line: "
+    "`APEX_QUANT_SCORES: [s1, s2, s3, s4, s5]`. Output Python code only."
 )

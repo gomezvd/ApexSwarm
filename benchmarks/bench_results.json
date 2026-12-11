@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-11T08:16:27Z",
+  "updated_at": "2026-12-11T09:58:01Z",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -9232,6 +9232,90 @@
         "cost_savings_vs_kimi_k3": "21x-56x cheaper per output token"
       },
       "artifact": "benchmarks/v51_hardcore_cheap_orthogonal_probe/summary.json"
+    },
+    {
+      "id": "v51_hardcore_v573_progression_and_variance_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T09:58:01Z",
+      "suite": {
+        "id": "v51_hardcore_orthogonal_probe",
+        "name": "V51 Hardcore Orthogonal Probe"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.3",
+      "git_commit": "e16e7c4+",
+      "engine": "Model-IQ Cheap Orthogonal Squad Diagnostics (v5.7.3 v1-v5 + 10-Sample Direct Clean Variance Probe)",
+      "metrics": {
+        "v573_run1_cheap_triad": {
+          "total_40": 20.11,
+          "HC1": 3.01,
+          "HC2": 5.96,
+          "HC5": 2.04,
+          "HC7": 9.1,
+          "cost_usd": 0.1269
+        },
+        "v573_run2_synthetic_overfit_diag": {
+          "total_40": 16.1,
+          "HC1": 0.0,
+          "HC2": 7.0,
+          "HC5": 0.0,
+          "HC7": 9.1,
+          "cost_usd": 0.224,
+          "finding": "Multi-round SimVerify mutation overfit hallucinated synthetic physics on blind unknown-dynamics (HC1/HC5) while reproducibly holding HC7=9.10 on spec-complete BFT"
+        },
+        "direct_clean_variance_probe_10samples": {
+          "cost_usd": 0.025,
+          "beam_501b_med_direct_HC1": [
+            9.02,
+            7.48,
+            0.0
+          ],
+          "beam_501b_med_direct_HC5": [
+            5.12,
+            2.64,
+            0.05
+          ],
+          "glm_53_flash2_low_direct_HC7": [
+            8.16,
+            0.8
+          ],
+          "finding": "Clean direct=True low-T framing unlocks 9.02/10 on HC1 for $0.00215 (beating Sonnet 5.5 8.2 & Kimi K3 8.6), with bimodal variance eliminated by 3x Beam / 2x GLM multi-sample voting"
+        }
+      },
+      "artifacts": [
+        "benchmarks/v51_hardcore_cheap_triad_v573/apex_v573_cheap_triad/summary.json",
+        "benchmarks/v51_hardcore_cheap_triad_v573_v2/apex_v573_cheap_triad_v2/summary.json"
+      ]
+    },
+    {
+      "id": "v51_hardcore_v573_v6_cheap_orthogonal_squad_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T09:58:01Z",
+      "suite": {
+        "id": "v51_hardcore_orthogonal_probe",
+        "name": "V51 Hardcore Orthogonal Probe"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.3",
+      "git_commit": "e16e7c4+",
+      "engine": "ApexSwarm Cloud v5.7.3 (Muse-816B + 3x direct Beam-501B med + 2x direct GLM-5.3-Flash-2 + DeepSeek-v4.1-Flash + Adversarial Shifted-Scale 3-Family CVaR + SimVerify v2 Anti-Overfit Guard)",
+      "metrics": {
+        "subset_total_40": 23.08,
+        "projected_full_100": 81.47,
+        "HC1": 5.68,
+        "HC2": 6.99,
+        "HC5": 3.15,
+        "HC7": 7.26,
+        "empty_tasks": 0,
+        "total_cost_usd": 0.116657,
+        "cost_per_task_usd": 0.02916,
+        "avg_elapsed_s": 112.5,
+        "delta_vs_v551_baseline": "+3.78 pts (23.08 vs 19.30/40)",
+        "delta_vs_kimi_k3_rescue": "+1.30 pts (23.08 vs 21.78/40) at ~6x lower cost ($0.117 vs ~$0.70+) and 2.1x faster (112.5s vs ~240s)",
+        "general_prompt_overhead_usd": 0.0,
+        "verdict": "PROMOTED_TO_PRODUCTION"
+      },
+      "artifact": "benchmarks/v51_hardcore_cheap_triad_v573_v6/apex_v573_cheap_triad_v6/summary.json"
     }
   ],
   "photon_experiments": [

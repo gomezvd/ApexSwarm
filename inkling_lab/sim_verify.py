@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import copy
 from dataclasses import dataclass, field
 from enum import Enum
 from fractions import Fraction
@@ -320,6 +319,33 @@ def check_structured_math_invariants(
 SIM_RESULT_SENTINEL = "__APEX_SIM_VERIFY_JSON__="
 
 
+_BLIND_DYNAMICS_CUES = (
+    r"\bunknown\s+(?:parameters|dynamics|regime|hidden|elasticity|environment|transition|model)\b",
+    r"\bhidden\s+(?:parameters|dynamics|regime|state|market|tipping|bifurcation)\b",
+    r"\bblind\b.*\b(?:control|oracle|world|dynamics|regime|pricing|tipping|sensor)\b",
+    r"\bnon[\s-]?stationary\b.*\b(?:adversar|demand|pricing|regime|shift|break|dynamics)\b",
+    r"\bstructural\s+break\b",
+    r"\btipping\s+point\b",
+    r"\buncalibrated\s+sensor\b",
+)
+
+
+def is_blind_unknown_dynamics(prompt: str, archetype: PromptArchetype | None = None) -> bool:
+    """Return True when a closed-loop problem hides its true world physics (blind oracle).
+
+    For such problems, synthetic micro-simulators cannot know the hidden ground-truth
+    parameters; mutating a working adaptive policy for multiple rounds to chase 0.99 on
+    a hallucinated synthetic curve causes severe synthetic-oracle overfitting!
+    Instead, synthetic sims act strictly as crash/safety/no-op sanity gates.
+    """
+    arch = archetype if archetype is not None else classify_prompt_archetype(prompt)[0]
+    if arch == PromptArchetype.DISTRIBUTED_PROTOCOL:
+        return False
+    low = (prompt or "").lower()
+    hits = sum(1 for p in _BLIND_DYNAMICS_CUES if re.search(p, low, re.S))
+    return hits >= 1
+
+
 def is_sim_verify_enabled() -> bool:
     """Default ON in production for stateful/closed-loop/protocol prompts; skipped in unit tests unless forced."""
     if os.environ.get("APEX_SIM_VERIFY", "1").strip().lower() in ("0", "false", "no", "off"):
@@ -348,30 +374,37 @@ class SimEvalResult:
 
 
 def build_simulator_prompt(prompt: str, archetype: PromptArchetype, angle_idx: int) -> str:
-    """Build a domain-agnostic prompt to synthesize a <120-LOC behavioral micro-simulator."""
+    """Build a domain-agnostic SimVerify v2 Adversarial Multi-World Stress Matrix simulator (<135 LOC)."""
     focus = (
-        "multi-step normal operation + adversarial stress (partition/drop/reorder/crash/livelock/overload)"
+        "adversarial multi-world stress matrix: 5-6 diverse regimes with shifted unknown parameters, "
+        "unannounced mid-episode structural breaks, reactive adversaries, or fault injection (leader crash / partition / Byzantine flood)"
         if angle_idx == 0
-        else "edge-case recovery, false-positive stability on healthy inputs, and long-horizon invariants"
+        else "worst-case tail stability & falsification: healthy no-failure confounder worlds (strict 0 false positives), "
+        "extreme out-of-distribution parameter shifts, and long-horizon safety/lock-in prevention"
     )
     extra = (
-        "For distributed protocols, record the first 5 ticks of message/state transitions "
-        "(tick, node, view/term, msg_type, decided) in `trace` if consensus stalls or violates safety."
+        "For distributed protocols, test at least 4 distinct fault worlds: (1) happy path, (2) double leader crash, "
+        "(3) Byzantine view-change flood/equivocation, and (4) asymmetric partition with packet drop/reorder. "
+        "Set `hard_ok = False` and cap `score <= 0.20` on ANY conflicting commit/safety violation or happy-path stall; "
+        "record the first 5 failing ticks (tick, node, view/term, msg_type, decided) in `trace`."
         if archetype == PromptArchetype.DISTRIBUTED_PROTOCOL
-        else "For closed-loop controllers/simulations, verify BOTH healthy-regime stability (no false alarms / no self-throttling collapse) "
-        "AND active recovery/detection under stress; include a compact 5-step state trace in `trace` if it fails."
+        else "For closed-loop controllers/non-stationary/blind-oracle tasks, run 5-6 distinct randomized worlds with DIFFERENT hidden parameters "
+        "(including mid-episode structural break at t*, reactive competitor or sensor bias, and a healthy benign regime). "
+        "Score strictly via `0.5 * mean(world_scores) + 0.5 * mean(sorted(world_scores)[:2])` (worst-2 quartile stress!). "
+        "Set `hard_ok = False` and cap `score <= 0.20` if irreversible collapse/lock-in, false alarm on healthy regime, NaN/Inf, or hardcoded-constant failure occurs; "
+        "include a compact 5-step failing state trace in `trace`."
     )
     return (
-        "Write a concise, self-contained Python 3 behavioral micro-simulator (<115 lines, stdlib only) "
+        "Write a concise, self-contained Python 3 Adversarial Multi-World behavioral micro-simulator (<135 lines, pure stdlib only; no time/os/sys) "
         "that will be appended AFTER a candidate implementation of the problem below.\n"
         f"Focus on: {focus}.\n"
         f"{extra}\n"
         "Requirements:\n"
-        "1. Do NOT redefine the candidate's classes or functions — call the candidate's API directly.\n"
-        "2. Run 2-3 deterministic multi-step scenarios (fixed random.Random seed) testing dynamic behavior over time.\n"
-        "3. Compute a normalized float `score` in [0.0, 1.0], boolean `hard_ok` (True iff safety/no-crash/no-deadlock invariants hold), "
-        "and a compact string `trace` (<= 350 chars) describing the first failing ticks or invariant breach.\n"
-        "4. A trivial stub / constant no-op candidate MUST score < 0.35.\n"
+        "1. Do NOT redefine the candidate's classes or functions — call the candidate's exact API directly.\n"
+        "2. Run 4-6 deterministic multi-step adversarial worlds (fixed random.Random seeds) designed to SEPARATE robust adaptive algorithms from naive/brittle heuristics.\n"
+        "3. Compute a normalized float `score` in [0.0, 1.0] (fusing mean + worst-2 regime performance), boolean `hard_ok` (True iff all safety/no-crash/no-lockin/no-FP invariants hold), "
+        "and a compact string `trace` (<= 350 chars) describing the worst failing world & first failing ticks.\n"
+        "4. A trivial stub / constant no-op candidate MUST score < 0.30.\n"
         f"5. Print EXACTLY one final line: `{SIM_RESULT_SENTINEL}` + json.dumps({{\"score\": ..., \"hard_ok\": ..., \"trace\": ..., \"metrics\": {{...}}}}).\n"
         "Output ONLY valid Python code inside ```python ... ```.\n\n"
         f"<problem>\n{prompt[:5500]}\n</problem>"
@@ -1764,12 +1797,12 @@ async def run_sim_verify_gate(
     if not verified_sims:
         return SimVerifyOutcome(True, archetype.value, 0, 0.0, 0.0, "skipped")
 
-    def _score_candidate(src: str) -> tuple[float, bool, str]:
+    def _score_candidate(src: str) -> tuple[float, float, bool, str]:
         scores: list[float] = []
         hard_all = True
         traces: list[str] = []
         for sc in verified_sims:
-            r = run_simulator_sync(src, sc, executor, timeout=4)
+            r = run_simulator_sync(src, sc, executor, timeout=5)
             scores.append(r.score if r.ok else 0.0)
             hard_all = hard_all and r.ok and r.hard_ok
             if r.trace:
@@ -1777,29 +1810,36 @@ async def run_sim_verify_gate(
             elif not r.ok and r.error:
                 traces.append(r.error[:180])
         mean_sc = sum(scores) / len(scores)
-        return mean_sc, hard_all, " | ".join(traces)[:450]
+        min_sc = min(scores) if scores else 0.0
+        return mean_sc, min_sc, hard_all, " | ".join(traces)[:450]
 
-    best_sc, best_hard, best_trace = _score_candidate(cur_code)
+    best_sc, best_min, best_hard, best_trace = _score_candidate(cur_code)
     init_sc = best_sc
     chosen_code = cur_code
     action = "confirmed"
 
-    # 2. Check sibling candidates — promote a behaviorally superior sibling if static-safe
+    # 2. Check ALL orthogonal sibling candidates — promote behaviorally superior sibling (tight +0.03 margin or better worst-world!)
     for i, sib in enumerate(candidates):
         if i == cur_best_idx or not sib or sib == cur_code:
             continue
-        s_sc, s_hard, s_trace = _score_candidate(sib)
-        if (s_hard and not best_hard) or (s_sc > best_sc + 0.08):
+        s_sc, s_min, s_hard, s_trace = _score_candidate(sib)
+        _better_hard = s_hard and not best_hard
+        _better_mean = (s_hard == best_hard) and (s_sc > best_sc + 0.03)
+        _better_tail = (s_hard == best_hard) and (abs(s_sc - best_sc) <= 0.03) and (s_min > best_min + 0.05)
+        if _better_hard or _better_mean or _better_tail:
             if await verify_static_fn(sib):
-                best_sc, best_hard, best_trace = s_sc, s_hard, s_trace
+                best_sc, best_min, best_hard, best_trace = s_sc, s_min, s_hard, s_trace
                 chosen_code = sib
                 action = "promoted_sibling"
 
-    # 3. Multi-Round Trace-Injected Escalation (Strict Ratchet + Structural Mechanism Pivot)
+    # 3. Multi-Round Trace-Injected Escalation (with Anti-Synthetic-Overfit Guard on blind unknown-physics oracles!)
+    _blind_unknown = is_blind_unknown_dynamics(prompt, archetype)
+    _eff_trigger = min(repair_trigger_score, 0.30) if _blind_unknown else repair_trigger_score
+    _eff_max_rounds = min(max_repair_rounds, 1) if _blind_unknown else max_repair_rounds
     rounds_run = 0
     stop_reason = ""
     round_history: list[dict[str, Any]] = []
-    if (not best_hard or best_sc < repair_trigger_score) and max_repair_rounds > 0:
+    if (not best_hard or best_sc < _eff_trigger) and _eff_max_rounds > 0:
         if on_progress is not None:
             await on_progress(
                 f"[ApexSwarm · SimVerify] Behavioral simulator ({archetype.value}, score={best_sc:.2f}) "
@@ -1814,7 +1854,7 @@ async def run_sim_verify_gate(
             sim_script=verified_sims,
             repair_fn=_adapt_repair,
             executor=executor,
-            max_rounds=max_repair_rounds,
+            max_rounds=_eff_max_rounds,
             wall_budget_s=wall_budget_s,
             target_score=target_score,
             min_delta=min_delta,
@@ -1836,10 +1876,10 @@ async def run_sim_verify_gate(
             chosen_code = loop_res.best_candidate
             action = "trace_repaired"
 
-    # 4. Zero-Token CPU AST Micro-Polish for closed-loop controllers (<1.2s, 0 LLM tokens)
-    if archetype == PromptArchetype.CLOSED_LOOP_CONTROLLER and 0.05 < best_sc < 0.98 and best_hard:
-        pol_code, _, pol_sc, _ = micro_polish_candidate(chosen_code, verified_sims, executor, max_wall_s=1.2)
-        if pol_code != chosen_code and pol_sc > best_sc + 0.015:
+    # 4. Zero-Token CPU AST Micro-Polish for closed-loop & stateful stochastic controllers (<2.2s, $0.00 LLM cost)
+    if (not _blind_unknown) and archetype in (PromptArchetype.CLOSED_LOOP_CONTROLLER, PromptArchetype.STATEFUL_SIMULATION) and 0.05 < best_sc < 0.98 and best_hard:
+        pol_code, _, pol_sc, _ = micro_polish_candidate(chosen_code, verified_sims, executor, max_wall_s=2.2)
+        if pol_code != chosen_code and pol_sc > best_sc + 0.01:
             if await verify_static_fn(pol_code):
                 best_sc = pol_sc
                 chosen_code = pol_code

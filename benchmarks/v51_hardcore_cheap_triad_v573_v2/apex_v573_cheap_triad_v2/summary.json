@@ -1,0 +1,90 @@
+{
+  "arm": "apex_v573_cheap_triad_v2",
+  "score": 16.1,
+  "max_points": 40.0,
+  "pct": 40.25,
+  "empty_outputs": 0,
+  "mean_elapsed_s": 395.75,
+  "pillars": {
+    "blind_dynamics": {
+      "label": "Blind System ID & Regime Breaks",
+      "score": 7.0,
+      "max_points": 20.0,
+      "pct": 35.0
+    },
+    "adv_causality": {
+      "label": "Full Do-Calculus & Blind Early Warning",
+      "score": 0,
+      "max_points": 0,
+      "pct": 0.0
+    },
+    "adv_strategy": {
+      "label": "Adversarial Pricing & Uncalibrated POMDP",
+      "score": 0.0,
+      "max_points": 10.0,
+      "pct": 0.0
+    },
+    "adv_systems": {
+      "label": "N=7 Colluding BFT & Double Auction",
+      "score": 9.1,
+      "max_points": 10.0,
+      "pct": 91.0
+    },
+    "robust_forecast": {
+      "label": "DRO Minimax & Nonlinear Particle Filter",
+      "score": 0,
+      "max_points": 0,
+      "pct": 0.0
+    }
+  },
+  "tasks": {
+    "HC2_unknown_hmm_structural_break": {
+      "task_id": "HC2_unknown_hmm_structural_break",
+      "pillar": "blind_dynamics",
+      "points": 10.0,
+      "score": 7.0,
+      "pct": 70.0,
+      "elapsed_s": 370.83,
+      "completion_tokens": 6785,
+      "finish_reason": "stop",
+      "empty": false,
+      "note": "growth=3.80/3.8(lw=1.55,w2=0.97), dd=3.20/3.2(mdd=0.07,xdd=0.10), brier=0.00/3.0(0.1893)"
+    },
+    "HC1_blind_tipping_point_control": {
+      "task_id": "HC1_blind_tipping_point_control",
+      "pillar": "blind_dynamics",
+      "points": 10.0,
+      "score": 0.0,
+      "pct": 0.0,
+      "elapsed_s": 533.82,
+      "completion_tokens": 6636,
+      "finish_reason": "stop",
+      "empty": false,
+      "note": "mean=0.492, worst=0.412, lockins=0/8, per=[0.43, 0.46, 0.55, 0.5, 0.54, 0.47, 0.41, 0.57]"
+    },
+    "HC7_byzantine_n7_collusion_and_qc": {
+      "task_id": "HC7_byzantine_n7_collusion_and_qc",
+      "pillar": "adv_systems",
+      "points": 10.0,
+      "score": 9.1,
+      "pct": 91.0,
+      "elapsed_s": 228.22,
+      "completion_tokens": 8535,
+      "finish_reason": "stop",
+      "empty": false,
+      "note": "happy_path:PASS, double_leader_crash:PASS, byzantine_vc_flood_dos:PASS, asymmetric_partition_heal:PASS, packet_loss_reorder:PASS, colluding_equivocation_catchup:PARTIAL(4/5), forged_locked_view_attack:PASS"
+    },
+    "HC5_nonstationary_adversarial_pricing": {
+      "task_id": "HC5_nonstationary_adversarial_pricing",
+      "pillar": "adv_strategy",
+      "points": 10.0,
+      "score": 0.0,
+      "pct": 0.0,
+      "elapsed_s": 450.15,
+      "completion_tokens": 7458,
+      "finish_reason": "stop",
+      "empty": false,
+      "note": "mean_prof=584.5, worst2=341.5, per=[363, 946, 541, 462, 874, 320]"
+    }
+  }
+}
