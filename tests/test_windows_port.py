@@ -101,6 +101,7 @@ def test_windows_scripts_vram_tiers_and_pr1_startup_fixes():
     # PR #1 fixes
     assert '"--vision", $mmprojPath' in start_ps
     assert '"--mmproj"' not in start_ps
+    assert '"--dflash2"' not in start_ps
     assert "$cfgObj.vision" not in start_ps
     assert "$Process.HasExited" in start_ps
 
@@ -112,3 +113,21 @@ def test_windows_scripts_vram_tiers_and_pr1_startup_fixes():
     assert "Inkling-2-Mini-GSQ-RCO-Q2_K_XL.gguf" in install_ps
     assert "Resolve-InklingGguf" in start_ps
     assert "--kv-offload" in start_ps
+    assert 'if ($Engine -in @("strata", "qwen4_xswap")) { 16 } else { 8 }' in start_ps
+    assert 'APEX_ECO48_CASCADE = "1"' in start_ps
+    assert '"qwen4_xswap"' in start_ps
+    assert 'strata-q4-lite.exe' in start_ps
+    assert '--lazy' in start_ps
+    assert '$vramGB -ge 15.5 -and $ramGB -ge 48' in start_ps
+
+
+def test_windows_ps1_scripts_are_powershell51_safe():
+    """Windows PowerShell 5.1 reads UTF-8 without BOM as Windows-1252, where byte 0x94
+    in em-dash (U+2014 = E2 80 94) becomes right-double-quote and causes syntax errors."""
+    ps1_files = sorted((ROOT / "windows").glob("*.ps1"))
+    assert ps1_files, "Expected PowerShell scripts in windows/"
+    for ps1 in ps1_files:
+        raw = ps1.read_bytes()
+        assert raw.startswith(b"\xef\xbb\xbf"), f"{ps1.name} must include UTF-8 BOM for PowerShell 5.1"
+        assert b"\xe2\x80\x94" not in raw, f"{ps1.name} must not contain UTF-8 em-dash (breaks PS 5.1 without BOM)"
+        assert b"\xe2\x80\x93" not in raw, f"{ps1.name} must not contain UTF-8 en-dash"

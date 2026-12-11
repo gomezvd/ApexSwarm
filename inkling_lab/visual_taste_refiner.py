@@ -24,9 +24,11 @@ import inspect
 import io
 import json
 import os
+from pathlib import Path
 import re
 import tempfile
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -35,7 +37,9 @@ from inkling_lab import visual_judge, web_playtester
 
 _BENIGN_AUDIO_RE = re.compile(
     r"AudioContext encountered an error from the audio device|WebAudio renderer|"
-    r"Failed to load resource: net::ERR_INTERNET_DISCONNECTED|ERR_INTERNET_DISCONNECTED",
+    r"Failed to load resource: net::ERR_INTERNET_DISCONNECTED|ERR_INTERNET_DISCONNECTED|"
+    r"ERR_BLOCKED_BY_CLIENT|blockedbyclient|fonts\.googleapis|fonts\.gstatic|"
+    r"favicon\.ico|deprecated with r150\+",
     re.IGNORECASE,
 )
 
@@ -51,26 +55,488 @@ _DARK_OPTICAL_RE = re.compile(
     r"\b(?:[oó]ptic[ao]|c[aá]ustic[ao]s?|dispersi[oó]n|prisma|refracci[oó]n|interferencia|astrolabio|astron[oó]mic[ao]|observatorio|efem[eé]rides|kepler|celestial)\b",
     re.IGNORECASE,
 )
+_PROMPT_3D_RE = re.compile(
+    r"(?:\bthree\.?js\b|\bwebgl2?\b|\borbit\s*controls?\b|\bescena\s+3d\b|\b3d\s+scene\b|\bdiorama\b|\borrery\b|\b3d\b)",
+    re.IGNORECASE,
+)
 
 _SPANISH_PROMPT_RE = re.compile(
-    r"\b(?:crea|dise[ñn]o|tipograf[ií]a|tiempo\s+real|controles|ret[ií]cula|buen\s+gusto|escultura|sintetizador|astrolabio|instalaci[oó]n|autocontenido|dominio\s+t[eé]cnico)\b",
+    r"\b(?:crea|dise[ñn]o|tipograf[ií]a|tiempo\s+real|controles|ret[ií]cula|buen\s+gusto|escultura|"
+    r"sintetizador|astrolabio|instalaci[oó]n|autocontenido|dominio\s+t[eé]cnico|"
+    r"escena|pagoda|gale[oó]n|planetario|isla|estanque|cascada|arrecife|iluminaci[oó]n|"
+    r"atardecer|tormenta|escritorio|engranajes|c[uú]pula|c[aá]usticos|modos?|santuario|puente|cerezos|lat[oó]n|cristal)\b",
     re.IGNORECASE,
 )
 _ENGLISH_UI_TOKENS_RE = re.compile(
     r"\b(?:Speed|Amplitude|Damping|Tracking|Gravity|Reset\s+Field|Two\s+Sources|Three\s+Sources|"
     r"Standing\s+Wave|Oscillator|Envelope|Keyboard|Randomize|Clear|Presets|Controls|Decay|"
-    r"Audio\s+reactive|Drag\s+to\s+disturb|Tap\s+to\s+compose|Click\s*/\s*Touch\s+to\s+play)\b"
+    r"Audio\s+reactive|Drag\s+to\s+disturb|Tap\s+to\s+compose|Click\s*/\s*Touch\s+to\s+play|"
+    r"Day|Sunset|Night|Storm|Lantern(?:\s+Night)?|Observatory|Studio|Exploded|Explode|"
+    r"Floating\s+Pagoda|Galleon|Time\s+Speed|Lighting|Weather|Reset\s+View|Auto\s*Rotate|Drag\s+to\s+orbit)\b"
 )
 _SPANISH_UI_TOKENS_RE = re.compile(
-    r"\b(?:Velocidad|Amplitud|Frecuencia|Controles|Reiniciar|Pausar|Reproducir|Limpiar|Semilla|"
-    r"Filtro|Teclado|Secuenciador|Escultura|Dispersi[oó]n|Edici[oó]n|Par[aá]metros|Arrastra|"
-    r"Mezclador|Osciloscopio|Espectro|Astrolabio|[ÓO]ptica|Herbario|Tipograf[ií]a|C[aá]usticas)\b",
+    r"\b(?:Velocidad|Amplitud|Frecuencia|Controles|Reiniciar|Pausar|Reanudar|Reproducir|Limpiar|Semilla|"
+    r"Filtro|Teclado|Secuenciador|Escultura|Dispersi[oó]n|Edici[oó]n|Par[aá]metros|Arrastra(?:r)?|"
+    r"Mezclador|Osciloscopio|Espectro|Astrolabio|[ÓO]ptica|Herbario|Tipograf[ií]a|C[aá]usticas|"
+    r"D[ií]a|Atardecer|Noche|Tormenta|Estudio|Observatorio|Despiece|Iluminaci[oó]n|Clima|C[aá]mara|"
+    r"Centrar|Restablecer|Santuario|Pagoda|Gale[oó]n|Planetario|Orrery|Orbitar|Vista|Modos?|Relojer[ií]a)\b",
     re.IGNORECASE,
 )
 _PROMPT_LEAK_RE = re.compile(
     r"(?:FRAME\s*0\s*LIVE|NO\s+PLACEHOLDERS|ZERO\s+PLACEHOLDERS|HIGH\s+APCA\s+CONTRAST|>=?\s*11\s*PX|ALL\s+CONTROLS\s*[≥>=]+\s*11)",
     re.IGNORECASE,
 )
+
+# Offline Three.js r160 (classic UMD) + r187 (ESM + addons) fallback asset cache
+_LOCAL_THREE_CACHE: dict[str, bytes] | None = None
+_THREE_CDN_PASSTHROUGH_RE = re.compile(
+    r"(?:three|orbitcontrols|roomenvironment|effectcomposer|renderpass|unrealbloompass|postprocessing|/examples/jsm?/|/addons/)",
+    re.IGNORECASE,
+)
+
+
+def is_3d_scene_artifact(html_code: str, prompt: str = "") -> bool:
+    """Return True when the artifact is a Three.js / WebGL 3D scene."""
+    if ao.is_3d_scene_html(html_code or ""):
+        return True
+    low = (html_code or "").lower()
+    if _PROMPT_3D_RE.search(prompt or "") and ("three" in low or "webgl" in low or "<canvas" in low) and "<script" in low:
+        return bool(
+            re.search(r"\b(?:webglrenderer|perspectivecamera|orbitcontrols|meshstandardmaterial|three\.scene)\b", low)
+        )
+    return False
+
+
+def _load_local_three_fallback_cache() -> dict[str, bytes]:
+    global _LOCAL_THREE_CACHE
+    if _LOCAL_THREE_CACHE is not None:
+        return _LOCAL_THREE_CACHE
+    cache: dict[str, bytes] = {}
+    here = Path(__file__).resolve()
+    roots = [
+        here.parents[1] / "assets" / "webgl",
+        here.parents[2] / "assets" / "webgl",
+    ]
+    r160_bytes = web_playtester._get_local_three_js_bytes()
+    if r160_bytes:
+        cache["__r160_classic__"] = r160_bytes
+    for root in roots:
+        if "__r160_classic__" not in cache:
+            p160 = root / "three-r160" / "three.min.js"
+            if p160.is_file():
+                try:
+                    cache["__r160_classic__"] = p160.read_bytes()
+                except OSError:
+                    pass
+        r187_dir = root / "three-r187"
+        if r187_dir.is_dir():
+            mapping = {
+                "three.module.min.js": r187_dir / "three.module.min.js",
+                "three.module.js": r187_dir / "three.module.min.js",
+                "three.core.min.js": r187_dir / "three.core.min.js",
+                "three.core.js": r187_dir / "three.core.min.js",
+                "three.webgpu.min.js": r187_dir / "three.webgpu.min.js",
+                "three.webgpu.js": r187_dir / "three.webgpu.min.js",
+                "three.tsl.min.js": r187_dir / "three.tsl.min.js",
+                "three.tsl.js": r187_dir / "three.tsl.min.js",
+                "orbitcontrols.js": r187_dir / "addons" / "controls" / "OrbitControls.js",
+                "roomenvironment.js": r187_dir / "addons" / "environments" / "RoomEnvironment.js",
+            }
+            for k, fp in mapping.items():
+                if k not in cache and fp.is_file():
+                    try:
+                        cache[k] = fp.read_bytes()
+                    except OSError:
+                        pass
+            if "three.module.min.js" in cache:
+                break
+    _LOCAL_THREE_CACHE = cache
+    return cache
+
+
+def _resolve_local_three_asset(url: str) -> tuple[bytes, str] | None:
+    """Resolve classic r160 UMD and r187 ESM Three.js assets from disk (0ms offline)."""
+    try:
+        from inkling_lab import studio_browser_lab  # noqa: PLC0415
+
+        shared_fn = getattr(studio_browser_lab, "resolve_local_three_asset", None)
+        if callable(shared_fn):
+            res = shared_fn(url)
+            if res is not None:
+                return res
+    except Exception:
+        pass
+
+    try:
+        path_l = (urllib.parse.urlsplit(url or "").path or "").lower()
+    except Exception:
+        path_l = (url or "").split("?", 1)[0].lower()
+    if not path_l:
+        return None
+    fname = path_l.rsplit("/", 1)[-1]
+    is_three_url = (
+        "three" in path_l
+        or "/addons/" in path_l
+        or "/jsm/" in path_l
+        or fname in ("orbitcontrols.js", "roomenvironment.js")
+    )
+    if not is_three_url:
+        return None
+
+    cache = _load_local_three_fallback_cache()
+    # Classic non-module UMD three.min.js / three.js
+    if fname in ("three.min.js", "three.js") and not any(
+        seg in path_l for seg in ("/examples/", "/addons/", "/jsm/")
+    ):
+        if "__r160_classic__" in cache:
+            return cache["__r160_classic__"], "application/javascript; charset=utf-8"
+
+    # Never feed ESM r187 modules into classic non-module /examples/js/ script tags
+    if "/examples/js/" in path_l and "/jsm/" not in path_l:
+        return None
+
+    if fname in cache:
+        return cache[fname], "application/javascript; charset=utf-8"
+    if (
+        "three.module.min.js" in cache
+        and "three" in path_l
+        and (
+            path_l.endswith("/+esm")
+            or fname == "+esm"
+            or re.search(r"/three(?:@[^/]+)?/?$", path_l)
+        )
+    ):
+        return cache["three.module.min.js"], "application/javascript; charset=utf-8"
+    return None
+
+
+def _inject_three_capture_hook(html: str) -> str:
+    """Non-invasively capture (renderer, scene, camera) in window.__APEX_3D__ if not already exposed."""
+    if "__APEX_3D__" in (html or ""):
+        return html
+    comp_re = re.compile(r"\bnew\s+((?:THREE\.)?EffectComposer)\s*\(\s*([A-Za-z_$][\w$.]*)")
+    out = comp_re.sub(
+        r"new \1(((__r)=>{if(__r&&__r.isWebGLRenderer)window.__APEX_3D_R__=__r;return __r;})(\2)",
+        html,
+    )
+    rp_re = re.compile(
+        r"\bnew\s+((?:THREE\.)?RenderPass)\s*\(\s*([A-Za-z_$][\w$.]*)\s*,\s*([A-Za-z_$][\w$.]*)"
+    )
+    out = rp_re.sub(
+        r"new \1(((__s,__c)=>{if(__s&&__s.isScene&&__c&&__c.isCamera&&!window.__APEX_3D__)"
+        r"{window.__APEX_3D__={renderer:window.__APEX_3D_R__||null,scene:__s,camera:__c};}return __s;})(\2,\3),\3",
+        out,
+    )
+    render_re = re.compile(
+        r"(?<!function\s)(?<!\.)\b([A-Za-z_$][\w$.]*)\.render\s*\(\s*([A-Za-z_$][\w$.]*)\s*,\s*([A-Za-z_$][\w$.]*)\s*\)"
+    )
+
+    def _repl(m: re.Match[str]) -> str:
+        r_expr, s_expr, c_expr = m.group(1), m.group(2), m.group(3)
+        if r_expr.endswith("prototype") or r_expr in ("ReactDOM", "DOM", "Math"):
+            return m.group(0)
+        return (
+            f"(((__r,__s,__c)=>{{if(__r&&__r.isWebGLRenderer&&__s&&__s.isScene&&__c&&__c.isCamera&&!window.__APEX_3D__)"
+            f"{{window.__APEX_3D__={{renderer:__r,scene:__s,camera:__c}};}}return __r.render(__s,__c);}})"
+            f"({r_expr},{s_expr},{c_expr}))"
+        )
+
+    return render_re.sub(_repl, out)
+
+
+_WEBGL_INIT_HOOK_JS = r"""
+(() => {
+  window.__APEX_GL_STATS__ = {
+    frame_draws: 0, frame_tris: 0,
+    last_frame_draws: 0, last_frame_tris: 0, max_frame_tris: 0,
+    webgl_contexts: 0, webgl2: false,
+  };
+  function triCount(mode, count) {
+    if (!count || count <= 0) return 0;
+    if (mode === 4) return Math.floor(count / 3);
+    if (mode === 5 || mode === 6) return Math.max(0, count - 2);
+    return 0;
+  }
+  function patchProto(proto, isGL2) {
+    if (!proto || proto.__apexVtrPatched) return;
+    proto.__apexVtrPatched = true;
+    const origDE = proto.drawElements;
+    if (origDE) {
+      proto.drawElements = function(mode, count, type, offset) {
+        const s = window.__APEX_GL_STATS__;
+        s.frame_draws++; s.frame_tris += triCount(mode, count);
+        return origDE.call(this, mode, count, type, offset);
+      };
+    }
+    const origDA = proto.drawArrays;
+    if (origDA) {
+      proto.drawArrays = function(mode, first, count) {
+        const s = window.__APEX_GL_STATS__;
+        s.frame_draws++; s.frame_tris += triCount(mode, count);
+        return origDA.call(this, mode, first, count);
+      };
+    }
+    if (isGL2) {
+      const origDEI = proto.drawElementsInstanced;
+      if (origDEI) {
+        proto.drawElementsInstanced = function(mode, count, type, offset, primcount) {
+          const s = window.__APEX_GL_STATS__;
+          s.frame_draws++; s.frame_tris += triCount(mode, count) * Math.max(1, primcount || 1);
+          return origDEI.call(this, mode, count, type, offset, primcount);
+        };
+      }
+      const origDAI = proto.drawArraysInstanced;
+      if (origDAI) {
+        proto.drawArraysInstanced = function(mode, first, count, primcount) {
+          const s = window.__APEX_GL_STATS__;
+          s.frame_draws++; s.frame_tris += triCount(mode, count) * Math.max(1, primcount || 1);
+          return origDAI.call(this, mode, first, count, primcount);
+        };
+      }
+    }
+  }
+  if (typeof WebGLRenderingContext !== "undefined") patchProto(WebGLRenderingContext.prototype, false);
+  if (typeof WebGL2RenderingContext !== "undefined") patchProto(WebGL2RenderingContext.prototype, true);
+  const origGetCtx = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+    const ctx = origGetCtx.call(this, type, attrs);
+    if (ctx && typeof type === "string" && type.toLowerCase().includes("webgl")) {
+      window.__APEX_GL_STATS__.webgl_contexts++;
+      if (type.toLowerCase().includes("webgl2")) window.__APEX_GL_STATS__.webgl2 = true;
+    }
+    return ctx;
+  };
+  function tick() {
+    const s = window.__APEX_GL_STATS__;
+    if (s.frame_draws > 0) {
+      s.last_frame_draws = s.frame_draws;
+      s.last_frame_tris = s.frame_tris;
+      if (s.frame_tris > s.max_frame_tris) s.max_frame_tris = s.frame_tris;
+      s.frame_draws = 0; s.frame_tris = 0;
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+})();
+"""
+
+SCENE_3D_PROBE_JS = r"""
+() => {
+  const vw = Math.max(1, window.innerWidth);
+  const vh = Math.max(1, window.innerHeight);
+  const glStats = window.__APEX_GL_STATS__ || {};
+  const ctx = window.__APEX_3D__;
+  const out = {
+    hook_captured: false,
+    webgl_contexts: glStats.webgl_contexts || 0,
+    webgl2: !!glStats.webgl2,
+    webgl_mesh_count: 0,
+    instanced_mesh_count: 0,
+    instanced_total_instances: 0,
+    webgl_triangle_count: glStats.max_frame_tris || glStats.last_frame_tris || 0,
+    webgl_texture_count: 0,
+    webgl_light_count: 0,
+    has_ibl: false,
+    has_shadows: false,
+    tone_mapping: -1,
+    hero_clipped: null,
+    hero_fill_ratio: null,
+    ndc_bounds: null,
+    hud_coverage_ratio: 0.0,
+  };
+
+  // Measure visible HUD coverage ratio using a 72x45 union grid (ignores <canvas> and transparent full-screen wrappers)
+  const GW = 72, GH = 45;
+  const grid = new Uint8Array(GW * GH);
+  function parseAlpha(str) {
+    if (!str || str === "transparent") return 0;
+    const m = str.match(/rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+(?:\s*,\s*([\d.]+))?\s*\)/i);
+    if (!m) return 0;
+    return m[1] === undefined ? 1 : Number(m[1]);
+  }
+  function markRect(r) {
+    const x0 = Math.max(0, Math.min(GW, Math.floor((r.left / vw) * GW)));
+    const x1 = Math.max(0, Math.min(GW, Math.ceil((r.right / vw) * GW)));
+    const y0 = Math.max(0, Math.min(GH, Math.floor((r.top / vh) * GH)));
+    const y1 = Math.max(0, Math.min(GH, Math.ceil((r.bottom / vh) * GH)));
+    for (let y = y0; y < y1; y++) {
+      const row = y * GW;
+      for (let x = x0; x < x1; x++) grid[row + x] = 1;
+    }
+  }
+  for (const el of document.querySelectorAll("body *")) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === "canvas" || tag === "script" || tag === "style" || tag === "svg") continue;
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.08) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) continue;
+    const areaRatio = (r.width * r.height) / (vw * vh);
+    const bgA = parseAlpha(cs.backgroundColor);
+    const hasBg = bgA >= 0.06 || (cs.backgroundImage && cs.backgroundImage !== "none");
+    const hasBlur = (cs.backdropFilter && cs.backdropFilter !== "none") || (cs.webkitBackdropFilter && cs.webkitBackdropFilter !== "none");
+    // Skip transparent full-viewport host/overlay wrappers
+    if (areaRatio > 0.72 && !hasBg && !hasBlur) continue;
+    // Skip opaque host wrapper whose only purpose is holding the fullscreen canvas
+    if (areaRatio > 0.72 && el.querySelector("canvas")) continue;
+    const isInteractiveOrLeaf = (tag === "button" || tag === "input" || tag === "select" || tag === "h1" || tag === "h2" || tag === "p" || tag === "label");
+    if (hasBg || hasBlur || isInteractiveOrLeaf) {
+      markRect(r);
+    }
+  }
+  let occ = 0;
+  for (let i = 0; i < grid.length; i++) occ += grid[i];
+  out.hud_coverage_ratio = Number((occ / (GW * GH)).toFixed(4));
+
+  if (!ctx || !ctx.scene || !ctx.camera) {
+    return out;
+  }
+  out.hook_captured = true;
+  const { scene, camera, renderer, heroGroup } = ctx;
+  try { scene.updateMatrixWorld(true); } catch (_e) {}
+  try { camera.updateMatrixWorld(true); } catch (_e) {}
+
+  let rendererTris = 0;
+  if (renderer) {
+    try {
+      out.has_shadows = !!(renderer.shadowMap && renderer.shadowMap.enabled);
+      out.tone_mapping = typeof renderer.toneMapping === "number" ? renderer.toneMapping : -1;
+      if (renderer.info) {
+        rendererTris = Number(renderer.info.render?.triangles || 0);
+        out.webgl_texture_count = Number(renderer.info.memory?.textures || 0);
+      }
+    } catch (_e) {}
+  }
+  out.has_ibl = !!scene.environment;
+
+  const texSet = new Set();
+  const heroMeshes = [];
+  const allMeshes = [];
+  let sceneTris = 0;
+  const texKeys = [
+    "map", "normalMap", "bumpMap", "roughnessMap", "metalnessMap",
+    "alphaMap", "aoMap", "emissiveMap", "envMap", "displacementMap",
+    "clearcoatMap", "transmissionMap",
+  ];
+  function collectTex(mat) {
+    if (!mat) return;
+    const mats = Array.isArray(mat) ? mat : [mat];
+    for (const m of mats) {
+      if (!m) continue;
+      for (const k of texKeys) {
+        if (m[k] && m[k].isTexture) texSet.add(m[k].uuid || m[k]);
+      }
+      if (m.uniforms && typeof m.uniforms === "object") {
+        for (const u of Object.values(m.uniforms)) {
+          if (u && u.value && u.value.isTexture) texSet.add(u.value.uuid || u.value);
+        }
+      }
+    }
+  }
+
+  scene.traverse((obj) => {
+    if (!obj || !obj.visible) return;
+    if (obj.isLight) { out.webgl_light_count++; return; }
+    if (obj.isPoints) { collectTex(obj.material); return; }
+    if (!obj.isMesh || !obj.geometry) return;
+    out.webgl_mesh_count++;
+    const geo = obj.geometry;
+    collectTex(obj.material);
+
+    let tris = 0;
+    try {
+      if (geo.index) tris = Math.floor(geo.index.count / 3);
+      else if (geo.attributes && geo.attributes.position) tris = Math.floor(geo.attributes.position.count / 3);
+      if (obj.isInstancedMesh) {
+        out.instanced_mesh_count++;
+        const cnt = Math.max(0, Number(obj.count || 0));
+        out.instanced_total_instances += cnt;
+        tris *= Math.max(1, cnt);
+      }
+    } catch (_e) {}
+    sceneTris += tris;
+
+    try {
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      if (geo.boundingBox) {
+        const wb = geo.boundingBox.clone().applyMatrix4(obj.matrixWorld);
+        const sx = wb.max.x - wb.min.x, sy = wb.max.y - wb.min.y, sz = wb.max.z - wb.min.z;
+        const maxDim = Math.max(sx, sy, sz);
+        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        const isBackSide = !!(mat && mat.side === 1);
+        const info = { wb, maxDim };
+        allMeshes.push(info);
+        const isSky = isBackSide && maxDim > 35;
+        const isHugePlane = maxDim > 60 && sy < 3.5;
+        const isHugeSphere = maxDim > 85;
+        if (!isSky && !isHugePlane && !isHugeSphere && maxDim > 0.02) {
+          heroMeshes.push(info);
+        }
+      }
+    } catch (_e) {}
+  });
+
+  out.webgl_texture_count = Math.max(out.webgl_texture_count, texSet.size);
+  out.webgl_triangle_count = Math.max(sceneTris, rendererTris, out.webgl_triangle_count);
+
+  let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
+  const targetMeshes = [];
+  if (heroGroup && typeof heroGroup.traverse === "function") {
+    heroGroup.traverse((o) => {
+      if (!o || !o.isMesh || !o.visible || !o.geometry) return;
+      try {
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        if (!o.geometry.boundingBox) return;
+        const wb = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld);
+        const maxDim = Math.max(wb.max.x - wb.min.x, wb.max.y - wb.min.y, wb.max.z - wb.min.z);
+        if (maxDim < 80 && maxDim > 0.01) targetMeshes.push({ wb });
+      } catch (_e) {}
+    });
+  }
+  const sourceList = targetMeshes.length >= 2 ? targetMeshes : (heroMeshes.length >= 1 ? heroMeshes : allMeshes);
+  for (const h of sourceList) {
+    if (!h.wb || !isFinite(h.wb.min.x) || !isFinite(h.wb.max.x)) continue;
+    minX = Math.min(minX, h.wb.min.x); minY = Math.min(minY, h.wb.min.y); minZ = Math.min(minZ, h.wb.min.z);
+    maxX = Math.max(maxX, h.wb.max.x); maxY = Math.max(maxY, h.wb.max.y); maxZ = Math.max(maxZ, h.wb.max.z);
+  }
+  if (isFinite(minX) && camera.projectionMatrix) {
+    try {
+      const mvp = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse);
+      const e = mvp.elements;
+      let ndcMinX = 9, ndcMaxX = -9, ndcMinY = 9, ndcMaxY = -9;
+      let anyInFront = false;
+      const xs = [minX, (minX + maxX) * 0.5, maxX];
+      const ys = [minY, (minY + maxY) * 0.5, maxY];
+      const zs = [minZ, (minZ + maxZ) * 0.5, maxZ];
+      for (const vx of xs) for (const vy of ys) for (const vz of zs) {
+        const w = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
+        if (w > 1e-4) {
+          anyInFront = true;
+          const nx = (e[0] * vx + e[4] * vy + e[8] * vz + e[12]) / w;
+          const ny = (e[1] * vx + e[5] * vy + e[9] * vz + e[13]) / w;
+          if (nx < ndcMinX) ndcMinX = nx; if (nx > ndcMaxX) ndcMaxX = nx;
+          if (ny < ndcMinY) ndcMinY = ny; if (ny > ndcMaxY) ndcMaxY = ny;
+        }
+      }
+      if (anyInFront) {
+        const clamp = (v) => Math.max(-1, Math.min(1, v));
+        const fillW = Math.max(0, (clamp(ndcMaxX) - clamp(ndcMinX)) * 0.5);
+        const fillH = Math.max(0, (clamp(ndcMaxY) - clamp(ndcMinY)) * 0.5);
+        out.hero_fill_ratio = Number((fillW * fillH).toFixed(4));
+        const maxAbsX = Math.max(Math.abs(ndcMinX), Math.abs(ndcMaxX));
+        out.hero_clipped = (ndcMaxY > 0.94 || ndcMinY < -0.96 || maxAbsX > 0.96);
+        out.ndc_bounds = {
+          minX: Number(ndcMinX.toFixed(3)),
+          maxX: Number(ndcMaxX.toFixed(3)),
+          minY: Number(ndcMinY.toFixed(3)),
+          maxY: Number(ndcMaxY.toFixed(3)),
+        };
+      }
+    } catch (_e) {}
+  }
+  return out;
+}
+"""
 
 DOM_TASTE_PROBE_JS = r"""
 () => {
@@ -330,9 +796,33 @@ class VisualTasteAudit:
     taste_defects: list[str] = field(default_factory=list)
     screenshot_jpeg_b64: str = ""
     elapsed_ms: float = 0.0
+    is_3d_scene: bool = False
+    scene_3d_telemetry: dict[str, Any] = field(default_factory=dict)
+    contact_sheet_jpeg_b64: str = ""
 
     @property
     def is_ship_ready(self) -> bool:
+        if self.is_3d_scene:
+            vgr_ok = (self.vgr_pass_count is None) or (self.vgr_pass_count >= 8)
+            art_ok = (self.art_direction_score is None) or (self.art_direction_score >= 87.0)
+            tel = self.scene_3d_telemetry or {}
+            if tel.get("hook_captured"):
+                if not tel.get("has_ibl", False):
+                    return False
+                if tel.get("hero_clipped", False):
+                    return False
+            return bool(
+                self.ok
+                and self.js_error_count == 0
+                and not self.is_blank
+                and not self.canvas_is_dead
+                and not self.hard_defects
+                and not self.language_mismatch
+                and not self.prompt_leak
+                and vgr_ok
+                and art_ok
+                and self.craft_index_100 >= 87.5
+            )
         tiny_ratio = (self.tiny_text_count / max(1, self.text_nodes)) if self.text_nodes else 0.0
         sparse_canvas = self.stage_area_ratio >= 0.35 and self.canvas_content_ratio < 0.045
         vgr_ok = (self.vgr_pass_count is None) or (self.vgr_pass_count >= 7)
@@ -360,7 +850,7 @@ class VisualTasteAudit:
         """Strict lexicographic ranking key for monotonic ratchet (fuses runtime, DOM, Craft, VGR & Art Direction)."""
         vgr_pts = float(self.vgr_pass_count) if self.vgr_pass_count is not None else 6.0
         art_pts = float(self.art_direction_score) * 0.6 if self.art_direction_score is not None else 0.0
-        vrm_pts = float(self.visual_reward_100) * 0.35 if self.visual_reward_100 is not None else 0.0
+        vrm_pts = float(self.visual_reward_100) * 0.35 if (self.visual_reward_100 is not None and not self.is_3d_scene) else 0.0
         sev_pen = min(6, len(self.hard_defects))
         return (
             1 if (self.ok and not self.is_blank) else 0,
@@ -483,7 +973,12 @@ def _prompt_aesthetic_mismatch(prompt: str, body_luma: float) -> list[str]:
     return issues
 
 
-def _detect_language_and_leak(prompt: str, visible_text_blob: str) -> tuple[bool, bool, list[str]]:
+def _detect_language_and_leak(
+    prompt: str,
+    visible_text_blob: str,
+    *,
+    is_3d: bool = False,
+) -> tuple[bool, bool, list[str]]:
     hard: list[str] = []
     lang_mismatch = False
     prompt_leak = False
@@ -496,7 +991,7 @@ def _detect_language_and_leak(prompt: str, visible_text_blob: str) -> tuple[bool
     if _SPANISH_PROMPT_RE.search(prompt or ""):
         en_hits = len(_ENGLISH_UI_TOKENS_RE.findall(visible_text_blob or ""))
         es_hits = len(_SPANISH_UI_TOKENS_RE.findall(visible_text_blob or ""))
-        if en_hits >= 3 and en_hits > es_hits * 1.5:
+        if (is_3d and en_hits >= 2 and en_hits > es_hits) or (en_hits >= 3 and en_hits > es_hits * 1.5):
             lang_mismatch = True
             hard.append(
                 f"LANGUAGE MISMATCH: User prompt is in Spanish, but visible UI controls/labels are in English "
@@ -513,13 +1008,28 @@ async def audit_rendered_html(
     height: int = 900,
     timeout_sec: float = 12.0,
 ) -> VisualTasteAudit:
-    """Render HTML in real 1440x900 headless Chromium and run complete DOM + Canvas + Aesthetic Oracle audit."""
+    """Render HTML in real 1440x900 headless Chromium and run complete DOM + Canvas/3D + Aesthetic Oracle audit."""
     t0 = time.perf_counter()
     if not html_code or not html_code.strip():
         return VisualTasteAudit(ok=False, is_blank=True, hard_defects=["Empty HTML artifact"])
 
+    is_3d = is_3d_scene_artifact(html_code, prompt)
+
     async_pw = web_playtester._load_async_playwright()
     if async_pw is None:
+        if is_3d:
+            ao_res = ao.evaluate_3d_scene_aesthetics(html_code, prompt=prompt)
+            craft_3d = float(ao_res.details.get("craft_3d_100", ao_res.overall_score * 10.0))
+            return VisualTasteAudit(
+                ok=True,
+                is_3d_scene=True,
+                vgr_total=10,
+                ao_score=round(float(ao_res.overall_score), 3),
+                craft_index_100=round(craft_3d, 2),
+                hard_defects=list(ao_res.details.get("hard_defects") or []),
+                taste_defects=list(ao_res.details.get("elevation_hints") or []),
+                elapsed_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+            )
         ao_res = ao.evaluate_visual_code_aesthetics(html_code)
         return VisualTasteAudit(
             ok=True,
@@ -529,11 +1039,14 @@ async def audit_rendered_html(
         )
 
     doc = visual_judge._prepare_html_document(html_code, "web_app")
+    served_doc = _inject_three_capture_hook(doc) if is_3d else doc
     page_errors: list[str] = []
     console_errors: list[str] = []
     dom_probe: dict[str, Any] = {}
+    scene_3d_probe: dict[str, Any] = {}
     fps_est = 0
     png_init_bytes = b""
+    png_orbit_bytes = b""
     png_inter_bytes = b""
     jpeg_b64 = ""
 
@@ -550,6 +1063,8 @@ async def audit_rendered_html(
             device_scale_factor=1,
         )
         page = await context.new_page()
+        if is_3d:
+            await page.add_init_script(_WEBGL_INIT_HOOK_JS)
         page.on("pageerror", lambda err: page_errors.append(str(err)[:220]))
         page.on(
             "console",
@@ -557,27 +1072,74 @@ async def audit_rendered_html(
         )
         page.on("dialog", lambda d: asyncio.create_task(d.dismiss()))
 
-        local_three = web_playtester._get_local_three_js_bytes()
-
         async def _route_handler(route: Any) -> None:
             url = str(getattr(route.request, "url", "") or "")
             if url.startswith("http://apex.local/"):
-                await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=doc)
+                await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=served_doc)
                 return
-            if local_three and web_playtester._is_classic_three_bundle_url(url):
-                await route.fulfill(status=200, content_type="application/javascript", body=local_three)
+            local_asset = _resolve_local_three_asset(url)
+            if local_asset is not None:
+                js_bytes, ctype = local_asset
+                await route.fulfill(
+                    status=200,
+                    content_type=ctype,
+                    headers={"Access-Control-Allow-Origin": "*"},
+                    body=js_bytes,
+                )
                 return
+            low_u = url.lower()
+            path_no_q = low_u.split("?", 1)[0]
+            res_type = str(getattr(route.request, "resource_type", "") or "").lower()
+            if (
+                res_type in ("stylesheet", "font")
+                or "fonts.googleapis.com" in low_u
+                or "fonts.gstatic.com" in low_u
+                or path_no_q.endswith((".css", ".woff2", ".woff", ".ttf", ".otf"))
+            ):
+                ct_stub = (
+                    "text/css; charset=utf-8"
+                    if (res_type == "stylesheet" or "googleapis" in low_u or path_no_q.endswith(".css"))
+                    else "font/woff2"
+                )
+                await route.fulfill(
+                    status=200,
+                    content_type=ct_stub,
+                    headers={"Access-Control-Allow-Origin": "*"},
+                    body=b"",
+                )
+                return
+            if is_3d and _THREE_CDN_PASSTHROUGH_RE.search(url):
+                try:
+                    await route.continue_()
+                    return
+                except Exception:
+                    pass
             await route.abort("internetdisconnected")
 
         await page.route(re.compile(r"^https?://"), _route_handler)
-        await page.goto("http://apex.local/index.html", wait_until="domcontentloaded", timeout=int(timeout_sec * 600))
-        await page.wait_for_timeout(850)
+        nav_timeout = int(max(timeout_sec, 14.0 if is_3d else timeout_sec) * 650)
+        await page.goto("http://apex.local/index.html", wait_until="domcontentloaded", timeout=nav_timeout)
+        if is_3d:
+            await page.wait_for_timeout(1350)
+            try:
+                await page.evaluate(
+                    "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+                )
+            except Exception:
+                pass
+        else:
+            await page.wait_for_timeout(850)
 
-        png_init_bytes = await page.screenshot(type="png", full_page=False, timeout=4000)
-        jpeg_bytes = await page.screenshot(type="jpeg", quality=80, full_page=False, timeout=3000)
+        png_init_bytes = await page.screenshot(type="png", full_page=False, timeout=5000)
+        jpeg_bytes = await page.screenshot(type="jpeg", quality=80, full_page=False, timeout=3500)
         jpeg_b64 = base64.b64encode(jpeg_bytes).decode("ascii")
 
         dom_probe = await page.evaluate(DOM_TASTE_PROBE_JS)
+        if is_3d:
+            try:
+                scene_3d_probe = await page.evaluate(SCENE_3D_PROBE_JS)
+            except Exception:
+                scene_3d_probe = {}
         try:
             fps_est = int(
                 await page.evaluate(
@@ -598,22 +1160,28 @@ async def audit_rendered_html(
         try:
             await page.mouse.move(width * 0.45, height * 0.45)
             await page.mouse.down()
-            await page.mouse.move(width * 0.60, height * 0.55, steps=6)
+            await page.mouse.move(width * 0.62, height * 0.54, steps=6)
             await page.mouse.up()
-            await page.mouse.click(width * 0.50, height * 0.50)
+            if is_3d:
+                await page.wait_for_timeout(280)
+                png_orbit_bytes = await page.screenshot(type="png", full_page=False, timeout=3000)
+            else:
+                await page.mouse.click(width * 0.50, height * 0.50)
             btns = page.locator("button:visible")
             cnt = await btns.count()
             if cnt >= 2:
-                await btns.nth(1).click(timeout=800)
+                await btns.nth(1).click(timeout=900)
             elif cnt == 1:
-                await btns.nth(0).click(timeout=800)
-            await page.wait_for_timeout(450)
-            png_inter_bytes = await page.screenshot(type="png", full_page=False, timeout=3000)
+                await btns.nth(0).click(timeout=900)
+            await page.wait_for_timeout(500 if is_3d else 450)
+            png_inter_bytes = await page.screenshot(type="png", full_page=False, timeout=3500)
         except Exception:
-            png_inter_bytes = b""
+            png_inter_bytes = png_orbit_bytes or b""
     except Exception as exc:
         return VisualTasteAudit(
             ok=False,
+            is_3d_scene=is_3d,
+            vgr_total=10 if is_3d else 8,
             is_blank=True,
             hard_defects=[f"Playwright render failed: {str(exc)[:140]}"],
             elapsed_ms=round((time.perf_counter() - t0) * 1000.0, 1),
@@ -646,16 +1214,181 @@ async def audit_rendered_html(
     color_std = float(arr0.std())
     is_blank = color_std < 3.5
 
+    orbit_delta = 0.0
+    preset_delta = 0.0
     delta_interact = 0.0
+    if png_orbit_bytes:
+        im_orb = Image.open(io.BytesIO(png_orbit_bytes)).convert("RGB").resize(im0.size)
+        arr_orb = np.asarray(im_orb, dtype=np.float32)
+        orbit_delta = float(np.abs(arr0 - arr_orb).mean() / 255.0)
     if png_inter_bytes:
         im1 = Image.open(io.BytesIO(png_inter_bytes)).convert("RGB").resize(im0.size)
         arr1 = np.asarray(im1, dtype=np.float32)
         delta_interact = float(np.abs(arr0 - arr1).mean() / 255.0)
+        if png_orbit_bytes:
+            preset_delta = float(np.abs(arr_orb - arr1).mean() / 255.0)
+        else:
+            preset_delta = delta_interact
 
     canvas_is_dead, canvas_rgb_std, canvas_content_ratio, canvas_luma_span, dead_canvas_ids = _analyze_canvas_crops(
         png_init_bytes, dom_probe.get("canvas_rects") or []
     )
+    # For moody/dark 3D scenes (e.g. Orrery) that genuinely rendered WebGL meshes & edge structure,
+    # distinguish crushed-dark lighting (handled by CRUSHED_DARKS in 3D Oracle) from a truly dead/blank canvas.
+    if is_3d and canvas_is_dead and not is_blank and canvas_rgb_std >= 4.0 and canvas_content_ratio >= 0.008:
+        if scene_3d_probe.get("webgl_mesh_count", 0) > 0 or scene_3d_probe.get("webgl_triangle_count", 0) > 0:
+            canvas_is_dead = False
+            dead_canvas_ids = []
+
     apca_fails, mean_dom_lc, apca_examples = _compute_dom_apca_stats(dom_probe.get("contrast_samples") or [])
+
+    ov_x = int(dom_probe.get("overflow_x") or 0)
+    ov_y = int(dom_probe.get("overflow_y") or 0)
+    n_ov = int(dom_probe.get("text_overlap_count") or 0)
+    n_cov = int(dom_probe.get("control_overlap_count") or 0)
+    n_occ = int(dom_probe.get("occluded_text_count") or 0)
+    n_clip = int(dom_probe.get("clipped_controls") or 0)
+    tiny_t = int(dom_probe.get("tiny_text_count") or 0)
+    text_nodes = int(dom_probe.get("text_nodes") or 0)
+    empty_dates = int(dom_probe.get("empty_date_inputs") or 0)
+    body_luma = float(dom_probe.get("body_luma") or 128.0)
+    stage_cov = float(dom_probe.get("stage_area_ratio") or 0.0)
+    vis_blob = str(dom_probe.get("visible_text_blob") or "")
+
+    lang_mismatch, prompt_leak, lang_hard = _detect_language_and_leak(prompt, vis_blob, is_3d=is_3d)
+
+    low_html = html_code.lower()
+    unstyled_sliders = ('type="range"' in low_html or "type='range'" in low_html) and (
+        "-webkit-slider-thumb" not in low_html and "slider-thumb" not in low_html
+    )
+
+    # -----------------------------------------------------------------------
+    # Native 3D Artistic Oracle Path (replaces broken 2D DOM/bodyLuma rubric!)
+    # -----------------------------------------------------------------------
+    if is_3d:
+        scene_telemetry: dict[str, Any] = dict(scene_3d_probe)
+        scene_telemetry.update(
+            {
+                "js_errors": n_js_err,
+                "console_errors": len(real_console_errs),
+                "canvas_dead": canvas_is_dead or is_blank,
+                "canvas_rgb_std": canvas_rgb_std,
+                "fps": fps_est,
+                "orbit_delta": round(orbit_delta, 5),
+                "preset_delta": round(preset_delta, 5),
+                "preset_visual_delta": round(preset_delta, 5),
+                "dom_overlaps": n_ov + n_occ + n_cov,
+                "dom_mean_apca_lc": mean_dom_lc,
+                "dom_apca_failures": apca_fails,
+                "visible_text_blob": vis_blob,
+                "spanish_ok": not lang_mismatch,
+            }
+        )
+        ao_res = ao.evaluate_3d_scene_aesthetics(
+            html_code,
+            scene_telemetry=scene_telemetry,
+            screenshot_bytes=png_init_bytes,
+            prompt=prompt,
+        )
+        ao_score = float(ao_res.overall_score)
+        craft_3d = float(ao_res.details.get("craft_3d_100", ao_score * 10.0))
+        empirical_3d_score = None
+        try:
+            oracle_3d = ao.PersonalTasteOracle.from_public_prior("3d_museum_craft")
+            if ao_res.feature_vector:
+                empirical_3d_score = round(float(oracle_3d.score(ao_res.feature_vector)), 3)
+        except Exception:
+            empirical_3d_score = None
+
+        hard_defects_3d: list[str] = list(ao_res.details.get("hard_defects") or [])
+        taste_defects_3d: list[str] = list(ao_res.details.get("elevation_hints") or [])
+
+        if n_js_err > 0 and not any("JS_RUNTIME_ERROR" in d for d in hard_defects_3d):
+            hard_defects_3d.append(
+                f"JS runtime/console errors ({n_js_err}): {'; '.join((real_page_errs + real_console_errs)[:3])}"
+            )
+        if is_blank and not any("DEAD_WEBGL_CANVAS" in d for d in hard_defects_3d):
+            hard_defects_3d.append(f"DEAD_WEBGL_CANVAS: Entire viewport is visually blank (color_std={color_std:.1f}).")
+        if n_ov > 0:
+            hard_defects_3d.append(f"HUD text collisions ({n_ov}): {', '.join((dom_probe.get('overlap_details') or [])[:3])}")
+        if n_occ > 0:
+            hard_defects_3d.append(f"Occluded HUD text ({n_occ}): {', '.join((dom_probe.get('occluded_details') or [])[:3])}")
+        if n_cov > 0:
+            hard_defects_3d.append(f"Controls colliding with labels ({n_cov}): {', '.join((dom_probe.get('control_overlap_details') or [])[:3])}")
+        if n_clip > 0:
+            hard_defects_3d.append(f"Clipped/off-screen HUD controls ({n_clip}): {', '.join((dom_probe.get('clipped_details') or [])[:3])}")
+        if ov_x > 6:
+            hard_defects_3d.append(f"Horizontal overflow at 1440x900: +{ov_x}px.")
+        for lh in lang_hard:
+            if not any("LANGUAGE_MISMATCH" in d for d in hard_defects_3d) or "PROMPT LEAK" in lh:
+                hard_defects_3d.append(lh)
+        if unstyled_sliders:
+            taste_defects_3d.append(
+                "Unstyled default browser <input type='range'> sliders detected. Add custom `-webkit-appearance: none` track and thumb styling."
+            )
+        if apca_fails >= 3 or mean_dom_lc < 48.0:
+            taste_defects_3d.append(
+                f"Low HUD APCA contrast (mean Lc={mean_dom_lc:.1f}, {apca_fails} failing labels: {', '.join(apca_examples)})."
+            )
+
+        # Minor adjustment for DOM clipped controls / unstyled sliders not already inside ao_res
+        if n_clip > 0:
+            craft_3d = max(0.0, craft_3d - min(6.0, n_clip * 2.5))
+        if ov_x > 6:
+            craft_3d = max(0.0, craft_3d - 3.0)
+        if unstyled_sliders:
+            craft_3d = max(0.0, craft_3d - 2.0)
+
+        # Attach pixel stats from 3D oracle into scene_telemetry for downstream inspection
+        px_stats = ao_res.details.get("pixel_stats") or {}
+        if isinstance(px_stats, dict):
+            for pk, pv in px_stats.items():
+                scene_telemetry[pk] = pv
+        scene_telemetry["craft_3d_100"] = round(craft_3d, 2)
+        scene_telemetry["subscores"] = ao_res.channels
+
+        return VisualTasteAudit(
+            ok=True,
+            is_3d_scene=True,
+            vgr_total=10,
+            scene_3d_telemetry=scene_telemetry,
+            craft_index_100=round(max(0.0, min(100.0, craft_3d)), 2),
+            ao_score=round(ao_score, 3),
+            empirical_ui_score=empirical_3d_score,
+            js_error_count=n_js_err,
+            page_errors=real_page_errs,
+            console_errors=real_console_errs,
+            canvas_is_dead=canvas_is_dead,
+            canvas_rgb_std=canvas_rgb_std,
+            canvas_content_ratio=canvas_content_ratio,
+            canvas_luma_span=canvas_luma_span,
+            dead_canvas_ids=dead_canvas_ids,
+            is_blank=is_blank,
+            color_std=round(color_std, 2),
+            pixel_delta_interact=round(max(delta_interact, orbit_delta, preset_delta), 5),
+            fps=fps_est,
+            overflow_x=ov_x,
+            overflow_y=ov_y,
+            text_overlap_count=n_ov,
+            control_overlap_count=n_cov,
+            occluded_text_count=n_occ,
+            clipped_controls=n_clip,
+            tiny_text_count=tiny_t,
+            text_nodes=text_nodes,
+            empty_date_inputs=empty_dates,
+            dom_apca_failures=apca_fails,
+            dom_mean_apca_lc=mean_dom_lc,
+            body_luma=body_luma,
+            stage_area_ratio=stage_cov,
+            language_mismatch=lang_mismatch,
+            prompt_leak=prompt_leak,
+            aesthetic_betrayal=False,  # NEVER trigger 2D bodyLuma aesthetic betrayal on 3D scenes!
+            unstyled_sliders=unstyled_sliders,
+            hard_defects=hard_defects_3d,
+            taste_defects=taste_defects_3d,
+            screenshot_jpeg_b64=jpeg_b64,
+            elapsed_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+        )
 
     tmp_png_path = None
     try:
@@ -678,19 +1411,6 @@ async def audit_rendered_html(
             empirical_ui_score = round(float(oracle_ui.score(ao_res.feature_vector)), 3)
     except Exception:
         empirical_ui_score = None
-
-    ov_x = int(dom_probe.get("overflow_x") or 0)
-    ov_y = int(dom_probe.get("overflow_y") or 0)
-    n_ov = int(dom_probe.get("text_overlap_count") or 0)
-    n_cov = int(dom_probe.get("control_overlap_count") or 0)
-    n_occ = int(dom_probe.get("occluded_text_count") or 0)
-    n_clip = int(dom_probe.get("clipped_controls") or 0)
-    tiny_t = int(dom_probe.get("tiny_text_count") or 0)
-    text_nodes = int(dom_probe.get("text_nodes") or 0)
-    empty_dates = int(dom_probe.get("empty_date_inputs") or 0)
-    body_luma = float(dom_probe.get("body_luma") or 128.0)
-    stage_cov = float(dom_probe.get("stage_area_ratio") or 0.0)
-    vis_blob = str(dom_probe.get("visible_text_blob") or "")
 
     hard_defects: list[str] = []
     taste_defects: list[str] = []
@@ -721,17 +1441,12 @@ async def audit_rendered_html(
     if ov_x > 6:
         hard_defects.append(f"Horizontal overflow at 1440x900: +{ov_x}px (must fit cleanly with 0px horizontal scroll).")
 
-    lang_mismatch, prompt_leak, lang_hard = _detect_language_and_leak(prompt, vis_blob)
     hard_defects.extend(lang_hard)
 
     mismatches = _prompt_aesthetic_mismatch(prompt, body_luma)
     aesthetic_betrayal = len(mismatches) > 0
     hard_defects.extend(mismatches)
 
-    low_html = html_code.lower()
-    unstyled_sliders = ('type="range"' in low_html or "type='range'" in low_html) and (
-        "-webkit-slider-thumb" not in low_html and "slider-thumb" not in low_html
-    )
     if unstyled_sliders:
         taste_defects.append(
             "Unstyled default browser <input type='range'> sliders detected (generic Chrome blue). "
@@ -876,35 +1591,85 @@ VGR_VISION_KEYS = (
     "award_caliber",
 )
 
+VGR_3D_VISION_KEYS = (
+    "silhouette_authenticity",
+    "non_primitive_curved_craft",
+    "pbr_ibl_lighting_depth",
+    "zero_floating_or_clipping",
+    "framing_breathing_room",
+    "atmosphere_sky_water_depth",
+    "multi_angle_completeness",
+    "preset_transformation_live",
+    "minimalist_spanish_hud",
+    "museum_wonder_parity",
+)
+
 
 async def run_vgr_vision_gate(
     vision_chat: Callable[[dict[str, Any]], Any] | None,
     model_name: str,
     prompt: str,
     audit: VisualTasteAudit,
+    *,
+    contact_sheet_b64: str = "",
 ) -> tuple[VisualTasteAudit, dict[str, int]]:
-    """Run mandatory 8-item Binary VGR Vision Gate on actual 1440x900 screenshot (anti-Goodhart lock)."""
-    if vision_chat is None or not audit.screenshot_jpeg_b64 or not audit.ok:
+    """Run mandatory Binary VGR Vision Gate (10-item 3D checklist for 3D scenes; 8-item for 2D UI/canvas)."""
+    img_b64 = (contact_sheet_b64 or audit.contact_sheet_jpeg_b64 or audit.screenshot_jpeg_b64) if audit.is_3d_scene else audit.screenshot_jpeg_b64
+    if vision_chat is None or not img_b64 or not audit.ok:
         return audit, {}
-    vgr_prompt = (
-        "You are an uncompromising Apple Design Award / Pentagram / Awwwards jury director inspecting a real 1440x900 rendered screenshot.\n"
-        f"User Brief: {prompt[:900]}\n\n"
-        "Grade STRICTLY with boolean true/false on these 8 visual criteria (do NOT be generous — reject plain static words, "
-        "single thin beams, blurry low-res blobs, empty black boxes, unstyled blue browser sliders, clipped edges, or wrong UI language):\n"
-        "1. centerpiece_wonder: Is the centerpiece artwork visually breathtaking and technically rich at first glance?\n"
-        "2. no_empty_visualizers: Are ALL canvases/scopes/panels populated with living graphics (zero empty black boxes)?\n"
-        "3. bespoke_controls: Are ALL sliders, knobs, buttons, and keys custom-styled cleanly with zero clipping?\n"
-        "4. language_and_style_fidelity: Does the UI match BOTH the prompt language (e.g. Spanish, zero meta-prompt leaks) AND requested design movement?\n"
-        "5. visual_depth: Does the art show genuine multi-layer craft (optical refraction/slicing/ticks/brushwork/specular rims)?\n"
-        "6. spatial_balance: Is the composition balanced and commanding (neither >75% empty void nor cramped)?\n"
-        "7. typographic_authority: Are fonts crisp, hierarchical, and >=11px readable everywhere?\n"
-        "8. award_caliber: Honestly, would this stand side-by-side with top human creative-coding exhibition work?\n\n"
-        "ALSO assign a brutally honest `art_direction_score` (0-100): <60 broken/amateur, 60-74 clean but sparse/timid first draft, "
-        "75-85 solid studio work that still needs richer focal lighting/depth/density, 86-93 museum/Awwwards SOTD gallery masterwork, 94+ iconic.\n"
-        'Return JSON ONLY: {"centerpiece_wonder":bool,"no_empty_visualizers":bool,"bespoke_controls":bool,'
-        '"language_and_style_fidelity":bool,"visual_depth":bool,"spatial_balance":bool,"typographic_authority":bool,'
-        '"award_caliber":bool,"art_direction_score":0-100,"top_fixes":["concrete visual upgrade 1","upgrade 2","upgrade 3"]}'
-    )
+
+    if audit.is_3d_scene:
+        checklist = ao.build_3d_vgr_binary_checklist(prompt)
+        keys = tuple(item.get("key", item["channel"]) for item in checklist)
+        checklist_lines = "\n".join(f"{i}. {item['channel']}: {item['question']}" for i, item in enumerate(checklist, start=1))
+        json_schema = ",".join(f'"{k}":bool' for k in keys)
+        sheet_note = (
+            "a 2x2 multi-view contact sheet (Hero, Orbit-Right, Oblique/Top, Preset-2)"
+            if (contact_sheet_b64 or audit.contact_sheet_jpeg_b64)
+            else "a real 1440x900 rendered 3D WebGL screenshot"
+        )
+        tel = audit.scene_3d_telemetry or {}
+        tel_line = (
+            f"Telemetry: meshes={tel.get('webgl_mesh_count', '?')}, tris={tel.get('webgl_triangle_count', '?')}, "
+            f"textures={tel.get('webgl_texture_count', '?')}, has_ibl={tel.get('has_ibl', '?')}, "
+            f"hero_clipped={tel.get('hero_clipped', '?')}, hud_coverage={tel.get('hud_coverage_ratio', '?')}, "
+            f"luma_p90={tel.get('luma_p90', '?')}."
+        )
+        vgr_prompt = (
+            f"You are an uncompromising 3D Studio Art Director (Pixar / ILM / Awwwards SOTD WebGL Jury) inspecting {sheet_note}.\n"
+            f"User Brief: {prompt[:950]}\n"
+            f"{tel_line}\n\n"
+            "Grade STRICTLY with boolean true/false on these 10 3D visual craft criteria (do NOT be generous — reject box/cone/sphere "
+            "primitive toy geometry, mushroom-cap sails, lollipop icosahedron trees, crushed pitch-black unlit brass/metals, cropped finials "
+            "or floating island undersides, z-fighting artifacts, oversized sidebars, flat solid cyan sky, or English HUD on Spanish prompts):\n"
+            f"{checklist_lines}\n\n"
+            "ALSO assign a brutally honest `art_direction_score` (0-100): <50 primitive slop/broken, 50-72 toy/dark/clipped first draft, "
+            "73-85 decent 3D scene needing curved geometry/IBL/framing polish, 86-93 museum-grade Three.js exhibition masterwork, 94+ iconic.\n"
+            f'Return JSON ONLY: {{{json_schema},"art_direction_score":0-100,"top_fixes":["concrete Three.js visual upgrade 1","upgrade 2","upgrade 3","upgrade 4"]}}'
+        )
+        total_items = len(keys)
+    else:
+        keys = VGR_VISION_KEYS
+        total_items = len(keys)
+        vgr_prompt = (
+            "You are an uncompromising Apple Design Award / Pentagram / Awwwards jury director inspecting a real 1440x900 rendered screenshot.\n"
+            f"User Brief: {prompt[:900]}\n\n"
+            "Grade STRICTLY with boolean true/false on these 8 visual criteria (do NOT be generous — reject plain static words, "
+            "single thin beams, blurry low-res blobs, empty black boxes, unstyled blue browser sliders, clipped edges, or wrong UI language):\n"
+            "1. centerpiece_wonder: Is the centerpiece artwork visually breathtaking and technically rich at first glance?\n"
+            "2. no_empty_visualizers: Are ALL canvases/scopes/panels populated with living graphics (zero empty black boxes)?\n"
+            "3. bespoke_controls: Are ALL sliders, knobs, buttons, and keys custom-styled cleanly with zero clipping?\n"
+            "4. language_and_style_fidelity: Does the UI match BOTH the prompt language (e.g. Spanish, zero meta-prompt leaks) AND requested design movement?\n"
+            "5. visual_depth: Does the art show genuine multi-layer craft (optical refraction/slicing/ticks/brushwork/specular rims)?\n"
+            "6. spatial_balance: Is the composition balanced and commanding (neither >75% empty void nor cramped)?\n"
+            "7. typographic_authority: Are fonts crisp, hierarchical, and >=11px readable everywhere?\n"
+            "8. award_caliber: Honestly, would this stand side-by-side with top human creative-coding exhibition work?\n\n"
+            "ALSO assign a brutally honest `art_direction_score` (0-100): <60 broken/amateur, 60-74 clean but sparse/timid first draft, "
+            "75-85 solid studio work that still needs richer focal lighting/depth/density, 86-93 museum/Awwwards SOTD gallery masterwork, 94+ iconic.\n"
+            'Return JSON ONLY: {"centerpiece_wonder":bool,"no_empty_visualizers":bool,"bespoke_controls":bool,'
+            '"language_and_style_fidelity":bool,"visual_depth":bool,"spatial_balance":bool,"typographic_authority":bool,'
+            '"award_caliber":bool,"art_direction_score":0-100,"top_fixes":["concrete visual upgrade 1","upgrade 2","upgrade 3"]}'
+        )
     payload = {
         "model": model_name,
         "messages": [
@@ -912,16 +1677,16 @@ async def run_vgr_vision_gate(
                 "role": "user",
                 "content": [
                     {"type": "text", "text": vgr_prompt},
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{audit.screenshot_jpeg_b64}"}},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
                 ],
             }
         ],
-        "max_tokens": 1024,
+        "max_tokens": 1200 if audit.is_3d_scene else 1024,
         "temperature": 0.05,
         "enable_thinking": False,
     }
     try:
-        resp = await asyncio.wait_for(vision_chat(payload), timeout=30.0)
+        resp = await asyncio.wait_for(vision_chat(payload), timeout=35.0 if audit.is_3d_scene else 30.0)
         if not isinstance(resp, dict):
             return audit, {}
         usage = resp.get("usage") if isinstance(resp.get("usage"), dict) else {}
@@ -932,12 +1697,12 @@ async def run_vgr_vision_gate(
         obj = json.loads(m.group(0))
         passed = 0
         failed: list[str] = []
-        for k in VGR_VISION_KEYS:
+        for k in keys:
             if bool(obj.get(k)):
                 passed += 1
             else:
                 failed.append(k)
-        fixes = [str(x).strip() for x in (obj.get("top_fixes") or []) if str(x).strip()][:4]
+        fixes = [str(x).strip() for x in (obj.get("top_fixes") or []) if str(x).strip()][:5]
         raw_ad = obj.get("art_direction_score")
         ad_score: float | None = None
         if raw_ad is not None:
@@ -945,14 +1710,16 @@ async def run_vgr_vision_gate(
                 ad_score = max(0.0, min(100.0, float(raw_ad)))
             except Exception:
                 ad_score = None
+        audit.vgr_total = total_items
         audit.vgr_pass_count = passed
         audit.vgr_failed_items = failed
         audit.art_direction_score = ad_score
         audit.upgrade_directives = fixes
         ad_tag = f" | Art-Direction: {ad_score:.0f}/100" if ad_score is not None else ""
+        prefix = "3D VGR Vision Jury Score" if audit.is_3d_scene else "VGR Vision Jury Score"
         audit.vgr_critique_text = (
-            f"VGR Vision Jury Score: {passed}/8{ad_tag} (failed: {', '.join(failed) or 'none'}). "
-            + ("Top visual upgrades seen in PNG: " + "; ".join(fixes) if fixes else "")
+            f"{prefix}: {passed}/{total_items}{ad_tag} (failed: {', '.join(failed) or 'none'}). "
+            + ("Top visual upgrades seen in render: " + "; ".join(fixes) if fixes else "")
         )
         return audit, usage
     except Exception:
@@ -1081,6 +1848,102 @@ async def race_visual_drafts(
     }
 
 
+def _build_3d_refinement_prompt(
+    prompt: str,
+    html_code: str,
+    audit: VisualTasteAudit,
+    round_idx: int,
+    *,
+    surgical_diff_mode: bool = False,
+    attach_screenshot: bool = False,
+) -> list[dict[str, Any]]:
+    """Build a dedicated Three.js r187 3D Studio Elevation Prompt (90 KB cap, non-destructive)."""
+    hard_block = "\n".join(f"  - [HARD 3D DEFECT] {d}" for d in audit.hard_defects) or "  - None"
+    taste_block = "\n".join(f"  - [3D CRAFT UPGRADE] {d}" for d in audit.taste_defects) or "  - Elevate PBR materials, silhouette curvature, and atmosphere."
+    dirs_block = "\n".join(f"  {i + 1}. {d}" for i, d in enumerate(audit.upgrade_directives))
+    vis_block = f"\n[3D VISION JURY CRITIQUE]\n{audit.vgr_critique_text}\n" if audit.vgr_critique_text else ""
+    tel = audit.scene_3d_telemetry or {}
+    tel_summary = (
+        f"- 3D Craft: {audit.craft_index_100:.1f}/100 | AO-3D: {audit.ao_score:.2f}/10 | "
+        f"VGR: {audit.vgr_pass_count}/{audit.vgr_total} | AD: {audit.art_direction_score}\n"
+        f"- Scene Telemetry: meshes={tel.get('webgl_mesh_count', '?')}, tris={tel.get('webgl_triangle_count', '?')}, "
+        f"textures={tel.get('webgl_texture_count', '?')}, lights={tel.get('webgl_light_count', '?')}, "
+        f"has_ibl={tel.get('has_ibl', '?')}, shadows={tel.get('has_shadows', '?')}, "
+        f"hero_clipped={tel.get('hero_clipped', '?')}, fill={tel.get('hero_fill_ratio', '?')}, "
+        f"luma_p90={tel.get('luma_p90', '?')}, hud_coverage={tel.get('hud_coverage_ratio', '?')}, "
+        f"preset_delta={tel.get('preset_delta', '?')}"
+    )
+    src_slice = html_code[:90000]
+    img_b64 = audit.contact_sheet_jpeg_b64 or audit.screenshot_jpeg_b64
+
+    if surgical_diff_mode:
+        sys_msg = (
+            "You are a principal Three.js r187 Graphics & Museum 3D Studio Director applying SURGICAL SEARCH/REPLACE patches "
+            "to fix exact rendered 3D defects WITHOUT discarding working scene geometry.\n"
+            "Emit ONLY 1 to 6 surgical patch blocks using EXACTLY:\n"
+            "<<<SEARCH\nexact verbatim lines from the current HTML\n===\nreplacement lines\n>>>\n"
+            "Preserve 100% of working scene architecture while fixing IBL (`RoomEnvironment` + `PMREMGenerator`), `Box3` 8-corner auto-framing "
+            "(`hero_clipped=false`), curved procedural geometry upgrades, PBR `CanvasTexture` maps, sky/water shaders, and minimalist prompt-language HUD."
+        )
+        user_msg = (
+            f"[USER 3D BRIEF]\n{prompt[:2800]}\n\n"
+            f"[LIVE 3D AUDIT — ROUND {round_idx}]\n{tel_summary}\n"
+            f"HARD 3D DEFECTS:\n{hard_block}\n"
+            f"3D CRAFT UPGRADES:\n{taste_block}\n"
+            + (f"VISION DIRECTIVES:\n{dirs_block}\n" if dirs_block else "")
+            + f"{vis_block}\n"
+            f"[CURRENT 3D HTML SOURCE]\n```html\n{src_slice}\n```"
+        )
+        return [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}]
+
+    sys_msg = (
+        "You are an elite Pixar / ILM / Awwwards SOTD Three.js r187 3D Studio Director performing a NON-DESTRUCTIVE 3D ELEVATION PASS.\n"
+        "PRESERVE 100% of working scene architecture, interactivity, and assets while surgically elevating the render to museum-grade 92+/100 parity.\n"
+        "MANDATORY THREE.JS r187 STUDIO DIRECTIVES:\n"
+        "1. OFFLINE-SAFE THREE.JS r187 ESM IMPORTMAP:\n"
+        '   `{"imports":{"three":"https://unpkg.com/three@0.187.0/build/three.module.min.js","three/addons/":"https://unpkg.com/three@0.187.0/examples/jsm/"}}`\n'
+        "   with `OrbitControls` (`three/addons/controls/OrbitControls.js`) and `RoomEnvironment` (`three/addons/environments/RoomEnvironment.js`).\n"
+        "2. PHYSICALLY REALISTIC IBL & LIGHTING (ZERO CRUSHED BLACKS):\n"
+        "   Initialize `THREE.PMREMGenerator` with `RoomEnvironment` -> `scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture`, "
+        "`renderer.toneMapping = THREE.ACESFilmicToneMapping`, `renderer.toneMappingExposure = 1.15..1.35`, `renderer.shadowMap.enabled = true`, "
+        "`THREE.PCFSoftShadowMap`, plus a balanced 3-point Hemisphere + Directional key + rim light rig calibrated for physical decay=2.\n"
+        "3. NON-PRIMITIVE CURVED & PROCEDURAL GEOMETRY:\n"
+        "   Replace bare boxes/cones/lollipop spheres with curved subdivided roofs/hulls (`BufferGeometry`), `ExtrudeGeometry` gears/brackets, "
+        "`CatmullRomCurve3` + tapered `TubeGeometry` branches/rigging/corals, `LatheGeometry` pedestals/cannons/lanterns, and `InstancedMesh` foliage/grass/fish/petals.\n"
+        "4. PROCEDURAL PBR TEXTURES & ATMOSPHERE:\n"
+        "   Author 3–6 crisp `256–512px` `CanvasTexture` PBR maps (`map`, `bumpMap`, `roughnessMap`) + custom GLSL `ShaderMaterial` gradient sky dome / water / caustics.\n"
+        "5. ZERO CLIPPING (`Box3` 8-CORNER AUTO-FRAMING) & GROUNDED CONTACTS:\n"
+        "   Compute `new THREE.Box3().setFromObject(heroGroup)` and solve exact camera distance so ALL 8 corners (including spires/masts/plinth bottom) "
+        "sit cleanly inside NDC `[-0.86, +0.86]` (10–14% breathing room). Ground every prop analytically via shared `getGroundY(x, z)` / Y-stack heights.\n"
+        "6. ULTRA-MINIMALIST LOCALIZED HUD (`<= 12%` VIEWPORT COVERAGE):\n"
+        "   Floating corner title + compact preset pill bar in the EXACT language of the user prompt (100% Spanish if prompted in Spanish!), "
+        "high APCA contrast (Lc >= 55), custom-styled range sliders, ZERO giant sidebars/top bars. Expose `window.__APEX_3D__ = { renderer, scene, camera, controls, heroGroup, setPreset }`.\n"
+        "NEVER downgrade into a 2D canvas or strip Three.js. Output ONE complete ```html ... ``` block closing cleanly through `</html>`."
+    )
+    user_msg = (
+        f"[USER 3D BRIEF]\n{prompt[:3500]}\n\n"
+        f"[LIVE 3D CHROMIUM + ORACLE AUDIT — ROUND {round_idx}]\n{tel_summary}\n"
+        f"HARD 3D DEFECTS TO FIX IMMEDIATELY:\n{hard_block}\n"
+        f"3D STUDIO ELEVATION UPGRADES:\n{taste_block}\n"
+        + (f"[VISION JURY PRIORITY DIRECTIVES]\n{dirs_block}\n" if dirs_block else "")
+        + f"{vis_block}\n"
+        f"[CURRENT 3D HTML SOURCE TO ELEVATE (PRESERVE ALL WORKING ARCHITECTURE)]\n```html\n{src_slice}\n```\n\n"
+        "Inspect the attached render carefully and return the complete elevated museum-grade Three.js r187 HTML5 document inside ONE ```html ... ``` block."
+    )
+    if attach_screenshot and img_b64:
+        return [
+            {"role": "system", "content": sys_msg},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_msg},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
+                ],
+            },
+        ]
+    return [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}]
+
+
 def build_refinement_prompt(
     prompt: str,
     html_code: str,
@@ -1093,7 +1956,17 @@ def build_refinement_prompt(
     visual_backtrack_mode: bool = False,
     attach_screenshot: bool = False,
 ) -> list[dict[str, Any]]:
-    """Construct either a surgical diff-patch, full elevation, or clean-room rebuild prompt from live telemetry."""
+    """Construct either a 3D Studio elevation prompt, surgical diff-patch, 2D elevation, or 2D clean-room rebuild prompt."""
+    if audit.is_3d_scene or is_3d_scene_artifact(html_code, prompt):
+        return _build_3d_refinement_prompt(
+            prompt,
+            html_code,
+            audit,
+            round_idx,
+            surgical_diff_mode=surgical_diff_mode,
+            attach_screenshot=attach_screenshot,
+        )
+
     hard_block = "\n".join(f"  - [HARD DEFECT] {d}" for d in audit.hard_defects) or "  - None"
     taste_block = "\n".join(f"  - [TASTE/POLISH] {d}" for d in audit.taste_defects) or "  - Elevate centerpiece depth and finish."
     vis_block = f"\n[VISION JURY CRITIQUE OF REAL 1440x900 PNG]\n{audit.vgr_critique_text}\n" if audit.vgr_critique_text else ""
@@ -1316,7 +2189,7 @@ async def refine_html_taste_ratchet(
     rounds_run = 0
     accepted_rounds = 0
 
-    vgr_tag = f" · VGR={best_audit.vgr_pass_count}/8" if best_audit.vgr_pass_count is not None else ""
+    vgr_tag = f" · VGR={best_audit.vgr_pass_count}/{best_audit.vgr_total}" if best_audit.vgr_pass_count is not None else ""
     await _emit(
         on_progress,
         f"[ApexSwarm · Visual Taste Audit] Craft={best_audit.craft_index_100:.1f}/100 · "
@@ -1349,12 +2222,15 @@ async def refine_html_taste_ratchet(
             break
 
         rounds_run = r_idx
-        needs_clean_rebuild = bool(
+        is_3d_round = bool(best_audit.is_3d_scene or is_3d_scene_artifact(best_html, prompt))
+        # NEVER trigger destructive 2D 11-18KB clean-room rebuild on 3D Three.js scenes!
+        needs_clean_rebuild = False if is_3d_round else bool(
             best_audit.canvas_is_dead
             or best_audit.aesthetic_betrayal
             or (best_audit.vgr_pass_count is not None and best_audit.vgr_pass_count <= 4 and "centerpiece_wonder" in best_audit.vgr_failed_items)
         )
-        needs_visual_backtrack = bool(
+        vgr_pass_min = 8 if is_3d_round else 7
+        needs_visual_backtrack = False if is_3d_round else bool(
             not needs_clean_rebuild
             and accepted_rounds == 0
             and (
@@ -1367,7 +2243,7 @@ async def refine_html_taste_ratchet(
             and not needs_visual_backtrack
             and best_audit.js_error_count == 0
             and not best_audit.hard_defects
-            and (best_audit.vgr_pass_count is None or best_audit.vgr_pass_count >= 7)
+            and (best_audit.vgr_pass_count is None or best_audit.vgr_pass_count >= vgr_pass_min)
             and best_audit.art_direction_score is not None
             and best_audit.art_direction_score < target_art_direction
         )
@@ -1380,19 +2256,23 @@ async def refine_html_taste_ratchet(
             and not best_audit.language_mismatch
         )
         mode_lbl = (
-            "clean-room-rebuild"
-            if needs_clean_rebuild
+            "3d-studio-elevation"
+            if (is_3d_round and not use_surgical)
             else (
-                "visual-backtrack"
-                if needs_visual_backtrack
-                else ("studio-elevation" if needs_studio_elevation else ("surgical-diff" if use_surgical else "full-elevation"))
+                "clean-room-rebuild"
+                if needs_clean_rebuild
+                else (
+                    "visual-backtrack"
+                    if needs_visual_backtrack
+                    else ("studio-elevation" if needs_studio_elevation else ("surgical-diff" if use_surgical else "full-elevation"))
+                )
             )
         )
 
         await _emit(
             on_progress,
             f"[ApexSwarm · Visual Taste Ratchet R{r_idx}/{max_rounds} ({mode_lbl})] "
-            f"Craft={best_audit.craft_index_100:.1f} VGR={best_audit.vgr_pass_count}/8 AD={best_audit.art_direction_score} "
+            f"Craft={best_audit.craft_index_100:.1f} VGR={best_audit.vgr_pass_count}/{best_audit.vgr_total} AD={best_audit.art_direction_score} "
             f"(fixing {len(best_audit.hard_defects)} hard + {len(best_audit.taste_defects)} taste)...\n",
         )
 
@@ -1411,7 +2291,7 @@ async def refine_html_taste_ratchet(
         payload: dict[str, Any] = {
             "model": model_name,
             "messages": msgs,
-            "max_tokens": 4096 if use_surgical else 14000,
+            "max_tokens": (6144 if use_surgical else 24576) if is_3d_round else (4096 if use_surgical else 14000),
             "temperature": 0.35 if r_idx == 1 else 0.45,
             "reasoning_effort": "low",
             "thinking_token_budget": 256 if use_surgical else 512,
@@ -1444,6 +2324,7 @@ async def refine_html_taste_ratchet(
 
         # Monotonic Visual Tournament Lock: when both builds pass Layer-1 hard hygiene,
         # require actual side-by-side visual confirmation so a subtle Layer-1 tick never causes a visual regression!
+        _vgr_clean_min = 8 if is_3d_round else 7
         _both_hygiene_clean = (
             best_audit.ok
             and cand_audit.ok
@@ -1453,8 +2334,8 @@ async def refine_html_taste_ratchet(
             and not cand_audit.canvas_is_dead
             and len(best_audit.hard_defects) == 0
             and len(cand_audit.hard_defects) == 0
-            and (best_audit.vgr_pass_count is None or best_audit.vgr_pass_count >= 7)
-            and (cand_audit.vgr_pass_count is None or cand_audit.vgr_pass_count >= 7)
+            and (best_audit.vgr_pass_count is None or best_audit.vgr_pass_count >= _vgr_clean_min)
+            and (cand_audit.vgr_pass_count is None or cand_audit.vgr_pass_count >= _vgr_clean_min)
         )
         _accept = False
         _cmp_note = ""
@@ -1463,7 +2344,8 @@ async def refine_html_taste_ratchet(
             _acc(_cmp.get("usage"))
             _cmp_note = f" | visual_cmp={_cmp['winner']} ({_cmp['score_a']:.0f}->{_cmp['score_b']:.0f})"
             _vrm_tie_win = bool(
-                _cmp["winner"] == "TIE"
+                (not is_3d_round)
+                and _cmp["winner"] == "TIE"
                 and cand_audit.visual_reward_100 is not None
                 and best_audit.visual_reward_100 is not None
                 and cand_audit.visual_reward_100 >= best_audit.visual_reward_100 + 4.0
@@ -1477,7 +2359,7 @@ async def refine_html_taste_ratchet(
             await _emit(
                 on_progress,
                 f"[ApexSwarm · Visual Taste Ratchet R{r_idx}] ACCEPTED: Craft {best_audit.craft_index_100:.1f} -> {cand_audit.craft_index_100:.1f}/100 "
-                f"(VGR: {best_audit.vgr_pass_count}->{cand_audit.vgr_pass_count}/8, AD: {best_audit.art_direction_score}->{cand_audit.art_direction_score}, "
+                f"(VGR: {best_audit.vgr_pass_count}->{cand_audit.vgr_pass_count}/{cand_audit.vgr_total}, AD: {best_audit.art_direction_score}->{cand_audit.art_direction_score}, "
                 f"dead: {best_audit.canvas_is_dead}->{cand_audit.canvas_is_dead}, "
                 f"hard: {len(best_audit.hard_defects)}->{len(cand_audit.hard_defects)}{_cmp_note})!\n",
             )
@@ -1488,8 +2370,8 @@ async def refine_html_taste_ratchet(
             await _emit(
                 on_progress,
                 f"[ApexSwarm · Visual Taste Ratchet R{r_idx}] REJECTED by monotonic visual lock "
-                f"(cand {cand_audit.craft_index_100:.1f} VGR={cand_audit.vgr_pass_count}/8 AD={cand_audit.art_direction_score} "
-                f"vs best {best_audit.craft_index_100:.1f} VGR={best_audit.vgr_pass_count}/8 AD={best_audit.art_direction_score}{_cmp_note}).\n",
+                f"(cand {cand_audit.craft_index_100:.1f} VGR={cand_audit.vgr_pass_count}/{cand_audit.vgr_total} AD={cand_audit.art_direction_score} "
+                f"vs best {best_audit.craft_index_100:.1f} VGR={best_audit.vgr_pass_count}/{best_audit.vgr_total} AD={best_audit.art_direction_score}{_cmp_note}).\n",
             )
 
     return {

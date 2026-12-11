@@ -1,6 +1,6 @@
-<#
+﻿<#
 .SYNOPSIS
-    ApexSwarm Control v0.5.0 — Windows 10/11 x64 Installer (Strata-Inkling 0.1.71 + llama.cpp Vulkan/CUDA + Harnesses).
+    ApexSwarm Control v0.6.0 - Windows 10/11 x64 Installer (Strata-Inkling 0.1.71 + llama.cpp Vulkan/CUDA + Harnesses).
 .DESCRIPTION
     Auto-detects NVIDIA GPU (CUDA 12 / CUDA 13) or AMD/Intel/CPU (Vulkan llama.cpp), installs the complete
     ApexSwarm Layer 3 runtime (ALL inkling_lab/*.py, web_ui.html, ALL scripts/*.py, assets/photon_jev & assets/webgl),
@@ -28,7 +28,7 @@ if (-not (Test-Path "$BundleRoot\inkling_lab\apex_server.py")) {
 }
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  ApexSwarm Control v0.5.0 (Windows x64) — Instalador" -ForegroundColor Cyan
+Write-Host "  ApexSwarm Control v0.6.0 (Windows x64) - Instalador" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
 # Helper: find Python 3.10+
@@ -401,7 +401,7 @@ if ($LASTEXITCODE -ne 0) { Write-Warning "pip upgrade devolvió código $LASTEXI
 & $venvPy -m pip install --quiet fastapi uvicorn aiohttp jinja2 markupsafe regex pyyaml tqdm pillow pypdf psutil truststore
 if ($LASTEXITCODE -ne 0) { throw "Falló la instalación de dependencias base Python (código $LASTEXITCODE)." }
 
-# Optional packages (PHOTON-JEV + MCP + Playwright) — non-fatal if offline
+# Optional packages (PHOTON-JEV + MCP + Playwright) - non-fatal if offline
 Write-Host "  Instalando paquetes opcionales (safetensors, tokenizers, mcp, playwright)..." -ForegroundColor DarkGray
 & $venvPy -m pip install --quiet safetensors tokenizers mcp
 if ($LASTEXITCODE -ne 0) { Write-Warning "  Paquetes opcionales safetensors/tokenizers/mcp no instalados (modo offline o sin wheels)." }
@@ -488,6 +488,13 @@ if (-not $SkipModelDownload) {
         & $strataBin.FullName --export-tokenizer $installedGgufPath "$InstallDir\models\inkling-tok-pack" 2>$null
         if ($LASTEXITCODE -ne 0) { Write-Warning "  --export-tokenizer devolvió $LASTEXITCODE (se usará respaldo HF)." }
     }
+    if (-not (Test-Path "$InstallDir\models\inkling-tok-pack\vocab.json")) {
+        foreach ($tf in @("tokenizer.json", "chat_template.jinja")) {
+            if (Test-Path "$hfTokDir\$tf") {
+                Copy-Item "$hfTokDir\$tf" "$InstallDir\models\inkling-tok-pack\$tf" -Force
+            }
+        }
+    }
 
     if ($WithClover) {
         Write-Host "`n[5b/6] Descargando Clover (Qwen3.6-35B-A3B MXFP4_MOE) para modo Híbrido..." -ForegroundColor Yellow
@@ -525,7 +532,7 @@ foreach ($lnkPath in @(
     $lnk.TargetPath = $launcherTarget
     $lnk.WorkingDirectory = $InstallDir
     if (Test-Path $icoPath) { $lnk.IconLocation = "$icoPath,0" }
-    $lnk.Description = "ApexSwarm Control v0.5.0 — Enjambre IA Local"
+    $lnk.Description = "ApexSwarm Control v0.6.0 - Enjambre IA Local"
     $lnk.Save()
 }
 
@@ -546,7 +553,7 @@ foreach ($entry in @(
 }
 
 Write-Host "`n============================================================" -ForegroundColor Green
-Write-Host "  ¡Instalación completada (v0.5.0 · engine=$($cfgData.engine))!" -ForegroundColor Green
+Write-Host "  ¡Instalación completada (v0.6.0 · engine=$($cfgData.engine))!" -ForegroundColor Green
 Write-Host "  Abre 'ApexSwarm Control' desde tu Escritorio o Menú Inicio." -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green
 

@@ -1,12 +1,12 @@
-; Inno Setup script to build ApexSwarm-Windows-Setup-0.5.0.exe (Windows 10/11 x64)
+; Inno Setup script to build ApexSwarm-Windows-Setup-0.6.0.exe (Windows 10/11 x64)
 [Setup]
 AppName=ApexSwarm Control
-AppVersion=0.5.0
+AppVersion=0.6.0
 AppPublisher=ApexSwarm
 DefaultDirName={localappdata}\ApexSwarm\bundle
 DefaultGroupName=ApexSwarm Control
 OutputDir=..\output\apps
-OutputBaseFilename=ApexSwarm-Windows-Setup-0.5.0
+OutputBaseFilename=ApexSwarm-Windows-Setup-0.6.0
 SetupIconFile=ApexSwarmControl.ico
 Compression=lzma2
 SolidCompression=yes

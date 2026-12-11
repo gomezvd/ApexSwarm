@@ -299,5 +299,6 @@ def test_a4b_three_r187_parallel_offline_assets_and_r160_preserved():
     assert get_local_three_r187_asset("https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.core.js") is not None
     assert get_local_three_r187_asset("https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js") is not None
     assert get_local_three_r187_asset("https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/controls/OrbitControls.js") is not None
-    # Legacy r160 URLs are NOT hijacked by r187 resolver
-    assert get_local_three_r187_asset("https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js") is None
+    # Classic non-module r160 UMD & legacy /examples/js/ URLs are NOT hijacked by r187 ESM resolver
+    assert get_local_three_r187_asset("https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js") is None
+    assert get_local_three_r187_asset("https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/controls/OrbitControls.js") is None

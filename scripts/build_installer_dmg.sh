@@ -37,7 +37,7 @@ ApexSwarm Control — Instalador Ligero para Apple Silicon (macOS)
      - Entorno del proxy (~15 MB)
      - Modelo Inkling-2-Mini NVFP4 + Visión (~18.6 GB) o EXL3 2.50bpw (M5 NAX)
      - Acelerador especulativo DFlash2 (~944 MB)
-     - Perfiles v0.5.0 (v5.4 Eco-VRAM & 128 GB): 48 GB Mono-Inkling Turbo (3L 49K · 92.9 IQ) / Qwen4-35B + Inkling Exclusive-Swap (≤20.2 GiB · 78 tok/s) y 128 GB M5 Max (Triad / Max-IQ / Turbo EXL3)
+     - Perfiles v0.6.0 (v5.7.5 Imaginative IQ + 3D Studio v6.2): ApexForge v5.7 auto-route, Idea Crossover multi-familia, Oráculo Estético + SigLIP VRM & Visual Backtracking, 3D Studio v6.2 offline Three.js r187, Proyectos + Dictado de Voz local, Eco-VRAM 48 GB y 128 GB M5 Max
 
 Requisitos recomendados:
   - Mac Apple Silicon (M1–M5), macOS compatible con Splash 1.7.3

@@ -68,14 +68,17 @@ __all__ = [
     "list_public_taste_priors",
     "get_public_taste_prior",
     "detect_artifact_kind",
+    "is_3d_scene_html",
     "rgb_to_oklch",
     "wcag_contrast_ratio",
     "apca_contrast_lc",
     "evaluate_prose_aesthetics",
     "evaluate_visual_code_aesthetics",
+    "evaluate_3d_scene_aesthetics",
     "extract_feature_vector",
     "score_artifact",
     "build_vgr_binary_checklist",
+    "build_3d_vgr_binary_checklist",
     "parse_vgr_json_response",
     "evaluate_vgr_binary",
     "compute_length_penalty",
@@ -212,6 +215,26 @@ PUBLIC_TASTE_PRIORS: dict[str, dict[str, float]] = {
             "originality_signal": 0.45,
         }
     ),
+    "3d_museum_craft": _normalize_prior(
+        {
+            "anti_slop_clean": 1.40,
+            "lexical_richness": 0.15,
+            "cadence_rhythm": 0.15,
+            "wundt_complexity": 1.30,
+            "compression_progress": 0.25,
+            "structural_clarity": 1.45,
+            "concrete_specificity": 1.15,
+            "conciseness": 0.30,
+            "color_harmony_oklch": 1.35,
+            "contrast_apca": 1.25,
+            "palette_restraint": 0.65,
+            "whitespace_balance": 1.10,
+            "typographic_hierarchy": 0.70,
+            "visual_symmetry": 0.90,
+            "layer_depth": 1.65,
+            "originality_signal": 1.55,
+        }
+    ),
 }
 
 DEFAULT_EMPIRICAL_PRIORS_PATH: Path = (
@@ -318,6 +341,7 @@ class ArtifactKind(str, Enum):
     PROSE = "prose"
     HTML_UI = "html_ui"
     SVG = "svg"
+    SCENE_3D = "3d_scene"
     ARCHITECTURE = "architecture"
     AUTO = "auto"
 
@@ -367,6 +391,7 @@ class AestheticReport:
     slop_hits: list[str] = field(default_factory=list)
     metrics: dict[str, float] = field(default_factory=dict)
     elapsed_ms: float = 0.0
+    details: dict[str, Any] = field(default_factory=dict)
 
     def to_prompt_summary(self, max_chars: int = 900) -> str:
         """Format a dense, actionable LLM-ready critique summary bounded to max_chars."""
@@ -426,6 +451,38 @@ _ARCH_STRUCT_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Three.js / WebGL 3D scene detectors (applied to FULL HTML including <script>)
+_THREE_STRONG_CODE_RE = re.compile(
+    r"(?:\bnew\s+(?:THREE\.)?(?:WebGLRenderer|WebGPURenderer)\s*\("
+    r"|\bimport\s+[^;]{1,120}\bfrom\s*['\"](?:three|three/addons/[^'\"]+|https?://[^'\"]*three[^'\"]*)['\"]"
+    r"|['\"]three['\"]\s*:\s*['\"][^'\"]*three[^'\"]*['\"]"
+    r"|<script[^>]+src\s*=\s*['\"][^'\"]*three(?:\.min|\.module|\.core|\.webgpu)?\.js[^'\"]*['\"])",
+    re.IGNORECASE,
+)
+_THREE_SECONDARY_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\b(?:THREE\.)?PerspectiveCamera\b"),
+    re.compile(r"\b(?:THREE\.)?OrbitControls\b"),
+    re.compile(r"\bnew\s+(?:THREE\.)?Scene\s*\("),
+    re.compile(r"\b(?:THREE\.)?Mesh(?:Standard|Physical|Lambert|Phong|Basic)Material\b"),
+    re.compile(r"\b(?:THREE\.)?(?:Box|Sphere|Cylinder|Cone|Torus|Plane|Buffer|Extrude|Tube|Lathe)Geometry\b"),
+    re.compile(r"\b(?:PMREMGenerator|RoomEnvironment|ACESFilmicToneMapping|PCFSoftShadowMap)\b"),
+    re.compile(r"\bgetContext\s*\(\s*['\"]webgl2?['\"]", re.IGNORECASE),
+)
+
+
+def is_3d_scene_html(content: str) -> bool:
+    """Return True when HTML/JS code implements a Three.js or WebGL 3D scene."""
+    raw = _strip_outer_fence(content)
+    if not raw or len(raw) < 80:
+        return False
+    low = raw.lower()
+    if "<script" not in low and "three" not in low and "webgl" not in low:
+        return False
+    if _THREE_STRONG_CODE_RE.search(raw):
+        return True
+    hits = sum(1 for rx in _THREE_SECONDARY_RES if rx.search(raw))
+    return hits >= 2
+
 
 def _strip_outer_fence(content: str) -> str:
     stripped = (content or "").strip()
@@ -434,13 +491,15 @@ def _strip_outer_fence(content: str) -> str:
 
 
 def detect_artifact_kind(content: str) -> ArtifactKind:
-    """Reliably classify an artifact as SVG, HTML_UI, ARCHITECTURE, or PROSE."""
+    """Reliably classify an artifact as SCENE_3D, SVG, HTML_UI, ARCHITECTURE, or PROSE."""
     raw = _strip_outer_fence(content)
     if not raw:
         return ArtifactKind.PROSE
 
-    # Full HTML documents always classify as HTML_UI (even if they embed inline <svg>).
+    # Full HTML documents: distinguish 3D Three.js/WebGL scenes from 2D HTML UIs.
     if _HTML_DOC_RE.search(raw[:4000]):
+        if is_3d_scene_html(raw):
+            return ArtifactKind.SCENE_3D
         return ArtifactKind.HTML_UI
 
     # Standalone SVG documents (optionally preceded by XML declaration or comments).
@@ -456,6 +515,8 @@ def detect_artifact_kind(content: str) -> ArtifactKind:
     # HTML fragment with multiple UI/layout tags and closing tags.
     html_tags = _HTML_UI_TAG_RE.findall(raw)
     if len(html_tags) >= 3 and ("</" in raw):
+        if is_3d_scene_html(raw):
+            return ArtifactKind.SCENE_3D
         return ArtifactKind.HTML_UI
 
     # Embedded SVG with minimal surrounding prose.
@@ -1808,10 +1869,18 @@ def evaluate_visual_code_aesthetics(
     kind: ArtifactKind = ArtifactKind.AUTO,
     screenshot_path: str | None = None,
 ) -> AestheticReport:
-    """Deterministic Layer-1 aesthetic oracle for HTML/CSS UI and SVG artifacts."""
+    """Deterministic Layer-1 aesthetic oracle for HTML/CSS UI, SVG, and 3D WebGL artifacts."""
     t0 = time.perf_counter()
     raw = _strip_outer_fence(code)
     eff_kind = detect_artifact_kind(raw) if kind == ArtifactKind.AUTO else kind
+    if eff_kind == ArtifactKind.SCENE_3D:
+        shot_bytes: bytes | None = None
+        if screenshot_path:
+            try:
+                shot_bytes = Path(screenshot_path).read_bytes()
+            except OSError:
+                shot_bytes = None
+        return evaluate_3d_scene_aesthetics(raw, screenshot_bytes=shot_bytes)
     if eff_kind not in (ArtifactKind.HTML_UI, ArtifactKind.SVG):
         eff_kind = ArtifactKind.SVG if "<svg" in raw.lower() else ArtifactKind.HTML_UI
 
@@ -2319,6 +2388,662 @@ def evaluate_visual_code_aesthetics(
 
 
 # ---------------------------------------------------------------------------
+# Layer 1D: Native 3D Artistic Oracle (Three.js / WebGL Scenes, <25ms CPU)
+# ---------------------------------------------------------------------------
+
+_3D_SPANISH_PROMPT_RE = re.compile(
+    r"\b(?:crea|escena|dise[ñn]o|pagoda|gale[oó]n|planetario|isla|estanque|cascada|arrecife|"
+    r"iluminaci[oó]n|atardecer|tormenta|escritorio|engranajes|c[uú]pula|c[aá]usticos|"
+    r"controles|modos?|tiempo\s+real|autocontenido|santuario|puente|cerezos|lat[oó]n|cristal)\b",
+    re.IGNORECASE,
+)
+_3D_ENGLISH_HUD_RE = re.compile(
+    r"\b(?:Day|Sunset|Night|Storm|Lantern(?:\s+Night)?|Observatory|Studio|Exploded|Explode|"
+    r"Floating\s+Pagoda|Galleon|Time\s+Speed|Speed|Lighting|Weather|Reset\s+View|Controls|"
+    r"Camera|Auto\s*Rotate|Drag\s+to\s+orbit|Play|Pause)\b"
+)
+_3D_SPANISH_HUD_RE = re.compile(
+    r"\b(?:D[ií]a|Atardecer|Noche|Tormenta|Estudio|Observatorio|Despiece|Velocidad|"
+    r"Iluminaci[oó]n|Clima|C[aá]mara|Reiniciar|Centrar|Restablecer|Controles|Pausar|"
+    r"Reanudar|Reproducir|Santuario|Pagoda|Gale[oó]n|Planetario|Orrery|Arrastra(?:r)?|"
+    r"[ÓO]rbita|Orbitar|Vista|Modos?|Escena|Relojer[ií]a)\b",
+    re.IGNORECASE,
+)
+_3D_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+
+
+def _scan_3d_static_signals(raw: str) -> dict[str, int]:
+    """C-speed literal scanner for Three.js procedural craft & lighting signals (<1ms on 160 KB)."""
+    c = raw.count
+    low_btn = raw.lower().count("<button")
+    return {
+        "extrude": c("ExtrudeGeometry"),
+        "tube": c("TubeGeometry"),
+        "lathe": c("LatheGeometry"),
+        "curve": c("CatmullRomCurve3") + c("CubicBezierCurve3") + c("QuadraticBezierCurve3") + c("SplineCurve"),
+        "instanced": c("InstancedMesh"),
+        "shader": c("ShaderMaterial") + c("onBeforeCompile"),
+        "canvas_tex": c("CanvasTexture") + c("DataTexture"),
+        "shape": c("ShapeGeometry") + c("THREE.Shape(") + c("new Shape("),
+        "vertex_disp": c("setXYZ") + c("setAttribute") + c("computeVertexNormals") + c("BufferGeometry"),
+        "ibl": c("PMREMGenerator") + c("RoomEnvironment") + c("scene.environment"),
+        "aces": c("ACESFilmicToneMapping"),
+        "shadows": c("shadowMap.enabled") + c("PCFSoftShadowMap") + c("PCFShadowMap"),
+        "pbr_mat": c("MeshStandardMaterial") + c("MeshPhysicalMaterial"),
+        "pbr_maps": (
+            c("bumpMap") + c("normalMap") + c("roughnessMap") + c("metalnessMap")
+            + c("clearcoat") + c("transmission") + c("emissiveMap")
+        ),
+        "lights": (
+            c("DirectionalLight") + c("HemisphereLight") + c("PointLight")
+            + c("SpotLight") + c("AmbientLight") + c("RectAreaLight")
+        ),
+        "orbit": c("OrbitControls"),
+        "raf": c("requestAnimationFrame"),
+        "box3": c("Box3") + c("setFromObject"),
+        "fog_atmo": c("FogExp2") + c("THREE.Fog(") + c("new Fog(") + c("skyDome") + c("skyMesh") + c("BackSide"),
+        "buttons": low_btn,
+        "apex3d": c("__APEX_3D__"),
+    }
+
+
+def _analyze_3d_screenshot_bytes(screenshot_bytes: bytes | None) -> dict[str, float]:
+    """Fast (<15ms CPU) luminance percentile, hero detail entropy, and sky gradient analyzer."""
+    if not screenshot_bytes or not _HAS_PIL or not _HAS_NUMPY or Image is None or _np is None:
+        return {}
+    try:
+        im = Image.open(io.BytesIO(screenshot_bytes)).convert("RGB")
+        im_small = im.resize((360, 225), Image.Resampling.BILINEAR)
+        arr = _np.asarray(im_small, dtype=_np.float32)
+        luma = 0.2126 * arr[:, :, 0] + 0.7152 * arr[:, :, 1] + 0.0722 * arr[:, :, 2]
+        p10, p50, p90, p95 = [float(x) for x in _np.percentile(luma, [10, 50, 90, 95])]
+        rgb_std = float(arr.std())
+        luma_span = max(0.0, p95 - p10)
+
+        h, w = luma.shape
+        core = luma[int(h * 0.16) : int(h * 0.84), int(w * 0.16) : int(w * 0.84)]
+        gx = _np.abs(_np.diff(core, axis=1))
+        gy = _np.abs(_np.diff(core, axis=0))
+        hero_edge_density = float(((gx > 10.0).mean() + (gy > 10.0).mean()) * 0.5)
+
+        hist, _ = _np.histogram(core, bins=16, range=(0.0, 256.0))
+        probs = hist[hist > 0] / max(1.0, float(hist.sum()))
+        hero_entropy = float(-(probs * _np.log2(probs)).sum()) / 4.0
+
+        # Colorfulness / saturation richness in hero region (catches flat monochrome grey)
+        core_rgb = arr[int(h * 0.16) : int(h * 0.84), int(w * 0.16) : int(w * 0.84)]
+        chroma = _np.max(core_rgb, axis=2) - _np.min(core_rgb, axis=2)
+        hero_chroma_p75 = float(_np.percentile(chroma, 75))
+
+        # Top sky/backdrop band gradient & tonal depth
+        top = luma[: max(4, int(h * 0.16)), :]
+        top_grad = float(abs(float(top[0, :].mean()) - float(top[-1, :].mean())))
+        top_std = float(top.std())
+
+        return {
+            "rgb_std": round(rgb_std, 2),
+            "luma_p10": round(p10, 2),
+            "luma_p50": round(p50, 2),
+            "luma_p90": round(p90, 2),
+            "luma_p95": round(p95, 2),
+            "luma_span": round(luma_span, 2),
+            "hero_edge_density": round(hero_edge_density, 4),
+            "hero_entropy": round(hero_entropy, 4),
+            "hero_chroma_p75": round(hero_chroma_p75, 2),
+            "top_grad": round(top_grad, 2),
+            "top_std": round(top_std, 2),
+        }
+    except Exception:
+        return {}
+
+
+def _extract_visible_hud_text(html_code: str) -> str:
+    """Extract visible non-script/non-style HUD copy from a 3D HTML file."""
+    no_scr = _SCRIPT_BLOCK_RE.sub(" ", html_code or "")
+    no_sty = _STYLE_BLOCK_RE.sub(" ", no_scr)
+    # Remove <title> and <head> metadata so only rendered HUD text is checked
+    body_idx = no_sty.lower().find("<body")
+    body_part = no_sty[body_idx:] if body_idx >= 0 else no_sty
+    txt = _3D_TAG_STRIP_RE.sub(" ", body_part)
+    return re.sub(r"\s+", " ", txt).strip()[:3000]
+
+
+def evaluate_3d_scene_aesthetics(
+    html_code: str,
+    *,
+    scene_telemetry: Mapping[str, Any] | None = None,
+    screenshot_bytes: bytes | None = None,
+    prompt: str = "",
+) -> AestheticReport:
+    """Fast (<25ms CPU) deterministic Layer-1 3D Artistic Oracle for Three.js / WebGL scenes.
+
+    Analyzes the FULL Three.js source (never stripping <script>), live WebGL/Three.js scene
+    telemetry, and rendered hero screenshot luminance/entropy statistics across 4 craft pillars:
+      1. Geometric Craft & Non-Primitive Richness (34%)
+      2. PBR Material & IBL Lighting Depth (28%)
+      3. Composition, Framing & Atmospheric Depth (22%)
+      4. Interactivity, Presets & Minimalist Editorial HUD (16%)
+    """
+    t0 = time.perf_counter()
+    raw = _strip_outer_fence(html_code or "")
+    tel = dict(scene_telemetry) if isinstance(scene_telemetry, Mapping) else {}
+
+    if not raw or len(raw) < 80:
+        elapsed = (time.perf_counter() - t0) * 1000.0
+        fv = {k: -1.0 for k in FEATURE_NAMES}
+        return AestheticReport(
+            kind=ArtifactKind.SCENE_3D,
+            overall_score=0.0,
+            channels={
+                "geometric_craft": 0.0,
+                "lighting_pbr_ibl": 0.0,
+                "composition_framing": 0.0,
+                "interactivity_hud": 0.0,
+            },
+            feature_vector=fv,
+            hard_fails=["empty_artifact"],
+            diagnostics=["3D HTML artifact is empty or trivially short."],
+            metrics={"craft_3d_100": 0.0, "score_10": 0.0},
+            elapsed_ms=round(elapsed, 3),
+            details={
+                "craft_3d_100": 0.0,
+                "score_10": 0.0,
+                "hard_defects": ["EMPTY_ARTIFACT: 3D HTML artifact is empty or truncated."],
+                "elevation_hints": ["Generate a complete Three.js r187 ESM HTML5 scene closing cleanly through </html>."],
+            },
+        )
+
+    # 1. Static Three.js code signals (full HTML including <script>, single-pass <3ms)
+    counts = _scan_3d_static_signals(raw)
+    html_kb = len(raw.encode("utf-8", errors="ignore")) / 1024.0
+
+    strict_curved_core = sum(
+        1 for k in ("extrude", "tube", "lathe", "curve", "instanced", "shader", "shape") if counts[k] > 0
+    )
+    has_vertex_disp = counts["vertex_disp"] >= 3
+    curved_builder_kinds = strict_curved_core + (1 if has_vertex_disp else 0)
+    curved_builder_calls = sum(counts[k] for k in ("extrude", "tube", "lathe", "curve", "instanced", "shader", "shape"))
+
+    # 2. Rendered pixel statistics (from screenshot_bytes or telemetry fallback)
+    px = _analyze_3d_screenshot_bytes(screenshot_bytes)
+    if not px:
+        for k_px, k_tel in (
+            ("luma_p10", "luma_p10"),
+            ("luma_p50", "luma_p50"),
+            ("luma_p90", "luma_p90"),
+            ("luma_p95", "luma_p95"),
+            ("rgb_std", "canvas_rgb_std"),
+        ):
+            if tel.get(k_tel) is not None:
+                try:
+                    px[k_px] = float(tel[k_tel])
+                except (TypeError, ValueError):
+                    pass
+        if "luma_p90" in px and "luma_p10" in px and "luma_span" not in px:
+            p95_est = px.get("luma_p95", px["luma_p90"])
+            px["luma_span"] = max(0.0, p95_est - px["luma_p10"])
+
+    # 3. Extract normalized telemetry fields (supports aliases across harness/judge/refiner)
+    hook_captured = bool(tel.get("hook_captured"))
+    has_mesh_tel = any(tel.get(k) is not None for k in ("webgl_mesh_count", "meshes"))
+    has_tri_tel = any(tel.get(k) is not None for k in ("webgl_triangle_count", "triangles"))
+    meshes = int(tel.get("webgl_mesh_count", tel.get("meshes", 0)) or 0)
+    tris = int(tel.get("webgl_triangle_count", tel.get("triangles", 0)) or 0)
+    tel_textures = int(tel.get("webgl_texture_count", tel.get("textures", 0)) or 0)
+    tel_lights = int(tel.get("webgl_light_count", tel.get("lights", 0)) or 0)
+    instanced_meshes = int(tel.get("instanced_mesh_count", 0) or 0)
+    has_geom_tel = bool(hook_captured or (has_mesh_tel and meshes > 0) or (has_tri_tel and tris > 0))
+
+    raw_js_errs = tel.get("js_errors", tel.get("js_error_count", 0))
+    js_errors = len(raw_js_errs) if isinstance(raw_js_errs, (list, tuple)) else int(raw_js_errs or 0)
+    raw_con_errs = tel.get("console_errors", 0)
+    con_errors = len(raw_con_errs) if isinstance(raw_con_errs, (list, tuple)) else int(raw_con_errs or 0)
+    total_runtime_errors = js_errors + con_errors
+    canvas_dead = bool(tel.get("canvas_dead", tel.get("canvas_is_dead", False)))
+    if px and px.get("rgb_std", 25.0) < 3.5:
+        canvas_dead = True
+
+    hard_fails: list[str] = []
+    hard_defects: list[str] = []
+    elevation_hints: list[str] = []
+
+    if canvas_dead:
+        hard_fails.append("dead_webgl_canvas")
+        hard_defects.append("DEAD_WEBGL_CANVAS: WebGL viewport rendered blank/uniform with near-zero pixel variance.")
+        elevation_hints.append(
+            "Verify Three.js r187 importmap URLs, WebGLRenderer sizing, non-zero camera distance, and RoomEnvironment IBL."
+        )
+    if total_runtime_errors > 0:
+        hard_fails.append("js_runtime_error_3d")
+        hard_defects.append(f"JS_RUNTIME_ERROR: {total_runtime_errors} runtime/console error(s) during WebGL render.")
+        elevation_hints.append("Fix all JS/Three.js console/page errors so the scene boots cleanly with 0 errors.")
+
+    # -----------------------------------------------------------------------
+    # Pillar 1: Geometric Craft & Non-Primitive Richness (34%)
+    # -----------------------------------------------------------------------
+    s_builders = _clamp((strict_curved_core + (0.6 if has_vertex_disp else 0.0)) / 6.2, 0.0, 0.96)
+    if curved_builder_calls >= 14:
+        s_builders = min(1.0, s_builders + 0.05)
+    s_tex_geo = _clamp(max(tel_textures, counts["canvas_tex"]) / 6.0, 0.0, 1.0)
+    s_code_rich = _clamp((html_kb - 6.0) / 48.0, 0.0, 1.0)
+
+    if has_geom_tel:
+        if meshes < 12:
+            s_mesh = _clamp(meshes / 48.0, 0.0, 0.25)
+        elif meshes < 220:
+            s_mesh = _clamp(0.25 + 0.63 * ((meshes - 12.0) / 208.0), 0.25, 0.88)
+        else:
+            s_mesh = _clamp(0.88 + 0.12 * min(1.0, (meshes - 220.0) / 900.0), 0.88, 1.0)
+        if tris <= 0:
+            s_tris = 0.0
+        elif tris < 5000:
+            s_tris = _clamp((tris / 5000.0) * 0.25, 0.0, 0.25)
+        else:
+            # Log-scale from 5,000 -> 260,000 triangles
+            s_tris = _clamp(
+                0.35 + 0.65 * (math.log10(tris) - math.log10(5000.0)) / (math.log10(260000.0) - math.log10(5000.0)),
+                0.0,
+                1.0,
+            )
+        inst_bonus = 0.04 if (instanced_meshes > 0 or counts["instanced"] > 0) else 0.0
+        geom_score = _clamp(0.42 * s_builders + 0.24 * s_mesh + 0.24 * s_tris + 0.10 * s_tex_geo + inst_bonus, 0.0, 1.0)
+    else:
+        geom_score = _clamp(0.56 * s_builders + 0.20 * s_tex_geo + 0.24 * s_code_rich, 0.0, 1.0)
+
+    severe_primitive_slop = bool(
+        (has_geom_tel and (meshes < 25 or tris < 5000))
+        or (not has_geom_tel and strict_curved_core == 0 and html_kb < 9.0)
+    )
+    moderate_primitive_slop = bool(not severe_primitive_slop and strict_curved_core == 0)
+
+    if severe_primitive_slop:
+        hard_fails.append("primitive_slop_3d")
+        hard_defects.append(
+            f"PRIMITIVE_SLOP: Severe toy/box placeholder geometry (meshes={meshes}, tris={tris}, "
+            f"curved_builders={strict_curved_core}, size={html_kb:.1f}KB)."
+        )
+        elevation_hints.append(
+            "Replace bare Box/Sphere/Cone primitives with >=40 articulated sub-meshes (>=15,000 triangles) using "
+            "ExtrudeGeometry, TubeGeometry/CatmullRomCurve3, LatheGeometry, InstancedMesh, and custom displaced BufferGeometry."
+        )
+        geom_score = min(geom_score, 0.16)
+    elif moderate_primitive_slop:
+        hard_defects.append(
+            f"PRIMITIVE_SLOP: Zero curved/procedural Three.js builders (Extrude/Tube/Lathe/Curve/InstancedMesh/ShaderMaterial=0; "
+            f"meshes={meshes}, tris={tris})."
+        )
+        elevation_hints.append(
+            "Upgrade primitive boxes/cones/spheres into curved procedural assemblies using ExtrudeGeometry, "
+            "CatmullRomCurve3+TubeGeometry, LatheGeometry, InstancedMesh foliage/details, and custom GLSL ShaderMaterial."
+        )
+        geom_score = min(geom_score, 0.48)
+
+    # -----------------------------------------------------------------------
+    # Pillar 2: PBR Material & IBL Lighting Depth (28%)
+    # -----------------------------------------------------------------------
+    if hook_captured and ("has_ibl" in tel or "has_env_ibl" in tel):
+        has_ibl = bool(tel.get("has_ibl", tel.get("has_env_ibl", False)))
+    else:
+        has_ibl = bool(tel.get("has_ibl", tel.get("has_env_ibl", False)) or counts["ibl"] > 0)
+
+    tone_mapping_val = tel.get("tone_mapping")
+    has_aces = bool(counts["aces"] > 0 or (tone_mapping_val is not None and int(tone_mapping_val) == 4))
+
+    if hook_captured and ("has_shadows" in tel or "shadow_map_enabled" in tel):
+        has_shadows = bool(tel.get("has_shadows", tel.get("shadow_map_enabled", False)))
+    else:
+        has_shadows = bool(tel.get("has_shadows", tel.get("shadow_map_enabled", False)) or counts["shadows"] > 0)
+
+    eff_lights = max(tel_lights, counts["lights"])
+    eff_tex = max(tel_textures, counts["canvas_tex"])
+    s_ibl = 1.0 if has_ibl else 0.0
+    s_aces = 1.0 if has_aces else 0.25
+    s_shad = 1.0 if has_shadows else 0.20
+    s_pbr_tex = _clamp((min(eff_tex, 6) / 4.0) * 0.65 + (0.20 if counts["pbr_mat"] > 0 else 0.0) + (0.15 if counts["pbr_maps"] >= 2 else 0.0), 0.0, 1.0)
+    s_lights = _clamp(eff_lights / 3.0, 0.0, 1.0)
+
+    # Exposure & tonal range from rendered screenshot pixels
+    crushed_darks = False
+    washed_out = False
+    s_exposure = 0.72
+    if "luma_p90" in px:
+        p10 = px.get("luma_p10", 15.0)
+        p90 = px["luma_p90"]
+        luma_span = px.get("luma_span", max(0.0, p90 - p10))
+        if p90 < 65.0:
+            crushed_darks = True
+            s_exposure = _clamp(p90 / 120.0, 0.05, 0.35)
+        elif luma_span < 42.0:
+            washed_out = True
+            s_exposure = _clamp(luma_span / 90.0, 0.15, 0.45)
+        else:
+            s_hi = _clamp((p90 - 70.0) / 70.0, 0.25, 1.0)
+            s_sp = _clamp((luma_span - 45.0) / 75.0, 0.25, 1.0)
+            s_exposure = _clamp(0.50 * s_hi + 0.50 * s_sp, 0.0, 1.0)
+
+    lighting_score = _clamp(
+        0.30 * s_ibl + 0.14 * s_aces + 0.12 * s_shad + 0.18 * s_pbr_tex + 0.08 * s_lights + 0.18 * s_exposure,
+        0.0,
+        1.0,
+    )
+
+    if not has_ibl:
+        hard_fails.append("no_ibl_3d")
+        hard_defects.append("NO_IBL: Missing PMREMGenerator / RoomEnvironment scene.environment IBL reflections.")
+        elevation_hints.append(
+            "Initialize THREE.PMREMGenerator + RoomEnvironment (`scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture`) "
+            "so metals, water, glass, and lacquer reflect realistic studio/sky lighting instead of black."
+        )
+    if crushed_darks:
+        hard_fails.append("crushed_darks_3d")
+        hard_defects.append(
+            f"CRUSHED_DARKS: Rendered frame is severely underexposed/crushed black (luma p90={px.get('luma_p90', 0):.1f}/255, "
+            f"p50={px.get('luma_p50', 0):.1f})."
+        )
+        elevation_hints.append(
+            "Fix crushed dark exposure: add RoomEnvironment PMREM IBL, raise HemisphereLight + DirectionalLight key/rim intensities "
+            "for physical lighting (r187 decay=2), and tune ACESFilmic toneMappingExposure (~1.1–1.35)."
+        )
+        lighting_score = min(lighting_score, 0.40)
+    elif washed_out:
+        hard_fails.append("washed_out_3d")
+        hard_defects.append(
+            f"WASHED_OUT: Rendered frame has flat, low tonal contrast (luma span={px.get('luma_span', 0):.1f}/255)."
+        )
+        elevation_hints.append(
+            "Increase directional key-to-fill lighting contrast, shadow depth (PCFSoftShadowMap), and darker grounding/plinth values."
+        )
+    if eff_tex < 2:
+        elevation_hints.append(
+            "Add 3+ procedural 256–512px CanvasTexture PBR maps (map + bumpMap + roughnessMap) for wood grain, stone, roof tiles, brass, or canvas."
+        )
+
+    # -----------------------------------------------------------------------
+    # Pillar 3: Composition, Framing & Atmospheric Depth (22%)
+    # -----------------------------------------------------------------------
+    raw_clipped = tel.get("hero_clipped")
+    hero_clipped = bool(raw_clipped) if raw_clipped is not None else False
+    raw_fill = tel.get("hero_fill_ratio")
+    hero_fill: float | None = None
+    if raw_fill is not None:
+        try:
+            hero_fill = float(raw_fill)
+        except (TypeError, ValueError):
+            hero_fill = None
+
+    if hero_clipped:
+        s_framing = 0.20
+        hard_fails.append("hero_clipped_3d")
+        ndc = tel.get("ndc_bounds") or tel.get("hero_ndc_bounds") or {}
+        hard_defects.append(
+            f"HERO_CLIPPED: Hero 3D bounding box extends outside viewport frustum (ndc={ndc})."
+        )
+        elevation_hints.append(
+            "Auto-frame heroGroup via exact 8-corner Box3 NDC projection so entire hero + plinth/finials stays inside "
+            "NDC [-0.86, +0.86] with 10–15% clean breathing margin."
+        )
+    elif hero_fill is not None:
+        if 0.32 <= hero_fill <= 0.86:
+            s_framing = 1.0
+        elif hero_fill < 0.32:
+            s_framing = _clamp(0.25 + 0.75 * (hero_fill / 0.32), 0.15, 0.95)
+            elevation_hints.append(f"Hero occupies only {hero_fill*100:.0f}% of frame area — pull camera closer for 45–75% hero presence.")
+        else:
+            s_framing = _clamp(1.0 - (hero_fill - 0.86) * 4.0, 0.30, 0.95)
+            elevation_hints.append("Hero nearly fills edge-to-edge — back camera slightly for 10–14% breathing room.")
+    else:
+        s_framing = 0.82 if counts["box3"] > 0 else 0.55
+
+    # Visual edge/detail entropy in hero region
+    if "hero_edge_density" in px:
+        edge_d = px["hero_edge_density"]
+        ent = px.get("hero_entropy", 0.5)
+        s_edge = _clamp((edge_d - 0.015) / 0.105, 0.0, 1.0)
+        s_ent = _clamp((ent - 0.30) / 0.42, 0.0, 1.0)
+        s_detail_px = 0.62 * s_edge + 0.38 * s_ent
+    else:
+        s_detail_px = _clamp(0.45 * s_builders + 0.55 * s_code_rich, 0.0, 1.0)
+
+    # Sky / background depth gradient & atmosphere
+    has_atmo_code = bool(counts["shader"] > 0 or counts["fog_atmo"] > 0)
+    if "top_grad" in px:
+        tg = px["top_grad"]
+        ts = px.get("top_std", 0.0)
+        if tg >= 12.0 or (has_atmo_code and ts >= 14.0):
+            s_atmo = 1.0
+        elif tg >= 4.0 or ts >= 18.0:
+            s_atmo = 0.78
+        elif has_atmo_code:
+            s_atmo = 0.65
+        else:
+            s_atmo = 0.25
+            elevation_hints.append(
+                "Replace flat solid-color background with a custom GLSL gradient sky dome / atmospheric depth fog and horizon lighting."
+            )
+    else:
+        s_atmo = 0.90 if counts["shader"] > 0 else (0.65 if counts["fog_atmo"] > 0 else 0.30)
+
+    comp_score = _clamp(0.42 * s_framing + 0.38 * s_detail_px + 0.20 * s_atmo, 0.0, 1.0)
+
+    # -----------------------------------------------------------------------
+    # Pillar 4: Interactivity, Presets & Minimalist Editorial HUD (16%)
+    # -----------------------------------------------------------------------
+    has_orbit = bool(counts["orbit"] > 0 or float(tel.get("orbit_delta", 0.0) or 0.0) >= 0.005)
+    has_raf = bool(counts["raf"] > 0)
+    fps_val = int(tel.get("fps", 0) or 0)
+    s_motion = (0.55 if has_orbit else 0.10) + (0.45 if (has_raf and (fps_val == 0 or fps_val >= 18)) else 0.10)
+
+    raw_preset_delta = tel.get("preset_visual_delta", tel.get("preset_delta"))
+    if raw_preset_delta is not None:
+        try:
+            pd = float(raw_preset_delta)
+        except (TypeError, ValueError):
+            pd = 0.0
+        if pd >= 0.012:
+            s_preset = 1.0
+        elif pd > 0.001:
+            s_preset = 0.72
+        else:
+            s_preset = 0.25
+            elevation_hints.append("Ensure lighting/weather/view preset buttons visibly transform lighting, sky, and camera/mode state.")
+    else:
+        n_btns = counts["buttons"]
+        s_preset = 0.92 if n_btns >= 3 else (0.70 if n_btns >= 1 else 0.25)
+
+    # HUD viewport openness (ideal hud_coverage <= 0.16 -> >=84% open viewport)
+    raw_hud_cov = tel.get("hud_coverage_ratio", tel.get("hud_coverage"))
+    hud_cov: float | None = None
+    if raw_hud_cov is not None:
+        try:
+            hud_cov = float(raw_hud_cov)
+        except (TypeError, ValueError):
+            hud_cov = None
+
+    if hud_cov is not None:
+        if hud_cov <= 0.06:
+            s_hud_open = 1.0
+        elif hud_cov <= 0.16:
+            s_hud_open = _clamp(1.0 - (hud_cov - 0.06) * 0.8, 0.90, 1.0)
+        elif hud_cov <= 0.24:
+            s_hud_open = _clamp(0.90 - (hud_cov - 0.16) * 6.5, 0.35, 0.90)
+            elevation_hints.append(
+                f"Trim HUD coverage from {hud_cov*100:.1f}% down to <=12% so >=88% of the 3D viewport remains unobstructed."
+            )
+        else:
+            s_hud_open = 0.15
+            hard_fails.append("hud_clutter_3d")
+            hard_defects.append(
+                f"HUD_CLUTTER: Oversized HUD covers {hud_cov*100:.1f}% of the 3D viewport (must be <=16%, target <=12%)."
+            )
+            elevation_hints.append(
+                "Remove full-width header/footer bars or wide sidebars; use a minimalist floating corner title + compact preset pills (<=12% area)."
+            )
+    else:
+        # Static heuristic for giant opaque sidebars in 3D CSS
+        has_wide_sidebar = bool(re.search(r"#?(?:left|right)?(?:panel|sidebar)\s*\{[^}]{0,300}width\s*:\s*(?:2[6-9]\d|[3-9]\d\d)px", raw, re.I))
+        s_hud_open = 0.45 if has_wide_sidebar else 0.90
+
+    # APCA contrast & DOM overlaps
+    raw_mean_lc = tel.get("dom_mean_apca_lc", tel.get("min_apca_lc"))
+    apca_fails = int(tel.get("dom_apca_failures", 0) or 0)
+    dom_overlaps = int(tel.get("dom_overlaps", 0) or 0)
+    if raw_mean_lc is not None:
+        try:
+            lc_val = float(raw_mean_lc)
+        except (TypeError, ValueError):
+            lc_val = 65.0
+        s_apca = _clamp((lc_val - 28.0) / 30.0, 0.2, 1.0)
+        if apca_fails >= 3:
+            s_apca = max(0.25, s_apca - 0.25)
+    else:
+        s_apca = 0.85
+
+    # Spanish prompt language fidelity
+    vis_blob = str(tel.get("visible_text_blob") or "") or _extract_visible_hud_text(raw)
+    spanish_prompt = bool(_3D_SPANISH_PROMPT_RE.search(prompt or ""))
+    lang_mismatch = False
+    if tel.get("spanish_ok") is False:
+        lang_mismatch = True
+    elif spanish_prompt and vis_blob:
+        en_hits = len(_3D_ENGLISH_HUD_RE.findall(vis_blob))
+        es_hits = len(_3D_SPANISH_HUD_RE.findall(vis_blob))
+        if en_hits >= 2 and en_hits > es_hits:
+            lang_mismatch = True
+
+    if lang_mismatch:
+        hard_fails.append("language_mismatch_3d")
+        hard_defects.append(
+            "LANGUAGE_MISMATCH: Spanish 3D prompt rendered with English HUD controls/labels."
+        )
+        elevation_hints.append(
+            "Translate 100% of visible 3D HUD titles, presets, sliders, and hints into natural Spanish matching the user prompt."
+        )
+
+    s_lang = 0.15 if lang_mismatch else 1.0
+    overlap_pen = min(0.45, dom_overlaps * 0.18)
+    hud_score = _clamp(
+        0.26 * s_motion + 0.22 * s_preset + 0.22 * s_hud_open + 0.15 * s_apca + 0.15 * s_lang - overlap_pen,
+        0.0,
+        1.0,
+    )
+
+    # -----------------------------------------------------------------------
+    # Composite 3D Craft Index (0..100) & Score (0..10)
+    # -----------------------------------------------------------------------
+    raw_100 = 97.5 * (
+        0.34 * geom_score
+        + 0.28 * lighting_score
+        + 0.22 * comp_score
+        + 0.16 * hud_score
+    )
+    score_100 = raw_100
+    cap_100 = 98.5
+
+    if canvas_dead:
+        score_100 -= 35.0
+        cap_100 = min(cap_100, 18.0)
+    if total_runtime_errors > 0:
+        score_100 -= min(24.0, total_runtime_errors * 12.0)
+        cap_100 = min(cap_100, 55.0)
+    if severe_primitive_slop:
+        score_100 -= 8.0
+        cap_100 = min(cap_100, 34.0)
+    elif moderate_primitive_slop:
+        score_100 -= 1.0
+        cap_100 = min(cap_100, 72.0)
+    if not has_ibl:
+        score_100 -= 1.0
+        cap_100 = min(cap_100, 76.0)
+    if hero_clipped:
+        score_100 -= 1.0
+        cap_100 = min(cap_100, 74.0)
+    if crushed_darks:
+        score_100 -= 2.0
+        cap_100 = min(cap_100, 62.0)
+    elif washed_out:
+        score_100 -= 2.0
+        cap_100 = min(cap_100, 74.0)
+    if "hud_clutter_3d" in hard_fails:
+        score_100 -= 2.0
+        cap_100 = min(cap_100, 78.0)
+    if lang_mismatch:
+        score_100 -= 4.0
+        cap_100 = min(cap_100, 72.0)
+
+    craft_3d_100 = round(_clamp(min(score_100, cap_100), 0.0, 100.0), 2)
+    score_10 = round(craft_3d_100 / 10.0, 3)
+
+    channels = {
+        "geometric_craft": round(geom_score, 4),
+        "lighting_pbr_ibl": round(lighting_score, 4),
+        "composition_framing": round(comp_score, 4),
+        "interactivity_hud": round(hud_score, 4),
+    }
+
+    # Map cleanly into canonical 16-D signed feature vector for Layer-4 PersonalTasteOracle ("3d_museum_craft")
+    fv = _empty_feature_vector()
+    fv["anti_slop_clean"] = _to_signed_feature(0.10 if severe_primitive_slop else (0.45 if moderate_primitive_slop else 0.95))
+    fv["layer_depth"] = _to_signed_feature(0.55 * geom_score + 0.45 * lighting_score)
+    fv["structural_clarity"] = _to_signed_feature(0.60 * geom_score + 0.40 * comp_score)
+    fv["color_harmony_oklch"] = _to_signed_feature(0.55 * lighting_score + 0.45 * s_atmo)
+    fv["contrast_apca"] = _to_signed_feature(0.50 * s_exposure + 0.50 * s_apca)
+    fv["whitespace_balance"] = _to_signed_feature(0.55 * s_framing + 0.45 * s_hud_open)
+    fv["wundt_complexity"] = _to_signed_feature(0.50 * s_detail_px + 0.50 * s_builders)
+    fv["originality_signal"] = _to_signed_feature(0.60 * s_builders + 0.40 * s_atmo)
+    fv["concrete_specificity"] = _to_signed_feature(0.50 * s_pbr_tex + 0.50 * s_preset)
+    fv["visual_symmetry"] = _to_signed_feature(s_framing)
+    fv["typographic_hierarchy"] = _to_signed_feature(0.50 * s_apca + 0.50 * s_lang)
+    fv["palette_restraint"] = _to_signed_feature(s_hud_open)
+
+    metrics: dict[str, float] = {
+        "craft_3d_100": craft_3d_100,
+        "score_10": score_10,
+        "html_kb": round(html_kb, 2),
+        "curved_builder_kinds": float(curved_builder_kinds),
+        "strict_curved_core": float(strict_curved_core),
+        "curved_builder_calls": float(curved_builder_calls),
+        "canvas_texture_calls": float(counts["canvas_tex"]),
+        "webgl_mesh_count": float(meshes),
+        "webgl_triangle_count": float(tris),
+        "webgl_texture_count": float(eff_tex),
+        "webgl_light_count": float(eff_lights),
+        "has_ibl": 1.0 if has_ibl else 0.0,
+        "has_aces": 1.0 if has_aces else 0.0,
+        "has_shadows": 1.0 if has_shadows else 0.0,
+        "hero_clipped": 1.0 if hero_clipped else 0.0,
+        "hero_fill_ratio": float(hero_fill) if hero_fill is not None else -1.0,
+        "hud_coverage_ratio": float(hud_cov) if hud_cov is not None else -1.0,
+        "js_errors": float(total_runtime_errors),
+    }
+    for pk, pv in px.items():
+        metrics[pk] = float(pv)
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+    return AestheticReport(
+        kind=ArtifactKind.SCENE_3D,
+        overall_score=score_10,
+        channels=channels,
+        feature_vector=fv,
+        hard_fails=hard_fails,
+        diagnostics=elevation_hints,
+        slop_hits=[d for d in hard_defects if d.startswith("PRIMITIVE_SLOP")],
+        metrics=metrics,
+        elapsed_ms=elapsed_ms,
+        details={
+            "craft_3d_100": craft_3d_100,
+            "score_10": score_10,
+            "hard_defects": hard_defects,
+            "elevation_hints": elevation_hints,
+            "subscores": channels,
+            "static_signals": counts,
+            "pixel_stats": px,
+            "telemetry_used": bool(tel),
+            "hook_captured": hook_captured,
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
 # GDPO Per-Channel Normalized Composite Scoring
 # ---------------------------------------------------------------------------
 
@@ -2368,6 +3093,12 @@ _GDPO_SPECS: dict[ArtifactKind, dict[str, tuple[float, float, float]]] = {
         "wundt": (0.60, 0.20, 0.07),
         "anti_slop": (0.70, 0.20, 0.05),
     },
+    ArtifactKind.SCENE_3D: {
+        "geometric_craft": (0.62, 0.22, 0.34),
+        "lighting_pbr_ibl": (0.62, 0.22, 0.28),
+        "composition_framing": (0.62, 0.22, 0.22),
+        "interactivity_hud": (0.65, 0.20, 0.16),
+    },
 }
 
 _HARD_FAIL_PENALTIES: dict[str, tuple[float, float]] = {
@@ -2378,6 +3109,15 @@ _HARD_FAIL_PENALTIES: dict[str, tuple[float, float]] = {
     "blank_screenshot": (4.0, 3.0),
     "length_bloat": (1.2, 7.5),
     "excessive_ai_slop": (2.0, 5.0),
+    "dead_webgl_canvas": (5.5, 1.8),
+    "js_runtime_error_3d": (2.5, 5.5),
+    "primitive_slop_3d": (2.8, 3.8),
+    "no_ibl_3d": (0.9, 7.8),
+    "hero_clipped_3d": (1.0, 7.6),
+    "crushed_darks_3d": (1.2, 6.5),
+    "washed_out_3d": (0.8, 7.6),
+    "hud_clutter_3d": (0.8, 8.0),
+    "language_mismatch_3d": (1.2, 7.4),
 }
 
 
@@ -2457,6 +3197,9 @@ def score_artifact(
     taste_profile: PersonalTasteOracle | None = None,
     token_logprobs: Sequence[float] | None = None,
     use_taste_prior: bool = False,
+    scene_telemetry: Mapping[str, Any] | None = None,
+    screenshot_bytes: bytes | None = None,
+    prompt: str = "",
 ) -> AestheticReport:
     """Unified Layer-1 + Layer-4 aesthetic scoring entry point.
 
@@ -2467,7 +3210,20 @@ def score_artifact(
     t0 = time.perf_counter()
     eff_kind = detect_artifact_kind(content) if kind == ArtifactKind.AUTO else kind
 
-    if eff_kind in (ArtifactKind.HTML_UI, ArtifactKind.SVG):
+    if eff_kind == ArtifactKind.SCENE_3D:
+        eff_bytes = screenshot_bytes
+        if eff_bytes is None and screenshot_path:
+            try:
+                eff_bytes = Path(screenshot_path).read_bytes()
+            except OSError:
+                eff_bytes = None
+        report = evaluate_3d_scene_aesthetics(
+            content,
+            scene_telemetry=scene_telemetry,
+            screenshot_bytes=eff_bytes,
+            prompt=prompt,
+        )
+    elif eff_kind in (ArtifactKind.HTML_UI, ArtifactKind.SVG):
         report = evaluate_visual_code_aesthetics(
             content,
             kind=eff_kind,
@@ -2513,6 +3269,20 @@ def score_artifact(
 
 def _infer_kind_from_prompt(prompt: str) -> ArtifactKind:
     low = (prompt or "").lower()
+    if any(
+        k in low
+        for k in (
+            "three.js",
+            "threejs",
+            "webgl",
+            "escena 3d",
+            "3d scene",
+            "diorama",
+            "orrery",
+            "orbitcontrols",
+        )
+    ) or re.search(r"\b3d\b", low):
+        return ArtifactKind.SCENE_3D
     if any(k in low for k in ("svg", "vector", "icon", "illustration", "logo", "badge")):
         return ArtifactKind.SVG
     if any(k in low for k in ("html", "css", "landing", "dashboard", "web app", "ui", "webpage", "website")):
@@ -2522,9 +3292,77 @@ def _infer_kind_from_prompt(prompt: str) -> ArtifactKind:
     return ArtifactKind.PROSE
 
 
+def build_3d_vgr_binary_checklist(prompt: str) -> list[dict[str, str]]:
+    """Build the 10-item binary YES/NO 3D Art-Director VGR verification checklist."""
+    prompt_snippet = re.sub(r"\s+", " ", (prompt or "").strip())[:160]
+    is_es = bool(_3D_SPANISH_PROMPT_RE.search(prompt or ""))
+    lang_clause = (
+        "100% natural Spanish matching the Spanish prompt (zero English drift like 'Day/Sunset/Night/Storm/Studio/Observatory')"
+        if is_es
+        else "100% faithful to the user's exact prompt language (zero untranslated labels or meta-prompt leaks)"
+    )
+    items: list[tuple[str, str]] = [
+        (
+            "silhouette_authenticity",
+            f"Does the hero 3D silhouette immediately read as the authentic subject requested ({prompt_snippet or 'prompt subject'}), "
+            "with every key architectural, mechanical, or organic feature recognizable at first glance?",
+        ),
+        (
+            "non_primitive_curved_craft",
+            "Is the 3D geometry built with genuine curved/procedural craft (sweeping eaves, lofted hulls, toothed gears, branched trunks, "
+            "instanced foliage/details) rather than primitive box-slop, cone roofs, lollipop spheres, or mushroom-cap sails?",
+        ),
+        (
+            "pbr_ibl_lighting_depth",
+            "Do materials and lighting show realistic PBR specular/IBL depth, rich tonal dynamic range, and soft grounded shadows "
+            "(neither crushed pitch-black unlit metal nor flat washed-out plastic)?",
+        ),
+        (
+            "zero_floating_or_clipping",
+            "Are all structures, trees, props, gears, and accessories physically grounded with zero floating air gaps, "
+            "zero absurd mesh interpenetration/clipping, and zero z-fighting artifacts?",
+        ),
+        (
+            "framing_breathing_room",
+            "Is the entire 3D hero (including finials, masts, plinth/island underside) completely framed inside the viewport "
+            "with ~10–15% clean breathing margin and zero cropped edges?",
+        ),
+        (
+            "atmosphere_sky_water_depth",
+            "Does the scene exhibit atmospheric depth (gradient sky dome/celestial backdrop or moody lit studio, animated water/caustics, "
+            "clouds, volumetric glow, or drifting particles) rather than a flat monochrome background?",
+        ),
+        (
+            "multi_angle_completeness",
+            "Across orbit/oblique angles (back, sides, top-down), is the 3D artifact cleanly sculpted from all sides with no hollow missing back faces "
+            "or floating camera-blocking debris?",
+        ),
+        (
+            "preset_transformation_live",
+            "Do the interactive lighting/weather/view mode presets visibly and cohesively transform mood, sky, shaders, and lights "
+            "(not an inert button or broken zoom-into-bar view)?",
+        ),
+        (
+            "minimalist_spanish_hud",
+            f"Is the HUD ultra-minimalist and translucent (>=84–88% unobstructed 3D viewport, high APCA contrast, custom sliders, zero overlaps) "
+            f"with labels in {lang_clause}?",
+        ),
+        (
+            "museum_wonder_parity",
+            "Honestly, does this rendered 3D scene achieve museum-exhibition / Awwwards SOTD craft parity rather than looking like a rough prototype?",
+        ),
+    ]
+    return [
+        {"id": f"VGR3D_{i:02d}", "key": key, "channel": key, "question": question}
+        for i, (key, question) in enumerate(items, start=1)
+    ]
+
+
 def build_vgr_binary_checklist(kind: ArtifactKind, prompt: str) -> list[dict[str, str]]:
-    """Build a crisp 12-item domain-specific binary YES/NO verification checklist."""
+    """Build a crisp domain-specific binary YES/NO verification checklist."""
     eff = _infer_kind_from_prompt(prompt) if kind == ArtifactKind.AUTO else kind
+    if eff == ArtifactKind.SCENE_3D:
+        return build_3d_vgr_binary_checklist(prompt)
     prompt_snippet = re.sub(r"\s+", " ", (prompt or "").strip())[:140]
     p_low = prompt_snippet.lower()
 

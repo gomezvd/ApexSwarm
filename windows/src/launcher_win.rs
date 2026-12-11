@@ -135,7 +135,7 @@ unsafe fn show_error(msg: &str) {
 
     let mut cap = [0u16; 64];
     let mut cpos = 0;
-    let _ = push_str_utf16(&mut cap, &mut cpos, "ApexSwarm Control v0.5.0");
+    let _ = push_str_utf16(&mut cap, &mut cpos, "ApexSwarm Control v0.6.0");
 
     unsafe {
         MessageBoxW(0, text.as_ptr(), cap.as_ptr(), MB_ICONERROR);
@@ -227,7 +227,7 @@ pub unsafe extern "system" fn WinMainCRTStartup() -> ! {
             && push_str_utf16(&mut script_path, &mut spos, "\\start_apexswarm_windows.ps1");
         if !ok2 || !unsafe { file_exists(script_path.as_ptr()) } {
             unsafe {
-                show_error("No se encontró start_apexswarm_windows.ps1. Ejecuta primero ApexSwarm-Windows-Setup-0.5.0.exe.");
+                show_error("No se encontró start_apexswarm_windows.ps1. Ejecuta primero ApexSwarm-Windows-Setup-0.6.0.exe.");
                 ExitProcess(1);
             }
         }

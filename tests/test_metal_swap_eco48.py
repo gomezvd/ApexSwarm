@@ -74,6 +74,33 @@ def test_metal_swap_coordinator_allows_parallel_same_role_and_drains_before_swit
     assert coord.stats()["active_role"] == "specialist"
 
 
+def test_metal_swap_falls_back_to_strata_v1_unload_on_404():
+    class _StrataSession:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def post(self, url: str, **kwargs):
+            self.calls.append(url)
+            return _FakeResp(404 if url.endswith("/v1/memory/release") else 200)
+
+    coord = metal_swap.MetalSwapCoordinator()
+    sess = _StrataSession()
+
+    async def _run():
+        async with coord.lease("primary", sess, peer_base_url="http://127.0.0.1:18888", enabled=True):
+            pass
+        async with coord.lease("specialist", sess, peer_base_url="http://127.0.0.1:18970", enabled=True):
+            pass
+
+    asyncio.run(_run())
+    assert sess.calls == [
+        "http://127.0.0.1:18970/v1/memory/release",
+        "http://127.0.0.1:18970/v1/unload",
+    ]
+    assert coord.stats()["swaps"] == 1
+    assert coord.stats()["last_release_status"] == 200
+
+
 def test_eco48_4slot_cascade_runs_stage_a_and_skips_specialist_on_primary_consensus(monkeypatch):
     monkeypatch.setenv("APEX_EXCLUSIVE_SWAP", "1")
     monkeypatch.setenv("APEX_ECO48_CASCADE", "1")

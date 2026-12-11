@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Builds the native Windows 10/11 x64 executables & installers for ApexSwarm Control v0.5.0:
+# Builds the native Windows 10/11 x64 executables & installers for ApexSwarm Control v0.6.0:
 #   1) windows/ApexSwarm Control.exe                       (Native Win32 launcher with log capture + -WaitForUI)
-#   2) output/apps/ApexSwarm-Windows-Setup-0.5.0.exe       (Single-file 1-click native Windows GUI Setup installer)
-#   3) output/apps/ApexSwarm-Windows-Installer-0.5.0.zip   (Complete portable zip + Setup.exe + .bat/.ps1/.iss)
+#   2) output/apps/ApexSwarm-Windows-Setup-0.6.0.exe       (Single-file 1-click native Windows GUI Setup installer)
+#   3) output/apps/ApexSwarm-Windows-Installer-0.6.0.zip   (Complete portable zip + Setup.exe + .bat/.ps1/.iss)
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-VERSION="0.5.0"
+VERSION="0.6.0"
 WIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$WIN_DIR/.." && pwd)"
 OUT_DIR="$ROOT_DIR/output/apps"
@@ -79,8 +79,8 @@ for sf in "$ROOT_DIR/scripts"/*.py; do
   cp "$sf" "$BUNDLE_DIR/scripts/$(basename "$sf")"
 done
 
-# Copy assets/photon_jev and assets/webgl when present
-for asset_sub in photon_jev webgl; do
+# Copy assets/photon_jev, assets/webgl, and assets/taste_priors when present
+for asset_sub in photon_jev webgl taste_priors; do
   if [[ -d "$ROOT_DIR/assets/$asset_sub" ]]; then
     cp -R "$ROOT_DIR/assets/$asset_sub" "$BUNDLE_DIR/assets/$asset_sub"
   fi

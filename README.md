@@ -20,6 +20,7 @@ the interactive demos and charts. [Original presentation](ApexSwarm-Presentacion
 
 | Highlight | Reported result |
 | --- | --- |
+| **v0.6.0 (`v5.7.5 Imaginative IQ, 3D Studio v6.2, Projects/Memory & Local STT`)** | **`Real-Work v1`: `100.0 / 100` · ApexForge v5.7 Auto-Route (`9.3/10` Cloud / `9.2/10` 100% Local) · Multi-Family Idea Crossover (`HC5 7.62 → 9.36`, `+1.74` synergy)** · **3D Studio v6.2 + Native 3D Artistic Oracle + Offline Three.js r187 ESM · SigLIP Metal MPS VRM (`92%` / `100%` clear-gap) + Visual Backtracking (`AD 48 → 89`)** · **First-Class Projects + Deterministic L0/L1/L2 Memory + Document Attachments + Native macOS Local Voice Dictation + Strata `/v1/unload` + Windows `qwen4_xswap`** |
 | **v0.5.0 (`v5.4 Eco-48GB MetalSwap, Qwen4 Selective-Think, 3D QA & Bilingual UI`)** | **48 GB Native M4 Pro `Mono-Inkling v5.4 Turbo (3L · 49K)`: `92.9 / 100` (S-Tier · 0 FAIL · `-99.1%` VRAM stalls)** · **48 GB `Qwen4-35B Q6 + Inkling Exclusive-Swap (≤20.2 GiB)`: `92.4 / 100` @ `78.0 tok/s` (`8 ms` TTFT · `88.5` Real-Work)** · **4-Angle 3D Geometry/Frustum QA + Bilingual ES/EN macOS/Web UI + Dynamic Swarm Capacity Snapshots** |
 | **v0.3.2 (`v5.4 Default Triad, PHOTON-JEV & Agentic Studio`)** | **`v3.1-extreme`: `96.4 / 100` · `Real-Work v1`: `98.5 / 100` · Held-Out Long-Ctx/Patches: `6/6 (100%)` · Real Tool-Calling: `6/6 (100%, 0 err)`** · **`LocalHarnessKit` ACP (`OpenCode v2` / `Pi` / `OMP`) + Native `apexswarm-mcp` (`v0.3.2`)** · **Persistent `StudioBrowserLab` + 9-Tool Vision Review Agent + Live-Web Deep Research v2** |
 | **v0.2.0 (`v6.2 Hydrogen Engine`) Multimodal, 3D/SDF/SVG & Code Swarm (`24.2 GB RAM`)** | **Hydrogen Challenge `6/6 = 100% PASS` (`0` console errs, `0.000` HUD overlap)** · **Plan-Injected `/v1/completions` (`469 tok/s`, `2×–2.7×` speedup)** · **Visual-First `2×2` Concept-to-3D (`Wave 0A→0B→1`), WebGL2 SDF Raymarching, 2.5D Sprite-Stacking, Verlet Continuum, `CIELAB` Neural-Bézier + IK SVG, Deep Research UI & `ComponentSwarm` (`284/284` tests)** |
@@ -29,7 +30,26 @@ the interactive demos and charts. [Original presentation](ApexSwarm-Presentacion
 | Gain vs single-lane baseline (Splash 1.7.3) | **+44.75 points** (`52.00 → 96.75`), 4/6 pillars at 100%, 27% faster than v3 Balanced |
 | v4 default-model shootout (`24/24` single pass) | **Inkling-2-Mini (96.75 · ~19.5 GB)** beats Hybrid Dual-Brain (`81.08 · ~40 GB`) by **+15.67 pts** and Clover (`64.82 · 23.0m`) by **+31.93 pts** |
 | Four-turn agentic debugging | **9.26 s**, within a six-scenario suite with 6/6 passes and zero ApexSwarm JSON-schema errors |
-| Distributable installers (`v0.5.0`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.5.0.dmg`) + Windows Installer (`installers/ApexSwarm-Windows-Installer-0.5.0.zip` / `ApexSwarm-Windows-Setup-0.5.0.exe`) + Python wheel (`installers/apexswarm-0.5.0-py3-none-any.whl`) |
+| Distributable installers (`v0.6.0`) | macOS DMG (`installers/ApexSwarm-Control-Installer-0.6.0.dmg`) + Windows Installer (`installers/ApexSwarm-Windows-Installer-0.6.0.zip` / `ApexSwarm-Windows-Setup-0.6.0.exe`) + Python wheel (`installers/apexswarm-0.6.0-py3-none-any.whl`) |
+
+## Release v0.6.0 — Imaginative IQ (`v5.7.5`), 3D Studio `v6.2`, Projects & Deterministic Memory, Document Attachments & Native Local Voice Dictation
+
+`v0.6.0` unifies our **v5.5–v5.7.5 Imaginative IQ**, **3D Studio v6.2**, **Agentic Projects/Memory**, and **Multimodal Studio** upgrades across macOS Apple Silicon and Windows x64:
+- **Imaginative IQ Phases 1–3 (`v5.7.2–v5.7.5`):**
+  - **4-Layer Aesthetic Oracle & Empirical Public Taste Priors (`inkling_lab/aesthetic_oracle.py`, `assets/taste_priors/public_taste_priors.json`):** calibrated on `n=2,392` human preference pairs (`LitBench` + `WebDev-Arena`), powering both `web_fast_race.py` and `visual_taste_refiner.py` (Local Triad `v5.7.2` sweeps `v5.6` `5W-0T-0L`: `88.3` vs `39.9`, `+48.4 pts`).
+  - **ApexForge v5.7 Domain-Aware Auto-Routing (`creative_evolve.py`, `apex_server.py`):** JEV-gated creative evolution with lateral-thinking operators for architecture, strategy, prose, and visual design (`9.3/10` Cloud, `9.2/10` 100% Local, `0` false triggers on fast turns).
+  - **Multi-Family Mechanism Idea Crossover + Cheap Orthogonal Rescue + SimVerify v2 (`scripts/apex_swarm.py`, `scripts/apex_v4_arena.py`, `inkling_lab/sim_verify.py`):** complementary world-gain pairing (`HC5 7.62 -> 9.36`, `+1.74` synergy under strict monotonic gating), adversarial shifted-scale CVaR, and bounded orthogonal rescue (`Kimi K3` / `GLM-5.3-Flash-2`).
+  - **SigLIP Metal MPS Visual Reward Model & Visual Backtracking (`inkling_lab/visual_reward_model.py`, `inkling_lab/visual_taste_refiner.py`):** `19.7 ms/img` local MPS composition scoring (`23/25 = 92%` overall / `20/20 = 100%` clear-gap) triggering automatic visual re-architecture (`H1` rescued `AD 48 -> 89`, `VGR 3/8 -> 8/8`).
+- **3D Studio `v6.2` & Native 3D Artistic Oracle (`inkling_lab/apex_3d_studio.py`, `assets/webgl/three-r187/`):** 5-stage local-MLX-first & model-agnostic 3D synthesis with zero-copy shared-prefix design-school lanes, offline Three.js `r187` ESM (`PMREMGenerator` + `RoomEnvironment` IBL), Warm-Chromium 4-panel capture, 10-item binary 3D VGR checklist, and monotonic surgical `SEARCH/REPLACE` elevation.
+- **Projects, Deterministic Memory (`L0/L1/L2`), Document Attachments & Native Local STT:** first-class Projects with zero-config invisible memory + anti-parrot bilingual ES-EN RRF, PDF/DOCX/image attachments across Web UI & SwiftUI, native macOS private voice dictation (`VoiceDictationManager.swift`), `v5.6` multi-round `SimVerifyLoop` / `IdeaSeed` / `PHOTON-JEV v2` / `Playbooks` / `Web Runtime Heal`, Metal 4 uint4 NAX MoE-Spec + DeltaNet rewind, Strata `/v1/unload` fallback in `metal_swap.py`, and Windows `qwen4_xswap` + PowerShell 5.1 BOM hardening.
+
+### Prebuilt Installers (`v0.6.0`)
+
+Prebuilt distributable installers are included under [`installers/`](installers/)
+with checksums in [`installers/SHA256SUMS.txt`](installers/SHA256SUMS.txt):
+- **macOS (Apple Silicon):** `installers/ApexSwarm-Control-Installer-0.6.0.dmg`
+- **Windows (portable bundle / setup):** `installers/ApexSwarm-Windows-Installer-0.6.0.zip` / `installers/ApexSwarm-Windows-Setup-0.6.0.exe`
+- **Python wheel:** `installers/apexswarm-0.6.0-py3-none-any.whl`
 
 ## Release v0.5.0 — Eco-48GB MetalSwap (`92.9 IQ` Native / `78 tok/s` Qwen4 XSwap), Selective-Thinking Hybrid, 4-Angle 3D QA & Bilingual macOS/Web Studio
 

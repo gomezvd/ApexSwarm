@@ -30,6 +30,10 @@ import urllib.parse
 
 from inkling_lab import visual_judge
 from inkling_lab.routing import validate_web_artifact
+try:
+    from inkling_lab.studio_browser_lab import resolve_local_three_asset as _resolve_local_three_asset
+except Exception:  # pragma: no cover - defensive fallback if studio_browser_lab unavailable
+    _resolve_local_three_asset = None  # type: ignore[assignment]
 
 
 def _accumulate_usage(agg: dict[str, int], sample: Any) -> None:
@@ -620,6 +624,19 @@ async def interactive_playtest(
 
         async def _handle_three_route(route: Any) -> None:
             req_url = str(getattr(route.request, "url", "") or "")
+            if req_url.startswith(("data:", "blob:")):
+                await route.continue_()
+                return
+            resolved_three = _resolve_local_three_asset(req_url) if _resolve_local_three_asset is not None else None
+            if resolved_three is not None:
+                asset_bytes, asset_ct = resolved_three
+                await route.fulfill(
+                    status=200,
+                    content_type=asset_ct,
+                    headers={"Access-Control-Allow-Origin": "*"},
+                    body=asset_bytes,
+                )
+                return
             if local_three_bytes and _is_classic_three_bundle_url(req_url):
                 await route.fulfill(
                     status=200,
@@ -628,16 +645,23 @@ async def interactive_playtest(
                     body=local_three_bytes,
                 )
                 return
-            try:
-                resp = await route.fetch(timeout=4000)
-                await route.fulfill(response=resp)
-            except Exception:
+            req_low = req_url.lower()
+            if req_url.startswith(("http://", "https://")) and (
+                "three" in req_low or "orbitcontrols" in req_low or "roomenvironment" in req_low
+            ):
                 try:
-                    await route.abort("timedout")
+                    resp = await route.fetch(timeout=4000)
+                    await route.fulfill(response=resp)
+                    return
                 except Exception:
-                    pass
+                    try:
+                        await route.abort("timedout")
+                    except Exception:
+                        pass
+                    return
+            await route.continue_()
 
-        await page.route("**/*three*.js*", _handle_three_route)
+        await page.route("**/*", _handle_three_route)
 
         rem = max(0.5, deadline - time.perf_counter())
         content_timeout_ms = int(min(rem * 0.45, 4.5) * 1000)

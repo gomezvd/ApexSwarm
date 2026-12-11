@@ -21,6 +21,7 @@ import base64
 from dataclasses import dataclass, field
 import io
 from pathlib import Path
+import re
 import sys
 import time
 from typing import Any
@@ -87,9 +88,28 @@ _CACHED_THREE_R187_ASSETS: dict[str, bytes] = {}
 _THREE_R187_DIR_RESOLVED: Path | None = None
 _THREE_R187_PROBED = False
 
+_JS_CONTENT_TYPE = "application/javascript; charset=utf-8"
+_THREE_R187_REL_MAP: dict[str, str] = {
+    "three.module.min.js": "three.module.min.js",
+    "three.module.js": "three.module.min.js",
+    "three.core.min.js": "three.core.min.js",
+    "three.core.js": "three.core.min.js",
+    "three.webgpu.min.js": "three.webgpu.min.js",
+    "three.webgpu.js": "three.webgpu.min.js",
+    "three.tsl.min.js": "three.tsl.min.js",
+    "three.tsl.js": "three.tsl.min.js",
+    "orbitcontrols.js": "addons/controls/OrbitControls.js",
+    "orbitcontrols.min.js": "addons/controls/OrbitControls.js",
+    "orbitcontrols": "addons/controls/OrbitControls.js",
+    "roomenvironment.js": "addons/environments/RoomEnvironment.js",
+    "roomenvironment.min.js": "addons/environments/RoomEnvironment.js",
+    "roomenvironment": "addons/environments/RoomEnvironment.js",
+}
+_BARE_ESM_THREE_RE = re.compile(r"^/(?:npm/)?three(?:@[^/]+)?(?:/\+esm)?/?$", re.IGNORECASE)
+
 
 def get_local_three_r187_asset(url: str) -> bytes | None:
-    """Resolve local Three.js r187 ESM/WebGPU assets offline (parallel to r160 classic bundle)."""
+    """Resolve local Three.js r187 ESM/WebGPU/addon assets offline across any CDN or version."""
     global _THREE_R187_DIR_RESOLVED, _THREE_R187_PROBED
     if not _THREE_R187_PROBED:
         _THREE_R187_PROBED = True
@@ -100,29 +120,26 @@ def get_local_three_r187_asset(url: str) -> bytes | None:
     if _THREE_R187_DIR_RESOLVED is None:
         return None
     try:
-        path_l = (urllib.parse.urlsplit(url or "").path or "").lower()
+        parsed = urllib.parse.urlsplit(url or "")
+        netloc_l = (parsed.netloc or "").lower()
+        path_l = (parsed.path or "").lower()
     except Exception:
+        netloc_l = ""
         path_l = (url or "").split("?", 1)[0].lower()
-    if "three" not in path_l and "/addons/" not in path_l and "/jsm/" not in path_l:
+    if not path_l:
         return None
-    # Only intercept explicit r187 / WebGPU / TSL requests so legacy r160 CDN URLs remain unaffected
-    is_r187_req = ("0.187" in path_l) or ("three-r187" in path_l) or ("three.webgpu" in path_l) or ("three.tsl" in path_l) or ("three.core" in path_l)
-    if not is_r187_req:
+    # Never serve ES module exports to legacy classic non-module /examples/js/ script tags
+    if "/examples/js/" in path_l:
         return None
-    fname = path_l.rsplit("/", 1)[-1]
-    rel_map = {
-        "three.module.min.js": "three.module.min.js",
-        "three.module.js": "three.module.min.js",
-        "three.core.min.js": "three.core.min.js",
-        "three.core.js": "three.core.min.js",
-        "three.webgpu.min.js": "three.webgpu.min.js",
-        "three.webgpu.js": "three.webgpu.min.js",
-        "three.tsl.min.js": "three.tsl.min.js",
-        "three.tsl.js": "three.tsl.min.js",
-        "orbitcontrols.js": "addons/controls/OrbitControls.js",
-        "roomenvironment.js": "addons/environments/RoomEnvironment.js",
-    }
-    rel = rel_map.get(fname)
+    rel: str | None = None
+    if ("esm.sh" in netloc_l or "+esm" in path_l) and _BARE_ESM_THREE_RE.match(path_l):
+        rel = "three.module.min.js"
+    else:
+        if "three" not in path_l and "/addons/" not in path_l and "/jsm/" not in path_l:
+            return None
+        clean_path = re.sub(r"/\+esm/?$", "", path_l).rstrip("/")
+        fname = clean_path.rsplit("/", 1)[-1]
+        rel = _THREE_R187_REL_MAP.get(fname)
     if not rel:
         return None
     if rel not in _CACHED_THREE_R187_ASSETS:
@@ -142,6 +159,28 @@ def _is_classic_three_url(url: str) -> bool:
         return False
     fname = path_l.rsplit("/", 1)[-1]
     return ("module" not in fname) and fname in ("three.min.js", "three.js")
+
+
+def resolve_local_three_asset(url: str) -> tuple[bytes, str] | None:
+    """Universal offline resolver for classic Three.js r160 and ESM Three.js r187 assets.
+
+    Returns ``(js_bytes, "application/javascript; charset=utf-8")`` when ``url`` matches
+    either a classic non-module ``three(.min).js`` bundle (served from local r160) or any
+    Three.js ESM core/addon asset (``three.module(.min).js``, ``three.core(.min).js``,
+    ``three.webgpu(.min).js``, ``three.tsl(.min).js``, ``OrbitControls.js``,
+    ``RoomEnvironment.js`` across any CDN/version, served from local r187).
+    """
+    if not url:
+        return None
+    if _is_classic_three_url(url):
+        classic_bytes = get_local_three_js_bytes()
+        if classic_bytes:
+            return classic_bytes, _JS_CONTENT_TYPE
+        return None
+    esm_bytes = get_local_three_r187_asset(url)
+    if esm_bytes:
+        return esm_bytes, _JS_CONTENT_TYPE
+    return None
 
 
 def _load_async_playwright() -> Any | None:
@@ -250,7 +289,6 @@ def inject_local_three_inline(html: str) -> str:
     three_bytes = get_local_three_js_bytes()
     if not three_bytes:
         return html
-    import re
 
     pat = re.compile(
         r"""<script\b[^>]*\bsrc\s*=\s*["']https?://[^"']*(?:three(?:\.min)?\.js)[^"']*["'][^>]*>\s*</script>""",
@@ -1035,8 +1073,7 @@ class StudioBrowserLab:
         page = self._page
         assert page is not None
         html_doc = _wrap_svg_if_needed(code, self.profile)
-        # Fulfill local classic three.min.js offline and enforce WKWebView CSP parity via virtual origin
-        three_bytes = get_local_three_js_bytes()
+        # Fulfill local Three.js r160 classic + r187 ESM offline and enforce WKWebView CSP parity via virtual origin
         preview_url = "https://apex-preview.local/index.html"
 
         async def _route_handler(route: Any) -> None:
@@ -1047,21 +1084,14 @@ class StudioBrowserLab:
                     headers["Content-Security-Policy"] = _STRICT_STUDIO_CSP
                 await route.fulfill(status=200, headers=headers, body=html_doc.encode("utf-8"))
                 return
-            if three_bytes and _is_classic_three_url(req_url):
+            resolved_three = resolve_local_three_asset(req_url)
+            if resolved_three is not None:
+                asset_bytes, asset_ct = resolved_three
                 await route.fulfill(
                     status=200,
-                    content_type="application/javascript; charset=utf-8",
+                    content_type=asset_ct,
                     headers={"Access-Control-Allow-Origin": "*"},
-                    body=three_bytes,
-                )
-                return
-            r187_bytes = get_local_three_r187_asset(req_url)
-            if r187_bytes:
-                await route.fulfill(
-                    status=200,
-                    content_type="application/javascript; charset=utf-8",
-                    headers={"Access-Control-Allow-Origin": "*"},
-                    body=r187_bytes,
+                    body=asset_bytes,
                 )
                 return
             if csp_mode == "studio_strict" and req_url.startswith(("http://", "https://")):

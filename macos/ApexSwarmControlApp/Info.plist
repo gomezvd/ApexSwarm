@@ -19,9 +19,9 @@
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.5.1</string>
+  <string>0.6.0</string>
   <key>CFBundleVersion</key>
-  <string>13</string>
+  <string>14</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>ApexSwarm uses the microphone for private local voice dictation (Cohere Transcribe 2 Nano).</string>
   <key>LSMinimumSystemVersion</key>

@@ -747,6 +747,59 @@ async def run_web_app_pipeline(
                         p1_res = _fr
             except Exception:
                 p1_res = None
+        _use_3d_studio_v6 = (
+            p1_res is None
+            and domain_guess == "3d_scene"
+            and raw_strat == "auto"
+            and not os.environ.get("PYTEST_CURRENT_TEST")
+            and os.environ.get("APEX_3D_STUDIO_V6", "1").strip().lower() not in ("0", "false", "no")
+        )
+        if _use_3d_studio_v6:
+            try:
+                from inkling_lab import apex_3d_studio  # noqa: PLC0415
+
+                _proxy_has_vlm = True
+                _use_fast_vlm = False
+                if hasattr(proxy, "_primary_model_is_text_only") and hasattr(proxy, "_fast_model_supports_vision"):
+                    try:
+                        _p_text_only = bool(proxy._primary_model_is_text_only())
+                        _f_has_vis = bool(proxy._fast_model_supports_vision())
+                        if _p_text_only and not _f_has_vis:
+                            _proxy_has_vlm = False
+                        elif _p_text_only and _f_has_vis:
+                            _use_fast_vlm = True
+                    except Exception:
+                        pass
+                _v_chat = getattr(proxy, "vision_backend_chat", None) if _proxy_has_vlm else None
+                _v_model = (
+                    getattr(proxy, "fast_backend_model", None) or proxy.backend_model
+                    if _use_fast_vlm
+                    else proxy.backend_model
+                )
+                _studio_res = await apex_3d_studio.run_apex_3d_studio(
+                    lambda pl: proxy._backend_chat(pl, use_fast=False),
+                    proxy.backend_model,
+                    prompt,
+                    contract=contract,
+                    level=str(cprof.get("level") or "balanced"),
+                    on_progress=on_progress,
+                    backend_url=b_url,
+                    fast_backend_chat=fast_chat_fn,
+                    specialist_backend_chat=spec_chat_fn,
+                    fast_backend_model=getattr(proxy, "fast_backend_model", None),
+                    specialist_backend_model=getattr(proxy, "specialist_backend_model", None),
+                    vision_backend_chat=_v_chat,
+                    vision_backend_model=_v_model,
+                )
+                if isinstance(_studio_res, dict) and str(_studio_res.get("html") or "").strip():
+                    p1_res = _studio_res
+                elif isinstance(_studio_res, dict) and isinstance(_studio_res.get("usage"), dict):
+                    _add_swarm_usage(agg_usage, _studio_res["usage"])
+            except Exception as _s3d_exc:
+                await on_progress(
+                    f"[ApexSwarm · 3D Studio v6 WARNING] {type(_s3d_exc).__name__}: {_s3d_exc} -> falling back to Path 1\n"
+                )
+                p1_res = None
         if p1_res is None:
             import inspect as _inspect
             p1_kwargs: dict[str, Any] = {
@@ -801,7 +854,7 @@ async def run_web_app_pipeline(
             try:
                 from inkling_lab import web_runtime_heal as _wrh
                 _heal_res = _wrh.apply_deterministic_web_heals(html_out)
-                if _heal_res.changed and _heal_res.html:
+                if getattr(_heal_res, "modified", getattr(_heal_res, "changed", False)) and _heal_res.html:
                     html_out = _heal_res.html
                     await on_progress(
                         f"[ApexSwarm · Web Runtime Heal] Applied {len(_heal_res.applied_patches)} deterministic micro-patch(es) (<5ms)\n"
@@ -828,9 +881,11 @@ async def run_web_app_pipeline(
                 pass
         if (
             html_out
+            and p1_res.get("path") != "apex_3d_studio_v6"
             and not os.environ.get("PYTEST_CURRENT_TEST")
             and os.environ.get("APEX_VISUAL_TASTE_RATCHET", "1").strip().lower() not in ("0", "false", "no", "off")
         ):
+
             try:
                 from inkling_lab import visual_taste_refiner as _vtr  # noqa: PLC0415
                 _vtr_max_rounds = 2 if str(cprof.get("level") or "balanced").strip().lower() in ("deep", "ultra") else 1

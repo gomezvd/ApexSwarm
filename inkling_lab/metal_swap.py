@@ -83,6 +83,11 @@ class MetalSwapCoordinator:
             async with session.post(f"{base}/v1/memory/release", json={}, timeout=timeout) as resp:
                 self._last_release_status = int(resp.status)
                 await resp.read()
+            # Strata Control 0.1.78+ (Windows/Linux/Mac) exposes POST /v1/unload instead of Splash /v1/memory/release
+            if self._last_release_status in (404, 405):
+                async with session.post(f"{base}/v1/unload", json={}, timeout=timeout) as resp2:
+                    self._last_release_status = int(resp2.status)
+                    await resp2.read()
         except Exception:
             self._last_release_status = -1
         finally:

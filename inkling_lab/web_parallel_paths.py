@@ -45,15 +45,25 @@ from inkling_lab.tool_opt import (  # noqa: E402
 THREE_CLASSIC_CDN_URL = "https://unpkg.com/three@0.160.0/build/three.min.js"
 THREE_CLASSIC_SCRIPT_TAG = f'<script src="{THREE_CLASSIC_CDN_URL}"></script>'
 
+THREE_R187_MODULE_CDN_URL = "https://unpkg.com/three@0.187.0/build/three.module.min.js"
+THREE_R187_ADDONS_CDN_URL = "https://unpkg.com/three@0.187.0/examples/jsm/"
+
 DOMAIN_CONTRACTS: dict[str, str] = {
     "3d_scene": (
-        "[DOMAIN CONTRACT · 3D SCENE]\n"
-        "- Clean Three.js r160 ES Module Loading: load Three.js via `<script type=\"importmap\">{\"imports\":{\"three\":\"https://unpkg.com/three@0.160.0/build/three.module.js\",\"three/addons/\":\"https://unpkg.com/three@0.160.0/examples/jsm/\"}}</script>` and `<script type=\"module\">import * as THREE from 'three'; import { OrbitControls } from 'three/addons/controls/OrbitControls.js'; ...` — NEVER reference removed legacy `examples/js/controls/OrbitControls.js` or `new THREE.OrbitControls` on r160.\n"
-        "- Unobstructed Scenic 3/4 Camera Framing: position the initial hero camera at an elevated 3/4 diorama angle (e.g. `[13, 8.5, 15]` looking at `[0, 1.2, 0]`) that frames BOTH the hero subject AND its surrounding architectural/terrain diorama cleanly in view (`dist ~ 1.25x` core diorama radius), keeping a STRICTLY CLEAR line-of-sight cone between camera and target (NEVER place poles, trees, walls, or roofs between the camera lens and the hero subject!). Pair with damped `OrbitControls` (`enableDamping = true`, `maxPolarAngle = Math.PI * 0.47`).\n"
-        "- Minimalist Single-Corner Translucent HUD (>=88% Unobstructed Canvas): keep the 3D viewport open and cinematic — render ONLY a subtle, frameless title/subtitle caption at top-left (`pointer-events: none; max-width: 360px`) and ONE compact, collapsible dark-glass control card at top-right (`width <= 215px`, `background: rgba(14,18,24,0.66); backdrop-filter: blur(12px)`). NEVER surround the viewport with full-width top banners, bottom bars, or dual left+right opaque sidebars!\n"
-        "- Zero-Collision Spatial Zones & Centered Roofs/Extrusions: enforce disjoint `(x, z)` bounding boxes so buildings/roofs NEVER overlap roads or vehicles (e.g. road corridor `x in [-3.5, +3.5]` strictly clear; buildings placed at `|x| >= 7.5`), and ALWAYS call `geometry.center()` (then set explicit `mesh.position.y`) on any `ExtrudeGeometry` or pitched roof so roofs NEVER shift sideways off their walls!\n"
-        "- Studio 3-Point Lighting, IBL & Tone Mapping: configure `THREE.ACESFilmicToneMapping`, `PMREMGenerator` environment IBL, directional key light with crisp `PCFSoftShadowMap` (`2048x2048`), cool sky/warm ground hemisphere fill, rim/warm window accent lights, depth fog, and responsive `window` resize handling.\n"
-        "- Proportional Fidelity & Living Motion: respect unmistakable real-world relative proportions (e.g., in solar systems: Sun >> Jupiter > Saturn > Ice Giants > Earth/Venus > Mars/Mercury on well-spaced concentric orbits, never oversized marbles touching each other; use `PointLight(..., decay=0)` + balanced hemisphere fill so outer planets stay brightly lit) and drive continuous visible `requestAnimationFrame` motion (planets orbiting at distinct Keplerian speeds, sails/ocean waves swelling, falling sakura petals & cascading waterfall, flickering lanterns)."
+        "[DOMAIN CONTRACT · 3D SCENE · THREE.JS r187 ESM]\n"
+        "- Offline-Safe Three.js r187 ES Module Loading: load Three.js EXCLUSIVELY via "
+        '`<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.187.0/build/three.module.min.js","three/addons/":"https://unpkg.com/three@0.187.0/examples/jsm/"}}</script>` '
+        "and `<script type=\"module\">import * as THREE from 'three'; import { OrbitControls } from 'three/addons/controls/OrbitControls.js'; import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';` — "
+        "NEVER use legacy `three@0.128.0`/`0.160.0` CDN URLs, NEVER reference removed `examples/js/controls/OrbitControls.js`, and NEVER use global `THREE.OrbitControls`.\n"
+        "- Studio PBR Lighting, RoomEnvironment PMREM IBL & Tone Mapping: ALWAYS initialize `const pmrem = new THREE.PMREMGenerator(renderer); scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;` "
+        "with `renderer.toneMapping = THREE.ACESFilmicToneMapping`, `renderer.toneMappingExposure >= 1.0`, `renderer.shadowMap.enabled = true`, `renderer.shadowMap.type = THREE.PCFSoftShadowMap`, "
+        "key `DirectionalLight` (2048x2048 shadows), cool sky/warm ground `HemisphereLight`, rim light, warm emissive focal `PointLight`s, and a custom GLSL `ShaderMaterial` atmospheric sky dome (NEVER flat monochrome `scene.background`, NEVER pitch-black metallic PBR!).\n"
+        "- Banned Primitive-Slop Rules & Procedural Craft: STRICTLY FORBIDDEN to build primary subjects from bare `BoxGeometry` bricks, flat `ConeGeometry` pagoda roofs or grass spikes, lollipop `SphereGeometry`/`IcosahedronGeometry` trees on straight sticks, or upside-down hemisphere mushroom sails! "
+        "Build rich procedural geometry (`ExtrudeGeometry` toothed gears/brackets, `CatmullRomCurve3` + `TubeGeometry` trunks/branches/rigging/cantilevers, `LatheGeometry` finials/lanterns/urns, subdivided curved `PlaneGeometry`/`BufferGeometry` roofs/sails/hulls with `side: THREE.DoubleSide` on thin curved shells, and `InstancedMesh` foliage clusters/curved grass blades/fish/petals) paired with 3-5 bespoke 512px procedural `CanvasTexture` PBR maps (`map` + `bumpMap` + `roughnessMap`).\n"
+        "- Exact Y-Grounding, Watertight Geometry & Clear Sightlines: compute explicit Y-contacts and call `geometry.center()` on custom extruded roofs/brackets before positioning so zero parts float, shift sideways, sink below waterlines, or clip into neighboring structures; keep the front-right 3/4 camera sightline corridor 100% unobstructed by foreground props; NEVER apply destructive `clippingPlanes` that slice away hero walls.\n"
+        "- Exact 8-Corner `Box3` Auto-Framing (`frameHero`, `hero_clipped=false`): assemble the entire hero diorama (excluding sky dome and distant outer clouds/stars) inside `heroGroup`, then call `frameHero(heroGroup)` projecting all 8 corners of `new THREE.Box3().setFromObject(heroGroup)` to place the 3/4 elevated camera + `OrbitControls` target so the entire hero fills ~48-68% of the viewport with ~12-15% breathing margin on ALL four sides (ZERO top/bottom/side clipping!).\n"
+        "- Razor-Minimal Localized Editorial HUD (`>=88%` Open Viewport): write 100% of titles, labels, and presets in the user's exact prompt language (e.g., Spanish `Día / Atardecer / Noche` for Spanish prompts — ZERO English UI drift!). Place ONLY a compact frameless title top-left and ONE sleek glass preset pill strip top-right — NEVER wide sidebars, bottom bars, or opaque cards.\n"
+        "- Mandatory `window.__APEX_3D__` Telemetry Hook: ALWAYS expose `window.__APEX_3D__ = { scene, camera, renderer, controls, heroGroup, setPreset }` and drive continuous smooth `requestAnimationFrame` animation with dramatic preset transitions."
     ),
     "game_2d": (
         "[DOMAIN CONTRACT · 2D GAME]\n"
@@ -810,18 +820,42 @@ def _load_web_craft_guidance(prompt: str, domain: str) -> str:
     )
 
 
+_FOCUSED_3D_APP_RE = re.compile(
+    r"\b(rubik|cube\s+puzzle|voxel|microcraft|minecraft|block\s+world|fps|first[- ]person|"
+    r"chess|tetris|molecule|physics|pendulum|fractal|shader|raymarch|"
+    r"calculator|cad|mesh\s+viewer|3d\s+plot|visualizer)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_focused_3d_app(prompt: str) -> bool:
+    return bool(_FOCUSED_3D_APP_RE.search(prompt or ""))
+
+
 def _build_path1_system_contract(contract: str, domain: str, level: str, prompt: str = "") -> str:
     base = (contract or "You are a principal creative technologist, graphics programmer, and UI/UX engineer.").strip()
     checklist = DOMAIN_CONTRACTS.get(domain, DOMAIN_CONTRACTS["interactive_app"])
     craft_guidance = _load_web_craft_guidance(prompt, domain)
-    if domain == "3d_scene":
+    if domain == "3d_scene" and _is_focused_3d_app(prompt):
         scope_note = (
-            "Plan exact 3D coordinates (`+Z` forward, `+Y` up, `y=0` ground/waterline), right-side-up geometry orientations "
-            "(never invert hulls or roofs), and full-height camera framing (leave ~15% sky margin above the tallest spire/mast so nothing clips at the top edge). "
-            "Build an ultra-detailed, museum-grade ~1,000-1,600 line Three.js PBR diorama organized into clean modular functions "
-            "(`createProceduralTextures` with rich wood-grain/stone/water/tile CanvasTextures, `setupEnvironmentAndIBL`, "
-            "`buildTerrainAndWater`, `buildHeroSculptedAssembly` using curved ribs/planks/eaves/sails/rigging instead of plain boxes, "
-            "`buildSurroundingPropsAndVegetation`, `buildLightingPresetsAndFX`), ensuring the ENTIRE document closes cleanly through `</script></body></html>`."
+            "Build a crisp, clean, 60-FPS interactive Three.js r187 ESM application dedicated STRICTLY to the exact 3D subject requested by the user "
+            "(ZERO extraneous museum dioramas, wooden pillars, pedestals, bookshelves, stone walls, rain overlays, or unrelated props obstructing the subject!). "
+            "PERFORMANCE & STABILITY RULES: "
+            "(1) For voxel/block/grid worlds, render blocks with `THREE.InstancedMesh` or merged chunked BufferGeometry (NEVER thousands of separate `THREE.Mesh` objects that drop FPS below 30!). "
+            "(2) Always wrap `requestPointerLock()` in `try { ... } catch (e) {}`, expose `window.__APEX_3D__`, and keep OrbitControls / click-drag camera working cleanly with ZERO console or page errors in headless/file:// browsers. "
+            "(3) Frame the hero subject cleanly centered in clear, crisp sunlit/studio visibility (NO default rain/snow streaks obscuring the camera, and ZERO foreground walls/blocks within 6 units of the camera lens!), with sleek modern HUD controls in the user's prompt language and complete closing `</script></body></html>`."
+        )
+    elif domain == "3d_scene":
+        scope_note = (
+            "Build an extraordinary, museum-exhibition-grade (~900-1,350 line) self-contained Three.js r187 ESM PBR 3D diorama organized into clean modular functions "
+            "(`createProceduralTextures`, `createSkyDomeAndIBL`, `buildHeroSculptedAssembly`, `buildEnvironmentAndEcosystem`, `setupPresetsAndAnimation`). "
+            "MANDATORY MUSEUM-GRADE 3D CRAFT INVARIANTS (100% UNIVERSAL): "
+            "(1) ATMOSPHERIC GLSL SKY DOME & ROOMENVIRONMENT IBL: NEVER leave `scene.background` as a flat monochrome color — build a custom `THREE.ShaderMaterial` (`BackSide` SphereGeometry) vertical gradient sky dome with soft sun/moon disc & halo, horizon haze, and subtle night stars/storm-cloud darkening that smoothly `.lerp()`s across presets, paired with `RoomEnvironment` PMREM IBL, `ACESFilmicToneMapping`, and `PCFSoftShadowMap`. "
+            "(2) 3-5 HIGH-RES PROCEDURAL PBR TEXTURES: synthesize bespoke 512x512 `THREE.CanvasTexture` suites (`map` + `bumpMap` + `roughnessMap`) for primary structural surfaces, secondary facade/fabric/roof/metal details, and ground/terrain substrates, plus warm emissive focal lights (`PointLight` + emissive glazing/lanterns/beacons) that glow dramatically in Dusk/Night/Storm presets. "
+            "(3) SCULPTED WATERTIGHT GEOMETRY & LUSH ORGANIC CLUSTERS (ZERO PRIMITIVE LOLLIPOPS): sculpt the hero from clean watertight parametric geometries (`LatheGeometry`, `ExtrudeGeometry` rotated `rotation.x = -Math.PI / 2` for horizontal gears/plates, `TubeGeometry`, subdivided curved `PlaneGeometry`, outward-wound `BufferGeometry` with `DoubleSide` safety on thin curved shells — NEVER slice the hero with `clippingPlanes`!). NEVER represent organic foliage, canopies, reefs, corals, cliffs, or clouds as bare smooth spheres or plain cones — build dense multi-scale `InstancedMesh` or layered perturbed clusters (40-180 varied forms) and ALWAYS attach a soft radial-gradient `CanvasTexture` to `PointsMaterial` (never square dots!). "
+            "(4) EXACT COORDINATES & FLUSH ATTACHMENTS: unify axes (`+Z` forward, `+X` width, `+Y` up); seat every grounded/floating/buoyant assembly at exact Y-coordinates so zero parts sink, float disconnected, or penetrate neighboring geometry; keep the camera sightline corridor unobstructed. "
+            "(5) MATHEMATICAL `THREE.Box3` AUTO-FRAMING CAMERA (`frameHero`) & TELEMETRY HOOK: after assembling `heroGroup` (excluding sky dome and distant outer clouds/stars), project all 8 corners of `new THREE.Box3().setFromObject(heroGroup)` to position `camera` + `controls.target` so ~12-15% breathing margin surrounds EVERY edge on frame 1 (zero clipped tops or bottoms), and expose `window.__APEX_3D__ = { scene, camera, renderer, controls, heroGroup, setPreset }`. "
+            "(6) CONTINUOUS LIVING PHYSICS & DRAMATIC LOCALIZED PRESETS: displace animated fluid/water `PlaneGeometry` vertices every frame (`pos.needsUpdate = true; computeVertexNormals()`), drive continuous ambient life/particles/sway/weather, smoothly `.lerp()` 10+ sky/fog/light/emissive/motion channels across dramatically distinct atmosphere presets controlled by semantic `<button>` elements written in the exact prompt language inside a razor-minimal corner HUD (>=88% open viewport), and close cleanly through `</script></body></html>`."
         )
     elif str(level).lower() == "fast":
         scope_note = "Write clean, modular CSS and JS (~400-700 lines) that completes cleanly through </html> without truncating."
@@ -840,7 +874,6 @@ def _build_path1_system_contract(contract: str, domain: str, level: str, prompt:
         f"{scope_note} "
         "Zero placeholders, zero TODOs, zero broken links. Output ONLY the HTML5 document."
     )
-
 
 def _parse_path1_blueprint(raw_text: str, prompt: str, domain: str) -> dict[str, Any]:
     parsed = extract_json_object(raw_text)
@@ -943,13 +976,15 @@ async def run_path1_visual_grounded(
     if domain == "3d_scene":
         bp_sys_prompt = (
             "You are a master 3D technical art director & CAD/Three.js spatial architect. "
-            "Think carefully about exact 3D coordinate axes, proportions, sub-part articulation, surrounding architecture, "
-            "procedural PBR textures, and atmospheric lighting. Produce ONLY a JSON object with exact keys:\n"
-            '{"blueprint": "<350-550 word spatial 3D scene graph specification: (1) Coordinate frame (+Z=forward, +Y=up, y=0 ground) ensuring hull/tracks/turret/roofs/masts align parallel without 90-degree cross errors; (2) Hero assembly breakdown (>=20 named sub-meshes with dimensions & relative x,y,z offsets); (3) Surrounding architecture & props (>=5 multi-part structures: actual houses/roofs/chimneys, stone walls, multi-branch clustered trees/bocage — zero sphere-bushes, sunken roads/puddles with polygonOffset); (4) Procedural CanvasTexture PBR maps (albedo+bump+roughness) + PMREMGenerator sky IBL + slanted LineSegments weather streaks + hero 60-70% camera framing>", '
-            '"visual_subject": "<vivid 2-sentence art direction describing the hero subject, surrounding buildings/landscape, weather, and material richness>", '
-            '"palette": "<authentic multi-material hex colors for sky, terrain, stone, timber, metal/lacquer, foliage, accent, HUD>", '
-            '"key_elements": ["<articulated hero assembly>", "<architectural building/structure>", "<terrain/road/water>", "<multi-part vegetation>", "<weather/lighting/postfx>"]}'
+            "Think carefully about exact 3D coordinate axes, sculptural curvature, waterline/altitude grounding, sub-part articulation, "
+            "subject-faithful environment props (ZERO unrequested houses, walls, or rain streaks!), procedural PBR textures, and ultra-minimal HUD (>=90% open viewport). "
+            "Produce ONLY a JSON object with exact keys:\n"
+            '{"blueprint": "<350-550 word spatial 3D scene graph specification strictly faithful to the user request: (1) Coordinate frame (+Z=forward, +Y=up) with exact physical vertical grounding matching the requested medium (liquid surface at y=0 for buoyant scenes, suspended closed underside for airborne/floating scenes, flush terrain contact for ground scenes); (2) Sculpted Hero assembly breakdown (>=22 named curved/articulated sub-meshes built from clean parametric Three.js r187 geometries — subdivided PlaneGeometry, LatheGeometry, ExtrudeGeometry, TubeGeometry — NEVER crude boxy slabs, destructive clippingPlanes on the hero, or fragile hand-indexed triangle soups, with exact dimensions & x,y,z offsets); (3) Strictly requested environment & secondary props ONLY (zero unrequested buildings, walls, or weather overlays); (4) Procedural CanvasTexture PBR maps (albedo+bump+roughness) + RoomEnvironment PMREMGenerator IBL + 8-corner Box3 frameHero leaving ~15% breathing margin + razor-minimal localized corner HUD>", '
+            '"visual_subject": "<vivid 2-sentence art direction strictly matching the requested 3D hero, setting, silhouette, and PBR materials>", '
+            '"palette": "<authentic multi-material hex colors for sky, water/clouds, stone/timber, accent/lacquer, foliage/reef, minimal HUD>", '
+            '"key_elements": ["<sculpted hero centerpiece>", "<waterline/floating-island base>", "<requested secondary structures>", "<organic vegetation/reef/particles>", "<minimal lighting presets>"]}'
         )
+
     else:
         bp_sys_prompt = (
             "You are a principal graphics & interactive systems director. "
@@ -1069,7 +1104,7 @@ async def run_path1_visual_grounded(
     lane_temps = (0.35, 0.48, 0.58)
     _fm_str = str(fast_backend_model or "")
     _is_qwen4_fast = "qwen4" in _fm_str.lower()
-    _text_only_hints = ("beam-", "kimi-k3", "deepseek-v4-pro", "ornith-", "qwen3-8-27b", "clover", "codestral")
+    _text_only_hints = ("beam-", "deepseek-v4-pro", "ornith-", "qwen3-8-27b", "clover", "codestral", "devstral")
     _primary_is_text_only = any(h in str(backend_model or "").lower() for h in _text_only_hints)
     _spec_supports_vision = bool(
         specialist_backend_chat is not None

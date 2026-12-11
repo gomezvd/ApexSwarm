@@ -14,9 +14,12 @@ import base64
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import io
+import os
+from pathlib import Path
 import re
 import time
 from typing import Any
+import urllib.parse
 
 try:
     from inkling_lab import design_craft
@@ -29,6 +32,309 @@ _MIN_RICH_ARTIFACT_CHARS = 6000
 _MAX_CAPTURED_ERRORS = 12
 _MAX_ERROR_CHARS = 240
 _MAX_VISIBLE_TEXT_CHARS = 300
+
+_BENIGN_CONSOLE_RE = re.compile(
+    r"AudioContext encountered an error from the audio device|WebAudio renderer|"
+    r"favicon\.ico|Third-party cookie|deprecated with r150\+|"
+    r"ERR_BLOCKED_BY_CLIENT|blockedbyclient|ERR_INTERNET_DISCONNECTED|"
+    r"fonts\.googleapis|fonts\.gstatic",
+    re.IGNORECASE,
+)
+
+# ---------------------------------------------------------------------------
+# Process-local Warm Persistent Chromium Pool + Offline Three.js r187/r160
+# ---------------------------------------------------------------------------
+
+_WARM_BROWSER_BY_LOOP: dict[int, tuple[Any, Any]] = {}
+_WARM_BROWSER_LOCKS: dict[int, asyncio.Lock] = {}
+
+_LOCAL_WEBGL_DIR_CANDIDATES: tuple[Path, ...] = (
+    Path(__file__).resolve().parents[1] / "assets" / "webgl",
+    Path(__file__).resolve().parents[2] / "assets" / "webgl",
+)
+_LOCAL_THREE_CACHE: dict[str, bytes] = {}
+_LOCAL_WEBGL_DIR_RESOLVED: Path | None = None
+_LOCAL_WEBGL_PROBED = False
+
+
+def _chromium_launch_args() -> list[str]:
+    if sys.platform == "darwin":
+        return [
+            "--use-gl=angle",
+            "--use-angle=metal",
+            "--enable-webgl",
+            "--ignore-gpu-blocklist",
+            "--enable-gpu-rasterization",
+        ]
+    return ["--enable-webgl", "--ignore-gpu-blocklist"]
+
+
+async def _invalidate_warm_browser(loop_id: int | None = None) -> None:
+    """Close and evict a dead or wedged warm Chromium instance for the loop."""
+    lid = loop_id if loop_id is not None else id(asyncio.get_running_loop())
+    cached = _WARM_BROWSER_BY_LOOP.pop(lid, None)
+    if cached is None:
+        return
+    pw, br = cached
+    for obj, method in ((br, "close"), (pw, "stop")):
+        if obj is not None:
+            try:
+                await asyncio.wait_for(getattr(obj, method)(), timeout=2.0)
+            except Exception:
+                pass
+
+
+async def close_warm_browser() -> None:
+    """Gracefully close the warm Chromium pool for the active event loop."""
+    await _invalidate_warm_browser()
+
+
+async def _get_warm_browser(
+    async_playwright: Any | None = None,
+    *,
+    force_reconnect: bool = False,
+) -> Any | None:
+    """Return a process-local warm persistent Chromium browser for the active event loop.
+
+    Automatically reconnects if Chromium has crashed or disconnected. Returns None only
+    when Playwright is unavailable or warm pooling is explicitly disabled via env.
+    """
+    if os.environ.get("APEX_VISUAL_JUDGE_WARM_BROWSER", "1").strip().lower() in ("0", "false", "no"):
+        return None
+    pw_mod = async_playwright or _load_async_playwright()
+    if pw_mod is None:
+        return None
+    # Skip pooling if caller monkeypatched Playwright with a unit-test mock.
+    if os.environ.get("PYTEST_CURRENT_TEST") and not str(getattr(pw_mod, "__module__", "")).startswith("playwright"):
+        return None
+
+    loop_id = id(asyncio.get_running_loop())
+    lock = _WARM_BROWSER_LOCKS.setdefault(loop_id, asyncio.Lock())
+    async with lock:
+        if force_reconnect:
+            await _invalidate_warm_browser(loop_id)
+        cached = _WARM_BROWSER_BY_LOOP.get(loop_id)
+        if cached is not None:
+            _pw, _br = cached
+            try:
+                if _br is not None and _br.is_connected():
+                    return _br
+            except Exception:
+                pass
+            await _invalidate_warm_browser(loop_id)
+        try:
+            pw = await pw_mod().start()
+            br = await pw.chromium.launch(headless=True, args=_chromium_launch_args())
+            _WARM_BROWSER_BY_LOOP[loop_id] = (pw, br)
+            return br
+        except Exception:
+            await _invalidate_warm_browser(loop_id)
+            return None
+
+
+async def _open_warm_or_ephemeral_context(
+    async_playwright: Any,
+    *,
+    viewport: dict[str, int],
+) -> tuple[Any, Any | None, Any | None, bool]:
+    """Open a BrowserContext on the warm browser (with 1 crash-reconnect) or ephemeral fallback.
+
+    Returns ``(context, ephemeral_browser, ephemeral_pw, used_warm)``.
+    """
+    for attempt in range(2):
+        br = await _get_warm_browser(async_playwright, force_reconnect=(attempt == 1))
+        if br is None:
+            break
+        try:
+            ctx = await br.new_context(viewport=viewport, device_scale_factor=1)
+            return ctx, None, None, True
+        except Exception:
+            await _invalidate_warm_browser()
+            continue
+
+    pw = await async_playwright().start()
+    br = await pw.chromium.launch(headless=True, args=_chromium_launch_args())
+    ctx = await br.new_context(viewport=viewport, device_scale_factor=1)
+    return ctx, br, pw, False
+
+
+def _resolve_local_three_asset(url: str) -> tuple[bytes, str] | None:
+    """Resolve classic r160 OR modern r187 ESM Three.js URLs from local offline disk.
+
+    Prefers ``studio_browser_lab.resolve_local_three_asset`` when available, with a
+    built-in portable fallback covering ``assets/webgl/three-r160`` and ``three-r187``.
+    """
+    try:
+        from inkling_lab import studio_browser_lab  # noqa: PLC0415
+
+        fn = getattr(studio_browser_lab, "resolve_local_three_asset", None)
+        if callable(fn):
+            res = fn(url)
+            if isinstance(res, tuple) and len(res) == 2 and res[0]:
+                return bytes(res[0]), str(res[1])
+    except Exception:
+        pass
+
+    global _LOCAL_WEBGL_DIR_RESOLVED, _LOCAL_WEBGL_PROBED
+    if not _LOCAL_WEBGL_PROBED:
+        _LOCAL_WEBGL_PROBED = True
+        for cand in _LOCAL_WEBGL_DIR_CANDIDATES:
+            if (cand / "three-r187" / "three.module.min.js").is_file() or (
+                cand / "three-r160" / "three.min.js"
+            ).is_file():
+                _LOCAL_WEBGL_DIR_RESOLVED = cand
+                break
+
+    if _LOCAL_WEBGL_DIR_RESOLVED is None:
+        return None
+
+    try:
+        parsed = urllib.parse.urlsplit(url or "")
+        host_l = (parsed.hostname or "").lower()
+        path_l = (parsed.path or "").lower()
+    except Exception:
+        host_l = ""
+        path_l = (url or "").split("?", 1)[0].lower()
+    if not path_l:
+        return None
+    fname = path_l.rsplit("/", 1)[-1]
+    is_three_url = (
+        "three" in path_l
+        or "/addons/" in path_l
+        or "/jsm/" in path_l
+        or fname in ("orbitcontrols.js", "roomenvironment.js")
+    )
+    if not is_three_url:
+        return None
+
+    ct = "application/javascript; charset=utf-8"
+
+    # Classic non-module UMD three.min.js / three.js
+    if fname in ("three.min.js", "three.js") and not any(
+        seg in path_l for seg in ("/examples/", "/addons/", "/jsm/")
+    ):
+        key = "r160/three.min.js"
+        if key not in _LOCAL_THREE_CACHE:
+            fp = _LOCAL_WEBGL_DIR_RESOLVED / "three-r160" / "three.min.js"
+            if fp.is_file():
+                _LOCAL_THREE_CACHE[key] = fp.read_bytes()
+        data = _LOCAL_THREE_CACHE.get(key)
+        return (data, ct) if data else None
+
+    # Do NOT serve ESM OrbitControls into legacy classic /examples/js/ script tags
+    if "/examples/js/" in path_l and "/jsm/" not in path_l:
+        return None
+
+    # Bare esm.sh/three@0.x or jsdelivr /three@0.x/+esm -> r187 three.module.min.js
+    if (host_l == "esm.sh" and re.fullmatch(r"/three(?:@[^/]+)?/?", path_l)) or (
+        path_l.endswith("/+esm")
+        and "/three" in path_l
+        and "/examples/" not in path_l
+        and "/addons/" not in path_l
+    ):
+        rel = "three-r187/three.module.min.js"
+        if rel not in _LOCAL_THREE_CACHE:
+            fp = _LOCAL_WEBGL_DIR_RESOLVED / rel
+            if fp.is_file():
+                _LOCAL_THREE_CACHE[rel] = fp.read_bytes()
+        data = _LOCAL_THREE_CACHE.get(rel)
+        return (data, ct) if data else None
+
+    r187_rel_map = {
+        "three.module.min.js": "three-r187/three.module.min.js",
+        "three.module.js": "three-r187/three.module.min.js",
+        "three.core.min.js": "three-r187/three.core.min.js",
+        "three.core.js": "three-r187/three.core.min.js",
+        "three.webgpu.min.js": "three-r187/three.webgpu.min.js",
+        "three.webgpu.js": "three-r187/three.webgpu.min.js",
+        "three.tsl.min.js": "three-r187/three.tsl.min.js",
+        "three.tsl.js": "three-r187/three.tsl.min.js",
+        "orbitcontrols.js": "three-r187/addons/controls/OrbitControls.js",
+        "roomenvironment.js": "three-r187/addons/environments/RoomEnvironment.js",
+    }
+    rel = r187_rel_map.get(fname)
+    if not rel:
+        return None
+    if rel not in _LOCAL_THREE_CACHE:
+        fp = _LOCAL_WEBGL_DIR_RESOLVED / rel
+        if fp.is_file():
+            _LOCAL_THREE_CACHE[rel] = fp.read_bytes()
+    data = _LOCAL_THREE_CACHE.get(rel)
+    return (data, ct) if data else None
+
+
+async def _attach_offline_three_routes(
+    page: Any,
+    doc_html: str,
+    *,
+    allow_external_addons: bool = True,
+) -> None:
+    """Attach a 0ms offline-first route interceptor serving local HTML + r187/r160 Three.js with CORS."""
+
+    async def _handler(route: Any) -> None:
+        req_url = str(getattr(route.request, "url", "") or "")
+        if req_url.startswith("http://apex.local"):
+            await route.fulfill(
+                status=200,
+                content_type="text/html; charset=utf-8",
+                body=doc_html,
+            )
+            return
+        local_hit = _resolve_local_three_asset(req_url)
+        if local_hit is not None:
+            js_bytes, ct = local_hit
+            await route.fulfill(
+                status=200,
+                content_type=ct,
+                headers={"Access-Control-Allow-Origin": "*"},
+                body=js_bytes,
+            )
+            return
+        low_u = req_url.lower()
+        res_type = str(getattr(route.request, "resource_type", "") or "").lower()
+        if (
+            res_type in ("stylesheet", "font")
+            or "fonts.googleapis.com" in low_u
+            or "fonts.gstatic.com" in low_u
+            or low_u.split("?", 1)[0].endswith((".css", ".woff2", ".woff", ".ttf", ".otf"))
+        ):
+            ct_stub = (
+                "text/css; charset=utf-8"
+                if (res_type == "stylesheet" or "googleapis" in low_u or low_u.split("?", 1)[0].endswith(".css"))
+                else "font/woff2"
+            )
+            try:
+                await route.fulfill(
+                    status=200,
+                    content_type=ct_stub,
+                    headers={"Access-Control-Allow-Origin": "*"},
+                    body=b"",
+                )
+            except Exception:
+                pass
+            return
+        if allow_external_addons and any(
+            h in low_u for h in ("unpkg.com", "jsdelivr.net", "cdnjs.cloudflare.com", "esm.sh")
+        ):
+            try:
+                resp = await route.fetch(timeout=3500)
+                body = await resp.body()
+                hdrs = dict(resp.headers or {})
+                hdrs["Access-Control-Allow-Origin"] = "*"
+                await route.fulfill(
+                    status=resp.status,
+                    headers=hdrs,
+                    body=body,
+                )
+                return
+            except Exception:
+                pass
+        try:
+            await route.abort("blockedbyclient")
+        except Exception:
+            pass
+
+    await page.route("**/*", _handler)
 
 
 @dataclass
@@ -171,14 +477,12 @@ async def render_artifact_preview(
     }
 
     async def _run_render() -> VisualRenderResult:
-        pw = await async_playwright().start()
-        resources["pw"] = pw
-        browser = await pw.chromium.launch(headless=True, args=(["--use-gl=angle", "--use-angle=metal", "--enable-webgl", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"] if sys.platform == "darwin" else ["--enable-webgl", "--ignore-gpu-blocklist"]))
-        resources["browser"] = browser
-        context = await browser.new_context(
+        context, eph_browser, eph_pw, _used_warm = await _open_warm_or_ephemeral_context(
+            async_playwright,
             viewport={"width": width, "height": height},
-            device_scale_factor=1,
         )
+        resources["pw"] = eph_pw
+        resources["browser"] = eph_browser
         resources["context"] = context
         page = await context.new_page()
         resources["page"] = page
@@ -187,7 +491,7 @@ async def render_artifact_preview(
             try:
                 if getattr(msg, "type", "") == "error" and len(console_errors) < _MAX_CAPTURED_ERRORS:
                     txt = str(getattr(msg, "text", "") or "").strip()[:_MAX_ERROR_CHARS]
-                    if txt:
+                    if txt and not _BENIGN_CONSOLE_RE.search(txt):
                         console_errors.append(txt)
             except Exception:
                 pass
@@ -196,7 +500,7 @@ async def render_artifact_preview(
             try:
                 if len(page_errors) < _MAX_CAPTURED_ERRORS:
                     txt = str(err).strip()[:_MAX_ERROR_CHARS]
-                    if txt:
+                    if txt and not _BENIGN_CONSOLE_RE.search(txt):
                         page_errors.append(txt)
             except Exception:
                 pass
@@ -229,11 +533,21 @@ async def render_artifact_preview(
                     timeout=max(600, content_timeout_ms),
                 )
             else:
-                await page.set_content(
-                    html,
-                    wait_until="load",
-                    timeout=max(600, content_timeout_ms),
-                )
+                await _attach_offline_three_routes(page, html, allow_external_addons=True)
+                try:
+                    await page.goto(
+                        "http://apex.local/index.html",
+                        wait_until="load",
+                        timeout=max(600, content_timeout_ms),
+                    )
+                except Exception as goto_exc:
+                    if "Timeout" in type(goto_exc).__name__ or "timeout" in str(goto_exc).lower():
+                        raise
+                    await page.set_content(
+                        html,
+                        wait_until="load",
+                        timeout=max(600, content_timeout_ms),
+                    )
         except Exception as exc:
             # Allow slow/blocked external CDNs to abort cleanly while still capturing inline output.
             exc_name = type(exc).__name__
@@ -1075,12 +1389,40 @@ def _inject_three_capture_hook(html: str) -> str:
     """Non-invasively expose `(scene, camera, renderer)` on `window.__APEX_3D__` inside the preview copy."""
     if "__APEX_3D__" in html:
         return html
+    out = re.sub(
+        r"\bnew\s+((?:THREE\.)?EffectComposer)\s*\(\s*([A-Za-z_$][\w$.]*)",
+        r"new \1(((__r)=>{if(__r&&__r.isWebGLRenderer)window.__APEX_3D_R__=__r;return __r;})(\2)",
+        html,
+        count=2,
+    )
+    out = re.sub(
+        r"\bnew\s+((?:THREE\.)?RenderPass)\s*\(\s*([A-Za-z_$][\w$.]*)\s*,\s*([A-Za-z_$][\w$.]*)",
+        r"new \1(((__s,__c)=>{if(__s&&__s.isScene&&__c&&__c.isCamera&&!window.__APEX_3D__)"
+        r"{window.__APEX_3D__={renderer:window.__APEX_3D_R__||null,scene:__s,camera:__c};}return __s;})(\2,\3),\3",
+        out,
+        count=2,
+    )
     return _THREE_RENDER_HOOK_RE.sub(
         r"((window.__APEX_3D__={renderer:\1,scene:\2,camera:\3}),\1.render(\2,\3))",
-        html,
+        out,
         count=3,
     )
 
+
+def _mean_image_diff(raw_a: bytes, raw_b: bytes) -> float:
+    """Compute mean absolute RGB pixel difference (0..255) between two rendered frames."""
+    try:
+        from PIL import Image, ImageChops, ImageStat  # noqa: PLC0415
+
+        im_a = Image.open(io.BytesIO(raw_a)).convert("RGB")
+        im_b = Image.open(io.BytesIO(raw_b)).convert("RGB")
+        if im_a.size != im_b.size:
+            im_b = im_b.resize(im_a.size, Image.Resampling.BILINEAR)
+        diff = ImageChops.difference(im_a, im_b)
+        means = ImageStat.Stat(diff).mean
+        return float(sum(means) / max(1, len(means)))
+    except Exception:
+        return -1.0
 
 def _stitch_2x2_contact_sheet(labeled_jpegs: list[tuple[str, bytes]]) -> bytes:
     """Stitch up to 4 labeled view JPEGs into a crisp 2x2 contact sheet using Pillow."""
@@ -1131,26 +1473,41 @@ async def audit_3d_scene_multiview(
     resources: dict[str, Any] = {"pw": None, "browser": None, "context": None, "page": None}
 
     async def _run() -> dict[str, Any]:
-        pw = await pw_mod().start()
-        resources["pw"] = pw
-        browser = await pw.chromium.launch(
-            headless=True,
-            args=(
-                ["--use-gl=angle", "--use-angle=metal", "--enable-webgl", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"]
-                if sys.platform == "darwin"
-                else ["--enable-webgl", "--ignore-gpu-blocklist"]
-            ),
+        context, eph_browser, eph_pw, _used_warm = await _open_warm_or_ephemeral_context(
+            pw_mod,
+            viewport={"width": width, "height": height},
         )
-        resources["browser"] = browser
-        context = await browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
+        resources["pw"] = eph_pw
+        resources["browser"] = eph_browser
         resources["context"] = context
         page = await context.new_page()
         resources["page"] = page
-        page.on("pageerror", lambda e: page_errors.append(str(e)[:_MAX_ERROR_CHARS]) if len(page_errors) < _MAX_CAPTURED_ERRORS else None)
-        page.on("console", lambda m: console_errors.append(str(m.text)[:_MAX_ERROR_CHARS]) if getattr(m, "type", "") == "error" and len(console_errors) < _MAX_CAPTURED_ERRORS else None)
+        page.on(
+            "pageerror",
+            lambda e: page_errors.append(str(e)[:_MAX_ERROR_CHARS])
+            if len(page_errors) < _MAX_CAPTURED_ERRORS and not _BENIGN_CONSOLE_RE.search(str(e))
+            else None,
+        )
+        page.on(
+            "console",
+            lambda m: console_errors.append(str(m.text)[:_MAX_ERROR_CHARS])
+            if getattr(m, "type", "") == "error"
+            and len(console_errors) < _MAX_CAPTURED_ERRORS
+            and not _BENIGN_CONSOLE_RE.search(str(m.text))
+            else None,
+        )
         page.on("dialog", lambda d: asyncio.create_task(d.dismiss()))
 
-        await page.set_content(hooked_html, wait_until="load", timeout=int(min(9.0, timeout_sec * 0.5) * 1000))
+        await _attach_offline_three_routes(page, hooked_html, allow_external_addons=True)
+        try:
+            await page.goto(
+                "http://apex.local/index.html",
+                wait_until="load",
+                timeout=int(min(9.0, timeout_sec * 0.5) * 1000),
+            )
+        except Exception as goto_exc:
+            if "Timeout" not in type(goto_exc).__name__ and "timeout" not in str(goto_exc).lower():
+                await page.set_content(hooked_html, wait_until="load", timeout=int(min(9.0, timeout_sec * 0.5) * 1000))
         await page.wait_for_timeout(1400)
         try:
             await page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
@@ -1253,5 +1610,955 @@ async def audit_3d_scene_multiview(
                         await obj.stop()
                     else:
                         await obj.close()
+                except Exception:
+                    pass
+
+
+# ---------------------------------------------------------------------------
+# Fast Single-Load Warm-Chromium 4-Panel Multi-View 3D Telemetry Capture (v6)
+# ---------------------------------------------------------------------------
+
+_WEBGL_INIT_HOOK_JS = r"""
+(() => {
+  window.__APEX_GL_STATS__ = {
+    frame_draws: 0,
+    frame_tris: 0,
+    last_frame_draws: 0,
+    last_frame_tris: 0,
+    max_frame_tris: 0,
+    webgl_contexts: 0,
+    webgl2: false,
+  };
+  function triCountFromMode(mode, count) {
+    if (!count || count <= 0) return 0;
+    if (mode === 4) return Math.floor(count / 3);
+    if (mode === 5 || mode === 6) return Math.max(0, count - 2);
+    return 0;
+  }
+  function patchProto(proto, isGL2) {
+    if (!proto || proto.__apexPatched) return;
+    proto.__apexPatched = true;
+    const origDE = proto.drawElements;
+    if (origDE) {
+      proto.drawElements = function(mode, count, type, offset) {
+        const t = triCountFromMode(mode, count);
+        const s = window.__APEX_GL_STATS__;
+        s.frame_draws++; s.frame_tris += t;
+        return origDE.call(this, mode, count, type, offset);
+      };
+    }
+    const origDA = proto.drawArrays;
+    if (origDA) {
+      proto.drawArrays = function(mode, first, count) {
+        const t = triCountFromMode(mode, count);
+        const s = window.__APEX_GL_STATS__;
+        s.frame_draws++; s.frame_tris += t;
+        return origDA.call(this, mode, first, count);
+      };
+    }
+    if (isGL2) {
+      const origDEI = proto.drawElementsInstanced;
+      if (origDEI) {
+        proto.drawElementsInstanced = function(mode, count, type, offset, primcount) {
+          const t = triCountFromMode(mode, count) * Math.max(1, primcount || 1);
+          const s = window.__APEX_GL_STATS__;
+          s.frame_draws++; s.frame_tris += t;
+          return origDEI.call(this, mode, count, type, offset, primcount);
+        };
+      }
+      const origDAI = proto.drawArraysInstanced;
+      if (origDAI) {
+        proto.drawArraysInstanced = function(mode, first, count, primcount) {
+          const t = triCountFromMode(mode, count) * Math.max(1, primcount || 1);
+          const s = window.__APEX_GL_STATS__;
+          s.frame_draws++; s.frame_tris += t;
+          return origDAI.call(this, mode, first, count, primcount);
+        };
+      }
+    }
+  }
+  if (typeof WebGLRenderingContext !== "undefined") patchProto(WebGLRenderingContext.prototype, false);
+  if (typeof WebGL2RenderingContext !== "undefined") patchProto(WebGL2RenderingContext.prototype, true);
+  const origGetCtx = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+    const ctx = origGetCtx.call(this, type, attrs);
+    if (ctx && typeof type === "string" && type.toLowerCase().includes("webgl")) {
+      window.__APEX_GL_STATS__.webgl_contexts++;
+      if (type.toLowerCase().includes("webgl2")) window.__APEX_GL_STATS__.webgl2 = true;
+    }
+    return ctx;
+  };
+  function tick() {
+    const s = window.__APEX_GL_STATS__;
+    if (s.frame_draws > 0) {
+      s.last_frame_draws = s.frame_draws;
+      s.last_frame_tris = s.frame_tris;
+      if (s.frame_tris > s.max_frame_tris) s.max_frame_tris = s.frame_tris;
+      s.frame_draws = 0;
+      s.frame_tris = 0;
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+})();
+"""
+
+_TELEMETRY_3D_DOM_JS = r"""
+() => {
+  const glStats = window.__APEX_GL_STATS__ || {};
+  const ctx = window.__APEX_3D__ || null;
+  const vw = Math.max(1, window.innerWidth || 1440);
+  const vh = Math.max(1, window.innerHeight || 900);
+  const out = {
+    hook_captured: false,
+    webgl_contexts: Number(glStats.webgl_contexts || 0),
+    webgl_mesh_count: 0,
+    instanced_mesh_count: 0,
+    webgl_triangle_count: Number(glStats.max_frame_tris || glStats.last_frame_tris || 0),
+    webgl_texture_count: 0,
+    webgl_light_count: 0,
+    has_ibl: false,
+    has_shadows: false,
+    hero_clipped: null,
+    hero_fill_ratio: null,
+    ndc_bounds: null,
+    hero_center: [0, 0, 0],
+    hero_radius: 6.0,
+    geo_issues: [],
+    hud_coverage_ratio: 0.0,
+    dom_overlaps: 0,
+    contrast_samples: [],
+    visible_text_blob: "",
+    canvas_rects: [],
+  };
+
+  if (ctx && ctx.scene && ctx.camera) {
+    out.hook_captured = true;
+    const { scene, camera, renderer, heroGroup } = ctx;
+    try { scene.updateMatrixWorld(true); } catch (_e) {}
+    try { camera.updateMatrixWorld(true); } catch (_e) {}
+
+    let rendererTris = 0;
+    let rendererTex = 0;
+    if (renderer) {
+      try {
+        out.has_shadows = !!(renderer.shadowMap && renderer.shadowMap.enabled);
+        if (renderer.info) {
+          rendererTris = Number(renderer.info.render?.triangles || 0);
+          rendererTex = Number(renderer.info.memory?.textures || 0);
+        }
+      } catch (_e) {}
+    }
+    out.has_ibl = !!scene.environment;
+
+    const texSet = new Set();
+    const heroMeshes = [];
+    const allMeshes = [];
+    let sceneTris = 0;
+
+    function collectMatTex(mat) {
+      if (!mat) return;
+      const mats = Array.isArray(mat) ? mat : [mat];
+      const keys = [
+        "map", "normalMap", "bumpMap", "roughnessMap", "metalnessMap",
+        "alphaMap", "aoMap", "emissiveMap", "envMap", "displacementMap",
+        "lightMap", "clearcoatMap", "transmissionMap"
+      ];
+      for (const m of mats) {
+        if (!m) continue;
+        for (const k of keys) {
+          if (m[k] && m[k].isTexture) texSet.add(m[k].uuid || m[k]);
+        }
+        if (m.uniforms && typeof m.uniforms === "object") {
+          for (const u of Object.values(m.uniforms)) {
+            if (u && u.value && u.value.isTexture) texSet.add(u.value.uuid || u.value);
+          }
+        }
+      }
+    }
+
+    scene.traverse((obj) => {
+      if (!obj || !obj.visible) return;
+      if (obj.isLight) {
+        out.webgl_light_count++;
+        if (obj.castShadow) out.has_shadows = true;
+        return;
+      }
+      if (obj.isPoints) {
+        collectMatTex(obj.material);
+        return;
+      }
+      if (!obj.isMesh || !obj.geometry) return;
+      out.webgl_mesh_count++;
+      const geo = obj.geometry;
+      collectMatTex(obj.material);
+
+      let tris = 0;
+      try {
+        if (geo.index) tris = Math.floor(geo.index.count / 3);
+        else if (geo.attributes && geo.attributes.position) tris = Math.floor(geo.attributes.position.count / 3);
+        if (obj.isInstancedMesh) {
+          out.instanced_mesh_count++;
+          tris *= Math.max(1, Number(obj.count || 0));
+        }
+      } catch (_e) {}
+      sceneTris += tris;
+
+      try {
+        if (!geo.boundingBox) geo.computeBoundingBox();
+        if (geo.boundingBox) {
+          const wb = geo.boundingBox.clone().applyMatrix4(obj.matrixWorld);
+          const sx = wb.max.x - wb.min.x;
+          const sy = wb.max.y - wb.min.y;
+          const sz = wb.max.z - wb.min.z;
+          const maxDim = Math.max(sx, sy, sz);
+          const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+          const isBackSide = !!(mat && mat.side === 1);
+          const info = { wb, maxDim, sy };
+          allMeshes.push(info);
+          const isSky = isBackSide && maxDim > 35;
+          const isHugePlane = maxDim > 60 && sy < 3.5;
+          const isHugeSphere = maxDim > 85;
+          if (!isSky && !isHugePlane && !isHugeSphere && maxDim > 0.02) {
+            heroMeshes.push(info);
+          }
+        }
+      } catch (_e) {}
+    });
+
+    out.webgl_texture_count = Math.max(rendererTex, texSet.size);
+    out.webgl_triangle_count = Math.max(sceneTris, rendererTris, out.webgl_triangle_count);
+
+    const targetMeshes = [];
+    if (heroGroup && typeof heroGroup.traverse === "function") {
+      heroGroup.traverse((o) => {
+        if (!o || !o.isMesh || !o.visible || !o.geometry) return;
+        try {
+          if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+          if (!o.geometry.boundingBox) return;
+          const wb = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld);
+          const maxDim = Math.max(wb.max.x - wb.min.x, wb.max.y - wb.min.y, wb.max.z - wb.min.z);
+          if (maxDim < 85 && maxDim > 0.01) targetMeshes.push({ wb });
+        } catch (_e) {}
+      });
+    }
+    const sourceList = targetMeshes.length >= 2 ? targetMeshes : (heroMeshes.length >= 1 ? heroMeshes : allMeshes);
+    let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
+    for (const h of sourceList) {
+      if (!h.wb || !isFinite(h.wb.min.x) || !isFinite(h.wb.max.x)) continue;
+      minX = Math.min(minX, h.wb.min.x);
+      minY = Math.min(minY, h.wb.min.y);
+      minZ = Math.min(minZ, h.wb.min.z);
+      maxX = Math.max(maxX, h.wb.max.x);
+      maxY = Math.max(maxY, h.wb.max.y);
+      maxZ = Math.max(maxZ, h.wb.max.z);
+    }
+
+    if (isFinite(minX) && camera.projectionMatrix) {
+      out.hero_center = [
+        Number(((minX + maxX) * 0.5).toFixed(3)),
+        Number(((minY + maxY) * 0.5).toFixed(3)),
+        Number(((minZ + maxZ) * 0.5).toFixed(3)),
+      ];
+      out.hero_radius = Number(
+        Math.max(2.5, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.5).toFixed(3)
+      );
+      try {
+        const mvp = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse);
+        const e = mvp.elements;
+        let ndcMinX = 9, ndcMaxX = -9, ndcMinY = 9, ndcMaxY = -9;
+        let anyInFront = false;
+        const xs = [minX, (minX + maxX) * 0.5, maxX];
+        const ys = [minY, (minY + maxY) * 0.5, maxY];
+        const zs = [minZ, (minZ + maxZ) * 0.5, maxZ];
+        for (const vx of xs) {
+          for (const vy of ys) {
+            for (const vz of zs) {
+              const w = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
+              if (w > 1e-4) {
+                anyInFront = true;
+                const nx = (e[0] * vx + e[4] * vy + e[8] * vz + e[12]) / w;
+                const ny = (e[1] * vx + e[5] * vy + e[9] * vz + e[13]) / w;
+                if (nx < ndcMinX) ndcMinX = nx;
+                if (nx > ndcMaxX) ndcMaxX = nx;
+                if (ny < ndcMinY) ndcMinY = ny;
+                if (ny > ndcMaxY) ndcMaxY = ny;
+              }
+            }
+          }
+        }
+        if (anyInFront) {
+          const clamp = (v) => Math.max(-1, Math.min(1, v));
+          const fillW = Math.max(0, (clamp(ndcMaxX) - clamp(ndcMinX)) * 0.5);
+          const fillH = Math.max(0, (clamp(ndcMaxY) - clamp(ndcMinY)) * 0.5);
+          out.hero_fill_ratio = Number((fillW * fillH).toFixed(4));
+          const maxAbsX = Math.max(Math.abs(ndcMinX), Math.abs(ndcMaxX));
+          out.hero_clipped = (ndcMaxY > 0.94 || ndcMinY < -0.96 || maxAbsX > 0.96);
+          out.ndc_bounds = {
+            minX: Number(ndcMinX.toFixed(3)),
+            maxX: Number(ndcMaxX.toFixed(3)),
+            minY: Number(ndcMinY.toFixed(3)),
+            maxY: Number(ndcMaxY.toFixed(3)),
+          };
+          if (out.hero_clipped) {
+            out.geo_issues.push(
+              `HERO_CLIPPED (ndcX=[${ndcMinX.toFixed(2)},${ndcMaxX.toFixed(2)}], ndcY=[${ndcMinY.toFixed(2)},${ndcMaxY.toFixed(2)}])`
+            );
+          }
+        }
+      } catch (_e) {}
+    }
+  }
+
+  for (const el of document.querySelectorAll("canvas")) {
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden") continue;
+    const r = el.getBoundingClientRect();
+    if (r.width >= 80 && r.height >= 60) {
+      out.canvas_rects.push({
+        id: el.id || "canvas",
+        x: Math.max(0, Math.round(r.left)),
+        y: Math.max(0, Math.round(r.top)),
+        w: Math.max(1, Math.min(vw, Math.round(r.right)) - Math.max(0, Math.round(r.left))),
+        h: Math.max(1, Math.min(vh, Math.round(r.bottom)) - Math.max(0, Math.round(r.top))),
+        area: Math.round(r.width * r.height),
+      });
+    }
+  }
+  out.canvas_rects.sort((a, b) => b.area - a.area);
+
+  function parseRgba(str) {
+    if (!str || str === "transparent") return [0, 0, 0, 0];
+    const m = str.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+    if (!m) return [0, 0, 0, 0];
+    return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+  }
+  function effectiveBg(el) {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const c = parseRgba(getComputedStyle(cur).backgroundColor);
+      if (c[3] > 0.25) return [c[0], c[1], c[2]];
+      cur = cur.parentElement;
+    }
+    return [18, 22, 30];
+  }
+
+  let hudArea = 0;
+  const hudEls = [];
+  for (const el of document.querySelectorAll("body > *")) {
+    if (!el || el.tagName === "CANVAS" || el.tagName === "SCRIPT" || el.tagName === "STYLE") continue;
+    if (el.querySelector && el.querySelector("canvas")) {
+      for (const ch of el.children) {
+        if (ch.tagName === "CANVAS" || ch.tagName === "SCRIPT" || ch.tagName === "STYLE") continue;
+        hudEls.push(ch);
+      }
+      continue;
+    }
+    hudEls.push(el);
+  }
+  for (const el of hudEls) {
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity || "1") <= 0.05) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) continue;
+    const bgA = parseRgba(cs.backgroundColor)[3];
+    const isFullWrapper = (r.width * r.height) > (vw * vh * 0.45) && bgA < 0.08 && cs.pointerEvents === "none";
+    if (isFullWrapper) {
+      for (const ch of el.children) {
+        const ccs = getComputedStyle(ch);
+        if (ccs.display === "none" || ccs.visibility === "hidden" || parseFloat(ccs.opacity || "1") <= 0.05) continue;
+        const cr = ch.getBoundingClientRect();
+        const iw = Math.max(0, Math.min(vw, cr.right) - Math.max(0, cr.left));
+        const ih = Math.max(0, Math.min(vh, cr.bottom) - Math.max(0, cr.top));
+        hudArea += iw * ih;
+      }
+    } else {
+      const iw = Math.max(0, Math.min(vw, r.right) - Math.max(0, r.left));
+      const ih = Math.max(0, Math.min(vh, r.bottom) - Math.max(0, r.top));
+      hudArea += iw * ih;
+    }
+  }
+  out.hud_coverage_ratio = Number(Math.min(1.0, hudArea / (vw * vh)).toFixed(4));
+
+  const textRects = [];
+  const visibleTexts = [];
+  const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    const txt = (node.nodeValue || "").replace(/\s+/g, " ").trim();
+    if (!txt) continue;
+    const el = node.parentElement;
+    if (!el) continue;
+    const tag = el.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") continue;
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity || "1") <= 0.08) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const r = range.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) continue;
+    visibleTexts.push(txt);
+    textRects.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, el });
+    if (out.contrast_samples.length < 30) {
+      const fg = parseRgba(cs.color);
+      const bg = effectiveBg(el);
+      out.contrast_samples.push({
+        fg: [fg[0], fg[1], fg[2]],
+        bg,
+        fs: parseFloat(cs.fontSize || "12") || 12,
+        text: txt.slice(0, 24),
+      });
+    }
+  }
+  let overlaps = 0;
+  for (let i = 0; i < textRects.length; i++) {
+    const a = textRects[i];
+    for (let j = i + 1; j < textRects.length; j++) {
+      const b = textRects[j];
+      if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      const ix = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+      const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+      if (ix > 4 && iy > 4) overlaps++;
+    }
+  }
+  out.dom_overlaps = overlaps;
+  out.visible_text_blob = visibleTexts.join(" | ").slice(0, 1200);
+  return out;
+}
+"""
+
+_SPANISH_PROMPT_3D_RE = re.compile(
+    r"(?:[áéíóúñ¿¡]|\b(?:crea|dise[ñn]a|construye|escena|pagoda|flotante|gale[oó]n|"
+    r"estanque|atardecer|noche|tormenta|relojero|observatorio|despiece|c[aá]usticos|"
+    r"iluminaci[oó]n|interactiva?|arrecife|santuario)\b)",
+    re.IGNORECASE,
+)
+_EN_3D_HUD_LEAK_RE = re.compile(
+    r"\b(?:Day|Sunset|Night|Storm|Lantern\s+Night|Studio|Observatory|Exploded|Explode|"
+    r"Time\s+Speed|Reset\s+View|Lighting|Weather|Floating\s+Pagoda|Pirate\s+Galleon|"
+    r"Drag\s+to\s+orbit|Controls)\b"
+)
+_ES_3D_HUD_OK_RE = re.compile(
+    r"\b(?:D[ií]a|Atardecer|Noche|Tormenta|Estudio|Observatorio|Despiece|Velocidad|"
+    r"Reiniciar|Iluminaci[oó]n|Clima|Pagoda|Santuario|Gale[oó]n|Planetario|Orrery|"
+    r"Pausar|Reanudar|Vista|Escena|C[aá]mara|Arrastra|Modos?)\b",
+    re.IGNORECASE,
+)
+
+
+def _apca_contrast_lc_safe(fg: tuple[int, int, int], bg: tuple[int, int, int]) -> float:
+    """Compute unsigned APCA Lc (0..108) via aesthetic_oracle or clean built-in fallback."""
+    try:
+        from inkling_lab import aesthetic_oracle as ao  # noqa: PLC0415
+
+        fn = getattr(ao, "apca_contrast_lc", None)
+        if callable(fn):
+            return abs(float(fn(fg, bg)))
+    except Exception:
+        pass
+
+    def _srgb_to_y(rgb: tuple[int, int, int]) -> float:
+        r, g, b = (max(0.0, min(255.0, float(c))) / 255.0 for c in rgb)
+        y = 0.2126729 * (r ** 2.4) + 0.7151522 * (g ** 2.4) + 0.0721750 * (b ** 2.4)
+        return y + ((0.022 - y) ** 1.414) if y < 0.022 else y
+
+    yt = _srgb_to_y(fg)
+    yb = _srgb_to_y(bg)
+    if abs(yb - yt) < 0.0005:
+        return 0.0
+    if yb > yt:
+        sapc = ((yb ** 0.56) - (yt ** 0.57)) * 1.14
+        return abs((sapc - 0.027) * 100.0) if sapc >= 0.1 else 0.0
+    sapc = ((yb ** 0.65) - (yt ** 0.62)) * 1.14
+    return abs((sapc + 0.027) * 100.0) if sapc <= -0.1 else 0.0
+
+
+def _compute_image_luma_telemetry(
+    hero_png_bytes: bytes,
+    canvas_rects: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute canvas_dead, canvas_rgb_std, luma_p10, luma_p50, luma_p90 on hero PNG."""
+    out = {
+        "canvas_dead": True,
+        "canvas_rgb_std": 0.0,
+        "luma_p10": 0.0,
+        "luma_p50": 0.0,
+        "luma_p90": 0.0,
+    }
+    if not hero_png_bytes:
+        return out
+    try:
+        from PIL import Image  # noqa: PLC0415
+        import numpy as np  # noqa: PLC0415
+
+        im = Image.open(io.BytesIO(hero_png_bytes)).convert("RGB")
+        arr = np.asarray(im, dtype=np.float32)
+        h, w = arr.shape[0], arr.shape[1]
+        crop = arr
+        if canvas_rects:
+            cr = canvas_rects[0]
+            x0 = max(0, min(w - 2, int(cr.get("x", 0))))
+            y0 = max(0, min(h - 2, int(cr.get("y", 0))))
+            x1 = max(x0 + 2, min(w, x0 + int(cr.get("w", w))))
+            y1 = max(y0 + 2, min(h, y0 + int(cr.get("h", h))))
+            if (x1 - x0) >= 20 and (y1 - y0) >= 20:
+                crop = arr[y0:y1, x0:x1]
+
+        rgb_std = float(crop.std())
+        luma = 0.2126 * crop[:, :, 0] + 0.7152 * crop[:, :, 1] + 0.0722 * crop[:, :, 2]
+        p10, p50, p90 = (float(v) for v in np.percentile(luma, [10, 50, 90]))
+        med = np.median(crop.reshape(-1, 3), axis=0)
+        content_ratio = float((np.abs(crop - med).max(axis=2) > 12.0).mean())
+        gx = np.abs(np.diff(luma, axis=1))
+        gy = np.abs(np.diff(luma, axis=0))
+        edge_density = float(((gx > 10.0).mean() + (gy > 10.0).mean()) * 0.5)
+
+        canvas_dead = bool(rgb_std < 4.5 or content_ratio < 0.008 or edge_density < 0.0025)
+        return {
+            "canvas_dead": canvas_dead,
+            "canvas_rgb_std": round(rgb_std, 2),
+            "luma_p10": round(p10, 1),
+            "luma_p50": round(p50, 1),
+            "luma_p90": round(p90, 1),
+        }
+    except Exception:
+        is_blank, c_std = _analyze_image_blankness(hero_png_bytes)
+        out["canvas_dead"] = bool(is_blank)
+        out["canvas_rgb_std"] = float(c_std)
+        return out
+
+
+def _stitch_4panel_1280x720(labeled_panels: list[tuple[str, bytes]]) -> bytes:
+    """Stitch 4 labeled view captures into an exact 1280x720 2x2 JPEG contact sheet."""
+    from PIL import Image, ImageDraw  # noqa: PLC0415
+
+    if not labeled_panels:
+        return b""
+    sheet_w, sheet_h = 1280, 720
+    cell_w, cell_h = 640, 360
+    bar_h = 26
+    img_h = cell_h - bar_h
+
+    sheet = Image.new("RGB", (sheet_w, sheet_h), (14, 18, 26))
+    draw = ImageDraw.Draw(sheet)
+
+    for idx in range(min(4, len(labeled_panels))):
+        label, raw = labeled_panels[idx]
+        col = idx % 2
+        row = idx // 2
+        px, py = col * cell_w, row * cell_h
+        draw.rectangle([px, py, px + cell_w, py + bar_h], fill=(20, 26, 38))
+        draw.text((px + 10, py + 6), label[:58], fill=(242, 232, 200))
+        if raw:
+            try:
+                im = Image.open(io.BytesIO(raw)).convert("RGB")
+                im = im.resize((cell_w, img_h), Image.Resampling.LANCZOS)
+                sheet.paste(im, (px, py + bar_h))
+            except Exception:
+                pass
+
+    draw.line([(cell_w, 0), (cell_w, sheet_h)], fill=(68, 82, 108), width=2)
+    draw.line([(0, cell_h), (sheet_w, cell_h)], fill=(68, 82, 108), width=2)
+    buf = io.BytesIO()
+    sheet.save(buf, format="JPEG", quality=86)
+    return buf.getvalue()
+
+
+def _check_spanish_hud_ok(prompt: str, visible_text_blob: str) -> bool:
+    """Return True if HUD language matches a Spanish prompt (or if prompt is not Spanish)."""
+    if not _SPANISH_PROMPT_3D_RE.search(prompt or ""):
+        return True
+    blob = visible_text_blob or ""
+    en_hits = len(_EN_3D_HUD_LEAK_RE.findall(blob))
+    es_hits = len(_ES_3D_HUD_OK_RE.findall(blob))
+    if en_hits >= 2 and en_hits >= es_hits:
+        return False
+    return True
+
+
+async def capture_3d_multiview_telemetry(
+    html_code: str,
+    prompt: str = "",
+    timeout_sec: float = 18.0,
+) -> dict[str, Any]:
+    """Single-load Warm-Chromium 4-panel multi-view capture + full 3D forensic telemetry (~2.5-3.5s).
+
+    Captures in ONE page load at 1440x900:
+      - ``hero_png_bytes`` (full-res 1440x900 PNG)
+      - ``contact_4panel_jpg_b64`` (exact 1280x720 2x2 labeled contact sheet:
+        1. Hero Initial, 2. Orbit-Right / Opposite 3/4, 3. High Oblique / Close-up,
+        4. Preset #2 Clicked)
+      - Complete deterministic WebGL, framing, pixel luminance, DOM HUD, APCA, and
+        Spanish localization telemetry.
+    """
+    t0 = time.perf_counter()
+
+    def _empty_result(err: str, js_errs: list[str] | None = None, con_errs: list[str] | None = None) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "error": err,
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "hero_png_bytes": b"",
+            "hero_jpg_b64": "",
+            "contact_4panel_jpg_b64": "",
+            "js_errors": list(js_errs or []),
+            "console_errors": list(con_errs or []),
+            "webgl_mesh_count": 0,
+            "webgl_triangle_count": 0,
+            "webgl_texture_count": 0,
+            "webgl_light_count": 0,
+            "instanced_mesh_count": 0,
+            "has_ibl": False,
+            "has_shadows": False,
+            "hero_clipped": None,
+            "hero_fill_ratio": None,
+            "ndc_bounds": None,
+            "canvas_dead": True,
+            "canvas_rgb_std": 0.0,
+            "luma_p10": 0.0,
+            "luma_p50": 0.0,
+            "luma_p90": 0.0,
+            "preset_visual_delta": 0.0,
+            "orbit_visual_delta": 0.0,
+            "preset_clicked_label": "",
+            "hud_coverage_ratio": 0.0,
+            "dom_overlaps": 0,
+            "min_apca_lc": 0.0,
+            "spanish_ok": True,
+            "geo_issues": [],
+            "hook_captured": False,
+            "visible_text_blob": "",
+        }
+
+    if not html_code or not html_code.strip():
+        return _empty_result("empty_html")
+
+    pw_mod = _load_async_playwright()
+    if pw_mod is None:
+        return _empty_result("playwright_unavailable")
+
+    doc_html = _inject_three_capture_hook(_prepare_html_document(html_code, "web_app"))
+    js_errors: list[str] = []
+    console_errors: list[str] = []
+    resources: dict[str, Any] = {"pw": None, "browser": None, "context": None, "page": None}
+    width, height = 1440, 900
+
+    async def _run() -> dict[str, Any]:
+        context, eph_browser, eph_pw, _used_warm = await _open_warm_or_ephemeral_context(
+            pw_mod,
+            viewport={"width": width, "height": height},
+        )
+        resources["pw"] = eph_pw
+        resources["browser"] = eph_browser
+        resources["context"] = context
+        page = await context.new_page()
+        resources["page"] = page
+
+        await page.add_init_script(_WEBGL_INIT_HOOK_JS)
+        page.on(
+            "pageerror",
+            lambda e: js_errors.append(str(e)[:_MAX_ERROR_CHARS])
+            if len(js_errors) < _MAX_CAPTURED_ERRORS and not _BENIGN_CONSOLE_RE.search(str(e))
+            else None,
+        )
+        page.on(
+            "console",
+            lambda m: console_errors.append(str(m.text)[:_MAX_ERROR_CHARS])
+            if getattr(m, "type", "") == "error"
+            and len(console_errors) < _MAX_CAPTURED_ERRORS
+            and not _BENIGN_CONSOLE_RE.search(str(m.text))
+            else None,
+        )
+        page.on("dialog", lambda d: asyncio.create_task(d.dismiss()))
+
+        await _attach_offline_three_routes(page, doc_html, allow_external_addons=True)
+        load_ms = int(min(8.5, max(2.0, timeout_sec * 0.45)) * 1000)
+        try:
+            await page.goto("http://apex.local/index.html", wait_until="load", timeout=load_ms)
+        except Exception as goto_exc:
+            if "Timeout" not in type(goto_exc).__name__ and "timeout" not in str(goto_exc).lower():
+                await page.set_content(doc_html, wait_until="load", timeout=load_ms)
+
+        await page.wait_for_timeout(1050)
+        try:
+            await page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        except Exception:
+            pass
+
+        hero_png_bytes = await page.screenshot(type="png", full_page=False, timeout=4500)
+        probe = await page.evaluate(_TELEMETRY_3D_DOM_JS)
+        if not isinstance(probe, dict):
+            probe = {}
+
+        img_stats = await asyncio.to_thread(
+            _compute_image_luma_telemetry,
+            hero_png_bytes,
+            list(probe.get("canvas_rects") or []),
+        )
+        contrast_samples = list(probe.get("contrast_samples") or [])
+        apca_scores: list[float] = []
+        for s in contrast_samples:
+            try:
+                fg = tuple(int(round(v)) for v in s["fg"][:3])
+                bg = tuple(int(round(v)) for v in s["bg"][:3])
+                apca_scores.append(_apca_contrast_lc_safe(fg, bg))
+            except Exception:
+                continue
+        min_apca_lc = round(min(apca_scores), 1) if apca_scores else 75.0
+        vis_blob = str(probe.get("visible_text_blob") or "")
+        spanish_ok = _check_spanish_hud_ok(prompt, vis_blob)
+
+        hook_captured = bool(probe.get("hook_captured"))
+        hero_center = list(probe.get("hero_center") or [0.0, 0.0, 0.0])
+        hero_radius = float(probe.get("hero_radius") or 6.0)
+        if hook_captured:
+            try:
+                await page.evaluate(
+                    """() => {
+                        const c = window.__APEX_3D__;
+                        if (!c || !c.camera) return;
+                        window.__APEX_V6_CAM0__ = {
+                            pos: c.camera.position.toArray(),
+                            quat: c.camera.quaternion.toArray(),
+                            target: (c.controls && c.controls.target) ? c.controls.target.toArray() : null,
+                            autoRotate: c.controls ? !!c.controls.autoRotate : false,
+                            damping: c.controls ? !!c.controls.enableDamping : false,
+                        };
+                        if (c.controls) {
+                            c.controls.autoRotate = false;
+                            c.controls.enableDamping = false;
+                        }
+                    }"""
+                )
+            except Exception:
+                pass
+
+        panel2_bytes = b""
+        if hook_captured:
+            try:
+                await page.evaluate(
+                    """([hc, rad]) => {
+                        const c = window.__APEX_3D__;
+                        const orig = window.__APEX_V6_CAM0__;
+                        if (!c || !c.camera || !orig) return;
+                        const tx = orig.target ? orig.target[0] : hc[0];
+                        const ty = orig.target ? orig.target[1] : hc[1];
+                        const tz = orig.target ? orig.target[2] : hc[2];
+                        const dx = orig.pos[0] - tx, dy = orig.pos[1] - ty, dz = orig.pos[2] - tz;
+                        const rXZ = Math.max(2.0, Math.hypot(dx, dz));
+                        const baseAng = Math.atan2(dx, dz);
+                        const ang2 = baseAng + (125 * Math.PI / 180);
+                        const px = tx + Math.sin(ang2) * rXZ;
+                        const pz = tz + Math.cos(ang2) * rXZ;
+                        const py = ty + Math.max(rad * 0.28, dy * 0.95);
+                        c.camera.position.set(px, py, pz);
+                        if (c.controls && c.controls.target) {
+                            c.controls.target.set(tx, ty, tz);
+                            c.controls.update();
+                        } else {
+                            c.camera.lookAt(tx, ty, tz);
+                        }
+                        c.camera.updateMatrixWorld(true);
+                        if (c.renderer && c.scene) c.renderer.render(c.scene, c.camera);
+                    }""",
+                    [hero_center, hero_radius],
+                )
+                await page.wait_for_timeout(130)
+                panel2_bytes = await page.screenshot(type="jpeg", quality=84, timeout=3000)
+            except Exception:
+                panel2_bytes = b""
+        if not panel2_bytes:
+            try:
+                await page.mouse.move(width * 0.56, height * 0.50)
+                await page.mouse.down()
+                await page.mouse.move(width * 0.22, height * 0.48, steps=8)
+                await page.mouse.up()
+                await page.wait_for_timeout(200)
+                panel2_bytes = await page.screenshot(type="jpeg", quality=84, timeout=3000)
+            except Exception:
+                panel2_bytes = hero_png_bytes
+
+        panel3_bytes = b""
+        if hook_captured:
+            try:
+                await page.evaluate(
+                    """([hc, rad]) => {
+                        const c = window.__APEX_3D__;
+                        const orig = window.__APEX_V6_CAM0__;
+                        if (!c || !c.camera || !orig) return;
+                        const tx = orig.target ? orig.target[0] : hc[0];
+                        const ty = orig.target ? orig.target[1] : hc[1];
+                        const tz = orig.target ? orig.target[2] : hc[2];
+                        const dx = orig.pos[0] - tx, dy = orig.pos[1] - ty, dz = orig.pos[2] - tz;
+                        const baseDist = Math.max(3.0, Math.hypot(dx, dy, dz));
+                        const baseAng = Math.atan2(dx, dz);
+                        const ang3 = baseAng - (42 * Math.PI / 180);
+                        const dist3 = baseDist * 0.78;
+                        const elev = 38 * Math.PI / 180;
+                        const hProj = Math.cos(elev) * dist3;
+                        c.camera.position.set(
+                            tx + Math.sin(ang3) * hProj,
+                            ty + Math.sin(elev) * dist3,
+                            tz + Math.cos(ang3) * hProj
+                        );
+                        if (c.controls && c.controls.target) {
+                            c.controls.target.set(tx, ty + rad * 0.05, tz);
+                            c.controls.update();
+                        } else {
+                            c.camera.lookAt(tx, ty + rad * 0.05, tz);
+                        }
+                        c.camera.updateMatrixWorld(true);
+                        if (c.renderer && c.scene) c.renderer.render(c.scene, c.camera);
+                    }""",
+                    [hero_center, hero_radius],
+                )
+                await page.wait_for_timeout(130)
+                panel3_bytes = await page.screenshot(type="jpeg", quality=84, timeout=3000)
+            except Exception:
+                panel3_bytes = b""
+        if not panel3_bytes:
+            try:
+                await page.mouse.move(width * 0.50, height * 0.58)
+                await page.mouse.down()
+                await page.mouse.move(width * 0.65, height * 0.26, steps=8)
+                await page.mouse.up()
+                await page.mouse.wheel(0, -280)
+                await page.wait_for_timeout(200)
+                panel3_bytes = await page.screenshot(type="jpeg", quality=84, timeout=3000)
+            except Exception:
+                panel3_bytes = hero_png_bytes
+
+        if hook_captured:
+            try:
+                await page.evaluate(
+                    """() => {
+                        const c = window.__APEX_3D__;
+                        const orig = window.__APEX_V6_CAM0__;
+                        if (!c || !c.camera || !orig) return;
+                        c.camera.position.fromArray(orig.pos);
+                        c.camera.quaternion.fromArray(orig.quat);
+                        if (c.controls) {
+                            if (orig.target && c.controls.target) c.controls.target.fromArray(orig.target);
+                            c.controls.enableDamping = orig.damping;
+                            c.controls.autoRotate = orig.autoRotate;
+                            c.controls.update();
+                        }
+                        c.camera.updateMatrixWorld(true);
+                    }"""
+                )
+            except Exception:
+                pass
+
+        preset_label = "PRESET #2"
+        panel4_bytes = b""
+        try:
+            clicked_info = await page.evaluate(
+                """() => {
+                    const sel = 'button, [role="button"], .preset-btn, .pill, [data-preset], [data-mode]';
+                    const btns = Array.from(document.querySelectorAll(sel)).filter((el) => {
+                        const r = el.getBoundingClientRect();
+                        const cs = getComputedStyle(el);
+                        return r.width > 8 && r.height > 8 && cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05;
+                    });
+                    const skipRe = /reset|reiniciar|centrar|pause|pausa|reanudar|play|audio|mute|help|ayuda|info/i;
+                    const usable = btns.filter((el) => !skipRe.test((el.innerText || el.textContent || '').trim()));
+                    const target = usable.length >= 2 ? usable[1] : (btns.length >= 2 ? btns[1] : (usable[0] || btns[0] || null));
+                    if (target) {
+                        const lbl = (target.innerText || target.textContent || target.getAttribute('aria-label') || 'PRESET #2').trim().slice(0, 28);
+                        target.click();
+                        return { clicked: true, label: lbl };
+                    }
+                    const c = window.__APEX_3D__;
+                    if (c && typeof c.setPreset === 'function') {
+                        try { c.setPreset(1); return { clicked: true, label: 'setPreset(1)' }; } catch (_e) {}
+                    }
+                    return { clicked: false, label: 'NONE' };
+                }"""
+            )
+            if isinstance(clicked_info, dict) and clicked_info.get("label"):
+                preset_label = str(clicked_info["label"])
+            await page.wait_for_timeout(450)
+            try:
+                await page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            except Exception:
+                pass
+            panel4_bytes = await page.screenshot(type="jpeg", quality=84, timeout=3000)
+        except Exception:
+            panel4_bytes = hero_png_bytes
+
+        orbit_delta = await asyncio.to_thread(_mean_image_diff, hero_png_bytes, panel2_bytes)
+        preset_delta = await asyncio.to_thread(_mean_image_diff, hero_png_bytes, panel4_bytes)
+
+        panels = [
+            ("1. HERO INITIAL (1440x900)", hero_png_bytes),
+            ("2. ORBIT OPPOSITE 3/4", panel2_bytes),
+            ("3. HIGH OBLIQUE / DETAIL", panel3_bytes),
+            (f"4. PRESET #2 ({preset_label.upper()})", panel4_bytes),
+        ]
+        sheet_bytes = await asyncio.to_thread(_stitch_4panel_1280x720, panels)
+
+        def _encode_hero_jpg(raw_png: bytes) -> str:
+            try:
+                from PIL import Image  # noqa: PLC0415
+
+                im = Image.open(io.BytesIO(raw_png)).convert("RGB")
+                im.thumbnail((1280, 800), Image.Resampling.LANCZOS)
+                b = io.BytesIO()
+                im.save(b, format="JPEG", quality=84)
+                return base64.b64encode(b.getvalue()).decode("ascii")
+            except Exception:
+                return base64.b64encode(raw_png).decode("ascii") if raw_png else ""
+
+        hero_jpg_b64 = await asyncio.to_thread(_encode_hero_jpg, hero_png_bytes)
+
+        return {
+            "ok": True,
+            "error": "",
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "hero_png_bytes": hero_png_bytes,
+            "hero_jpg_b64": hero_jpg_b64,
+            "contact_4panel_jpg_b64": base64.b64encode(sheet_bytes).decode("ascii") if sheet_bytes else hero_jpg_b64,
+            "js_errors": js_errors,
+            "console_errors": console_errors,
+            "webgl_mesh_count": int(probe.get("webgl_mesh_count") or 0),
+            "webgl_triangle_count": int(probe.get("webgl_triangle_count") or 0),
+            "webgl_texture_count": int(probe.get("webgl_texture_count") or 0),
+            "webgl_light_count": int(probe.get("webgl_light_count") or 0),
+            "instanced_mesh_count": int(probe.get("instanced_mesh_count") or 0),
+            "has_ibl": bool(probe.get("has_ibl")),
+            "has_shadows": bool(probe.get("has_shadows")),
+            "hero_clipped": probe.get("hero_clipped"),
+            "hero_fill_ratio": probe.get("hero_fill_ratio"),
+            "ndc_bounds": probe.get("ndc_bounds"),
+            "canvas_dead": bool(img_stats["canvas_dead"]),
+            "canvas_rgb_std": float(img_stats["canvas_rgb_std"]),
+            "luma_p10": float(img_stats["luma_p10"]),
+            "luma_p50": float(img_stats["luma_p50"]),
+            "luma_p90": float(img_stats["luma_p90"]),
+            "preset_visual_delta": round(max(0.0, float(preset_delta)), 3),
+            "orbit_visual_delta": round(max(0.0, float(orbit_delta)), 3),
+            "preset_clicked_label": preset_label,
+            "hud_coverage_ratio": float(probe.get("hud_coverage_ratio") or 0.0),
+            "dom_overlaps": int(probe.get("dom_overlaps") or 0),
+            "min_apca_lc": float(min_apca_lc),
+            "spanish_ok": bool(spanish_ok),
+            "geo_issues": list(probe.get("geo_issues") or []),
+            "hook_captured": hook_captured,
+            "visible_text_blob": vis_blob[:500],
+        }
+
+    try:
+        return await asyncio.wait_for(_run(), timeout=max(4.0, float(timeout_sec)))
+    except Exception as exc:
+        return _empty_result(f"{type(exc).__name__}: {str(exc)[:180]}", js_errors, console_errors)
+    finally:
+        for res_key in ("page", "context", "browser", "pw"):
+            obj = resources.get(res_key)
+            if obj is not None:
+                try:
+                    if res_key == "pw":
+                        await asyncio.wait_for(obj.stop(), timeout=2.0)
+                    else:
+                        await asyncio.wait_for(obj.close(), timeout=2.0)
                 except Exception:
                     pass

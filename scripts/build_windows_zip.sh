@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds the portable ApexSwarm-Windows-Installer-0.5.0.zip from the latest ApexSwarm sources.
+# Builds the portable ApexSwarm-Windows-Installer-0.6.0.zip from the latest ApexSwarm sources.
 # Never mutates tracked windows/ApexSwarmControl.ico in place.
 set -euo pipefail
 
-VERSION="0.5.0"
+VERSION="0.6.0"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 OUT_DIR="$ROOT/output/apps"
@@ -35,8 +35,8 @@ for sf in "$ROOT/scripts"/*.py; do
   cp "$sf" "$BUNDLE/scripts/$(basename "$sf")"
 done
 
-# Copy assets/photon_jev and assets/webgl when present
-for asset_sub in photon_jev webgl; do
+# Copy assets/photon_jev, assets/webgl, and assets/taste_priors when present
+for asset_sub in photon_jev webgl taste_priors; do
   if [[ -d "$ROOT/assets/$asset_sub" ]]; then
     cp -R "$ROOT/assets/$asset_sub" "$BUNDLE/assets/$asset_sub"
   fi

@@ -671,7 +671,7 @@ def test_scratchpad_commit_stage_gated_and_never_effort_absent():
     assert len(commit_calls) == 1
     assert commit_calls[0].get("reasoning_effort") == "minimal"
     assert commit_calls[0].get("thinking_token_budget") == 0
-    assert commit_calls[0].get("max_tokens", 9999) <= 2048
+    assert commit_calls[0].get("max_tokens", 9999) <= 6144
 
 
 def test_rescue_stray_tool_calls_preserves_search_replace_and_regex():

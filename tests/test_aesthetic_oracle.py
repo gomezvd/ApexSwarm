@@ -231,6 +231,7 @@ def test_public_feature_basis_and_priors_contract() -> None:
         "vivid_expressive",
         "literary_antislop",
         "technical_precision",
+        "3d_museum_craft",
     }
     assert set(PUBLIC_TASTE_PRIORS.keys()) == expected_priors
     for name, vec in PUBLIC_TASTE_PRIORS.items():

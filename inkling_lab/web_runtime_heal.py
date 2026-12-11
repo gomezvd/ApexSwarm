@@ -31,7 +31,7 @@ Three-stage fast-path design:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from html.parser import HTMLParser
 import re
 import time
@@ -86,9 +86,111 @@ def _is_offline_intercepted_three_url(url: str) -> bool:
     """Return True for Three.js asset URLs that StudioBrowserLab intercepts offline."""
     low = (url or "").lower()
     return (
-        ("three.min.js" in low or "three.js" in low or "three.module" in low or "three.webgpu" in low or "three.tsl" in low or "three.core" in low or "orbitcontrols.js" in low)
-        and low.startswith("https://")
+        low.startswith("https://")
+        and (
+            "three.min.js" in low
+            or "three.js" in low
+            or "three.module" in low
+            or "three.webgpu" in low
+            or "three.tsl" in low
+            or "three.core" in low
+            or "orbitcontrols.js" in low
+            or "roomenvironment.js" in low
+            or ("three" in low and ("/addons/" in low or "/examples/jsm/" in low))
+            or bool(re.match(r"^https://esm\.sh/three(?:@[^/?#]+)?(?:[/?#]|$)", low))
+        )
     )
+
+
+_THREEJS_HTML_RE = re.compile(
+    r"""(?:THREE\.|three\.module|three\.min\.js|three\.webgpu|WebGLRenderer|OrbitControls|RoomEnvironment|['"]three['"]\s*:)""",
+    re.I,
+)
+_THREE_HTTP_TO_HTTPS_RE = re.compile(
+    r"""http://((?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|esm\.sh)/[^'"\s<>]*three[^'"\s<>]*)""",
+    re.I,
+)
+_THREE_LEGACY_ESM_MOD_RE = re.compile(
+    r"""(https://(?:unpkg\.com|cdn\.jsdelivr\.net/npm)/three@)0\.(?:1[2-7]\d)\.\d+/build/three\.module(?:\.min)?\.js""",
+    re.I,
+)
+_THREE_LEGACY_CDNJS_ESM_RE = re.compile(
+    r"""https://cdnjs\.cloudflare\.com/ajax/libs/three\.js/(?:r?0?\.)?(?:1[2-7]\d)(?:\.\d+)?/three\.module(?:\.min)?\.js""",
+    re.I,
+)
+_THREE_LEGACY_JSM_RE = re.compile(
+    r"""(https://(?:unpkg\.com|cdn\.jsdelivr\.net/npm)/three@)0\.(?:1[2-7]\d)\.\d+(/examples/jsm/)""",
+    re.I,
+)
+_THREE_IMPORTMAP_BLOCK_RE = re.compile(
+    r"""(<script\b[^>]*\btype\s*=\s*['"]importmap['"][^>]*>)(.*?)(</script>)""",
+    re.I | re.S,
+)
+_THREE_ES_IMPORT_URL_RE = re.compile(
+    r"""((?:import|export)\s+[^;\n]*?\bfrom\s*['"])([^'"]+)(['"])""",
+    re.I,
+)
+_THREE_BROKEN_ESM_EXAMPLES_JS_RE = re.compile(
+    r"""(https://(?:unpkg\.com|cdn\.jsdelivr\.net/npm)/three@)0\.(?:1[2-8]\d)\.\d+/examples/js/(controls/OrbitControls\.js|environments/RoomEnvironment\.js|(?=["']|$))""",
+    re.I,
+)
+
+
+def _apply_threejs_deterministic_heals(html: str) -> tuple[str, list[str]]:
+    """Zero-risk, <2ms, idempotent URL heals for Three.js ESM/WebGL HTML artifacts.
+
+    Preserves working classic r160 ``three.min.js`` and untouched 3D logic; only upgrades
+    unambiguous insecure ``http://`` Three.js CDN URLs and legacy/broken Three.js ESM URLs
+    (``three@0.12x-0.17x`` ``three.module(.min).js`` / ``examples/jsm/`` and broken ESM
+    ``examples/js/`` paths inside ``importmap`` or ES ``import`` statements) to offline-verified r187.
+    """
+    if not _THREEJS_HTML_RE.search(html):
+        return html, []
+
+    cur = html
+    patches: list[str] = []
+
+    # 1. Upgrade insecure http:// on known Three.js CDNs to https:// so offline routing matches
+    cur_https, n_https = _THREE_HTTP_TO_HTTPS_RE.subn(r"https://\1", cur)
+    if n_https > 0:
+        cur = cur_https
+        patches.append(f"upgrade_threejs_https:{n_https}")
+
+    # 2. Upgrade legacy r12x-r17x Three.js ESM core & examples/jsm URLs to r187 offline-verified paths
+    n_esm = 0
+    cur, n1 = _THREE_LEGACY_ESM_MOD_RE.subn(r"\g<1>0.187.0/build/three.module.min.js", cur)
+    n_esm += n1
+    cur, n2 = _THREE_LEGACY_CDNJS_ESM_RE.subn("https://unpkg.com/three@0.187.0/build/three.module.min.js", cur)
+    n_esm += n2
+    cur, n3 = _THREE_LEGACY_JSM_RE.subn(r"\g<1>0.187.0\2", cur)
+    n_esm += n3
+
+    # 3. Fix broken examples/js/ (removed in Three.js r160+) ONLY inside importmap or ES import statements
+    n_jsm_fix = 0
+
+    def _fix_importmap(m: re.Match[str]) -> str:
+        nonlocal n_jsm_fix
+        body = m.group(2)
+        fixed, cnt = _THREE_BROKEN_ESM_EXAMPLES_JS_RE.subn(r"\g<1>0.187.0/examples/jsm/\2", body)
+        n_jsm_fix += cnt
+        return f"{m.group(1)}{fixed}{m.group(3)}"
+
+    def _fix_es_import(m: re.Match[str]) -> str:
+        nonlocal n_jsm_fix
+        url = m.group(2)
+        fixed, cnt = _THREE_BROKEN_ESM_EXAMPLES_JS_RE.subn(r"\g<1>0.187.0/examples/jsm/\2", url)
+        n_jsm_fix += cnt
+        return f"{m.group(1)}{fixed}{m.group(3)}"
+
+    cur = _THREE_IMPORTMAP_BLOCK_RE.sub(_fix_importmap, cur)
+    cur = _THREE_ES_IMPORT_URL_RE.sub(_fix_es_import, cur)
+
+    if n_esm > 0:
+        patches.append(f"upgrade_threejs_esm_r187:{n_esm}")
+    if n_jsm_fix > 0:
+        patches.append(f"fix_threejs_esm_examples_jsm:{n_jsm_fix}")
+
+    return cur, patches
 
 
 def _is_google_fonts_css(url: str) -> bool:
@@ -302,9 +404,15 @@ class WebHealResult:
     requires_llm_repair: bool
     elapsed_ms: float
 
+    @property
+    def changed(self) -> bool:
+        """Backward-compatible alias for ``modified`` so callers checking `.changed` never raise AttributeError."""
+        return self.modified
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "modified": self.modified,
+            "changed": self.modified,
             "applied_patches": list(self.applied_patches),
             "healed_categories": list(self.healed_categories),
             "remaining_issue_count": len(self.remaining_issues),
@@ -811,7 +919,6 @@ def diagnose_web_artifact(
             continue
         dcat = str(defect.get("category") or "").lower()
         ddesc = str(defect.get("description") or "").strip()
-        dsev = str(defect.get("severity") or "P1_RUNTIME")
         if dcat == "frozen_canvas":
             _add(
                 "missing_canvas_resize_or_blank_canvas",
@@ -1015,6 +1122,12 @@ def apply_deterministic_web_heals(
             applied.append("strip_leaked_markdown_fence")
             healed_cats.add("uncaught_js_exception")
 
+    # 1b. Safe, zero-risk <2ms Three.js ESM URL micro-heals (only on Three.js HTMLs)
+    cur, three_patches = _apply_threejs_deterministic_heals(cur)
+    if three_patches:
+        applied.extend(three_patches)
+        healed_cats.add("external_cdn_dead_import")
+
     # 2. Close unclosed <script> / <style> tags
     if "unclosed_script_or_duplicate_id" in cats:
         s_open = len(_SCRIPT_OPEN_RE.findall(cur))
@@ -1169,7 +1282,7 @@ def _extract_focused_windows(html: str, line_hints: Sequence[int], *, radius: in
     if total == 0:
         return ""
     ranges: list[tuple[int, int]] = []
-    for lh in sorted(set(l for l in line_hints if 1 <= l <= total)):
+    for lh in sorted({ln for ln in line_hints if 1 <= ln <= total}):
         lo = max(1, lh - radius)
         hi = min(total, lh + radius)
         if ranges and lo <= ranges[-1][1] + 4:

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Safely stops ApexSwarm Windows stack processes by validating PID process names
     and clearing any orphaned listeners on ports 18940, 18888, 18938, and 18970.
@@ -8,7 +8,7 @@ param(
     [string]$InstallDir = "$env:LOCALAPPDATA\ApexSwarm"
 )
 
-$allowedNames = @("python", "pythonw", "strata-inkling", "llama-server", "serve")
+$allowedNames = @("python", "pythonw", "strata-inkling", "strata-q4-lite", "strata", "llama-server", "serve")
 
 function Stop-SafeProcessId {
     param([int]$TargetPid)
@@ -47,5 +47,5 @@ foreach ($port in @(18940, 18888, 18938, 18970)) {
     } catch {}
 }
 
-Get-Process -Name "strata-inkling", "llama-server" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process -Name "strata-inkling", "strata-q4-lite", "strata", "llama-server" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Write-Host "[stack] ApexSwarm detenido limpiamente." -ForegroundColor Yellow

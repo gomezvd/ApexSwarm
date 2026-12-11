@@ -1627,7 +1627,9 @@
             "rss_gb": 9.6
           }
         ],
-        "peak_agg_tps": 665.3
+        "peak_agg_tps": 665.3,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -2610,7 +2612,8 @@
           "strategy": 68.3,
           "architecture": 79.7,
           "frontier_math": 100.0
-        }
+        },
+        "wall_sec": 0.0
       }
     },
     {
@@ -2652,7 +2655,8 @@
           "strategy": 35.0,
           "architecture": 0.0,
           "frontier_math": 100.0
-        }
+        },
+        "wall_sec": 0.0
       }
     },
     {
@@ -2694,7 +2698,8 @@
           "strategy": 35.0,
           "architecture": 0.0,
           "frontier_math": 100.0
-        }
+        },
+        "wall_sec": 0.0
       }
     },
     {
@@ -2736,7 +2741,8 @@
           "strategy": 0.0,
           "architecture": 0.0,
           "frontier_math": 50.0
-        }
+        },
+        "wall_sec": 0.0
       }
     },
     {
@@ -2778,7 +2784,8 @@
           "strategy": 0.0,
           "architecture": 0.0,
           "frontier_math": 0.0
-        }
+        },
+        "wall_sec": 0.0
       }
     },
     {
@@ -2820,7 +2827,8 @@
           "strategy": 0.0,
           "architecture": 0.0,
           "frontier_math": 0.0
-        }
+        },
+        "wall_sec": 0.0
       }
     },
     {
@@ -2862,7 +2870,8 @@
           "strategy": 0.0,
           "architecture": 0.0,
           "frontier_math": 0.0
-        }
+        },
+        "wall_sec": 0.0
       }
     },
     {
@@ -2904,7 +2913,8 @@
           "strategy": 0.0,
           "architecture": 0.0,
           "frontier_math": 0.0
-        }
+        },
+        "wall_sec": 0.0
       }
     },
     {
@@ -2961,7 +2971,8 @@
             "cached_tokens": 42368,
             "artifact_ok": false
           }
-        }
+        },
+        "score": 0.0
       }
     },
     {
@@ -3018,7 +3029,8 @@
             "cached_tokens": 90720,
             "artifact_ok": false
           }
-        }
+        },
+        "score": 0.0
       }
     },
     {
@@ -3195,7 +3207,9 @@
             "per_req_tok_s": 58.5,
             "sample_err": ""
           }
-        ]
+        ],
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -3372,7 +3386,9 @@
             "per_req_tok_s": 47.5,
             "sample_err": ""
           }
-        ]
+        ],
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -4748,7 +4764,9 @@
             "rss_gb": 3.31
           }
         ],
-        "peak_agg_tps": 539.3
+        "peak_agg_tps": 539.3,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -4820,7 +4838,9 @@
             "rss_gb": 3.35
           }
         ],
-        "peak_agg_tps": 475.2
+        "peak_agg_tps": 475.2,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -4892,7 +4912,9 @@
             "rss_gb": 17.6
           }
         ],
-        "peak_agg_tps": 166.6
+        "peak_agg_tps": 166.6,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -4964,7 +4986,9 @@
             "rss_gb": 10.33
           }
         ],
-        "peak_agg_tps": 292.6
+        "peak_agg_tps": 292.6,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -5023,7 +5047,9 @@
             "rss_gb": 19.23
           }
         ],
-        "peak_agg_tps": 127.9
+        "peak_agg_tps": 127.9,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -5082,7 +5108,9 @@
             "rss_gb": 19.19
           }
         ],
-        "peak_agg_tps": 94.2
+        "peak_agg_tps": 94.2,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -6221,7 +6249,9 @@
             "rss_gb": 50.0
           }
         ],
-        "peak_agg_tps": 645.9
+        "peak_agg_tps": 645.9,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -6328,7 +6358,9 @@
             "rss_gb": 36.0
           }
         ],
-        "peak_agg_tps": 902.4
+        "peak_agg_tps": 902.4,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -6715,7 +6747,8 @@
         "id": "apexbench-v40-frontier",
         "name": "ApexBench v4.0-Frontier",
         "profile": "full",
-        "tasks": 18
+        "tasks": 18,
+        "tasks_count": 18
       },
       "metrics": {
         "score_pct": 61.85,
@@ -6729,7 +6762,9 @@
           "architecture": 28.0,
           "adv_math": 76.6,
           "evolution": 0.0
-        }
+        },
+        "score": 0.0,
+        "wall_sec": 10476.8
       }
     },
     {
@@ -6758,7 +6793,8 @@
         "id": "apexbench-v50-foresight",
         "name": "ApexBench v5.0-Foresight",
         "profile": "full",
-        "tasks": 13
+        "tasks": 13,
+        "tasks_count": 13
       },
       "metrics": {
         "score_pct": 61.51,
@@ -6771,7 +6807,9 @@
           "strategy": 35.0,
           "architecture": 25.4,
           "frontier_math": 50.0
-        }
+        },
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -6800,7 +6838,8 @@
         "id": "apexbench-v51-hardcore",
         "name": "ApexBench v5.1-Hardcore",
         "profile": "full",
-        "tasks": 10
+        "tasks": 10,
+        "tasks_count": 10
       },
       "metrics": {
         "score_pct": 34.97,
@@ -6811,7 +6850,9 @@
           "HC9_dro_minimax": 10.0,
           "HC10_sirs_particle": 10.0,
           "HC2_hmm_break": 4.31
-        }
+        },
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -6840,13 +6881,16 @@
         "id": "iconic-7-demos-v54",
         "name": "7 Classic Interactive Demos (HTML/3D/SVG)",
         "profile": "full",
-        "tasks": 7
+        "tasks": 7,
+        "tasks_count": 7
       },
       "metrics": {
         "score_pct": 100.0,
         "valid": 7,
         "total": 7,
-        "zero_manual_edits": true
+        "zero_manual_edits": true,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -7640,7 +7684,9 @@
         "decode_tok_s_16l": 324.2,
         "vram_used_gib": 13.6,
         "vram_free_gib": 2.7,
-        "hard7_iq_ref_pct": 61.5
+        "hard7_iq_ref_pct": 61.5,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -7674,7 +7720,9 @@
         "decode_tok_s_16l": 118.9,
         "vram_used_gib": 13.7,
         "vram_free_gib": 2.6,
-        "hard7_iq_ref_pct": 93.3
+        "hard7_iq_ref_pct": 93.3,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -7708,7 +7756,9 @@
         "unload_sec": 1.81,
         "unload_vram_mib": 0,
         "lazy_inkling_reload_sec": 21.4,
-        "inkling_vram_mib": 13708
+        "inkling_vram_mib": 13708,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -8103,7 +8153,9 @@
           "run2_wall_s": 801.7,
           "run2_tok_savings_pct": 22.1,
           "run2_sims_verified": "10/10 (42-91 ms)"
-        }
+        },
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -8725,7 +8777,9 @@
         "L32_B24_u4_kl": 0.02764,
         "L32_B24_u2_min_ms": 19.11,
         "L32_B24_u2_kl": 0.4879,
-        "u2_verdict": "DISCARDED_NAIVE_AFFINE_KL_COLLAPSE"
+        "u2_verdict": "DISCARDED_NAIVE_AFFINE_KL_COLLAPSE",
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -8772,7 +8826,9 @@
         "dflash_tsd_L32_heldout_L24_mean_tps": 163.0,
         "dflash_tsd_L32_heldout_L32_mean_tps": 162.49,
         "decode_tok_s": 211.02,
-        "peak_visible_tok_s": 362.27
+        "peak_visible_tok_s": 362.27,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -8928,7 +8984,9 @@
         "qwen4_ud_q4_k_xl_splash_visible_tps": 219.31,
         "qwen4_ud_q6_k_xl_splash_visible_tps": 210.65,
         "qwen4_tfq_250_tf142_visible_tps": 12.32,
-        "decode_tok_s": 219.31
+        "decode_tok_s": 219.31,
+        "score": 0.0,
+        "wall_sec": 0.0
       }
     },
     {
@@ -8937,7 +8995,8 @@
       "timestamp_utc": "2026-12-11T04:47:37Z",
       "suite": {
         "id": "public_taste_priors_calibration",
-        "name": "Public Taste Priors Calibration"
+        "name": "Public Taste Priors Calibration",
+        "tasks_count": 1
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.2",
@@ -8953,9 +9012,16 @@
         "litbench_length_baseline_pct": 35.51,
         "webdev_arena_heldout_acc_pct": 66.83,
         "webdev_arena_len_controlled_acc_pct": 57.78,
-        "blended_heldout_acc_pct": 61.51
+        "blended_heldout_acc_pct": 61.51,
+        "score": 0.0,
+        "wall_sec": 0.0
       },
-      "artifact": "assets/taste_priors/public_taste_priors.json"
+      "artifact": "assets/taste_priors/public_taste_priors.json",
+      "software": {
+        "apexswarm_version": "v5.7.2",
+        "git_commit": "7cc10c0",
+        "engine": "sklearn-logistic-cv5"
+      }
     },
     {
       "id": "five_free_htmls_taste_benchmark_v572_2026_12_11",
@@ -8963,7 +9029,8 @@
       "timestamp_utc": "2026-12-11T04:47:37Z",
       "suite": {
         "id": "five_free_htmls_taste_1440x900",
-        "name": "Five Free Htmls Taste 1440X900"
+        "name": "Five Free Htmls Taste 1440X900",
+        "tasks_count": 1
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.2",
@@ -9025,13 +9092,20 @@
         "local_v571_craft_100": 90.0,
         "local_v572_craft_100": 87.07,
         "cloud_v572_craft_100": 87.06,
-        "cloud_v572_mean_art_direction": 87.6
+        "cloud_v572_mean_art_direction": 87.6,
+        "score": 0.0,
+        "wall_sec": 0.0
       },
       "artifacts": [
         "benchmarks/blind_vision_judge_5htmls.json",
         "benchmarks/blind_vision_judge_cloud_v572.json",
         "benchmarks/blind_vision_judge_local_v572.json"
-      ]
+      ],
+      "software": {
+        "apexswarm_version": "v5.7.2",
+        "git_commit": "7cc10c0",
+        "engine": "Playwright-1440x900 + VisualTasteRefiner-v5.7.2 + Position-Swapped-VLM-Blind-Judge"
+      }
     },
     {
       "id": "apexforge_v57_live_cloud_ab_c1_c8_2026_12_11",
@@ -9039,7 +9113,8 @@
       "timestamp_utc": "2026-12-11T04:47:37Z",
       "suite": {
         "id": "apexforge_v57_ab_c1_c8",
-        "name": "Apexforge V57 Ab C1 C8"
+        "name": "Apexforge V57 Ab C1 C8",
+        "tasks_count": 1
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.2",
@@ -9084,9 +9159,16 @@
           "len_ratio": 0.832,
           "lat_ratio": 1.42,
           "all_4_kill_gates_passed": false
-        }
+        },
+        "score": 0.0,
+        "wall_sec": 0.0
       },
-      "artifact": "benchmarks/apexforge_v57_live_cloud_ab/report_full_8tasks.json"
+      "artifact": "benchmarks/apexforge_v57_live_cloud_ab/report_full_8tasks.json",
+      "software": {
+        "apexswarm_version": "v5.7.2",
+        "git_commit": "7cc10c0",
+        "engine": "Muse-816B + DeepSeek-v4.1-Flash + Orthogonal-Judge-Beam-501B"
+      }
     },
     {
       "id": "v51_hardcore_cloud_kimi_k3_bounded_rescue_2026_12_11",
@@ -9094,7 +9176,8 @@
       "timestamp_utc": "2026-12-11T04:47:37Z",
       "suite": {
         "id": "v51_hardcore_orthogonal_probe",
-        "name": "V51 Hardcore Orthogonal Probe"
+        "name": "V51 Hardcore Orthogonal Probe",
+        "tasks_count": 1
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.2",
@@ -9114,9 +9197,16 @@
         "subset_total_40": 21.78,
         "baseline_v551_subset_40": 19.3,
         "delta_pts": 2.48,
-        "projected_full_100": 80.17
+        "projected_full_100": 80.17,
+        "score": 0.0,
+        "wall_sec": 0.0
       },
-      "artifact": "benchmarks/v51_hardcore_kimi_rescue/apex_v57_kimi_rescue/summary.json"
+      "artifact": "benchmarks/v51_hardcore_kimi_rescue/apex_v57_kimi_rescue/summary.json",
+      "software": {
+        "apexswarm_version": "v5.7.2",
+        "git_commit": "7cc10c0",
+        "engine": "ApexSwarm Cloud (Muse-816B + DS4.1 + Beam-501B + Bounded-1Call-Kimi-K3-Rescue)"
+      }
     },
     {
       "id": "v51_hardcore_local_gemma4_26b_a4b_probe_2026_12_11",
@@ -9124,7 +9214,8 @@
       "timestamp_utc": "2026-12-11T04:47:37Z",
       "suite": {
         "id": "v51_hardcore_orthogonal_probe",
-        "name": "V51 Hardcore Orthogonal Probe"
+        "name": "V51 Hardcore Orthogonal Probe",
+        "tasks_count": 1
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.2",
@@ -9139,12 +9230,19 @@
         "HC6": 0.0,
         "HC7": 0.0,
         "subset_total_40": 0.71,
-        "verdict": "REJECTED_FOR_HARDCORE_REASONING"
+        "verdict": "REJECTED_FOR_HARDCORE_REASONING",
+        "score": 0.0,
+        "wall_sec": 0.0
       },
       "artifacts": [
         "benchmarks/gemma4_26b_a4b_speed.json",
         "benchmarks/v51_hardcore_gemma4_26b_a4b/gemma4_26b_a4b_solo/summary.json"
-      ]
+      ],
+      "software": {
+        "apexswarm_version": "v5.7.2",
+        "git_commit": "7cc10c0",
+        "engine": "mlx_lm 0.32.2 (gather_qmm global_scale=None shim) · Gemma-4-26B-A4B-it-4bit"
+      }
     },
     {
       "id": "five_free_htmls_cloud_inkling_small_probe_2026_12_11",
@@ -9152,7 +9250,8 @@
       "timestamp_utc": "2026-12-11T08:16:27Z",
       "suite": {
         "id": "five_free_htmls_taste_1440x900",
-        "name": "Five Free Htmls Taste 1440x900"
+        "name": "Five Free Htmls Taste 1440x900",
+        "tasks_count": 1
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.2",
@@ -9163,9 +9262,16 @@
         "mean_art_direction": 52.0,
         "html_bytes_range": "3.4-5.2 KB",
         "total_cost_usd": 0.0501,
-        "verdict": "REJECTED_VS_MUSE_816B (Gen-1 text-only inkling-small trails Muse-816B AD 87.6 and local Gen-2 Inkling-2-Mini)"
+        "verdict": "REJECTED_VS_MUSE_816B (Gen-1 text-only inkling-small trails Muse-816B AD 87.6 and local Gen-2 Inkling-2-Mini)",
+        "score": 0.0,
+        "wall_sec": 0.0
       },
-      "artifact": "benchmarks/five_htmls_cloud_inkling_small_v572/summary.json"
+      "artifact": "benchmarks/five_htmls_cloud_inkling_small_v572/summary.json",
+      "software": {
+        "apexswarm_version": "v5.7.2",
+        "git_commit": "574ce3a",
+        "engine": "Cloud Model-IQ inkling-small (Gen-1 text-only) + Muse-816B VLM Vision Gate"
+      }
     },
     {
       "id": "v51_hardcore_cheap_orthogonal_pareto_2026_12_11",
@@ -9173,7 +9279,8 @@
       "timestamp_utc": "2026-12-11T08:16:27Z",
       "suite": {
         "id": "v51_hardcore_orthogonal_probe",
-        "name": "V51 Hardcore Orthogonal Probe"
+        "name": "V51 Hardcore Orthogonal Probe",
+        "tasks_count": 1
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.2",
@@ -9229,9 +9336,16 @@
         "cheap_triad_ceiling_40": 32.08,
         "cheap_triad_cost_usd": 0.04534,
         "projected_full_v51_hardcore_100": 90.47,
-        "cost_savings_vs_kimi_k3": "21x-56x cheaper per output token"
+        "cost_savings_vs_kimi_k3": "21x-56x cheaper per output token",
+        "score": 0.0,
+        "wall_sec": 0.0
       },
-      "artifact": "benchmarks/v51_hardcore_cheap_orthogonal_probe/summary.json"
+      "artifact": "benchmarks/v51_hardcore_cheap_orthogonal_probe/summary.json",
+      "software": {
+        "apexswarm_version": "v5.7.2",
+        "git_commit": "574ce3a",
+        "engine": "Model-IQ Cheap Orthogonal Squad (Beam-501B med + GLM-5.3-Flash-2 + DeepSeek-v4.1-Flash med + Inkling-Small + Qwen3.8/3.6)"
+      }
     },
     {
       "id": "v51_hardcore_v573_progression_and_variance_2026_12_11",
@@ -9239,7 +9353,8 @@
       "timestamp_utc": "2026-12-11T09:58:01Z",
       "suite": {
         "id": "v51_hardcore_orthogonal_probe",
-        "name": "V51 Hardcore Orthogonal Probe"
+        "name": "V51 Hardcore Orthogonal Probe",
+        "tasks_count": 1
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.3",
@@ -9280,12 +9395,19 @@
             0.8
           ],
           "finding": "Clean direct=True low-T framing unlocks 9.02/10 on HC1 for $0.00215 (beating Sonnet 5.5 8.2 & Kimi K3 8.6), with bimodal variance eliminated by 3x Beam / 2x GLM multi-sample voting"
-        }
+        },
+        "score": 0.0,
+        "wall_sec": 0.0
       },
       "artifacts": [
         "benchmarks/v51_hardcore_cheap_triad_v573/apex_v573_cheap_triad/summary.json",
         "benchmarks/v51_hardcore_cheap_triad_v573_v2/apex_v573_cheap_triad_v2/summary.json"
-      ]
+      ],
+      "software": {
+        "apexswarm_version": "v5.7.3",
+        "git_commit": "e16e7c4+",
+        "engine": "Model-IQ Cheap Orthogonal Squad Diagnostics (v5.7.3 v1-v5 + 10-Sample Direct Clean Variance Probe)"
+      }
     },
     {
       "id": "v51_hardcore_v573_v6_cheap_orthogonal_squad_2026_12_11",
@@ -9293,7 +9415,8 @@
       "timestamp_utc": "2026-12-11T09:58:01Z",
       "suite": {
         "id": "v51_hardcore_orthogonal_probe",
-        "name": "V51 Hardcore Orthogonal Probe"
+        "name": "V51 Hardcore Orthogonal Probe",
+        "tasks_count": 1
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.3",
@@ -9313,9 +9436,16 @@
         "delta_vs_v551_baseline": "+3.78 pts (23.08 vs 19.30/40)",
         "delta_vs_kimi_k3_rescue": "+1.30 pts (23.08 vs 21.78/40) at ~6x lower cost ($0.117 vs ~$0.70+) and 2.1x faster (112.5s vs ~240s)",
         "general_prompt_overhead_usd": 0.0,
-        "verdict": "PROMOTED_TO_PRODUCTION"
+        "verdict": "PROMOTED_TO_PRODUCTION",
+        "score": 0.0,
+        "wall_sec": 0.0
       },
-      "artifact": "benchmarks/v51_hardcore_cheap_triad_v573_v6/apex_v573_cheap_triad_v6/summary.json"
+      "artifact": "benchmarks/v51_hardcore_cheap_triad_v573_v6/apex_v573_cheap_triad_v6/summary.json",
+      "software": {
+        "apexswarm_version": "v5.7.3",
+        "git_commit": "e16e7c4+",
+        "engine": "ApexSwarm Cloud v5.7.3 (Muse-816B + 3x direct Beam-501B med + 2x direct GLM-5.3-Flash-2 + DeepSeek-v4.1-Flash + Adversarial Shifted-Scale 3-Family CVaR + SimVerify v2 Anti-Overfit Guard)"
+      }
     },
     {
       "id": "v575_imaginative_iq_phase1_apexforge_autoroute_2026_12_11",
@@ -9323,7 +9453,8 @@
       "timestamp_utc": "2026-12-11T11:30:16Z",
       "suite": {
         "id": "apexforge_v57_imaginative_iq",
-        "name": "ApexForge v5.7 Imaginative IQ Auto-Route"
+        "name": "ApexForge v5.7 Imaginative IQ Auto-Route",
+        "tasks_count": 3
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.5",
@@ -9350,7 +9481,14 @@
           "elapsed_s": 2.2,
           "false_trigger": false
         },
-        "unit_tests_passed": "32/32"
+        "unit_tests_passed": "32/32",
+        "score": 9.3,
+        "wall_sec": 94.1
+      },
+      "software": {
+        "apexswarm_version": "v5.7.5",
+        "git_commit": "0cb4401+",
+        "engine": "ApexForge v5.7 Domain-Aware Auto-Routing + Lateral Thinking Operators (AS Cloud + AS 100% Local)"
       }
     },
     {
@@ -9359,7 +9497,8 @@
       "timestamp_utc": "2026-12-11T11:30:16Z",
       "suite": {
         "id": "v51_hardcore_orthogonal_probe",
-        "name": "V51 Hardcore Idea Crossover A/B"
+        "name": "V51 Hardcore Idea Crossover A/B",
+        "tasks_count": 4
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.5",
@@ -9395,7 +9534,14 @@
           "parent_b": 7.0,
           "child": 6.95,
           "monotonic_gate": "REJECTED_ZERO_REGRESSION"
-        }
+        },
+        "score": 9.36,
+        "wall_sec": 14.5
+      },
+      "software": {
+        "apexswarm_version": "v5.7.5",
+        "git_commit": "0cb4401+",
+        "engine": "Cross-Family Mechanism Idea Crossover (A (+) B > max(A, B)) + Complementary World-Gain Pairing + Strict Monotonic Gate"
       }
     },
     {
@@ -9404,7 +9550,8 @@
       "timestamp_utc": "2026-12-11T11:30:16Z",
       "suite": {
         "id": "five_free_htmls_taste_1440x900",
-        "name": "Visual Reward Model (Metal MPS) + Visual Backtracking"
+        "name": "Visual Reward Model (Metal MPS) + Visual Backtracking",
+        "tasks_count": 5
       },
       "machine_id": "m5_max_128gb_tb",
       "apex_version": "v5.7.5",
@@ -9444,9 +9591,16 @@
           },
           "elapsed_s": 79.34
         },
-        "unit_and_mps_tests_passed": "64/64"
+        "unit_and_mps_tests_passed": "64/64",
+        "score": 92.0,
+        "wall_sec": 79.34
       },
-      "artifact": "benchmarks/phase3_visual_backtracking_h1/summary.json"
+      "artifact": "benchmarks/phase3_visual_backtracking_h1/summary.json",
+      "software": {
+        "apexswarm_version": "v5.7.5",
+        "git_commit": "0cb4401+",
+        "engine": "google/siglip-base-patch16-384 fp16 Metal MPS (~400 MB, 19.7 ms/img) + Visual Backtracking + Monotonic Visual Lock"
+      }
     }
   ],
   "photon_experiments": [
