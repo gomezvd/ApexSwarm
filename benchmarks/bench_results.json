@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-11T09:58:01Z",
+  "updated_at": "2026-12-11T11:30:16Z",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -9316,6 +9316,137 @@
         "verdict": "PROMOTED_TO_PRODUCTION"
       },
       "artifact": "benchmarks/v51_hardcore_cheap_triad_v573_v6/apex_v573_cheap_triad_v6/summary.json"
+    },
+    {
+      "id": "v575_imaginative_iq_phase1_apexforge_autoroute_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T11:30:16Z",
+      "suite": {
+        "id": "apexforge_v57_imaginative_iq",
+        "name": "ApexForge v5.7 Imaginative IQ Auto-Route"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.5",
+      "git_commit": "0cb4401+",
+      "engine": "ApexForge v5.7 Domain-Aware Auto-Routing + Lateral Thinking Operators (AS Cloud + AS 100% Local)",
+      "metrics": {
+        "cloud_c7_prose": {
+          "score_10": 9.3,
+          "slop_hits": 0,
+          "words": 1241,
+          "elapsed_s": 94.1,
+          "cost_usd": 0.01594,
+          "auto_triggered": true
+        },
+        "as_local_c7_prose": {
+          "score_10": 9.2,
+          "slop_hits": 0,
+          "words": 604,
+          "elapsed_s": 104.3,
+          "cost_usd": 0.0,
+          "auto_triggered": true
+        },
+        "negative_fast_turn": {
+          "elapsed_s": 2.2,
+          "false_trigger": false
+        },
+        "unit_tests_passed": "32/32"
+      }
+    },
+    {
+      "id": "v575_imaginative_iq_phase2_idea_crossover_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T11:30:16Z",
+      "suite": {
+        "id": "v51_hardcore_orthogonal_probe",
+        "name": "V51 Hardcore Idea Crossover A/B"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.5",
+      "git_commit": "0cb4401+",
+      "engine": "Cross-Family Mechanism Idea Crossover (A (+) B > max(A, B)) + Complementary World-Gain Pairing + Strict Monotonic Gate",
+      "metrics": {
+        "HC5_beam_762_plus_ds41_456_via_glm": {
+          "parent_a": 7.62,
+          "parent_b": 4.56,
+          "child": 9.36,
+          "synergy_delta": "+1.74",
+          "elapsed_s": 14.5,
+          "cost_usd": 0.0019,
+          "beats_kimi_k3_77": true,
+          "beats_sonnet_34": true
+        },
+        "HC7_glm_910_plus_beam_726_via_beam": {
+          "parent_a": 9.1,
+          "parent_b": 7.26,
+          "child": 9.1,
+          "delta": 0.0,
+          "elapsed_s": 11.1,
+          "cost_usd": 0.0027
+        },
+        "HC1_beam_560_plus_ds41_204_via_glm": {
+          "parent_a": 5.6,
+          "parent_b": 2.04,
+          "child": 5.26,
+          "monotonic_gate": "REJECTED_ZERO_REGRESSION"
+        },
+        "HC2_ds41_976_plus_beam_700_via_glm": {
+          "parent_a": 9.76,
+          "parent_b": 7.0,
+          "child": 6.95,
+          "monotonic_gate": "REJECTED_ZERO_REGRESSION"
+        }
+      }
+    },
+    {
+      "id": "v575_imaginative_iq_phase3_siglip_vrm_backtracking_2026_12_11",
+      "date": "2026-12-11",
+      "timestamp_utc": "2026-12-11T11:30:16Z",
+      "suite": {
+        "id": "five_free_htmls_taste_1440x900",
+        "name": "Visual Reward Model (Metal MPS) + Visual Backtracking"
+      },
+      "machine_id": "m5_max_128gb_tb",
+      "apex_version": "v5.7.5",
+      "git_commit": "0cb4401+",
+      "engine": "google/siglip-base-patch16-384 fp16 Metal MPS (~400 MB, 19.7 ms/img) + Visual Backtracking + Monotonic Visual Lock",
+      "metrics": {
+        "rejected_candidate_cafe_aesthetic_376mb": {
+          "pairwise_acc_25": "10/25 (40.0%)",
+          "verdict": "REJECTED_ANIME_BIAS"
+        },
+        "siglip_base_384_ui_craft": {
+          "median_latency_ms": 19.7,
+          "cost_usd": 0.0,
+          "overall_pairwise_acc": "23/25 (92.0%)",
+          "clear_gap_pairwise_acc": "20/20 (100.0%)",
+          "means": {
+            "gold_bar": 0.0489,
+            "cloud_v572": 0.0455,
+            "local_v572": 0.0435,
+            "inkling_small": 0.0286,
+            "local_v56": 0.016,
+            "cloud_v56": 0.0147
+          }
+        },
+        "live_h1_sparse_rescue": {
+          "before": {
+            "craft": 82.2,
+            "vgr": "3/8",
+            "ad": 48.0,
+            "siglip_vrm_100": 52.1
+          },
+          "after": {
+            "craft": 89.9,
+            "vgr": "8/8",
+            "ad": 89.0,
+            "siglip_vrm_100": 82.3
+          },
+          "elapsed_s": 79.34
+        },
+        "unit_and_mps_tests_passed": "64/64"
+      },
+      "artifact": "benchmarks/phase3_visual_backtracking_h1/summary.json"
     }
   ],
   "photon_experiments": [

@@ -804,3 +804,23 @@ _Arquitectura promovida a producción (`v5.7.3`): (1) **Framing limpio `direct=T
 | Sonda Varianza 10 muestras (`direct=True`, `T=0.2`) | **`9.02 / 7.48`** | — | **`5.12`** | **`8.16`** | — | — | **`$0.025`** | `21–64 s` | `Beam-501B direct=True` bate a Sonnet 5.5 (`8.2`) y Kimi K3 (`8.6`) en `HC1` por `$0.00215` |
 | **`ApexSwarm v5.7.3` Final (`v5.7.3-v6` · Producción)** | **`5.68`** | **`6.99`** | **`3.15`** | **`7.26`** | **`23.08`** | **`81.47`** | **`$0.1167`** (`2.9¢/tarea`) | **`112.5 s`** (`64–157 s`) | **PROMOVIDO A PRODUCCIÓN: `+3.78` vs `v5.5.1`, `+1.30` vs `Kimi K3`, `6×` más barato, `2.1×` más rápido, `0` timeouts** |
 <!-- V573-CHEAP-ORTHOGONAL-SQUAD-2026-12-11:END -->
+
+<!-- V575-IMAGINATIVE-IQ-PHASES-1-2-3-2026-12-11:START -->
+#### G. `ApexSwarm v5.7.5` — Salto de IQ Imaginativo en 3 Fases: Auto-Route `ApexForge v5.7` + `Idea Crossover A⊕B` + `SigLIP Visual Reward Model` (`2026-12-11`)
+
+1. **Fase 1 · Auto-Routing Dominio-Consciente de `ApexForge v5.7` (`creative_evolve.py` · `AS` Local + Cloud):**
+   - Activa automáticamente MAP-Elites + **Eje D (Inversión de Supuestos + Restricción-como-Ventaja + Trasplante entre Dominios)** + Oráculo Estético 4-Lentes + Ratchet Doble Ciego Anti-Verbosidad en prompts creativos/editoriales (`PROSE_CREATIVE`, `VISUAL_DESIGN`) e ideación estratégica contrarian (`C8`), manteniendo `0` impacto en sistemas puros (`C1–C3`), código y Fast-Turn (`2.2 s`, `0` falsos disparos).
+   - **Validación live `C7` (*The Last Cartographer of Dry Harbors*):** Cloud `94.1 s` · `$0.0159` · **`9.3/10`** · **`0` AI-slop** | **100% Local Offline** `104.3 s` · **`$0.00`** · `604` palabras · **`9.2/10`** · **`0` AI-slop** (`gen0_A × gen0_D`).
+2. **Fase 2 · Recombinación Cruzada Multi-Familia (`Idea Crossover: A ⊕ B > max(A, B)`):**
+   - Empareja el candidato líder (`Spine A`) con el socio de **familia estrictamente ortogonal** que maximiza la ganancia complementaria por mundos (`comp_gain`), sintetiza `A ⊕ B` y aplica una **puerta monotónica estricta** (`min_cvar_gain >= 0.06`, `0` caída de cola) que garantiza `0%` regresiones. En `MAPElitesArchive` prioriza también cruces entre distintas familias de modelo.
+   - **A/B controlado en `v5.1-Hardcore`:** en **`HC5`**, `Beam-501B` (`7.62`) ⊕ `DeepSeek-v4.1` (`4.56`) sintetizado vía `GLM-5.3-Flash-2` en `14.5 s` por **`$0.0019`** alcanzó **`9.36 / 10.0`** (**`+1.74 pts`** sobre `max(A, B)`, batiendo el récord previo de `Kimi K3` `7.7` y a Sonnet 5.5 `3.4`); en `HC7` mantuvo `9.10` (`11.1 s`, `$0.0027`) y en `HC1/HC2` la puerta monotónica bloqueó regresiones limpiamente.
+3. **Fase 3 · Oráculo Estético Neuronal Abierto en Metal MPS (`google/siglip-base-patch16-384`) + `Visual Backtracking`:**
+   - Benchmark empírico sobre **30 screenshots reales `1440×900`** (`Gold Bar` vs `Cloud v5.7.2` vs `Local v5.7.2` vs `inkling-small` vs `v5.6`):
+
+| Modelo Neuronal Evaluado (Metal MPS `fp16`) | Tamaño / Latencia | `Gold > v5.6` | `v5.7.2 > v5.6` | `v5.7.2 > inkling` | Precisión Pares Total | Veredicto |
+|---|---|---:|---:|---:|---:|---|
+| `cafeai/cafe_aesthetic` (ViT-384) | `376 MB` · `24.7 ms` | `1/5` (`20%`) | `6/10` (`60%`) | `0/5` (`0%`) | `10/25` (`40.0%`) | **DESCARTADO** (sesgo ilustración/anime) |
+| **`google/siglip-base-patch16-384` UI-Craft Contrast** (`visual_reward_model.py`) | **`~400 MB` · `19.7 ms` · `$0.00`** | **`5/5` (`100%`)** | **`10/10` (`100%`)** | **`5/5` (`100%`)** | **`23/25` (`92.0%` · `20/20 = 100%` en saltos claros)** | **PROMOVIDO A PRODUCCIÓN** (ranking exacto `Gold > Cloud v5.7.2 > Local v5.7.2 > inkling > v5.6`) |
+
+   - **Validación live de rescate visual (`H1` esqueleto escaso → 1 ronda con `SigLIP VRM`):** `Craft 82.2 → 89.9`, **`VGR 3/8 → 8/8`**, **`Art-Direction 48.0 → 89.0 (+41.0)`**, **`SigLIP VRM 52.1 (weak) → 82.3/100 (+30.2)`** en `79.3 s` (`64/64` pytest + MPS en verde).
+<!-- V575-IMAGINATIVE-IQ-PHASES-1-2-3-2026-12-11:END -->

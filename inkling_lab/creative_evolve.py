@@ -88,6 +88,8 @@ class CreativeEvolutionResult:
     generations_run: int = 1
     archive_summary: dict[str, Any] = field(default_factory=dict)
     aesthetic_scores: dict[str, float] = field(default_factory=dict)
+    forge_version: str = "v5.6"
+    forge_route_reason: str = ""
 
 
 ChatFn = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -152,9 +154,34 @@ _STRAT_CUES = (
 )
 
 _OPEN_DESIGN_VERB_RE = re.compile(
-    r"\b(?:design|architect|propose|devise|create|craft|formulate|build\s+a\s+(?:strategy|plan|roadmap|architecture)|"
-    r"dise[ñn]a|prop[oó]n|elabora|define\s+una\s+(?:arquitectura|estrategia|hoja\s+de\s+ruta)|construye\s+un\s+plan)\b",
+    r"\b(?:design|architect|propose|devise|create|craft|formulate|invent|reimagine|brainstorm|write|compose|"
+    r"build\s+a\s+(?:strategy|plan|roadmap|architecture)|"
+    r"dise[ñn]a|prop[oó]n|elabora|inventa|reimagina|escribe|redacta|crea|"
+    r"define\s+una\s+(?:arquitectura|estrategia|hoja\s+de\s+ruta)|construye\s+un\s+plan)\b",
     re.I,
+)
+
+_PROSE_CREATIVE_CUES = (
+    r"\b(?:literary|non-?fiction|essay|ensayo|narrative|narrativa|short\s+story|relato|cuento|cr[oó]nica|manifesto|manifiesto)\b",
+    r"\b(?:storytelling|creative\s+writing|escritura\s+creativa|editorial\s+(?:voice|piece|monograph|essay)|narrative\s+sketch|perfil\s+literario)\b",
+    r"\b(?:anti[- ]?slop|clich[eé]s?|subtext|subtexto|sensory\s+(?:detail|precision|specificity)|prose\s+rhythm|ritmo\s+narrativo)\b",
+    r"\b(?:brainstorm(?:ing)?|lluvia\s+de\s+ideas|ideaci[oó]n|creative\s+concept|concepto\s+creativo|campa[ñn]a\s+creativa|brand\s+(?:voice|manifesto|narrative))\b",
+    r"\b(?:~?\d{3,4}[- ]?word|palabras)\b.*\b(?:essay|story|narrative|manifesto|sketch|ensayo|relato|cr[oó]nica|manifiesto)\b",
+)
+
+_CREATIVE_WRITE_VERB_RE = re.compile(
+    r"\b(?:write|craft|compose|draft|invent|brainstorm|reimagine|escribe|redacta|crea|inventa|prop[oó]n)\b",
+    re.I,
+)
+
+_IMAGINATIVE_STRATEGY_CUES = (
+    r"\b(?:invent\s+(?:a|an|the)?\s*(?:contrarian|novel|new|radical|original)|inventa\s+(?:un|una)\s+(?:nuevo|nueva|radical|original|contrarian))\b",
+    r"\b(?:contrarian|paradigm\s+shift|cambio\s+de\s+paradigma|reimagine|reimagina|blue[- ]?ocean|oc[eé]ano\s+azul)\b",
+    r"\b(?:business\s+model\s+inversion|inversi[oó]n\s+de\s+modelo|asymmetric\s+moat|moonshot|first[- ]?principles\s+(?:rethink|reinvention|vision))\b",
+    r"\b(?:disruptive\s+(?:concept|product|protocol|vision)|idea(?:s)?\s+(?:disruptiva|original(?:es)?|fuera\s+de\s+lo\s+com[uú]n|contrarian)|prop[oó]n\s+(?:un|una|varias)\s+idea(?:s)?\s+(?:original|disruptiva|radical))\b",
+    r"\b(?:product\s+vision|visi[oó]n\s+de\s+producto|brand\s+positioning|posicionamiento\s+de\s+marca|category\s+creation|creaci[oó]n\s+de\s+categor[ií]a)\b",
+    r"\b(?:clearing\s+protocol|economic\s+model|mechanism\s+design)\b.*\b(?:contrarian|invent|novel|radical)\b",
+    r"\b(?:contrarian|invent|novel|radical)\b.*\b(?:clearing\s+protocol|economic\s+model|mechanism\s+design)\b",
 )
 
 _BROAD_SYSTEM_CUES = (
@@ -208,8 +235,71 @@ def is_creative_evolve_enabled() -> bool:
 
 
 def is_apexforge_v57_enabled() -> bool:
-    """Opt-in feature flag for ApexForge v5.7 (MAP-Elites + Falsificationist Exec Red-Team + Eje D)."""
+    """Explicit global override flag for ApexForge v5.7 (forces v5.7 on all modes when set to 1/true/on)."""
     return os.environ.get("APEX_FORGE_V57", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def is_apexforge_v57_auto_enabled() -> bool:
+    """Domain-aware auto-routing for ApexForge v5.7 (default ON for creative/ideation/editorial prompts)."""
+    raw = os.environ.get("APEX_FORGE_V57")
+    if raw is not None and raw.strip().lower() in ("0", "false", "no", "off"):
+        return False
+    return os.environ.get("APEX_FORGE_V57_AUTO", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def is_prose_creative_prompt(prompt: str) -> bool:
+    """Detect substantive literary, editorial, manifesto, storytelling, or creative-ideation prompts (EN/ES)."""
+    txt = (prompt or "").strip()
+    if len(txt) < 140:
+        return False
+    if _EXCLUDE_CREATIVE_RE.search(txt):
+        return False
+    if _CASUAL_OR_EXPLAIN_RE.search(txt):
+        return False
+    low = txt.lower()
+    prose_hits = sum(1 for p in _PROSE_CREATIVE_CUES if re.search(p, low))
+    if prose_hits >= 2:
+        return True
+    return prose_hits >= 1 and bool(_CREATIVE_WRITE_VERB_RE.search(low))
+
+
+def has_imaginative_ideation_mandate(prompt: str) -> bool:
+    """Return True when a strategic/conceptual prompt explicitly demands contrarian or original invention (e.g. C8)."""
+    low = (prompt or "").lower()
+    return any(re.search(p, low, re.S) for p in _IMAGINATIVE_STRATEGY_CUES)
+
+
+def should_use_apexforge_v57(prompt: str, mode: CreationMode) -> tuple[bool, bool, str]:
+    """Decide (use_v57, enable_aesthetic_oracle, route_reason) for a given prompt + CreationMode.
+
+    Empirical A/B grounding (C1-C8):
+      - Creative/Editorial/Prose/Visual & Contrarian Ideation (C5-C8): v5.7 + 4-Lens Aesthetic Oracle
+        passed 4/4 kill-gates (3W-1T-0L, 87.5% parity, 0.743x tighter length, 0 slop) -> AUTO ON.
+      - Pure distributed systems architecture & routine financial turnarounds (C1-C3): keep lean v5.6
+        fast path by default (zero latency penalty) unless user sets APEX_FORGE_V57=1.
+    """
+    raw_override = os.environ.get("APEX_FORGE_V57")
+    if raw_override is not None:
+        v = raw_override.strip().lower()
+        if v in ("0", "false", "no", "off"):
+            return False, False, "env_off"
+        if v in ("1", "true", "yes", "on"):
+            aes_default = True
+            try:
+                from . import aesthetic_oracle as _ao  # type: ignore[attr-defined]
+                aes_default = _ao.is_aesthetic_oracle_enabled()
+            except Exception:
+                pass
+            return True, aes_default, "env_force_on"
+
+    if not is_apexforge_v57_auto_enabled():
+        return False, False, "auto_disabled"
+
+    if mode in (CreationMode.PROSE_CREATIVE, CreationMode.VISUAL_DESIGN):
+        return True, True, f"auto_v57:{mode.value}"
+    if mode == CreationMode.STRATEGY_ECONOMIC and has_imaginative_ideation_mandate(prompt):
+        return True, True, "auto_v57:imaginative_strategy"
+    return False, False, f"auto_v56_fast:{mode.value}"
 
 
 def is_creative_evolve_candidate(prompt: str) -> bool:
@@ -219,6 +309,8 @@ def is_creative_evolve_candidate(prompt: str) -> bool:
     executable code, diffs, JSON, HTML5 apps) with ZERO network/LLM overhead.
     """
     txt = (prompt or "").strip()
+    if is_prose_creative_prompt(txt):
+        return True
     if len(txt) < 160:
         return False
     if _EXCLUDE_CREATIVE_RE.search(txt):
@@ -229,16 +321,20 @@ def is_creative_evolve_candidate(prompt: str) -> bool:
     arch_hits = sum(1 for p in _ARCH_CUES if re.search(p, low))
     strat_hits = sum(1 for p in _STRAT_CUES if re.search(p, low))
     broad_hits = sum(1 for p in _BROAD_SYSTEM_CUES if re.search(p, low))
+    if has_imaginative_ideation_mandate(txt) and (arch_hits + strat_hits + broad_hits >= 1):
+        return True
     return (arch_hits + strat_hits >= 1) and (arch_hits + strat_hits + broad_hits >= 2)
 
 
 def detect_open_ended_creation(prompt: str) -> CreationMode:
     """Strict offline fallback classifier (used only when no JEV router endpoint is available).
 
-    Requires >=220 chars, explicit creation/design mandate, zero casual/explain/code exclusions,
-    and >=2 quantitative/multi-part complexity constraints so everyday prompts NEVER false-trigger.
+    Requires >=140 chars for explicit creative/editorial prose or >=220 chars + complexity constraints
+    for architecture/strategy so everyday prompts NEVER false-trigger.
     """
     txt = (prompt or "").strip()
+    if is_prose_creative_prompt(txt):
+        return CreationMode.PROSE_CREATIVE
     if len(txt) < 220:
         return CreationMode.NONE
     if not is_creative_evolve_candidate(txt):
@@ -250,6 +346,8 @@ def detect_open_ended_creation(prompt: str) -> CreationMode:
     strat_hits = sum(1 for p in _STRAT_CUES if re.search(p, low))
     broad_hits = sum(1 for p in _BROAD_SYSTEM_CUES if re.search(p, low))
     quant_hits = len(_QUANT_OR_STRUCT_CONSTRAINT_RE.findall(txt))
+    if has_imaginative_ideation_mandate(txt) and (strat_hits + broad_hits + arch_hits >= 2):
+        return CreationMode.STRATEGY_ECONOMIC
     if (arch_hits + strat_hits + broad_hits) < 3 or quant_hits < 2:
         return CreationMode.NONE
     if strat_hits > arch_hits:
@@ -266,18 +364,21 @@ async def evaluate_creative_evolve_gate(
     fast_model: str | None = None,
     jev_e_diff: float | None = None,
 ) -> tuple[CreationMode, str]:
-    """2-Stage JEV Semantic Gate for ApexForge (0.1 ms prefilter -> 1-tok JEV decision).
+    """2-Stage JEV + Creative Semantic Gate for ApexForge (0.1 ms prefilter -> prose/contrarian fast-route or 1-tok JEV).
 
     Guarantees:
-      1. Everyday short queries, follow-ups, explanations, comparisons, code, and apps skip in <0.2 ms.
-      2. If Photon-JEV already scored low difficulty (e_diff < 2.2), skip in 0.0 ms.
-      3. Otherwise ask JEV's 1-token semantic classifier (A=STANDARD, B=ARCH_FORGE, C=STRAT_FORGE).
-      4. Strict fail-safe: any ambiguity, timeout, or error defaults to NONE (standard fast swarm).
+      1. Everyday short queries, follow-ups, explanations, comparisons, code, and HTML5 Canvas apps skip in <0.2 ms.
+      2. Explicit literary/editorial/narrative/creative-ideation prompts route directly to PROSE_CREATIVE (auto v5.7 + 4-Lens Aesthetic Oracle).
+      3. If Photon-JEV already scored low difficulty (e_diff < 2.2) on non-prose prompts, skip in 0.0 ms.
+      4. Otherwise ask JEV's 1-token semantic classifier (A=STANDARD, B=ARCH_FORGE, C=STRAT_FORGE).
+      5. Strict fail-safe: any ambiguity, timeout, or error defaults to NONE (standard fast swarm).
     """
     if not is_creative_evolve_enabled():
         return CreationMode.NONE, "disabled"
     if not is_creative_evolve_candidate(prompt):
         return CreationMode.NONE, "prefilter_skip"
+    if is_prose_creative_prompt(prompt):
+        return CreationMode.PROSE_CREATIVE, "creative_gate:prose_v57"
     if jev_e_diff is not None and jev_e_diff < 2.2:
         return CreationMode.NONE, f"jev_low_diff:{jev_e_diff:.2f}"
 
@@ -293,6 +394,8 @@ async def evaluate_creative_evolve_gate(
                 model_override=mdl,
             )
             if verdict == "architecture_design":
+                if has_imaginative_ideation_mandate(prompt) and any(re.search(p, prompt.lower()) for p in _STRAT_CUES):
+                    return CreationMode.STRATEGY_ECONOMIC, "jev_gate:C_imaginative_strategy"
                 return CreationMode.ARCHITECTURE_DESIGN, "jev_gate:B_arch"
             if verdict == "strategy_economic":
                 return CreationMode.STRATEGY_ECONOMIC, "jev_gate:C_strategy"
@@ -333,10 +436,12 @@ def _build_inversion_bet(mode: CreationMode) -> OrthogonalBetSpec:
         axis_name="ASSUMPTION_INVERSION_ISOMORPHISM",
         family_slot="primary",
         mandate=(
-            "AXIS D — ASSUMPTION INVERSION & CROSS-DOMAIN ISOMORPHISM: "
-            "First, explicitly enumerate 3-5 hidden assumptions that conventional experts blindly take for granted "
-            "in this problem. Second, deliberately NEGATE 2 of those assumptions to unlock a non-obvious design space. "
-            f"Third, {transplant}"
+            "AXIS D — LATERAL ASSUMPTION INVERSION & CROSS-DOMAIN ISOMORPHISM: "
+            "Execute 3 concrete lateral-thinking moves: "
+            "(1) ASSUMPTION NEGATION — enumerate 3-5 hidden assumptions conventional experts take for granted and deliberately NEGATE 2 of them; "
+            "(2) CONSTRAINT-AS-SIGNATURE-ADVANTAGE — convert the hardest limitation in the prompt into the core structural wedge or aesthetic signature (never apologize for it); "
+            f"(3) CROSS-DOMAIN STRUCTURAL TRANSPLANT — {transplant} "
+            "Keep every claim falsifiable, specific, and free of generic AI-slop filler."
         ),
     )
 
@@ -996,6 +1101,7 @@ class EliteCandidate:
     novelty_bin: int  # 0 = conventional, 1 = divergent/inverted
     aesthetic_score: float | None = None
     parent_ids: tuple[str, ...] = ()
+    model_family: str = ""
 
 
 class MAPElitesArchive:
@@ -1089,9 +1195,11 @@ class MAPElitesArchive:
         others = [(k, e) for k, e in self.cells.items() if k != spine_key]
         if not others:
             return (spine, spine)
+        spine_fam = (spine.model_family or "").strip().lower()
         _, partner = max(
             others,
             key=lambda item: (
+                1 if (spine_fam and (item[1].model_family or "").strip().lower() not in ("", spine_fam)) else 0,
                 abs(item[0][0] - spine_key[0]) + abs(item[0][1] - spine_key[1]),
                 item[1].fitness,
                 item[1].generation,
@@ -1893,6 +2001,8 @@ async def run_creative_evolution_v57(
         generations_run=gens_completed,
         archive_summary=archive.summary(),
         aesthetic_scores=aesthetic_scores,
+        forge_version="v5.7",
+        forge_route_reason="apexforge_v57",
     )
 
 
@@ -1913,10 +2023,18 @@ async def run_creative_evolution(
     enable_aesthetic_oracle: bool | None = None,
     max_generations: int = 2,
 ) -> CreativeEvolutionResult:
-    """Execute the 4-stage ApexForge evolutionary pipeline (v5.6 default, or v5.7 when enabled)."""
-    eff_v57 = is_apexforge_v57_enabled() if use_v57 is None else bool(use_v57)
+    """Execute the 4-stage ApexForge evolutionary pipeline (domain-aware v5.7 auto-routing for creative/ideation, lean v5.6 for pure systems)."""
+    eff_mode = mode if (mode is not None and mode != CreationMode.NONE) else detect_open_ended_creation(prompt)
+    if eff_mode == CreationMode.NONE:
+        eff_mode = CreationMode.ARCHITECTURE_DESIGN
+    if use_v57 is None:
+        eff_v57, auto_aes, route_reason = should_use_apexforge_v57(prompt, eff_mode)
+    else:
+        eff_v57 = bool(use_v57)
+        auto_aes = eff_v57
+        route_reason = "caller_v57" if eff_v57 else "caller_v56"
     if eff_v57:
-        return await run_creative_evolution_v57(
+        res_v57 = await run_creative_evolution_v57(
             prompt,
             primary_chat=primary_chat,
             primary_model=primary_model,
@@ -1924,15 +2042,16 @@ async def run_creative_evolution(
             fast_model=fast_model,
             specialist_chat=specialist_chat,
             specialist_model=specialist_model,
-            mode=mode,
+            mode=eff_mode,
             sandbox_exec=sandbox_exec,
             serialize_families=serialize_families,
             on_progress=on_progress,
-            enable_aesthetic_oracle=enable_aesthetic_oracle,
+            enable_aesthetic_oracle=(auto_aes if enable_aesthetic_oracle is None else enable_aesthetic_oracle),
             max_generations=max_generations,
         )
+        res_v57.forge_route_reason = route_reason
+        return res_v57
     t_total = time.perf_counter()
-    eff_mode = mode if (mode is not None and mode != CreationMode.NONE) else detect_open_ended_creation(prompt)
     if eff_mode == CreationMode.NONE:
         eff_mode = CreationMode.ARCHITECTURE_DESIGN
 

@@ -322,6 +322,9 @@ class VisualTasteAudit:
     vgr_failed_items: list[str] = field(default_factory=list)
     vgr_critique_text: str = ""
     art_direction_score: float | None = None
+    visual_reward_100: float | None = None
+    visual_reward_margin: float | None = None
+    weak_composition_vrm: bool = False
     upgrade_directives: list[str] = field(default_factory=list)
     hard_defects: list[str] = field(default_factory=list)
     taste_defects: list[str] = field(default_factory=list)
@@ -334,6 +337,7 @@ class VisualTasteAudit:
         sparse_canvas = self.stage_area_ratio >= 0.35 and self.canvas_content_ratio < 0.045
         vgr_ok = (self.vgr_pass_count is None) or (self.vgr_pass_count >= 7)
         art_ok = (self.art_direction_score is None) or (self.art_direction_score >= 87.0)
+        vrm_ok = (self.visual_reward_100 is None) or (not self.weak_composition_vrm)
         return bool(
             self.ok
             and self.js_error_count == 0
@@ -348,6 +352,7 @@ class VisualTasteAudit:
             and self.dom_apca_failures <= 4
             and vgr_ok
             and art_ok
+            and vrm_ok
             and self.craft_index_100 >= 87.5
         )
 
@@ -355,13 +360,14 @@ class VisualTasteAudit:
         """Strict lexicographic ranking key for monotonic ratchet (fuses runtime, DOM, Craft, VGR & Art Direction)."""
         vgr_pts = float(self.vgr_pass_count) if self.vgr_pass_count is not None else 6.0
         art_pts = float(self.art_direction_score) * 0.6 if self.art_direction_score is not None else 0.0
+        vrm_pts = float(self.visual_reward_100) * 0.35 if self.visual_reward_100 is not None else 0.0
         sev_pen = min(6, len(self.hard_defects))
         return (
             1 if (self.ok and not self.is_blank) else 0,
             1 if self.js_error_count == 0 else 0,
             1 if not self.canvas_is_dead else 0,
             -sev_pen,
-            round(self.craft_index_100 + vgr_pts * 2.5 + art_pts, 3),
+            round(self.craft_index_100 + vgr_pts * 2.5 + art_pts + vrm_pts, 3),
             round(self.ao_score, 3),
         )
 
@@ -795,6 +801,26 @@ async def audit_rendered_html(
             inter_pts += 4.0
     craft += inter_pts
 
+    vrm_score_100: float | None = None
+    vrm_margin: float | None = None
+    vrm_weak = False
+    if jpeg_b64 and not is_blank:
+        try:
+            from inkling_lab import visual_reward_model as _vrm  # noqa: PLC0415
+            if _vrm.is_visual_reward_model_enabled():
+                _vrm_res = await asyncio.to_thread(_vrm.score_screenshot_b64, jpeg_b64, prompt=prompt)
+                if _vrm_res.available:
+                    vrm_score_100 = _vrm_res.visual_reward_100
+                    vrm_margin = _vrm_res.ui_craft_margin
+                    vrm_weak = _vrm_res.weak_composition
+                    if vrm_weak:
+                        taste_defects.append(
+                            f"Neural Visual Reward Model flagged weak pixel composition (SigLIP VRM={vrm_score_100:.1f}/100 < 54). "
+                            "Re-architect focal hierarchy, typographic contrast, and visual richness."
+                        )
+        except Exception:
+            pass
+
     return VisualTasteAudit(
         ok=True,
         craft_index_100=round(max(0.0, min(100.0, craft)), 2),
@@ -829,6 +855,9 @@ async def audit_rendered_html(
         prompt_leak=prompt_leak,
         aesthetic_betrayal=aesthetic_betrayal,
         unstyled_sliders=unstyled_sliders,
+        visual_reward_100=vrm_score_100,
+        visual_reward_margin=vrm_margin,
+        weak_composition_vrm=vrm_weak,
         hard_defects=hard_defects,
         taste_defects=taste_defects,
         screenshot_jpeg_b64=jpeg_b64,
@@ -1061,12 +1090,48 @@ def build_refinement_prompt(
     clean_room_rebuild: bool = False,
     surgical_diff_mode: bool = False,
     studio_elevation_mode: bool = False,
+    visual_backtrack_mode: bool = False,
     attach_screenshot: bool = False,
 ) -> list[dict[str, Any]]:
     """Construct either a surgical diff-patch, full elevation, or clean-room rebuild prompt from live telemetry."""
     hard_block = "\n".join(f"  - [HARD DEFECT] {d}" for d in audit.hard_defects) or "  - None"
     taste_block = "\n".join(f"  - [TASTE/POLISH] {d}" for d in audit.taste_defects) or "  - Elevate centerpiece depth and finish."
     vis_block = f"\n[VISION JURY CRITIQUE OF REAL 1440x900 PNG]\n{audit.vgr_critique_text}\n" if audit.vgr_critique_text else ""
+
+    if visual_backtrack_mode:
+        vrm_note = f" | Neural SigLIP VRM: {audit.visual_reward_100:.1f}/100" if audit.visual_reward_100 is not None else ""
+        sys_msg = (
+            "You are an Apple Design Award & Pentagram creative director performing **VISUAL BACKTRACKING** on a 1440x900 HTML5 piece.\n"
+            "Look carefully at the rendered screenshot of the first draft: while it runs, its overall layout composition, visual density, "
+            "or art direction scored BELOW museum/studio standard.\n"
+            "DO NOT merely tweak CSS padding or recolor buttons on this mediocre layout!\n"
+            "DISCARD the timid layout architecture and RE-INVENT the composition into a bold, radically stronger visual concept:\n"
+            "1. Establish ONE unmistakable, breathtaking hero centerpiece occupying >= 50% of the 1440x900 viewport with crisp depth, tactile materials, or luminous visual geometry from Frame 0.\n"
+            "2. Introduce dramatic typographic scale contrast (authoritative display title vs crisp micro-labels, zero overlapping text, high APCA contrast).\n"
+            "3. Match the user's exact language and aesthetic movement literally with bespoke tactile controls (zero default browser sliders, zero generic template cards, zero external URLs).\n"
+            "4. Output ONLY the complete, self-contained HTML5 document (`<!DOCTYPE html>...</html>`)."
+        )
+        user_txt = (
+            f"[USER BRIEF]\n{prompt[:2200]}\n\n"
+            f"[VISUAL BACKTRACKING TRIGGER — ROUND {round_idx}]\n"
+            f"- Craft: {audit.craft_index_100:.1f}/100 | VGR: {audit.vgr_pass_count}/8 | AD: {audit.art_direction_score}{vrm_note}\n"
+            f"HARD DEFECTS:\n{hard_block}\n"
+            f"TASTE / COMPOSITION DEFECTS:\n{taste_block}\n"
+            f"{vis_block}\n"
+            f"[DISCARDED DRAFT SUMMARY — RE-ARCHITECT, DO NOT PATCH]\n```html\n{html_code[:12000]}\n```"
+        )
+        if attach_screenshot and audit.screenshot_jpeg_b64:
+            return [
+                {"role": "system", "content": sys_msg},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": user_txt},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{audit.screenshot_jpeg_b64}"}},
+                    ],
+                },
+            ]
+        return [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_txt}]
 
     if clean_room_rebuild:
         sys_msg = (
@@ -1289,8 +1354,17 @@ async def refine_html_taste_ratchet(
             or best_audit.aesthetic_betrayal
             or (best_audit.vgr_pass_count is not None and best_audit.vgr_pass_count <= 4 and "centerpiece_wonder" in best_audit.vgr_failed_items)
         )
+        needs_visual_backtrack = bool(
+            not needs_clean_rebuild
+            and accepted_rounds == 0
+            and (
+                best_audit.weak_composition_vrm
+                or (best_audit.art_direction_score is not None and best_audit.art_direction_score < 74.0)
+            )
+        )
         needs_studio_elevation = bool(
             not needs_clean_rebuild
+            and not needs_visual_backtrack
             and best_audit.js_error_count == 0
             and not best_audit.hard_defects
             and (best_audit.vgr_pass_count is None or best_audit.vgr_pass_count >= 7)
@@ -1300,6 +1374,7 @@ async def refine_html_taste_ratchet(
         use_surgical = bool(
             prefer_surgical_diff
             and not needs_clean_rebuild
+            and not needs_visual_backtrack
             and not needs_studio_elevation
             and len(best_html) >= 10000
             and not best_audit.language_mismatch
@@ -1307,7 +1382,11 @@ async def refine_html_taste_ratchet(
         mode_lbl = (
             "clean-room-rebuild"
             if needs_clean_rebuild
-            else ("studio-elevation" if needs_studio_elevation else ("surgical-diff" if use_surgical else "full-elevation"))
+            else (
+                "visual-backtrack"
+                if needs_visual_backtrack
+                else ("studio-elevation" if needs_studio_elevation else ("surgical-diff" if use_surgical else "full-elevation"))
+            )
         )
 
         await _emit(
@@ -1325,6 +1404,7 @@ async def refine_html_taste_ratchet(
             clean_room_rebuild=needs_clean_rebuild,
             surgical_diff_mode=use_surgical,
             studio_elevation_mode=needs_studio_elevation,
+            visual_backtrack_mode=needs_visual_backtrack,
             attach_screenshot=_attach_vis and not use_surgical,
         )
         rem_to = max(40.0, wall_budget_s - (time.perf_counter() - t_start))
@@ -1382,7 +1462,13 @@ async def refine_html_taste_ratchet(
             _cmp = await compare_rendered_screenshots(vision_chat, model_name, prompt, best_audit, cand_audit)
             _acc(_cmp.get("usage"))
             _cmp_note = f" | visual_cmp={_cmp['winner']} ({_cmp['score_a']:.0f}->{_cmp['score_b']:.0f})"
-            if _cmp["winner"] == "B" or (_cmp["winner"] == "TIE" and _cmp["score_b"] >= _cmp["score_a"] + 1.0):
+            _vrm_tie_win = bool(
+                _cmp["winner"] == "TIE"
+                and cand_audit.visual_reward_100 is not None
+                and best_audit.visual_reward_100 is not None
+                and cand_audit.visual_reward_100 >= best_audit.visual_reward_100 + 4.0
+            )
+            if _cmp["winner"] == "B" or (_cmp["winner"] == "TIE" and _cmp["score_b"] >= _cmp["score_a"] + 1.0) or _vrm_tie_win:
                 _accept = True
         else:
             _accept = cand_audit.rank_key() > best_audit.rank_key()

@@ -789,3 +789,84 @@ def test_bench_v57_ab_dry_run_export_blind_eval_and_ingest_votes(tmp_path: Path)
     assert ingest_res["unblinded_arm_wins"]["arm0_v56"] == 0
     assert isinstance(ingest_res["lambda_u"], dict) and len(ingest_res["lambda_u"]) > 0
     assert taste_path.exists()
+
+
+def test_apexforge_v57_domain_auto_routing_c1_through_c8_and_spanish(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Phase 1: Auto-route creative/ideation/editorial (C5-C8 + ES) to v5.7+aesthetic, keeping pure systems (C1-C3) on fast v5.6."""
+    monkeypatch.delenv("APEX_FORGE_V57", raising=False)
+    monkeypatch.delenv("APEX_FORGE_V57_AUTO", raising=False)
+
+    c1_sys = (
+        "Design a production-ready multi-region instant payment and double-entry ledger architecture with "
+        "1) 5000 TPS sustained, 2) p99 < 80ms across 3 regions, 3) zero double-spend under network partition."
+    )
+    c2_turn = (
+        "You are CTO of a 40-person European B2B SaaS company ($6.0M ARR, 78% gross margin, $4.5M cash runway, "
+        "18 months remaining). Propose a concrete turnaround strategy with 1) monthly P&L, 2) kill-criteria, 3) pricing tiers."
+    )
+    c7_prose = (
+        "Write a ~850-word literary non-fiction essay / narrative sketch titled 'The Last Cartographer of Dry Harbors' "
+        "about a retired hydrographer mapping shrinking coastal basins. Use sensory precision, subtext, and zero AI-slop clichés."
+    )
+    c8_contrarian = (
+        "Invent a contrarian, SLA-backed 'Sovereign Edge Inference Clearing Protocol & Economic Model' that pools "
+        "4,000 idle European workstation GPUs with 1) unit economics < $0.20/1M tok, 2) kill-criteria, 3) competitive moat."
+    )
+    es_creative = (
+        "Escribe un ensayo literario y manifiesto creativo de 700 palabras sobre la arquitectura silenciosa de los talleres "
+        "de relojería industrial, con ritmo narrativo sobrio, detalle sensorial y cero clichés."
+    )
+    es_contrarian = (
+        "Inventa una estrategia contrarian y modelo de negocio de cambio de paradigma para crear una nueva categoría "
+        "de plataformas industriales autónomas en Europa con 1) economía unitaria a 12 meses y 2) criterios de parada."
+    )
+
+    # Pure systems & routine turnaround stay on lean v5.6
+    assert ce.should_use_apexforge_v57(c1_sys, ce.CreationMode.ARCHITECTURE_DESIGN) == (False, False, "auto_v56_fast:architecture_design")
+    assert ce.should_use_apexforge_v57(c2_turn, ce.CreationMode.STRATEGY_ECONOMIC) == (False, False, "auto_v56_fast:strategy_economic")
+
+    # Prose, visual design, and contrarian ideation auto-activate v5.7 + 4-Lens Aesthetic Oracle
+    assert ce.is_prose_creative_prompt(c7_prose) is True
+    assert ce.detect_open_ended_creation(c7_prose) == ce.CreationMode.PROSE_CREATIVE
+    assert ce.should_use_apexforge_v57(c7_prose, ce.CreationMode.PROSE_CREATIVE) == (True, True, "auto_v57:prose_creative")
+    assert ce.should_use_apexforge_v57("Craft a Swiss archival monograph layout", ce.CreationMode.VISUAL_DESIGN) == (True, True, "auto_v57:visual_design")
+    assert ce.has_imaginative_ideation_mandate(c8_contrarian) is True
+    assert ce.should_use_apexforge_v57(c8_contrarian, ce.CreationMode.STRATEGY_ECONOMIC) == (True, True, "auto_v57:imaginative_strategy")
+
+    # Spanish equivalents
+    assert ce.is_prose_creative_prompt(es_creative) is True
+    assert ce.detect_open_ended_creation(es_creative) == ce.CreationMode.PROSE_CREATIVE
+    assert ce.has_imaginative_ideation_mandate(es_contrarian) is True
+    assert ce.should_use_apexforge_v57(es_contrarian, ce.CreationMode.STRATEGY_ECONOMIC) == (True, True, "auto_v57:imaginative_strategy")
+
+    # Global kill-switch APEX_FORGE_V57=0 overrides auto-routing cleanly
+    monkeypatch.setenv("APEX_FORGE_V57", "0")
+    assert ce.should_use_apexforge_v57(c7_prose, ce.CreationMode.PROSE_CREATIVE) == (False, False, "env_off")
+    assert ce.should_use_apexforge_v57(c8_contrarian, ce.CreationMode.STRATEGY_ECONOMIC) == (False, False, "env_off")
+
+
+def test_creative_gate_never_false_triggers_on_casual_code_or_html5(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Everyday questions, explanations, code tasks, and HTML5 Canvas apps MUST skip in Stage-0."""
+    monkeypatch.delenv("APEX_FORGE_V57", raising=False)
+    negatives = [
+        "Explica brevemente qué es un ensayo literario y dame 3 ejemplos cortos.",
+        "Fix this bug in my Python script that parses literary essays and outputs JSON.",
+        "Write a single-file HTML5 Canvas interactive acoustic wave simulator with WebGL shaders and audio.",
+        "Summarize the contrarian strategy in 3 bullet points.",
+        "Hola, ¿cómo estás?",
+    ]
+
+    async def _run() -> None:
+        for p_neg in negatives:
+            mode, reason = await ce.evaluate_creative_evolve_gate(p_neg)
+            assert mode == ce.CreationMode.NONE, f"False trigger on {p_neg!r}: {mode} ({reason})"
+
+        c7_prose = (
+            "Write a ~850-word literary non-fiction essay / narrative sketch titled 'The Last Cartographer of Dry Harbors' "
+            "about a retired hydrographer mapping shrinking coastal basins. Use sensory precision, subtext, and zero AI-slop clichés."
+        )
+        mode_c7, reason_c7 = await ce.evaluate_creative_evolve_gate(c7_prose)
+        assert mode_c7 == ce.CreationMode.PROSE_CREATIVE
+        assert reason_c7 == "creative_gate:prose_v57"
+
+    asyncio.run(_run())

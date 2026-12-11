@@ -1,0 +1,24 @@
+{
+  "initial": {
+    "craft": 82.16,
+    "vgr": 3,
+    "ad": 48.0,
+    "vrm_100": 52.1,
+    "weak_vrm": true
+  },
+  "final": {
+    "craft": 89.86,
+    "vgr": 8,
+    "ad": 89.0,
+    "vrm_100": 82.3,
+    "weak_vrm": false
+  },
+  "changed": true,
+  "accepted": 1,
+  "elapsed_sec": 79.34,
+  "logs": [
+    "[ApexSwarm \u00b7 Visual Taste Audit] Craft=82.2/100 \u00b7 AO=8.36/10 \u00b7 VGR=3/8 \u00b7 js_err=0 \u00b7 canvas_dead=False \u00b7 hard=0",
+    "[ApexSwarm \u00b7 Visual Taste Ratchet R1/1 (clean-room-rebuild)] Craft=82.2 VGR=3/8 AD=48.0 (fixing 0 hard + 4 taste)...",
+    "[ApexSwarm \u00b7 Visual Taste Ratchet R1] ACCEPTED: Craft 82.2 -> 89.9/100 (VGR: 3->8/8, AD: 48.0->89.0, dead: False->False, hard: 0->0)!"
+  ]
+}

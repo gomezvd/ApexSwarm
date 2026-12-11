@@ -468,3 +468,161 @@ QUANT_HARNESS_PROMPT = (
     "(higher = better) so genuinely scale-invariant adaptive policies strictly outscore brittle hardcoded or linear-fit heuristics, and print ONLY one final line: "
     "`APEX_QUANT_SCORES: [s1, s2, s3, s4, s5]`. Output Python code only."
 )
+
+
+def normalize_family_tag(model_name: str | None) -> str:
+    """Normalize a concrete model/lane identifier into its architectural model family."""
+    low = str(model_name or "").strip().lower().split("#")[0]
+    if not low:
+        return "unknown"
+    for fam, hints in (
+        ("muse", ("muse",)),
+        ("beam", ("beam",)),
+        ("deepseek", ("deepseek", "ds41", "ds4")),
+        ("glm", ("glm-5", "glm5", "glm4", "glm")),
+        ("kimi", ("kimi", "moonshot")),
+        ("inkling", ("inkling", "thinkingmachines")),
+        ("qwen", ("qwen",)),
+        ("gemma", ("gemma",)),
+        ("gpt_oss", ("gpt-oss", "gpt_oss")),
+        ("nemotron", ("nemotron",)),
+        ("claude", ("claude", "sonnet", "opus")),
+        ("gemini", ("gemini",)),
+    ):
+        if any(h in low for h in hints):
+            return fam
+    return low.split("/")[-1].split(":")[0]
+
+
+def select_complementary_crossover_partner(
+    *,
+    chosen_idx: int,
+    viable_indices: list[int],
+    origin_models: list[str],
+    cand_world_vectors: list[list[float]],
+    unit_vecs: list[tuple[bool, ...]],
+    min_comp_gain: float = 0.08,
+) -> dict[str, Any] | None:
+    """Select the orthogonal-family partner B maximizing Complementary World-Gain over Spine A.
+
+    comp_gain(A, B) = sum(max(0.0, score_B[w] - score_A[w]) for w in worlds).
+    Returns None if no distinct-family candidate offers meaningful complementary improvement.
+    """
+    if chosen_idx < 0 or chosen_idx >= len(origin_models):
+        return None
+    fam_a = normalize_family_tag(origin_models[chosen_idx])
+    va = cand_world_vectors[chosen_idx] if chosen_idx < len(cand_world_vectors) else []
+    a_units = sum(unit_vecs[chosen_idx][1:]) if (chosen_idx < len(unit_vecs) and len(unit_vecs[chosen_idx]) > 1) else 0
+
+    best_partner: dict[str, Any] | None = None
+    best_key: tuple[float, float, int, int] = (-1.0, -1.0, -1, -1)
+    for j in viable_indices:
+        if j == chosen_idx or j >= len(origin_models):
+            continue
+        fam_b = normalize_family_tag(origin_models[j])
+        if fam_b == fam_a:
+            continue
+        vb = cand_world_vectors[j] if j < len(cand_world_vectors) else []
+        b_units = sum(unit_vecs[j][1:]) if (j < len(unit_vecs) and len(unit_vecs[j]) > 1) else 0
+        if va and vb and len(va) == len(vb):
+            diffs = [max(0.0, float(wb) - float(wa)) for wa, wb in zip(va, vb)]
+            comp_gain = round(sum(diffs), 4)
+            weak_worlds = [w for w, d in enumerate(diffs) if d >= 0.08]
+            mean_b = sum(vb) / max(1, len(vb))
+            if comp_gain < min_comp_gain:
+                continue
+        else:
+            # No world vectors available: only pair if partner is unit-test competitive
+            if b_units < max(0, a_units - 1):
+                continue
+            comp_gain = 0.0
+            weak_worlds = []
+            mean_b = 0.0
+        key = (comp_gain, mean_b, b_units, -j)
+        if key > best_key:
+            best_key = key
+            best_partner = {
+                "partner_idx": j,
+                "spine_family": fam_a,
+                "partner_family": fam_b,
+                "comp_gain": comp_gain,
+                "weak_worlds": weak_worlds,
+            }
+    return best_partner
+
+
+def build_mechanism_crossover_prompt(
+    *,
+    spine_code: str,
+    partner_code: str,
+    spine_family: str,
+    partner_family: str,
+    weak_worlds: list[int],
+    spine_cvar: float,
+    partner_cvar: float,
+) -> str:
+    """Build a surgical cross-family mechanism recombination prompt (A (+) B > max(A, B))."""
+    weak_note = (
+        f"stress worlds {weak_worlds} where Partner B strictly outscored Spine A"
+        if weak_worlds
+        else "orthogonal worst-case & calibration regimes"
+    )
+    lines = [
+        "CROSS-FAMILY MECHANISM RECOMBINATION (A (+) B): Synthesize ONE clean, self-contained Python 3 "
+        "implementation for <problem> combining the strongest complementary mechanisms of TWO independent "
+        "passing solutions from distinct model families.",
+        f"- SPINE A ({spine_family}, arena CVaR={spine_cvar:.3f}): strongest overall baseline architecture.",
+        f"- ORTHOGONAL PARTNER B ({partner_family}, arena CVaR={partner_cvar:.3f}): outperforms Spine A on {weak_note}.",
+        "",
+        "STRICT RECOMBINATION RULES:",
+        "1. Preserve Spine A's core working architecture, stability, and strengths verbatim where it already excels.",
+        "2. Identify the exact concrete mechanism in Partner B (e.g., online probability/Brier calibration, delay estimation, "
+        "structural-break reset, anti-lockin damping, adaptive exploration, or protocol quorum/QC safety guard) that fixes Spine A's weak regimes, "
+        "and graft ONLY that mechanism cleanly into Spine A.",
+        "3. NEVER bloat code, NEVER hardcode scale constants, NEVER break exact public API signatures, and use ONLY pure "
+        "deterministic Python stdlib (NEVER import `time`, `os`, `sys`, `numpy`, or `__future__`).",
+        "4. Output ONLY the final executable Python code.",
+        "",
+        f"=== SPINE A ({spine_family}) ===",
+        "```python",
+        spine_code[:12000],
+        "```",
+        "",
+        f"=== ORTHOGONAL PARTNER B ({partner_family}) ===",
+        "```python",
+        partner_code[:12000],
+        "```",
+    ]
+    return "\n".join(lines)
+
+def should_promote_crossover_child(
+    *,
+    child_syntax_ok: bool,
+    child_unsafe: bool,
+    child_unit_passes: int,
+    parent_a_unit_passes: int,
+    child_worlds: list[float],
+    parent_a_worlds: list[float],
+    parent_b_worlds: list[float],
+    min_cvar_gain: float = 0.04,
+    max_tail_drop: float = 0.03,
+) -> tuple[bool, str, float]:
+    """Strict Monotonic Promotion Gate guaranteeing A (+) B strictly beats max(A, B) with zero tail regression."""
+    if not child_syntax_ok:
+        return False, "reject:syntax_or_exec_fail", -1.0
+    if child_unsafe:
+        return False, "reject:unsafe_import", -1.0
+    if child_unit_passes < parent_a_unit_passes:
+        return False, f"reject:unit_regression({child_unit_passes}<{parent_a_unit_passes})", -1.0
+    if not child_worlds or not parent_a_worlds:
+        return False, "reject:no_world_scores", 0.0
+
+    c_child = compute_maximin_cvar_score(child_worlds)
+    c_a = compute_maximin_cvar_score(parent_a_worlds)
+    c_b = compute_maximin_cvar_score(parent_b_worlds) if parent_b_worlds else c_a
+    target = max(c_a, c_b) + float(min_cvar_gain)
+    if c_child < target:
+        return False, f"reject:cvar_not_superior({c_child:.3f}<{target:.3f},a={c_a:.3f},b={c_b:.3f})", c_child
+    if min(child_worlds) < min(parent_a_worlds) - float(max_tail_drop):
+        return False, f"reject:tail_drop({min(child_worlds):.3f}<{min(parent_a_worlds):.3f}-{max_tail_drop})", c_child
+    return True, f"promote:strict_superior({c_child:.3f}>{max(c_a,c_b):.3f},a={c_a:.3f},b={c_b:.3f})", c_child

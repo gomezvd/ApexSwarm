@@ -2550,7 +2550,7 @@ class ApexSwarmProxy:
                             fast_model=_ce_gate_model,
                             jev_e_diff=_jev_ediff,
                         )
-                        if _ce_mode in (_ce.CreationMode.ARCHITECTURE_DESIGN, _ce.CreationMode.STRATEGY_ECONOMIC):
+                        if _ce_mode in (_ce.CreationMode.ARCHITECTURE_DESIGN, _ce.CreationMode.STRATEGY_ECONOMIC, _ce.CreationMode.PROSE_CREATIVE, _ce.CreationMode.VISUAL_DESIGN):
                             _ce_has_fast = bool(
                                 self.is_hybrid
                                 and self.fast_backend_url
@@ -2581,6 +2581,7 @@ class ApexSwarmProxy:
                                 mode=_ce_mode,
                                 sandbox_exec=apex_sandbox.execute,
                                 serialize_families=not _ce_parallel,
+                                max_generations=(2 if _ce_parallel else 1),
                                 on_progress=on_progress,
                             )
                             if _ce_res.final_content.strip():
@@ -2589,7 +2590,7 @@ class ApexSwarmProxy:
                                         "role": "assistant",
                                         "content": _ce_res.final_content,
                                         "reasoning_content": (
-                                            f"[ApexForge · {_ce_gate_reason} · {_ce_res.mode.value} · {_ce_res.ratchet_verdict} · {_ce_res.wall_sec:.1f}s]"
+                                            f"[ApexForge {_ce_res.forge_version} · {_ce_gate_reason} · {_ce_res.forge_route_reason or _ce_res.mode.value} · {_ce_res.ratchet_verdict} · {_ce_res.wall_sec:.1f}s]"
                                         ),
                                     },
                                     "stop",

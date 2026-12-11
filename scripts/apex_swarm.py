@@ -3382,37 +3382,46 @@ class Swarm:
                         _q_harnesses.append(_qh_clean)
                         _saved_q_harnesses.append(_qh_clean)
 
-                async def _eval_quant_harness(c_src: str, h_src: str) -> float | None:
+                async def _eval_quant_harness_raw(c_src: str, h_src: str) -> tuple[float | None, list[float]]:
                     full_q_src = c_src + "\n\n" + h_src
                     async with gate:
                         proc = await asyncio.to_thread(apex_sandbox.execute, full_q_src, node=None, timeout=10)
                     if proc.returncode != 0:
-                        return None
+                        return None, []
                     m_sc = re.search(r"APEX_QUANT_SCORES:\s*(\[[^\]]+\])", proc.stdout)
                     if not m_sc:
-                        return None
+                        return None, []
                     try:
                         arr = json.loads(m_sc.group(1))
                         if isinstance(arr, list) and arr:
-                            return apex_v4_arena.compute_maximin_cvar_score([max(0.0, min(1.0, float(x))) for x in arr])
+                            clamped = [max(0.0, min(1.0, float(x))) for x in arr]
+                            return apex_v4_arena.compute_maximin_cvar_score(clamped), clamped
                     except Exception:
                         pass
-                    return None
+                    return None, []
 
                 cand_cvar: list[float] = [0.0 for _ in candidates]
+                cand_world_scores: list[list[float]] = [[] for _ in candidates]
+                _valid_q_harnesses: list[str] = []
                 valid_harnesses_used = 0
                 for _hs in _q_harnesses:
-                    h_scores = await asyncio.gather(*(_eval_quant_harness(c, _hs) for c in candidates))
+                    h_raw = await asyncio.gather(*(_eval_quant_harness_raw(c, _hs) for c in candidates))
+                    h_scores = [x[0] for x in h_raw]
+                    h_vecs = [x[1] for x in h_raw]
                     valid_vals = [v for v in h_scores if v is not None and v > -1e8]
                     if len(valid_vals) >= 2 and (max(valid_vals) - min(valid_vals) > 1e-4):
                         valid_harnesses_used += 1
+                        _valid_q_harnesses.append(_hs)
+                        _wlen = max((len(v) for v in h_vecs if v), default=0)
                         vmin, vmax = min(valid_vals), max(valid_vals)
                         span = max(1e-6, vmax - vmin)
                         for ci, sc in enumerate(h_scores):
                             if sc is not None and sc > -1e8:
                                 cand_cvar[ci] += (sc - vmin) / span
+                                cand_world_scores[ci].extend(h_vecs[ci] if len(h_vecs[ci]) == _wlen else [0.0] * _wlen)
                             else:
                                 cand_cvar[ci] -= 0.5
+                                cand_world_scores[ci].extend([0.0] * _wlen)
 
                 _is_blind_dyn_q = False
                 try:
@@ -3532,6 +3541,102 @@ class Swarm:
                             m_pick = re.findall(_pat, (ref_raw or "").strip()[-40:])
                             if m_pick and m_pick[-1] in _letters:
                                 chosen_q = _finalists[_letters.index(m_pick[-1])]
+                        # Phase 2: Monotonic Multi-Family Idea Crossover (A (+) B > max(A, B))
+                        # Pairs Spine A with the orthogonal-family Partner B maximizing Complementary World-Gain,
+                        # synthesizes ONE surgical child, and promotes STRICTLY iff it beats BOTH parents with zero tail regression!
+                        _final_q_code = candidates[chosen_q]
+                        _xover_enabled = os.environ.get("APEX_CROSS_FAMILY_CROSSOVER", "1").strip().lower() not in ("0", "false", "no", "off")
+                        if _xover_enabled and valid_harnesses_used >= 1 and len(viable_q) >= 2 and not self.dmtd.in_reserve_window():
+                            _orig_list = [_cand_origin_model.get(c, str(self.model or "primary")) for c in candidates]
+                            _xpair = apex_v4_arena.select_complementary_crossover_partner(
+                                chosen_idx=chosen_q,
+                                viable_indices=viable_q,
+                                origin_models=_orig_list,
+                                cand_world_vectors=cand_world_scores,
+                                unit_vecs=_q_vecs,
+                                min_comp_gain=0.08,
+                            )
+                            if _xpair is not None:
+                                _pidx = int(_xpair["partner_idx"])
+                                _xprompt = apex_v4_arena.build_mechanism_crossover_prompt(
+                                    spine_code=candidates[chosen_q],
+                                    partner_code=candidates[_pidx],
+                                    spine_family=_xpair["spine_family"],
+                                    partner_family=_xpair["partner_family"],
+                                    weak_worlds=_xpair["weak_worlds"],
+                                    spine_cvar=cand_cvar[chosen_q],
+                                    partner_cvar=cand_cvar[_pidx],
+                                )
+                                _x_model_ov = None
+                                _x_ep_ov = None
+                                _x_extra = {"temperature": 0.2}
+                                _x_use_spec = False
+                                if _cheap_triad_active_q and self.specialist_endpoint:
+                                    # Prefer a cheap 3rd/fast reasoning synthesizer (Beam low or GLM-5.3-Flash-2)
+                                    if _xpair["spine_family"] != "glm" and _xpair["partner_family"] != "glm":
+                                        _x_model_ov = "glm-5-3-flash-2"
+                                        _x_ep_ov = self.specialist_endpoint
+                                        _x_extra = {"x_apex_direct_primary": True, "temperature": 0.2}
+                                    else:
+                                        _x_use_spec = True
+                                elif self.specialist_endpoint and self.specialist_model:
+                                    _x_use_spec = True
+                                try:
+                                    _xraw = await asyncio.wait_for(
+                                        self.ask(
+                                            "solver",
+                                            _xprompt,
+                                            16384,
+                                            1024,
+                                            effort="low",
+                                            use_specialist=_x_use_spec,
+                                            model_override=_x_model_ov,
+                                            endpoint_override=_x_ep_ov,
+                                            extra_req=_x_extra,
+                                        ),
+                                        timeout=55.0,
+                                    )
+                                    _xcode = extract_code_block(_xraw, kind)
+                                    if _xcode and not js:
+                                        _xcode = _sanitize_cand(_xcode)
+                                    if _xcode and _xcode != candidates[chosen_q] and _xcode != candidates[_pidx]:
+                                        _xvec = await _q_vec(_xcode)
+                                        _xunsafe = apex_v4_arena.has_forbidden_sandbox_import(_xcode) if hasattr(apex_v4_arena, "has_forbidden_sandbox_import") else False
+                                        _xworlds: list[float] = []
+                                        for _vhs in _valid_q_harnesses:
+                                            _xsc, _xw = await _eval_quant_harness_raw(_xcode, _vhs)
+                                            _wlen_ref = len(cand_world_scores[chosen_q]) // max(1, len(_valid_q_harnesses))
+                                            _xworlds.extend(_xw if (_xsc is not None and len(_xw) == _wlen_ref) else [0.0] * _wlen_ref)
+                                        _x_ok, _x_reason, _x_cvar = apex_v4_arena.should_promote_crossover_child(
+                                            child_syntax_ok=bool(_xvec and _xvec[0]),
+                                            child_unsafe=bool(_xunsafe),
+                                            child_unit_passes=sum(_xvec[1:]) if len(_xvec) > 1 else 0,
+                                            parent_a_unit_passes=sum(_q_vecs[chosen_q][1:]) if len(_q_vecs[chosen_q]) > 1 else 0,
+                                            child_worlds=_xworlds,
+                                            parent_a_worlds=cand_world_scores[chosen_q],
+                                            parent_b_worlds=cand_world_scores[_pidx],
+                                            min_cvar_gain=0.06,
+                                            max_tail_drop=0.0,
+                                        )
+                                        self.trace.append(
+                                            dict(
+                                                stage="v4_idea_crossover",
+                                                promoted=_x_ok,
+                                                reason=_x_reason,
+                                                spine_family=_xpair["spine_family"],
+                                                partner_family=_xpair["partner_family"],
+                                                comp_gain=_xpair["comp_gain"],
+                                                child_cvar=round(_x_cvar, 4),
+                                            )
+                                        )
+                                        if _x_ok:
+                                            _final_q_code = _xcode
+                                            await self._progress(
+                                                f"[ApexSwarm · Idea Crossover A(+)B] Promoted {_xpair['spine_family']}(+){_xpair['partner_family']} ({_x_reason})!\n"
+                                            )
+                                except Exception as _xexc:
+                                    self.trace.append(dict(stage="v4_idea_crossover_err", error=str(_xexc)[:140]))
+
                         self.matrix.append(
                             dict(
                                 stage="v4_quantitative_arena",
@@ -3545,7 +3650,7 @@ class Swarm:
                         await self._progress(
                             f"[ApexSwarm · v4 Quantitative Arena] Selected finalist #{chosen_q} across {len(viable_q)} viable Tri-Family candidates (harnesses={valid_harnesses_used})!\n"
                         )
-                        return candidates[chosen_q]
+                        return _final_q_code
 
             # Parallel Cross-Family Fast-Hit right after Direct Deep Wave (DISCRETE_EXACT only!)
             if (not _is_quant_sim) and self.parallel_specialist and specialist_cands and candidates and suites:
