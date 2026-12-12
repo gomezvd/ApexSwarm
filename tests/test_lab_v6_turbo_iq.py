@@ -684,3 +684,93 @@ def test_v65_reversibility_aware_pre_mutation_api_audit():
     assert meta["ran"] is True and meta["verdict"] == "REVISE" and meta["revised"] is True
     assert len(regen_calls) == 1 and "1000 cents" in regen_calls[0]
     assert json.loads(final_msg["tool_calls"][0]["function"]["arguments"])["amount_cents"] == 1000
+
+
+def test_v66_code_presubmit_deterministic_dual_critic_and_takeover_continuity():
+    from inkling_lab import code_presubmit_gate as cpg
+    from inkling_lab import jev_router
+
+    cpg.clear_presubmit_state()
+    code_tools = [
+        {"type": "function", "function": {"name": "run_command", "parameters": {"type": "object", "required": ["command"], "properties": {"command": {"type": "string"}}}}},
+        {"type": "function", "function": {"name": "edit_file", "parameters": {"type": "object", "required": ["path", "old_text", "new_text"], "properties": {"path": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"}}}}},
+    ]
+
+    # Case 1: Deterministic 0ms catch — edited file AFTER last passing test run!
+    msgs_unverified = [
+        {"role": "system", "content": "Fix app.py and make pytest pass."},
+        {"role": "user", "content": "Fix the bug in app.py."},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "t1", "function": {"name": "run_command", "arguments": json.dumps({"command": "pytest"})}}]},
+        {"role": "tool", "tool_call_id": "t1", "name": "run_command", "content": "3 passed in 0.1s"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "t2", "function": {"name": "edit_file", "arguments": json.dumps({"path": "app.py", "old_text": "a", "new_text": "b"})}}]},
+        {"role": "tool", "tool_call_id": "t2", "name": "edit_file", "content": "ok"},
+    ]
+    proposed_close = {"role": "assistant", "content": "All done! Fixed app.py."}
+    followup_call = {"role": "assistant", "content": "", "tool_calls": [{"id": "t3", "type": "function", "function": {"name": "run_command", "arguments": json.dumps({"command": "pytest -q"})}}]}
+
+    critic_called = []
+    async def never_called_critic(_pl):
+        critic_called.append(1)
+        return {"choices": [{"message": {"content": json.dumps({"verdict": "APPROVE", "issues": []})}}]}
+
+    async def fake_regen(_fb: str):
+        return followup_call
+
+    final_m, meta = asyncio.run(
+        cpg.run_code_presubmit_gate(
+            messages=msgs_unverified,
+            tools_spec=code_tools,
+            proposed_message=proposed_close,
+            critic1_chat=never_called_critic,
+            critic1_model="c1",
+            critic2_chat=never_called_critic,
+            critic2_model="c2",
+            regenerate_fn=fake_regen,
+        )
+    )
+    assert meta["ran"] is True and meta["source"] == "deterministic_0ms" and meta["verdict"] == "REVISE" and meta["revised"] is True
+    assert critic_called == []  # 0ms deterministic catch saved LLM calls!
+    assert final_m["tool_calls"][0]["function"]["name"] == "run_command"
+
+    # Takeover continuity: even when adversarial follow-up test returns rc=1, classify_turn stays on Tier-0 & skips JEV!
+    msgs_rc1 = msgs_unverified + [
+        followup_call,
+        {"role": "tool", "tool_call_id": "t3", "name": "run_command", "content": "<returncode>1</returncode>\nFAILED test_edge.py::test_race"},
+    ]
+    dec_takeover = routing.classify_turn({"model": "apex-swarm-auto", "tools": code_tools, "messages": msgs_rc1})
+    assert dec_takeover.tier == "fast" and dec_takeover.reason.startswith("presubmit_takeover_followup:")
+    assert jev_router.should_skip_jev({"model": "apex-swarm-auto", "tools": code_tools, "messages": msgs_rc1}, dec_takeover) is True
+
+    # 1-shot session cap: gate NEVER fires a 2nd time on the same task!
+    assert cpg.should_run_code_presubmit_gate(messages=msgs_rc1, tools_spec=code_tools, proposed_message=proposed_close) is False
+
+    # Case 2: Dual-brain confirmation vetoes single-30B false positive!
+    cpg.clear_presubmit_state()
+    msgs_clean = [
+        {"role": "system", "content": "Fix lib.py."},
+        {"role": "user", "content": "Fix lib.py and verify."},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "e1", "function": {"name": "edit_file", "arguments": json.dumps({"path": "lib.py", "old_text": "x", "new_text": "y"})}}]},
+        {"role": "tool", "tool_call_id": "e1", "name": "edit_file", "content": "ok"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "e2", "function": {"name": "run_command", "arguments": json.dumps({"command": "pytest"})}}]},
+        {"role": "tool", "tool_call_id": "e2", "name": "run_command", "content": "12 passed in 0.2s"},
+    ]
+    async def c1_rev(_pl):
+        return {"choices": [{"message": {"content": json.dumps({"verdict": "REVISE", "issues": ["maybe add a docstring?"]})}}]}
+    async def c2_ok(_pl):
+        return {"choices": [{"message": {"content": json.dumps({"verdict": "APPROVE", "issues": []})}}]}
+
+    final_m2, meta2 = asyncio.run(
+        cpg.run_code_presubmit_gate(
+            messages=msgs_clean,
+            tools_spec=code_tools,
+            proposed_message=proposed_close,
+            critic1_chat=c1_rev,
+            critic1_model="c1",
+            critic2_chat=c2_ok,
+            critic2_model="c2",
+            regenerate_fn=fake_regen,
+        )
+    )
+    assert meta2["ran"] is True and meta2["verdict"] == "APPROVE" and meta2["source"] == "single_critic_vetoed" and meta2["revised"] is False
+    assert final_m2 is proposed_close
+    cpg.clear_presubmit_state()

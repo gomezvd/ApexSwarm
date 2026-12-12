@@ -1116,6 +1116,20 @@ def classify_turn(
             tool_msg = messages[-2] if is_oc_reminder_after_tool else messages[-1]
             tool_out = _text_of(tool_msg.get("content"))
             tool_name = _last_tool_name(messages).lower()
+            # Active Pre-Submit Takeover Continuity (Lab v6.6): if an adversarial verification command
+            # triggered by Pre-Submit returns rc=1, stay cleanly on Tier-0 for up to 3 follow-up turns
+            # without triggering false death-spiral rescue.
+            try:
+                from inkling_lab import code_presubmit_gate as _cpg
+                if _cpg.is_active_presubmit_takeover(messages, consume_turn=True):
+                    return RouteDecision(
+                        "fast",
+                        1,
+                        f"presubmit_takeover_followup:{tool_name or 'tool'}",
+                        p_kind,
+                    )
+            except Exception:
+                pass
             is_spiral, err_streak, _ = detect_death_spiral(messages)
             if is_spiral:
                 rescue_lanes = max(3, min(default_tool_lanes, 6))

@@ -69,7 +69,7 @@ try:
 except Exception:
     apex_longctx_swarm = None  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
-from inkling_lab import api_mutation_audit, compute_tables, ipc_photon, jev_router, memory_autocapture, memory_store, projects, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
+from inkling_lab import api_mutation_audit, code_presubmit_gate, compute_tables, ipc_photon, jev_router, memory_autocapture, memory_store, projects, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     MODEL_AUTO,
     MODEL_FAST,
@@ -5455,7 +5455,29 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
 
                 return StreamingResponse(_passthrough_sse(), media_type="text/event-stream", headers=_mem_resp_headers)
 
-            out = await proxy._backend_chat(fwd, use_fast=use_fast_t0)
+            _t0_timeout = float(os.environ.get("APEX_TIER0_TIMEOUT_SEC", "240") or 240.0)
+            try:
+                out = await asyncio.wait_for(
+                    proxy._backend_chat(fwd, use_fast=use_fast_t0),
+                    timeout=_t0_timeout,
+                )
+            except Exception:
+                # Bounded Anti-Stall Orthogonal Sibling Failover (Lab v6.6):
+                # If primary Tier-0 stalls or errors, fail over once to the orthogonal local sibling
+                # using critic-compacted messages (preserving prefix KV on healthy primary turns).
+                from inkling_lab.blackboard import compact_messages_for_critic as _cmc
+                fb_body = dict(t0_body)
+                if isinstance(fb_body.get("messages"), list):
+                    fb_body["messages"] = _cmc(fb_body["messages"], keep_last_reasoning=0)
+                if (not use_fast_t0) and proxy.specialist_backend_url and proxy.specialist_backend_model:
+                    fb_body["model"] = proxy.specialist_backend_model
+                    fb_body["reasoning_effort"] = "none"
+                    out = await asyncio.wait_for(proxy._backend_specialist_chat(fb_body), timeout=min(120.0, _t0_timeout))
+                elif (not use_fast_t0) and proxy.is_hybrid and proxy.fast_backend_url and proxy.fast_backend_model:
+                    fb_fwd = proxy._prepare_backend_payload(fb_body, use_fast=True)
+                    out = await asyncio.wait_for(proxy._backend_chat(fb_fwd, use_fast=True), timeout=min(120.0, _t0_timeout))
+                else:
+                    raise
             if _has_tools:
                 _ch0 = (out.get("choices") or [{}])[0]
                 _msg0 = _ch0.get("message") or {}
@@ -5543,8 +5565,57 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             x_meta = {"tier": decision.tier, "lanes": decision.lanes, "reason": decision.reason}
             if decision.route_mode:
                 x_meta["route_mode"] = decision.route_mode
+            # Reversible Code/Terminal Pre-Submit Verification Gate (Lab v6.6):
+            # Fires strictly when a code/shell session tries to close with final prose after mutating work.
+            _cpg_meta: dict[str, Any] | None = None
+            if (
+                _has_tools
+                and (not _tcs0)
+                and code_presubmit_gate.should_run_code_presubmit_gate(
+                    messages=body.get("messages") or [],
+                    tools_spec=_tools_list,
+                    proposed_message=_msg0,
+                )
+            ):
+                _c1_chat = (
+                    (lambda pl: proxy._backend_chat(pl, use_fast=True))
+                    if (proxy.is_hybrid and proxy.fast_backend_url and proxy.fast_backend_model and not jev_router.is_small_fast_model(proxy.fast_backend_model))
+                    else None
+                )
+                _c1_model = proxy.fast_backend_model if _c1_chat is not None else ""
+                _c2_chat = (
+                    (lambda pl: proxy._backend_specialist_chat(pl))
+                    if (proxy.specialist_backend_url and proxy.specialist_backend_model)
+                    else None
+                )
+                _c2_model = proxy.specialist_backend_model if _c2_chat is not None else ""
+
+                async def _regen_t0_presubmit(feedback_block: str) -> dict[str, Any]:
+                    rev_body = dict(t0_body)
+                    rev_body["messages"] = proxy._append_zone4_user_tail(
+                        list(t0_body.get("messages") or []), feedback_block
+                    )
+                    rev_fwd = proxy._prepare_backend_payload(rev_body, use_fast=use_fast_t0)
+                    rev_out = await proxy._backend_chat(rev_fwd, use_fast=use_fast_t0)
+                    return ((rev_out.get("choices") or [{}])[0].get("message") or {})
+
+                _final_code_msg, _cpg_meta = await code_presubmit_gate.run_code_presubmit_gate(
+                    messages=body.get("messages") or [],
+                    tools_spec=_tools_list,
+                    proposed_message=_msg0,
+                    critic1_chat=_c1_chat,
+                    critic1_model=_c1_model,
+                    critic2_chat=_c2_chat,
+                    critic2_model=_c2_model,
+                    regenerate_fn=_regen_t0_presubmit,
+                )
+                if _cpg_meta.get("revised"):
+                    out["choices"][0]["message"] = _final_code_msg
+
             if _pma_meta and _pma_meta.get("ran"):
                 x_meta["pre_mutation_audit"] = _pma_meta
+            if _cpg_meta and _cpg_meta.get("ran"):
+                x_meta["code_presubmit_gate"] = _cpg_meta
             out["x_apex"] = x_meta
             return JSONResponse(out, headers=_mem_resp_headers)
 
