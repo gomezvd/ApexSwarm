@@ -209,6 +209,7 @@ async def run_parallel_scaffold(
     model: str,
     on_progress: Callable[[str], Awaitable[None]] | None = None,
     model_pool: Sequence[str] | None = None,
+    max_concurrency: int = 8,
 ) -> ScaffoldResult:
     """Execute contract-grounded parallel 1-file-per-lane scaffolding with AST/import audit."""
     t0 = time.perf_counter()
@@ -304,10 +305,13 @@ async def run_parallel_scaffold(
     # Warm-prefix launch: fire lane 0 slightly ahead (or alone first for KV warm) then all remaining in parallel
     # Using a tiny stagger of 120ms lets Splash radix cache warm the shared system prefix (~95% KV hit)
     # while on cloud Model-IQ all N lanes overlap almost 100%!
+    _sem = asyncio.Semaphore(max(1, int(max_concurrency)))
+
     async def _staggered(idx: int, fname: str) -> tuple[str, str]:
-        if idx > 0 and not _sharded:
-            await asyncio.sleep(0.15)
-        return await _emit_one(idx, fname)
+        async with _sem:
+            if idx > 0 and not _sharded:
+                await asyncio.sleep(0.15)
+            return await _emit_one(idx, fname)
 
     emitted_pairs = await asyncio.gather(*(_staggered(i, f) for i, f in enumerate(files_list)))
     files_code = {fname: src for fname, src in emitted_pairs}

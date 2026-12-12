@@ -774,3 +774,41 @@ def test_v66_code_presubmit_deterministic_dual_critic_and_takeover_continuity():
     assert meta2["ran"] is True and meta2["verdict"] == "APPROVE" and meta2["source"] == "single_critic_vetoed" and meta2["revised"] is False
     assert final_m2 is proposed_close
     cpg.clear_presubmit_state()
+
+
+def test_v661_eco48_parallel_scaffold_max_concurrency_and_compute_tables_single_model():
+    from inkling_lab import compute_tables as ct
+    from inkling_lab import parallel_scaffold as ps
+
+    # 1. Verify max_concurrency=4 semaphore bounds simultaneous flights cleanly on 48GB Eco-VRAM
+    in_flight = 0
+    peak_flight = 0
+    async def mock_chat(pl):
+        nonlocal in_flight, peak_flight
+        in_flight += 1
+        peak_flight = max(peak_flight, in_flight)
+        await asyncio.sleep(0.02)
+        in_flight -= 1
+        u = str((pl.get("messages") or [{}])[-1].get("content") or "")
+        if "JSON" in u or "contract" in u.lower():
+            return {"choices": [{"message": {"content": json.dumps({"summary": "ok", "files": {}})}}]}
+        return {"choices": [{"message": {"content": "```python\nx = 1\n```"}}]}
+
+    spec = ps.detect_multifile_scaffold_request("Create a 6-file Python package consisting of `pkg/a.py`, `pkg/b.py`, `pkg/c.py`, `pkg/d.py`, `pkg/e.py`, and `pkg/f.py`.")
+    assert spec is not None
+    res = asyncio.run(ps.run_parallel_scaffold("Create 6 files", spec, chat_fn=mock_chat, model="qwen4", max_concurrency=4))
+    assert peak_flight <= 4 and len(getattr(res, "files", {})) == 6 and "pkg/f.py" in res.markdown
+
+    # 2. Verify compute_tables works cleanly with specialist=None (48GB Mono-Primary / Eco-VRAM, 2 distinct ASTs)
+    call_n = [0]
+    async def mock_mono(pl):
+        call_n[0] += 1
+        if call_n[0] == 1:
+            code = "```python\nprint('a,b')\nfor i in range(1, 21):\n    print(f'{i},{i*2}')\n```"
+        else:
+            code = "```python\nrows = ['a,b'] + [f'{k},{k+k}' for k in range(1, 21)]\nprint('\\n'.join(rows))\n```"
+        return {"choices": [{"message": {"content": code}}]}
+
+    tspec = ct.ComputeTableSpec(fmt="csv", expected_rows=20, language="en")
+    cres = asyncio.run(ct.run_compute_table("20 rows csv", tspec, fast_chat=mock_mono, fast_model="qwen4-48gb", specialist_chat=None, specialist_model=None))
+    assert cres is not None and cres.row_count == 20 and cres.distinct_asts == 2

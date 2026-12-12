@@ -2425,6 +2425,7 @@ class ApexSwarmProxy:
                             chat_fn=lambda pl: self._backend_chat(pl, use_fast=_use_fast_scaf),
                             model=_scaf_model,
                             on_progress=on_progress,
+                            max_concurrency=4 if self.eco_mode else 8,
                         )
                         _audit_tag = (
                             f"AST/import audit clean ({len(_scaf_spec.files)} files, {_scaf_res.wall_sec:.1f}s)"
@@ -2536,27 +2537,34 @@ class ApexSwarmProxy:
                 and not bool(body.get("tools"))
                 and str(body.get("model") or "").strip().lower() != "apex-swarm-fast"
                 and str(cprof.get("level") or "").strip().lower() != "fast"
-                and self.is_hybrid
-                and self.fast_backend_url
-                and self.fast_backend_model
-                and not jev_router.is_small_fast_model(self.fast_backend_model)
             ):
                 try:
                     from inkling_lab import compute_tables as _ct
                     if _ct.is_compute_tables_enabled():
                         _ct_spec = _ct.detect_computable_table_request(current_request)
                         if _ct_spec is not None:
+                            _ct_use_fast = bool(
+                                self.is_hybrid
+                                and self.fast_backend_url
+                                and self.fast_backend_model
+                                and not jev_router.is_small_fast_model(self.fast_backend_model)
+                            )
+                            _ct_allow_spec = bool(
+                                self.specialist_backend_url
+                                and self.specialist_backend_model
+                                and not (self.eco_mode and metal_swap.is_exclusive_swap_enabled())
+                            )
                             _ct_res = await _ct.run_compute_table(
                                 current_request,
                                 _ct_spec,
-                                fast_chat=lambda pl: self._backend_chat(pl, use_fast=True),
-                                fast_model=self.fast_backend_model,
+                                fast_chat=lambda pl: self._backend_chat(pl, use_fast=_ct_use_fast),
+                                fast_model=(self.fast_backend_model if _ct_use_fast else self.backend_model),
                                 specialist_chat=(
                                     (lambda pl: self._backend_specialist_chat(pl))
-                                    if (self.specialist_backend_url and self.specialist_backend_model)
+                                    if _ct_allow_spec
                                     else None
                                 ),
-                                specialist_model=self.specialist_backend_model,
+                                specialist_model=(self.specialist_backend_model if _ct_allow_spec else None),
                                 table_check=body.get("table_check") if isinstance(body.get("table_check"), dict) else None,
                                 on_progress=on_progress,
                             )
@@ -2579,29 +2587,43 @@ class ApexSwarmProxy:
                         # Contract-Grounded Parallel Section Synthesizer (Lab v6.0):
             # Accelerates multi-deliverable technical architecture & systems specs by 8-15x via
             # shared quantitative contract + 4-5 parallel lanes on the fast multi-lane MoE backend.
+            _pw_use_fast = bool(
+                self.is_hybrid
+                and self.fast_backend_url
+                and self.fast_backend_model
+                and not jev_router.is_small_fast_model(self.fast_backend_model)
+            )
+            _pw_mono_fast = bool(
+                (not _pw_use_fast)
+                and (
+                    self.eco_mode
+                    or any(k in (self.backend_model or "").lower() for k in ("qwen4", "qwen3", "clover", "glm"))
+                )
+            )
             if (
                 not _messages_have_images(messages)
                 and not bool(body.get("tools"))
                 and str(body.get("model") or "").strip().lower() != "apex-swarm-fast"
                 and str(cprof.get("level") or "").strip().lower() != "fast"
                 and int(body.get("max_tokens") or body.get("max_completion_tokens") or 4096) >= 1536
-                and self.is_hybrid
-                and self.fast_backend_url
-                and self.fast_backend_model
-                and not jev_router.is_small_fast_model(self.fast_backend_model)
+                and (_pw_use_fast or _pw_mono_fast)
             ):
                 try:
+                    from dataclasses import replace as _dc_replace
                     from inkling_lab import parallel_writer as _pw
                     if _pw.is_parallel_writer_enabled():
                         _pw_spec = _pw.detect_parallel_document_request(current_request)
                         if _pw_spec is not None:
+                            if self.eco_mode:
+                                _pw_spec = _dc_replace(_pw_spec, target_sections=min(_pw_spec.target_sections, 4))
+                            _pw_model = self.fast_backend_model if _pw_use_fast else self.backend_model
                             _pw_res = await _pw.run_parallel_writer(
                                 prompt,
                                 _pw_spec,
-                                planner_chat=lambda pl: self._backend_chat(pl, use_fast=True),
-                                planner_model=self.fast_backend_model,
-                                worker_chat=lambda pl: self._backend_chat(pl, use_fast=True),
-                                worker_model=self.fast_backend_model,
+                                planner_chat=lambda pl: self._backend_chat(pl, use_fast=_pw_use_fast),
+                                planner_model=_pw_model,
+                                worker_chat=lambda pl: self._backend_chat(pl, use_fast=_pw_use_fast),
+                                worker_model=_pw_model,
                                 on_progress=on_progress,
                             )
                             if _pw_res is not None and _pw_res.markdown.strip():
@@ -5538,7 +5560,11 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 ):
                     _crit_chat = lambda pl: proxy._backend_chat(pl, use_fast=True)
                     _crit_model = proxy.fast_backend_model
-                elif proxy.specialist_backend_url and proxy.specialist_backend_model:
+                elif (
+                    proxy.specialist_backend_url
+                    and proxy.specialist_backend_model
+                    and not (proxy.eco_mode and metal_swap.is_exclusive_swap_enabled())
+                ):
                     _crit_chat = lambda pl: proxy._backend_specialist_chat(pl)
                     _crit_model = proxy.specialist_backend_model
                 if _crit_chat is not None and _crit_model:
@@ -5585,7 +5611,11 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 _c1_model = proxy.fast_backend_model if _c1_chat is not None else ""
                 _c2_chat = (
                     (lambda pl: proxy._backend_specialist_chat(pl))
-                    if (proxy.specialist_backend_url and proxy.specialist_backend_model)
+                    if (
+                        proxy.specialist_backend_url
+                        and proxy.specialist_backend_model
+                        and not (proxy.eco_mode and metal_swap.is_exclusive_swap_enabled())
+                    )
                     else None
                 )
                 _c2_model = proxy.specialist_backend_model if _c2_chat is not None else ""
