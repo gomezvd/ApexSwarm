@@ -1014,7 +1014,7 @@ def verify_edit_tool_against_messages(
             if old_key and new_key:
                 old_t = args[old_key]
                 new_t = args[new_key]
-                src_text = loaded[path]
+                src_text = patched_files.get(path, loaded[path])
                 if not old_t:
                     diagnostics.append(f"tc[{idx}] ({name}): empty {old_key} for '{path}'")
                     return False, diagnostics, 0.0, {}, is_redundant_read

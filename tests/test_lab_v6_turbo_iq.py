@@ -1,0 +1,352 @@
+"""Unit & contract tests for ApexSwarm v6.0 Lab (Tri-Brain Cascade, Parallel Writer, JSON Arrays)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from inkling_lab import parallel_writer, routing, tribrain_cascade
+from scripts import apex_sandbox, apex_verify_guards, swarm_code_utils
+
+
+def test_tribrain_requires_cross_family_candidates_and_tests():
+    # Single family passing -> must NOT close
+    dec_single = tribrain_cascade.evaluate_cross_family_agreement(
+        candidates=["def f(): return 1", "def f(): return 2"],
+        vectors=[(True, True, True, True), (True, True, True, True)],
+        trunc_flags=[False, False],
+        cand_families=["qwen4", "qwen4"],
+        cand_ms=[5.0, 6.0],
+        suite_families=["qwen4", "qwen", "qwen4"],
+        n_stdio=0,
+        speed_tier_fn=lambda ms: 2,
+    )
+    assert not dec_single.can_close
+    assert dec_single.reason == "single_family_only"
+
+    # Two families passing, but tests all from one family -> must NOT close
+    dec_single_tests = tribrain_cascade.evaluate_cross_family_agreement(
+        candidates=["def f(): return 1", "def f(): return 1"],
+        vectors=[(True, True, True, True), (True, True, True, True)],
+        trunc_flags=[False, False],
+        cand_families=["qwen4", "qwen"],
+        cand_ms=[5.0, 6.0],
+        suite_families=["qwen4", "qwen4", "qwen4"],
+        n_stdio=0,
+        speed_tier_fn=lambda ms: 2,
+    )
+    assert not dec_single_tests.can_close
+    assert dec_single_tests.reason == "single_family_tests_only"
+
+    # Two distinct families + independent tests -> closes and prefers specialist (qwen) over qwen4 at same speed tier
+    dec_ok = tribrain_cascade.evaluate_cross_family_agreement(
+        candidates=["def f(): return 1", "def f(): return 1"],
+        vectors=[(True, True, True, True), (True, True, True, True)],
+        trunc_flags=[False, False],
+        cand_families=["qwen4", "qwen"],
+        cand_ms=[10.0, 12.0],
+        suite_families=["qwen4", "qwen4", "qwen"],
+        n_stdio=0,
+        speed_tier_fn=lambda ms: 2,
+        safe_flags=[True, True],
+    )
+    assert dec_ok.can_close
+    assert dec_ok.winner_idx == 1
+    assert dec_ok.partner_idx == 0
+    assert dec_ok.families_agreed == ("qwen", "qwen4")
+
+    # Unsafe candidate blocked even if passing tests
+    dec_unsafe = tribrain_cascade.evaluate_cross_family_agreement(
+        candidates=["def f(): return 1", "def f(): return 1"],
+        vectors=[(True, True, True, True), (True, True, True, True)],
+        trunc_flags=[False, False],
+        cand_families=["qwen4", "qwen"],
+        cand_ms=[10.0, 12.0],
+        suite_families=["qwen4", "qwen4", "qwen"],
+        n_stdio=0,
+        speed_tier_fn=lambda ms: 2,
+        safe_flags=[True, False],
+    )
+    assert not dec_unsafe.can_close
+
+
+def test_behavioral_equivalence_probe_real_sandbox():
+    sem = asyncio.Semaphore(2)
+    probe = "for x in [0, 1, 5, -3]:\n    print(repr(f(x)))"
+
+    # Identical behavior with different implementations -> True
+    c_a = "def f(x): return x * x"
+    c_b = "def f(x):\n    return pow(x, 2)"
+    ok, oa, ob, diag = asyncio.run(
+        tribrain_cascade.run_behavioral_equivalence_probe(
+            c_a,
+            c_b,
+            probe,
+            is_js=False,
+            node_bin=None,
+            sandbox_exec=apex_sandbox.execute,
+            gate=sem,
+            normalize_fn=swarm_code_utils._normalize_probe_output,
+        )
+    )
+    assert ok is True and oa == ob and diag == "behavioral_match"
+
+    # Subtle edge-case divergence on negative input -> False
+    c_bad = "def f(x): return x * x if x >= 0 else -x * x"
+    ok2, _, _, diag2 = asyncio.run(
+        tribrain_cascade.run_behavioral_equivalence_probe(
+            c_a,
+            c_bad,
+            probe,
+            is_js=False,
+            node_bin=None,
+            sandbox_exec=apex_sandbox.execute,
+            gate=sem,
+            normalize_fn=swarm_code_utils._normalize_probe_output,
+        )
+    )
+    assert ok2 is False and "diverged" in diag2.lower()
+
+
+def test_parallel_writer_detection_and_numeric_reconciliation():
+    r3 = (
+        "Diseña la arquitectura técnica de un motor local de indexación híbrida (BM25 léxico + vectores cuantizados) "
+        "para un IDE sobre Apple Silicon con 200.000 archivos de código sin bloquear la UI. Incluye: "
+        "1) presupuesto numérico exacto de RAM y disco en MB/GB, 2) invalidación incremental mediante árbol de Merkle/watcher, "
+        "3) pipeline de consulta híbrida con latencias objetivo en ms por etapa, y 4) tabla Markdown comparativa de trade-offs."
+    )
+    spec = parallel_writer.detect_parallel_document_request(r3)
+    assert spec is not None
+    assert spec.language == "es"
+    assert spec.requires_table is True
+    assert spec.target_sections == 4
+
+    # Must NOT trigger on short Q&A, code-only, JSON-only, or creative prose
+    assert parallel_writer.detect_parallel_document_request("Explain git reset --soft HEAD~1") is None
+    assert (
+        parallel_writer.detect_parallel_document_request(
+            "Implement `eval_lang(code: str)` in Python supporting: 1) closures, 2) recursion, 3) ternary, 4) short-circuit."
+        )
+        is None
+    )
+    assert (
+        parallel_writer.detect_parallel_document_request(
+            "Return only valid JSON with 1) count, 2) sum, 3) mean, 4) median for integers 1..100."
+        )
+        is None
+    )
+    assert (
+        parallel_writer.detect_parallel_document_request(
+            "Write a short story about an architect designing a library with 1) shadows, 2) mirrors, 3) echoes, and 4) rain."
+        )
+        is None
+    )
+
+    reconciled = parallel_writer._reconcile_numeric_contract(
+        {"latency_ms": {"tokenize": 1.2, "bm25": 4.5, "ann": 6.8, "total_p95": 99.0}}
+    )
+    assert reconciled["latency_ms"]["total_p95"] == 12.5
+
+
+def test_parallel_writer_end_to_end_and_table_repair():
+    plan_json = json.dumps(
+        {
+            "title": "Hybrid Code Indexer",
+            "shared_facts": {"ram_mb": 1400, "latency_ms": {"bm25": 4.0, "ann": 6.0, "total_ms": 10.0}},
+            "sections": [
+                {"id": "s1", "heading": "## 1. Memory Budget", "must_cover": "RAM and disk", "requires_table": False, "target_words": 200},
+                {"id": "s2", "heading": "## 2. Merkle Watcher", "must_cover": "Incremental updates", "requires_table": False, "target_words": 200},
+                {"id": "s3", "heading": "## 3. Query Pipeline", "must_cover": "Latency stages", "requires_table": False, "target_words": 200},
+                {"id": "s4", "heading": "## 4. Trade-offs", "must_cover": "Markdown table", "requires_table": True, "target_words": 200},
+            ],
+        }
+    )
+    calls = {"repair": 0}
+
+    async def fake_planner(pl):
+        return {"choices": [{"message": {"content": plan_json}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 50, "completion_tokens": 120, "total_tokens": 170}}
+
+    async def fake_worker(pl):
+        usr = pl["messages"][-1]["content"]
+        if "Rewrite section" in usr:
+            calls["repair"] += 1
+            body = "## 4. Trade-offs\n\n| Mode | RAM | Latency |\n|---|---|---|\n| Hybrid | 1400 MB | 10.0 ms |\n" + ("Detailed quantitative analysis of memory bandwidth and recall trade-offs. " * 6)
+            return {"choices": [{"message": {"content": body}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 80, "completion_tokens": 100, "total_tokens": 180}}
+        if "`s4`" in usr:
+            # First pass intentionally omits Markdown table to verify surgical single-section repair!
+            return {"choices": [{"message": {"content": "## 4. Trade-offs\n\n" + ("No table yet here. " * 15)}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 80, "completion_tokens": 90, "total_tokens": 170}}
+        sec_h = usr.split("Heading: ", 1)[1].splitlines()[0]
+        return {"choices": [{"message": {"content": f"{sec_h}\n\n" + ("Exact 1400 MB RAM and 10.0 ms pipeline latency specification. " * 8)}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 80, "completion_tokens": 110, "total_tokens": 190}}
+
+    spec = parallel_writer.ParallelDocSpec(language="en", item_count=4, requires_table=True, target_sections=4)
+    res = asyncio.run(
+        parallel_writer.run_parallel_writer(
+            "Design a local hybrid index with 1) RAM budget, 2) Merkle tree, 3) query ms, 4) Markdown table.",
+            spec,
+            planner_chat=fake_planner,
+            planner_model="fast-moe",
+            worker_chat=fake_worker,
+            worker_model="fast-moe",
+        )
+    )
+    assert res is not None
+    assert calls["repair"] == 1
+    assert res.repaired_sections == ["s4"]
+    assert "| Mode | RAM | Latency |" in res.markdown
+    assert "---" in res.markdown
+
+
+def test_json_array_routing_and_guards():
+    d1 = routing.classify_turn(
+        {
+            "model": "apex-swarm-auto",
+            "messages": [
+                {"role": "system", "content": "Answer with compact JSON only."},
+                {"role": "user", "content": "Para cada entero n del 1 al 50 devuelve un array JSON ordenado con n y n*n."},
+            ],
+        },
+        default_deep_lanes=8,
+        default_tool_lanes=6,
+    )
+    assert d1.problem_kind == "json"
+
+    d2 = routing.classify_turn(
+        {
+            "model": "apex-swarm-auto",
+            "messages": [
+                {"role": "user", "content": "For days 1..100 return a JSON array with fields day and balance."},
+            ],
+        },
+        default_deep_lanes=8,
+        default_tool_lanes=6,
+    )
+    assert d2.problem_kind == "json"
+
+    # Must NOT hijack Python implementation prompts
+    d_py = routing.classify_turn(
+        {
+            "model": "apex-swarm-auto",
+            "messages": [
+                {"role": "user", "content": "Implement a Python function parse_items() that returns a JSON array string."},
+            ],
+        },
+        default_deep_lanes=8,
+        default_tool_lanes=6,
+    )
+    assert d_py.problem_kind == "python"
+
+    # Empty-zero guard and equivalence for JSON arrays
+    assert swarm_code_utils._is_suspicious_empty_zero_json("[]") is True
+    assert swarm_code_utils._is_suspicious_empty_zero_json("[0, 0]") is True
+    assert swarm_code_utils._is_suspicious_empty_zero_json('[{"day":1,"val":5}]') is False
+    assert apex_verify_guards.answers_equivalent('[{"a":1,"b":2}]', '[{"b": 2, "a": 1}]') is True
+    assert apex_verify_guards.answers_equivalent('[{"a":1}]', '[{"a":2}]') is False
+
+
+def test_ipc_photon_cpu_only_import():
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "import sys; sys.modules.update(mlx=None, numpy=None); "
+            "from inkling_lab import ipc_photon; "
+            "assert len(ipc_photon.compute_prefix_key([1, 2, 3])) == 24",
+        ],
+        check=True,
+    )
+
+
+def test_differential_behavioral_consensus_prunes_buggy_suites():
+    sem = asyncio.Semaphore(2)
+    probe1 = (
+        "for i, x in enumerate([0, 1, 2, 5, -3, 10]):\n"
+        "    try:\n"
+        "        print(f'CASE {i}: {f(x)!r}')\n"
+        "    except Exception as e:\n"
+        "        print(f'CASE {i}: ERR:{type(e).__name__}')\n"
+    )
+    c_q4 = "def f(x):\n    return x * x\n"
+    c_q38 = "def f(x):\n    return pow(x, 2)\n"
+    # Even when monolithic blind suites all had a hand-calc bug (0/2 pass rate),
+    # differential behavioral consensus across two orthogonal families closes cleanly!
+    res = asyncio.run(
+        tribrain_cascade.evaluate_differential_behavioral_consensus(
+            candidates=[c_q4, c_q38],
+            vectors=[(True, False, False), (True, False, False)],
+            trunc_flags=[False, False],
+            cand_families=["qwen4", "qwen"],
+            cand_ms=[5.0, 6.0],
+            n_suites=2,
+            n_stdio=0,
+            probes=[probe1],
+            is_js=False,
+            node_bin=None,
+            sandbox_exec=apex_sandbox.execute,
+            gate=sem,
+            normalize_fn=swarm_code_utils._normalize_probe_output,
+            speed_tier_fn=lambda ms: 2,
+            safe_flags=[True, True],
+            min_non_error_cases=5,
+        )
+    )
+    assert res.can_close is True
+    assert res.families_agreed == ("qwen", "qwen4")
+    assert res.winner_idx == 1  # prefers clean-room specialist at equal speed tier
+
+    # Divergence on even 1 edge case MUST block early close and report diagnostic!
+    c_bug = "def f(x):\n    return x * x if x >= 0 else 0\n"
+    res_div = asyncio.run(
+        tribrain_cascade.evaluate_differential_behavioral_consensus(
+            candidates=[c_q4, c_bug],
+            vectors=[(True, False), (True, False)],
+            trunc_flags=[False, False],
+            cand_families=["qwen4", "qwen"],
+            cand_ms=[5.0, 6.0],
+            n_suites=1,
+            n_stdio=0,
+            probes=[probe1],
+            is_js=False,
+            node_bin=None,
+            sandbox_exec=apex_sandbox.execute,
+            gate=sem,
+            normalize_fn=swarm_code_utils._normalize_probe_output,
+            speed_tier_fn=lambda ms: 2,
+            safe_flags=[True, True],
+            min_non_error_cases=5,
+        )
+    )
+    assert res_div.can_close is False
+    assert res_div.reason == "behavioral_divergence"
+    assert "Divergence" in res_div.divergence_note
+
+    # Agreed SyntaxError across both families MUST block early close (protects tasks like A3)!
+    c_syn_a = "def f(x):\n    if x == 5: raise SyntaxError('bad =>')\n    return x\n"
+    c_syn_b = "def f(x):\n    if x == 5: raise SyntaxError('bad =>')\n    return x\n"
+    res_syn = asyncio.run(
+        tribrain_cascade.evaluate_differential_behavioral_consensus(
+            candidates=[c_syn_a, c_syn_b],
+            vectors=[(True,), (True,)],
+            trunc_flags=[False, False],
+            cand_families=["qwen4", "qwen"],
+            cand_ms=[5.0, 6.0],
+            n_suites=0,
+            n_stdio=0,
+            probes=[probe1],
+            is_js=False,
+            node_bin=None,
+            sandbox_exec=apex_sandbox.execute,
+            gate=sem,
+            normalize_fn=swarm_code_utils._normalize_probe_output,
+            speed_tier_fn=lambda ms: 2,
+            safe_flags=[True, True],
+            min_non_error_cases=4,
+        )
+    )
+    assert res_syn.can_close is False
+    assert res_syn.reason == "agreed_syntax_error_blocked"

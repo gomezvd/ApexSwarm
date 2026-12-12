@@ -122,6 +122,12 @@ def _is_suspicious_empty_zero_json(result_json: str) -> bool:
         obj = json.loads(result_json)
     except Exception:
         return False
+    if isinstance(obj, list):
+        if not obj:
+            return True
+        if all(v is None or v == 0 or v == "" or v == {} or v == [] for v in obj):
+            return True
+        return False
     if not isinstance(obj, dict) or not obj:
         return True
     vals = list(obj.values())

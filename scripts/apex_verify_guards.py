@@ -375,7 +375,7 @@ def answers_equivalent(a: Any, b: Any) -> bool:
         sa, sb = a.strip(), b.strip()
         if sa == sb:
             return True
-        if sa.startswith("{") and sb.startswith("{"):
+        if sa[:1] in "{[" and sb[:1] in "{[":
             try:
                 oa, ob = json.loads(sa), json.loads(sb)
                 return answers_equivalent(oa, ob)

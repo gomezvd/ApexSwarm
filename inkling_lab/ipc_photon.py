@@ -8,6 +8,7 @@ Fork-on-Query evidence restoration natively to Apple Silicon MLX (`ConvexHierarc
 
 from __future__ import annotations
 
+from array import array
 from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
 import hashlib
@@ -19,9 +20,8 @@ import re
 import time
 from typing import Any, Sequence
 
-import numpy as np
-
 try:
+    import numpy as np
     import mlx.core as mx
     from .convex_kv import (
         ConvexHierarchicalKVCache,
@@ -280,7 +280,7 @@ _DTYPE_BY_NAME: dict[str, mx.Dtype] = {
     "int32": mx.int32,
     "uint32": mx.uint32,
     "bool": mx.bool_,
-}
+} if mx is not None else {}
 
 
 def _dtype_name(dt: mx.Dtype) -> str:
@@ -359,7 +359,7 @@ def compute_prefix_key(prefix_ids: Sequence[int], model_sig: str = "inkling-2-mi
     h = hashlib.sha256()
     h.update(model_sig.encode("utf-8"))
     h.update(b"\x00")
-    h.update(np.asarray(prefix_ids, dtype=np.int32).tobytes())
+    h.update(array("i", prefix_ids).tobytes())
     return h.hexdigest()[:24]
 
 

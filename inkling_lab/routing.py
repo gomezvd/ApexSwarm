@@ -1058,7 +1058,19 @@ def classify_turn(
         r"(return only|implement|def |class |algorithm|code)", combined_contract, re.I
     ):
         p_kind = "python"
-    elif re.search(r"(return only .*json|give\s*\{|return\s*\{|json object)", combined_contract, re.I):
+    elif re.search(
+        r"(return only .*json|give\s*\{|return\s*\{|json object|"
+        r"(?:return|output|produce|emit|answer\s+with|devuelve|entrega|responde\s+con)\s+"
+        r"(?:only\s+|solo\s+|s[oó]lo\s+)?(?:a\s+|an\s+|un\s+|una\s+)?"
+        r"(?:compact\s+|valid\s+|sorted\s+)?(?:json\s+(?:array|list|only)|(?:array|lista|arreglo|objeto)\s+json)|"
+        r"\barray\s+json\b|\blista\s+json\b|\bjson\s+array\b)",
+        combined_contract,
+        re.I,
+    ) and not re.search(
+        r"\b(?:python|javascript|typescript|html|svg|unified\s+diff|git\s+patch|markdown\s+table|tabla\s+markdown)\b",
+        last_user,
+        re.I,
+    ):
         p_kind = "json"
     elif (
         _IMAGE_GEN_RE.search(last_user)

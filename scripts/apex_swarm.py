@@ -1461,7 +1461,7 @@ class Swarm:
             and (not self.parallel_specialist)
             and self.fast_endpoint
             and self.fast_model
-            and not any(tok in (self.fast_model or "").lower() for tok in ("0.5b", "1.5b", "3b", "4b", "7b", "8b", "9b"))
+            and not bool(re.search(r"(?<![a-z0-9])(?:0\.5b|1\.5b|3b|4b|7b|8b|9b)(?![a-z0-9])", (self.fast_model or "").lower()))
         )
         use_fast_brain = bool(
             (not routed_specialist)
@@ -2139,7 +2139,7 @@ class Swarm:
                     status=proc.returncode,
                     stdout=proc.stdout[-2048:],
                     error=proc.stderr[-512:],
-                    source=source[:5500] if not isinstance(data, dict) else "",
+                    source=source[:5500] if not isinstance(data, (dict, list)) else "",
                 )
             )
             return source, data
@@ -2162,10 +2162,10 @@ class Swarm:
                 "DO NOT calculate or solve the math by hand in your thoughts — immediately write concise Python 3 "
                 "code to compute every field via exact enumeration, fractions, DP, or search. "
                 f"{pkg_guidance}.{mpmath_hint} "
-                "Print one JSON object using json.dumps. It will be executed offline. Embed all input; "
-                "never use input(). Output code only."
+                "Print the exact requested JSON (object or array) using json.dumps(result, separators=(',', ':'), allow_nan=False). "
+                "It will be executed offline. Embed all input; never use input(). Output code only."
                 if tool
-                else "Return only the final JSON object."
+                else "Return only the final JSON (object or array)."
             )
             if fast:
                 budget = (128, 224, 320, 448)[i % 4] if tool else (128, 192, 256, 384)[i % 4]
@@ -2206,7 +2206,7 @@ class Swarm:
                     data = None
                 # Zero-Anchoring Executable TIR Self-Repair: 1 fast isolated turn on THIS lane's own stderr/stdout
                 # or format/bounds rejection without leaking any other lane's answer.
-                if source and not isinstance(data, dict):
+                if source and not isinstance(data, (dict, list)):
                     last_exec = next(
                         (r for r in reversed(self.trace[t_exec_before:]) if r.get("stage") == "execution"),
                         None,
@@ -2227,7 +2227,7 @@ class Swarm:
                         "Your Python 3 program failed execution or failed format/bounds validation.\n"
                         f"Diagnostic: {diag_text}\n"
                         f"{pkg_guidance}\n"
-                        "Fix ONLY this bug cleanly and print one JSON object using json.dumps. Output Python code only.\n"
+                        "Fix ONLY this bug cleanly and print the requested JSON (object or array) using json.dumps(result, separators=(',', ':'), allow_nan=False). Output Python code only.\n"
                         f"Broken code:\n```python\n{source[:4500]}\n```",
                         2048,
                         256,
@@ -2240,8 +2240,8 @@ class Swarm:
                             rep_src = ""
                     if rep_src:
                         rep_src2, rep_data = await execute(rep_src, f"{'f' if fast else 'd'}{i}-tir")
-                        if isinstance(rep_data, dict):
-                            rep_fmt_reject = apex_verify_guards.check_answer_format_gate(self.p.prompt, rep_data)
+                        if isinstance(rep_data, (dict, list)):
+                            rep_fmt_reject = apex_verify_guards.check_answer_format_gate(self.p.prompt, rep_data) if isinstance(rep_data, dict) else ""
                             if not rep_fmt_reject:
                                 source, data = rep_src2, rep_data
                             else:
@@ -2257,8 +2257,8 @@ class Swarm:
                 if isinstance(data, dict) and apex_verify_guards.check_answer_format_gate(self.p.prompt, data):
                     data = None
             result = (
-                json.dumps(data, sort_keys=True, ensure_ascii=False)
-                if isinstance(data, dict)
+                json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+                if isinstance(data, (dict, list)) and bool(data)
                 else ""
             )
             cand_w = 1.0
@@ -2269,7 +2269,8 @@ class Swarm:
                         break
             return source, result, cand_w
 
-        await self.warm_prefix()
+        if not (self.fast_endpoint and self.fast_model and len(self.p.prompt) < 40000):
+            await self.warm_prefix()
         eff_lanes = min(self.lanes, 8) if len(self.p.prompt) > 30000 else self.lanes
         is_hybrid_sv = bool(self.fast_endpoint and self.fast_model)
         answers: list[tuple[str, str]] = []
@@ -2424,18 +2425,51 @@ class Swarm:
                 pair_clusters = _cluster_structured_results(pair_exec_pairs)
                 if (
                     len(pair_exec_pairs) >= 2
-                    and len(evidence) >= 2
                     and len(pair_clusters) == 1
                     and not _is_suspicious_empty_zero_json(pair_clusters[0][0])
                 ):
-                    fast_pair_hit = True
-                    self.trace.append(
-                        dict(
-                            stage="fast_pair_hit",
-                            calls=2,
-                            answer=pair_clusters[0][0],
+                    if len(evidence) >= 2:
+                        fast_pair_hit = True
+                        self.trace.append(
+                            dict(
+                                stage="fast_pair_hit",
+                                calls=2,
+                                answer=pair_clusters[0][0][:240],
+                            )
                         )
-                    )
+                    elif self.specialist_endpoint and self.specialist_model:
+                        # Identical-AST pair on fast brain -> confirm with 1 clean-room orthogonal specialist script!
+                        _sp_prog = await self.ask(
+                            "program",
+                            "Write a complete standalone Python 3 program from first principles to compute the exact "
+                            "requested answer. Print the exact requested JSON (object or array) using "
+                            "json.dumps(result, separators=(',', ':'), allow_nan=False). Output code only.",
+                            3072,
+                            0,
+                            effort="none",
+                            use_specialist=True,
+                        )
+                        _sp_src, _sp_data = await execute(_sp_prog, "spec_pair_verify")
+                        if isinstance(_sp_data, (dict, list)) and bool(_sp_data):
+                            _sp_res = json.dumps(_sp_data, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+                            _rec_sp = _record_structured_item((_sp_src, _sp_res, 1.2))
+                            if _rec_sp is not None:
+                                fast_raw.append(_rec_sp)
+                            _same_sp = (
+                                apex_verify_guards.answers_equivalent(pair_clusters[0][0], _sp_res)
+                                if self.adaptive_consensus
+                                else (pair_clusters[0][0] == _sp_res)
+                            )
+                            if _same_sp:
+                                fast_pair_hit = True
+                                self.trace.append(
+                                    dict(
+                                        stage="fast_pair_cross_family_hit",
+                                        calls=3,
+                                        specialist=self.specialist_model,
+                                        answer=pair_clusters[0][0][:240],
+                                    )
+                                )
                 else:
                     # Stage 1B: launch remaining Stage-A slots with zero-grace irreversible-lead early-abort
                     if fast_n > 2:
@@ -2633,7 +2667,7 @@ class Swarm:
             r"isomorph\w*|necklace\w*|bracelet\w*|coloring\w*|equivalence|half-open)\b",
             re.I,
         )
-        if len(votes) == 1 and evidence and len(self.p.prompt) < 12000 and _wording_trap_re.search(self.p.prompt):
+        if len(votes) == 1 and evidence and len(self.p.prompt) < 12000 and len(next(iter(votes))) < 2000 and _wording_trap_re.search(self.p.prompt):
             # Break correlated-misread unanimous consensus (e.g. fixing color frequencies instead of
             # 'in any order', or merging labeled permutations when forbidden) via adversarial literal audit!
             sole_result = next(iter(votes))
@@ -2669,9 +2703,9 @@ class Swarm:
                 *(execute(a, f"literal-audit-{i}") for i, a in enumerate(spec_audits))
             )
             audit_results = [
-                (src, json.dumps(r, sort_keys=True, ensure_ascii=False))
+                (src, json.dumps(r, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
                 for src, r in audit_execs
-                if src and isinstance(r, dict)
+                if src and isinstance(r, (dict, list)) and bool(r)
             ]
             alt_results = [(s, r) for s, r in audit_results if r != sole_result]
             if alt_results:
@@ -3021,7 +3055,17 @@ class Swarm:
                         seen.append(part)
             return list(dict.fromkeys(s for s in seen if s))[:14]
 
-        await self.warm_prefix()
+        if not (
+            (not self.parallel_specialist)
+            and (not self.exclusive_swap)
+            and self.skip_stage_a
+            and self.fast_endpoint
+            and self.fast_model
+            and self.specialist_endpoint
+            and self.specialist_model
+            and not re.search(r"(?<![a-z0-9])(?:0\.5b|1\.5b|3b|4b|7b|8b|9b)(?![a-z0-9])", (self.fast_model or "").lower())
+        ):
+            await self.warm_prefix()
         candidates: list[str] = []
         cand_trunc: dict[str, bool] = {}
         cand_budget: dict[str, int] = {}
@@ -3065,38 +3109,287 @@ class Swarm:
                 and (not self.exclusive_swap)
                 and self.fast_endpoint
                 and self.fast_model
-                and not any(tok in (self.fast_model or "").lower() for tok in ("0.5b", "1.5b", "3b", "4b", "7b", "8b", "9b"))
+                and not bool(re.search(r"(?<![a-z0-9])(?:0\.5b|1\.5b|3b|4b|7b|8b|9b)(?![a-z0-9])", (self.fast_model or "").lower()))
             )
             _fast_ddw_raw = ""
+            _tribrain_spec_tests_raw: list[str] = []
+            _tribrain_prim_tests_raw: list[str] = []
+            _tribrain_probe_used = False
+            _tribrain_active = False
             if _ddw_local_fast_triad:
-                # Step A (0 UMA contention): fast clean draft + blind tests at 100% fast-brain GPU bandwidth (~15s)
-                _t_fd_draft = asyncio.create_task(
-                    self.ask("fast_solver", _clean_instruction, 5120, 0, effort="none")
-                )
-                d_test_tasks = [asyncio.create_task(_make_test_coro(i)) for i in range(nt_direct)]
-                await asyncio.gather(_t_fd_draft, *d_test_tasks, return_exceptions=True)
-                _fast_ddw_raw = "" if (_t_fd_draft.cancelled() or _t_fd_draft.exception() is not None) else (_t_fd_draft.result() or "")
-                _fast_ddw_code = extract_code_block(_fast_ddw_raw, kind)
-                if js and _fast_ddw_code:
-                    _fast_ddw_code = re.sub(r"^\s*export\s+(?:default\s+)?", "", _fast_ddw_code, flags=re.M)
-                elif _fast_ddw_code:
-                    _fast_ddw_code = _sanitize_cand(_fast_ddw_code)
-                if _fast_ddw_code:
+                try:
+                    from inkling_lab import tribrain_cascade as _tbc
+                    _tribrain_active = bool(
+                        _tbc.is_tribrain_cascade_enabled()
+                        and self.specialist_endpoint
+                        and self.specialist_model
+                        and fast_family != spec_family
+                    )
+                except Exception:
+                    _tbc = None
+                    _tribrain_active = False
+
+                if _tribrain_active and _tbc is not None:
+                    # Wave 1A (0 UMA contention): 2 diverse fast drafts + 1 blind test + 1 assertion-free stress probe (~3.5-10s)
+                    await self._progress(
+                        f"[ApexSwarm · Tri-Brain v6.1 Wave 1A] 2x {self.fast_model} drafts + blind test + stress probe (0 UMA contention)...\n"
+                    )
+                    _tb_probe_prompt = _tbc.build_stress_probe_prompt(lang, js)
+                    _t_fd_0 = asyncio.create_task(
+                        self.ask(
+                            "fast_solver",
+                            _clean_instruction,
+                            5120,
+                            0,
+                            effort="none",
+                            extra_req={"temperature": 0.1},
+                        )
+                    )
+                    _t_fd_1 = asyncio.create_task(
+                        self.ask(
+                            "fast_solver",
+                            _clean_instruction
+                            + " Double-check every boundary condition, tie-break, empty input, and edge case in <problem>.",
+                            5120,
+                            0,
+                            effort="none",
+                            extra_req={"temperature": 0.35},
+                        )
+                    )
+                    _t_fd_bt0 = asyncio.create_task(_make_test_coro(0))
+                    _t_fd_probe = asyncio.create_task(
+                        self.ask("diff_probe", _tb_probe_prompt, 2048, 0, effort="none")
+                    )
+                    d_test_tasks = [_t_fd_bt0]
+                    await asyncio.gather(_t_fd_0, _t_fd_1, _t_fd_bt0, _t_fd_probe, return_exceptions=True)
+
                     _f_rows = [r for r in self.trace[t0_direct:] if r.get("stage") == "fast_solver"]
-                    _f_trunc = bool(_f_rows and _f_rows[-1].get("finish") == "length")
-                    candidates.append(_fast_ddw_code)
-                    cand_trunc[_fast_ddw_code] = _f_trunc
-                    cand_budget[_fast_ddw_code] = 1024
-                    cand_family[_fast_ddw_code] = fast_family
-                # Step B (0 UMA contention): 1 solo deep Inkling solver at 100% single-stream bandwidth!
-                clean_direct_coro = self.ask(
-                    "solver",
-                    _clean_instruction,
-                    16384,
-                    deep_buds[0],
-                    effort=_dw_eff,
-                )
-                d_sol_tasks = [asyncio.create_task(clean_direct_coro)]
+                    for _fi, _ft in enumerate((_t_fd_0, _t_fd_1)):
+                        _raw_f = "" if (_ft.cancelled() or _ft.exception() is not None) else (_ft.result() or "")
+                        _code_f = extract_code_block(_raw_f, kind)
+                        if js and _code_f:
+                            _code_f = re.sub(r"^\s*export\s+(?:default\s+)?", "", _code_f, flags=re.M)
+                        elif _code_f:
+                            _code_f = _sanitize_cand(_code_f)
+                        if _code_f:
+                            _f_trunc = bool(_fi < len(_f_rows) and _f_rows[_fi].get("finish") == "length")
+                            if _code_f not in cand_trunc:
+                                candidates.append(_code_f)
+                                cand_trunc[_code_f] = _f_trunc
+                                cand_budget[_code_f] = 1024
+                                cand_votes[_code_f] = 1
+                                cand_family[_code_f] = fast_family
+                            else:
+                                cand_trunc[_code_f] = cand_trunc[_code_f] and _f_trunc
+                                cand_votes[_code_f] = cand_votes.get(_code_f, 1) + 1
+
+                    _w1_fast_test_raws = [
+                        ("" if (t.cancelled() or t.exception() is not None) else (t.result() or ""))
+                        for t in d_test_tasks
+                    ]
+                    suites = _expand_suites(_w1_fast_test_raws, existing=suites, family=fast_family)
+
+                    _tb_stress_probes: list[str] = []
+                    _p_raw0 = "" if (_t_fd_probe.cancelled() or _t_fd_probe.exception() is not None) else (_t_fd_probe.result() or "")
+                    _p_code0 = extract_code_block(_p_raw0, kind)
+                    if _p_code0 and (js or is_valid_python_syntax(_p_code0)):
+                        _tb_stress_probes.append(_p_code0)
+
+                    # Wave 1B (0 UMA contention): 1 clean-room specialist solver + 1 orthogonal assertion-free stress probe (~7-15s)
+                    await self._progress(
+                        f"[ApexSwarm · Tri-Brain v6.1 Wave 1B] Clean-room {self.specialist_model} solver + orthogonal stress probe...\n"
+                    )
+                    _specialist_sniper_ran = True
+                    _t0_w1s = len(self.trace)
+                    _w1_spec_eff = self._specialist_effort(aggressive=True)
+                    _w1_spec_raw = await self.ask(
+                        "solver",
+                        "Implement the complete requested solution cleanly and thoroughly from scratch, "
+                        "adhering literally to every edge case in <problem>. Output ONLY the final executable code.",
+                        8192,
+                        0 if _w1_spec_eff == "none" else 896,
+                        effort=_w1_spec_eff,
+                        use_specialist=True,
+                    )
+                    _w1_spec_rows = [r for r in self.trace[_t0_w1s:] if r.get("specialist")]
+                    _w1_spec_trunc = bool(_w1_spec_rows and _w1_spec_rows[-1].get("finish") == "length")
+                    _w1_spec_code = extract_code_block(_w1_spec_raw, kind)
+                    if js and _w1_spec_code:
+                        _w1_spec_code = re.sub(r"^\s*export\s+(?:default\s+)?", "", _w1_spec_code, flags=re.M)
+                    elif _w1_spec_code:
+                        _w1_spec_code = _sanitize_cand(_w1_spec_code)
+                    if _w1_spec_code:
+                        specialist_cands.add(_w1_spec_code)
+                        if _w1_spec_code not in cand_trunc:
+                            candidates.append(_w1_spec_code)
+                            cand_trunc[_w1_spec_code] = _w1_spec_trunc
+                            cand_budget[_w1_spec_code] = 1536
+                            cand_votes[_w1_spec_code] = 1
+                            cand_family[_w1_spec_code] = spec_family
+                        else:
+                            cand_trunc[_w1_spec_code] = cand_trunc[_w1_spec_code] and _w1_spec_trunc
+                            cand_budget[_w1_spec_code] = max(cand_budget[_w1_spec_code], 1536)
+                            cand_votes[_w1_spec_code] = cand_votes.get(_w1_spec_code, 1) + 1
+
+                    _w1_spec_probe_raw = await self.ask(
+                        "diff_probe",
+                        _tb_probe_prompt,
+                        2048,
+                        0,
+                        effort="none",
+                        use_specialist=True,
+                    )
+                    _p_code1 = extract_code_block(_w1_spec_probe_raw, kind)
+                    if _p_code1 and (js or is_valid_python_syntax(_p_code1)) and _p_code1 not in _tb_stress_probes:
+                        _tb_stress_probes.append(_p_code1)
+
+                    # Wave 1 Differential Behavioral Stress Consensus Gate (0%-pass buggy-suite pruning + dual stress probes!)
+                    _w1_fail_notes: list[str] = []
+                    if len(candidates) >= 2 and (_tb_stress_probes or suites):
+                        _w1_vflags = await asyncio.gather(*(suite_is_valid(s) for s in suites)) if suites else []
+                        _w1_useful = [s for s, keep in zip(suites, _w1_vflags) if keep]
+
+                        async def _w1_eval_cand(c_src: str) -> tuple[tuple[bool, ...], float, str]:
+                            chk = await asyncio.gather(*(check_timed(c_src, s) for s in ["", *_w1_useful]))
+                            vec = [bool(ok) for ok, _, _ in chk]
+                            tot_ms = sum(ms for _, _, ms in chk)
+                            first_e = next((_summarize_sandbox_error(err) for ok, err, _ in chk if (not ok) and err), "")
+                            if stdio_public_ex:
+                                st_res = await asyncio.gather(
+                                    *(check_stdio_example(c_src, inp_s, exp_s) for inp_s, exp_s in stdio_public_ex)
+                                )
+                                vec.extend(bool(ok) for ok, _, _ in st_res)
+                                tot_ms += sum(ms for _, _, ms in st_res)
+                                if not first_e:
+                                    first_e = next((err for ok, err, _ in st_res if (not ok) and err), "")
+                            return tuple(vec), tot_ms, first_e
+
+                        _w1_evals = list(await asyncio.gather(*(_w1_eval_cand(c) for c in candidates)))
+                        _w1_vecs = [ev[0] for ev in _w1_evals]
+                        _w1_ms = [ev[1] for ev in _w1_evals]
+                        _w1_safe = [
+                            (not apex_verify_guards.has_fatal_python_hygiene([] if js else apex_verify_guards.check_python_hygiene(c)))
+                            and (js or not apex_v4_arena.has_unsafe_sandbox_imports(c))
+                            for c in candidates
+                        ]
+                        for _ev in _w1_evals:
+                            if _ev[2] and len(_w1_fail_notes) < 2:
+                                _w1_fail_notes.append(f"Wave-1 suite failure: {_ev[2][:180]}")
+
+                        _w1_diff = await _tbc.evaluate_differential_behavioral_consensus(
+                            candidates=candidates,
+                            vectors=_w1_vecs,
+                            trunc_flags=[cand_trunc.get(c, False) for c in candidates],
+                            cand_families=[cand_family.get(c, prim_family) for c in candidates],
+                            cand_ms=_w1_ms,
+                            n_suites=len(_w1_useful),
+                            n_stdio=len(stdio_public_ex),
+                            probes=_tb_stress_probes,
+                            is_js=js,
+                            node_bin=node,
+                            sandbox_exec=apex_sandbox.execute,
+                            gate=gate,
+                            normalize_fn=_normalize_probe_output,
+                            speed_tier_fn=_speed_tier,
+                            safe_flags=_w1_safe,
+                            family_priority=(prim_family, spec_family, fast_family),
+                            min_non_error_cases=6,
+                        )
+                        self.trace.append(
+                            dict(
+                                stage="tribrain_wave1_gate",
+                                closed=_w1_diff.can_close,
+                                families=list(_w1_diff.families_agreed),
+                                probes_matched=_w1_diff.probes_matched,
+                                non_error_cases=_w1_diff.total_non_error_cases,
+                                active_suites=_w1_diff.active_suites_passed,
+                                reason=_w1_diff.reason,
+                                divergence=_w1_diff.divergence_note[:240],
+                            )
+                        )
+                        if _w1_diff.can_close:
+                            _cand_w = candidates[_w1_diff.winner_idx]
+                            self.matrix.append(
+                                dict(
+                                    stage="tribrain_wave1_fast_hit",
+                                    suites=_w1_useful,
+                                    candidates=list(candidates),
+                                    vectors=_w1_vecs,
+                                    truncated=[cand_trunc.get(c, False) for c in candidates],
+                                    ranking=[_w1_diff.winner_idx, _w1_diff.partner_idx],
+                                    families_agreed=list(_w1_diff.families_agreed),
+                                    probes_matched=_w1_diff.probes_matched,
+                                    non_error_cases=_w1_diff.total_non_error_cases,
+                                )
+                            )
+                            await self._progress(
+                                f"[ApexSwarm · Tri-Brain Wave-1 Differential Fast-Hit] {list(_w1_diff.families_agreed)} matched 100% across "
+                                f"{_w1_diff.probes_matched} independent stress probe(s) ({_w1_diff.total_non_error_cases} non-error cases) -> instant close!\n"
+                            )
+                            return _cand_w
+                        elif _w1_diff.divergence_note:
+                            _w1_fail_notes.append(_w1_diff.divergence_note[:320])
+
+                    # Wave 1 did not close -> escalate cleanly to Wave 2 (100% Inkling deep bandwidth + deep adversarial test!)
+                    await self._progress(
+                        f"[ApexSwarm · Tri-Brain Wave 2 Escalation] Escalating to deep {self.model} + deep adversarial test...\n"
+                    )
+                    _w2_hint = (
+                        "\n\n[Non-anchoring Wave-1 edge-case diagnostics — pay special attention to these failure modes:]\n"
+                        + "\n".join(f"- {n}" for n in _w1_fail_notes[:3])
+                        if _w1_fail_notes
+                        else ""
+                    )
+                    clean_direct_coro = self.ask(
+                        "solver",
+                        _clean_instruction + _w2_hint,
+                        16384,
+                        deep_buds[0],
+                        effort=_dw_eff,
+                    )
+                    _ink_test_coro = self.ask(
+                        "deep_blind_test",
+                        f"Write a short, rock-solid executable {lang} deep adversarial test snippet (20-40 lines max) "
+                        "APPENDED after the candidate implementation. Use its exact interface directly in the same scope. "
+                        "No solution implementation, imports of a solution file, logging, mock API, or test framework. Use "
+                        + ("require('node:assert/strict')" if js else "top-level assert statements")
+                        + ". Target the hardest subtle edge cases, corner cases, and spec invariants whose expected answers "
+                        "are 100% certain by hand calculation. Output code only.",
+                        4096,
+                        512,
+                        effort="low",
+                    )
+                    d_sol_tasks = [asyncio.create_task(clean_direct_coro)]
+                    d_test_tasks = [asyncio.create_task(_ink_test_coro)]
+                else:
+                    # Step A (0 UMA contention): fast clean draft + blind tests at 100% fast-brain GPU bandwidth (~15s)
+                    _t_fd_draft = asyncio.create_task(
+                        self.ask("fast_solver", _clean_instruction, 5120, 0, effort="none")
+                    )
+                    d_test_tasks = [asyncio.create_task(_make_test_coro(i)) for i in range(nt_direct)]
+                    await asyncio.gather(_t_fd_draft, *d_test_tasks, return_exceptions=True)
+                    _fast_ddw_raw = "" if (_t_fd_draft.cancelled() or _t_fd_draft.exception() is not None) else (_t_fd_draft.result() or "")
+                    _fast_ddw_code = extract_code_block(_fast_ddw_raw, kind)
+                    if js and _fast_ddw_code:
+                        _fast_ddw_code = re.sub(r"^\s*export\s+(?:default\s+)?", "", _fast_ddw_code, flags=re.M)
+                    elif _fast_ddw_code:
+                        _fast_ddw_code = _sanitize_cand(_fast_ddw_code)
+                    if _fast_ddw_code:
+                        _f_rows = [r for r in self.trace[t0_direct:] if r.get("stage") == "fast_solver"]
+                        _f_trunc = bool(_f_rows and _f_rows[-1].get("finish") == "length")
+                        candidates.append(_fast_ddw_code)
+                        cand_trunc[_fast_ddw_code] = _f_trunc
+                        cand_budget[_fast_ddw_code] = 1024
+                        cand_family[_fast_ddw_code] = fast_family
+                    # Step B (0 UMA contention): 1 solo deep Inkling solver at 100% single-stream bandwidth!
+                    clean_direct_coro = self.ask(
+                        "solver",
+                        _clean_instruction,
+                        16384,
+                        deep_buds[0],
+                        effort=_dw_eff,
+                    )
+                    d_sol_tasks = [asyncio.create_task(clean_direct_coro)]
             else:
                 _ddw_arch_val = "general"
                 if not js and _par_ddw_spec:
@@ -3362,7 +3655,7 @@ class Swarm:
                             cand_budget[_s_code] = 1536
                         else:
                             cand_budget[_s_code] = max(cand_budget[_s_code], 1536)
-            suites = _expand_suites([_dval(t) for t in d_test_tasks])
+            suites = _expand_suites([_dval(t) for t in d_test_tasks], existing=suites, family=prim_family)
 
             # V4 QUANTITATIVE PAYOFF ARENA (replaces binary fast-hit on continuous/stochastic/Byzantine tasks!)
             if _is_quant_sim and candidates and not js:
@@ -3651,6 +3944,84 @@ class Swarm:
                             f"[ApexSwarm · v4 Quantitative Arena] Selected finalist #{chosen_q} across {len(viable_q)} viable Tri-Family candidates (harnesses={valid_harnesses_used})!\n"
                         )
                         return _final_q_code
+
+            # Post-Wave-2 Local Tri-Brain Differential Consensus Fast-Hit (closes immediately after Inkling Wave 2!)
+            if (not _is_quant_sim) and _tribrain_active and (_tbc is not None) and len(candidates) >= 2:
+                _w2_vflags = await asyncio.gather(*(suite_is_valid(s) for s in suites)) if suites else []
+                _w2_useful = [s for s, keep in zip(suites, _w2_vflags) if keep]
+
+                async def _w2_eval_cand(c_src: str) -> tuple[tuple[bool, ...], float]:
+                    chk = await asyncio.gather(*(check_timed(c_src, s) for s in ["", *_w2_useful]))
+                    vec = [bool(ok) for ok, _, _ in chk]
+                    tot_ms = sum(ms for _, _, ms in chk)
+                    if stdio_public_ex:
+                        st_res = await asyncio.gather(
+                            *(check_stdio_example(c_src, inp_s, exp_s) for inp_s, exp_s in stdio_public_ex)
+                        )
+                        vec.extend(bool(ok) for ok, _, _ in st_res)
+                        tot_ms += sum(ms for _, _, ms in st_res)
+                    return tuple(vec), tot_ms
+
+                _w2_evals = list(await asyncio.gather(*(_w2_eval_cand(c) for c in candidates)))
+                _w2_vecs = [ev[0] for ev in _w2_evals]
+                _w2_ms = [ev[1] for ev in _w2_evals]
+                _w2_safe = [
+                    (not apex_verify_guards.has_fatal_python_hygiene([] if js else apex_verify_guards.check_python_hygiene(c)))
+                    and (js or not apex_v4_arena.has_unsafe_sandbox_imports(c))
+                    for c in candidates
+                ]
+                _w2_probes = locals().get("_tb_stress_probes") or []
+                _w2_diff = await _tbc.evaluate_differential_behavioral_consensus(
+                    candidates=candidates,
+                    vectors=_w2_vecs,
+                    trunc_flags=[cand_trunc.get(c, False) for c in candidates],
+                    cand_families=[cand_family.get(c, prim_family) for c in candidates],
+                    cand_ms=_w2_ms,
+                    n_suites=len(_w2_useful),
+                    n_stdio=len(stdio_public_ex),
+                    probes=_w2_probes,
+                    is_js=js,
+                    node_bin=node,
+                    sandbox_exec=apex_sandbox.execute,
+                    gate=gate,
+                    normalize_fn=_normalize_probe_output,
+                    speed_tier_fn=_speed_tier,
+                    safe_flags=_w2_safe,
+                    family_priority=(prim_family, spec_family, fast_family),
+                    min_non_error_cases=6,
+                )
+                self.trace.append(
+                    dict(
+                        stage="tribrain_wave2_gate",
+                        closed=_w2_diff.can_close,
+                        families=list(_w2_diff.families_agreed),
+                        probes_matched=_w2_diff.probes_matched,
+                        non_error_cases=_w2_diff.total_non_error_cases,
+                        active_suites=_w2_diff.active_suites_passed,
+                        reason=_w2_diff.reason,
+                        divergence=_w2_diff.divergence_note[:240],
+                    )
+                )
+                if _w2_diff.can_close:
+                    _cw2 = candidates[_w2_diff.winner_idx]
+                    self.matrix.append(
+                        dict(
+                            stage="tribrain_wave2_fast_hit",
+                            suites=_w2_useful,
+                            candidates=list(candidates),
+                            vectors=_w2_vecs,
+                            truncated=[cand_trunc.get(c, False) for c in candidates],
+                            ranking=[_w2_diff.winner_idx, _w2_diff.partner_idx],
+                            families_agreed=list(_w2_diff.families_agreed),
+                            probes_matched=_w2_diff.probes_matched,
+                            non_error_cases=_w2_diff.total_non_error_cases,
+                        )
+                    )
+                    await self._progress(
+                        f"[ApexSwarm · Tri-Brain Wave-2 Differential Fast-Hit] {list(_w2_diff.families_agreed)} matched 100% across "
+                        f"{_w2_diff.probes_matched} stress probe(s) ({_w2_diff.total_non_error_cases} non-error cases) -> instant close!\n"
+                    )
+                    return _cw2
 
             # Parallel Cross-Family Fast-Hit right after Direct Deep Wave (DISCRETE_EXACT only!)
             if (not _is_quant_sim) and self.parallel_specialist and specialist_cands and candidates and suites:
@@ -5941,8 +6312,31 @@ class Swarm:
                     f"[ApexSwarm · LongCtx Audit] Detected ~{_lc_prof.est_tokens:,} tok ({_lc_prof.segment_count} segments); running KV-safe evidence-grounded audit swarm...\n"
                 )
                 return await self._run_longctx_structured(_lc_prof)
-        await self._progress(f"[ApexSwarm · Wave 1] Generating orthogonal plans ({self.lanes} lanes, kind={self.p.kind})...\n")
-        plans = await self.plans()
+        _fast_is_strong = bool(
+            self.fast_endpoint
+            and self.fast_model
+            and not re.search(r"(?<![a-z0-9])(?:0\.5b|1\.5b|3b|4b|7b|8b|9b)(?![a-z0-9])", (self.fast_model or "").lower())
+        )
+        _skip_upfront_plans = (
+            (self.p.kind == "json" and _fast_is_strong and len(self.p.prompt) < 40000)
+            or (
+                self.p.kind in ("python", "js")
+                and _fast_is_strong
+                and (not self.parallel_specialist)
+                and (not self.exclusive_swap)
+                and self.skip_stage_a
+                and bool(self.specialist_endpoint and self.specialist_model)
+            )
+        )
+        if _skip_upfront_plans:
+            plans = [
+                "Direct exact implementation from first principles with strict boundary handling.",
+                "Independent verification approach checking invariants, ordering, and edge cases.",
+                "Clean self-contained algorithm with assertions on corner cases.",
+            ]
+        else:
+            await self._progress(f"[ApexSwarm · Wave 1] Generating orthogonal plans ({self.lanes} lanes, kind={self.p.kind})...\n")
+            plans = await self.plans()
         if self.p.kind == "json":
             return await self.structured(plans)
         if self.p.kind == "patch":
@@ -6008,6 +6402,16 @@ class Swarm:
             # On blind unknown-physics numerical controllers, V4 Quantitative Arena already verified & selected the
             # best orthogonal policy; skip Wave-3 prose rewrite so adaptive numerical constants are never degraded!
             # (Spec-complete DISTRIBUTED_PROTOCOL tasks still run Wave-3 formal contract review!)
+            reviewed_out = draft
+        elif (
+            any(m.get("stage") in ("tribrain_wave1_fast_hit", "tribrain_wave2_fast_hit") for m in self.matrix)
+            or (
+                self.p.kind == "json"
+                and any(r.get("stage") in ("fast_pair_hit", "fast_pair_cross_family_hit") for r in self.trace)
+            )
+        ):
+            # Already verified by >=2 orthogonal model families or >=2 distinct-AST sandbox executions -> skip redundant Wave-3 Inkling review!
+            self.trace.append(dict(stage="tribrain_skip_redundant_review", kind=self.p.kind))
             reviewed_out = draft
         else:
             await self._progress("[ApexSwarm · Wave 3] Running execution-grounded contract review...\n")

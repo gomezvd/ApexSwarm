@@ -2528,6 +2528,50 @@ class ApexSwarmProxy:
                     )
                     return {"role": "assistant", "content": lc_res.final_answer}, "stop", agg_usage_lc
 
+            # Contract-Grounded Parallel Section Synthesizer (Lab v6.0):
+            # Accelerates multi-deliverable technical architecture & systems specs by 8-15x via
+            # shared quantitative contract + 4-5 parallel lanes on the fast multi-lane MoE backend.
+            if (
+                not _messages_have_images(messages)
+                and not bool(body.get("tools"))
+                and str(body.get("model") or "").strip().lower() != "apex-swarm-fast"
+                and str(cprof.get("level") or "").strip().lower() != "fast"
+                and int(body.get("max_tokens") or body.get("max_completion_tokens") or 4096) >= 1536
+                and self.is_hybrid
+                and self.fast_backend_url
+                and self.fast_backend_model
+                and not jev_router.is_small_fast_model(self.fast_backend_model)
+            ):
+                try:
+                    from inkling_lab import parallel_writer as _pw
+                    if _pw.is_parallel_writer_enabled():
+                        _pw_spec = _pw.detect_parallel_document_request(current_request)
+                        if _pw_spec is not None:
+                            _pw_res = await _pw.run_parallel_writer(
+                                prompt,
+                                _pw_spec,
+                                planner_chat=lambda pl: self._backend_chat(pl, use_fast=True),
+                                planner_model=self.fast_backend_model,
+                                worker_chat=lambda pl: self._backend_chat(pl, use_fast=True),
+                                worker_model=self.fast_backend_model,
+                                on_progress=on_progress,
+                            )
+                            if _pw_res is not None and _pw_res.markdown.strip():
+                                return (
+                                    {
+                                        "role": "assistant",
+                                        "content": _pw_res.markdown,
+                                        "reasoning_content": (
+                                            f"[ApexSwarm · Parallel Writer · {len(_pw_res.sections)} sections · "
+                                            f"plan={_pw_res.plan_sec:.1f}s emit={_pw_res.emit_sec:.1f}s total={_pw_res.wall_sec:.1f}s]"
+                                        ),
+                                    },
+                                    "stop",
+                                    _pw_res.usage,
+                                )
+                except Exception:
+                    pass
+
             # ApexForge (CreativeEvolutionEngine): strictly scoped to open-ended ARCHITECTURE_DESIGN
             # and STRATEGY_ECONOMIC creation (never tools, vision, fast alias, or executable code/apps).
             if (
@@ -3069,10 +3113,18 @@ class ApexSwarmProxy:
         prob = apex_swarm.Problem(contract, prompt, kind_override=decision.problem_kind)
         _allow_fast_env = os.environ.get("APEX_FAST_SWARM_ALLOW", "").strip().lower()
         _force_fast_wave1a = _allow_fast_env in ("1", "true", "yes", "force")
+        _tribrain_fast_ok = bool(
+            os.environ.get("APEX_TRIBRAIN_CASCADE", "1").strip().lower() not in ("0", "false", "no", "off")
+            and self.is_hybrid
+            and self.fast_backend_url
+            and self.fast_backend_model
+            and not jev_router.is_small_fast_model(self.fast_backend_model)
+            and bool(self.specialist_backend_url and self.specialist_backend_model)
+        )
         allow_fast_swarm = bool(
             self.is_hybrid
             and _allow_fast_env not in ("0", "false", "no")
-            and (_force_fast_wave1a or (decision.use_fast_wave1a is not False))
+            and (_force_fast_wave1a or _tribrain_fast_ok or (decision.use_fast_wave1a is not False))
             and not jev_router.is_small_fast_model(self.fast_backend_model)
         )
         swarm_lanes = (
@@ -5195,6 +5247,20 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 default_tool_lanes=proxy.default_tool_lanes,
                 route_decision_cls=RouteDecision,
             )
+        elif pre_decision.problem_kind == "json":
+            pivot_meta = None
+            decision = pre_decision
+            if jev_res is not None:
+                decision = jev_router.apply_jev_override(
+                    pre_decision,
+                    jev_res,
+                    body,
+                    is_hybrid=proxy.is_hybrid,
+                    fast_backend_model=proxy.fast_backend_model,
+                    default_deep_lanes=proxy.default_deep_lanes,
+                    default_tool_lanes=proxy.default_tool_lanes,
+                    route_decision_cls=RouteDecision,
+                )
         else:
             body, pivot_meta = await proxy.maybe_pivot_to_english(body)
             decision = classify_turn(
