@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-11T11:30:16Z",
+  "updated_at": "2026-12-12T04:53:00+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -9600,6 +9600,176 @@
         "apexswarm_version": "v5.7.5",
         "git_commit": "0cb4401+",
         "engine": "google/siglip-base-patch16-384 fp16 Metal MPS (~400 MB, 19.7 ms/img) + Visual Backtracking + Monotonic Visual Lock"
+      }
+    },
+    {
+      "record_id": "v3_m5max-128gb-tb_full_all-6-pillars_apexswarm-v6-1-lab-tri-brain-turbo-iq-m5-max-128gb",
+      "date": "2026-12-12",
+      "timestamp": "2026-12-12T04:38:31",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v6.1",
+        "git_commit": "bfdf360",
+        "engine": "generic"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v6.1-Lab Tri-Brain Turbo-IQ (M5 Max 128GB)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "v3.1-extreme",
+        "profile": "full",
+        "scope": "all-6-pillars",
+        "tasks_count": 24,
+        "thinking_mode": "hybrid"
+      },
+      "metrics": {
+        "score": 98.0,
+        "max_score": 100.0,
+        "earned_pts": 98.0,
+        "raw_max_pts": 100.0,
+        "tier": "S-Tier (Frontier)",
+        "speed_tier": "🟡 Medio (30-69)",
+        "decode_tok_s": 64.07,
+        "wall_tok_s": 80.94,
+        "ttft_ms": 11.2,
+        "wall_sec": 2819.43,
+        "efficiency_index": 63.47,
+        "pillars": {
+          "A_logic": 100.0,
+          "B_algo": 95.8,
+          "C_debug": 100.0,
+          "D_swe": 100.0,
+          "E_math": 91.7,
+          "F_agentic": 100.0
+        }
+      }
+    },
+    {
+      "record_id": "realwork_m5max-128gb-tb_apexswarm-v6-0-lab-r3-tri-brain-turbo-iq-m5-max-128gb",
+      "date": "2026-12-12",
+      "timestamp": "2026-12-12 02:09:12",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v6.1-lab-r3",
+        "git_commit": "bfdf360",
+        "engine": "ApexSwarm Hybrid/Council"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v6.0-Lab r3 Tri-Brain Turbo-IQ (M5 Max 128GB)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "real-work-v1",
+        "profile": "full",
+        "scope": "4-daily-workflows",
+        "tasks_count": 4,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 100.0,
+        "max_score": 100.0,
+        "wall_sec": 232.95,
+        "subtasks": {
+          "R4_fast_dev_turn": {
+            "pts": 15.0,
+            "max": 15.0,
+            "sec": 1.88,
+            "notes": "dt=1.88s"
+          },
+          "R2_tool_bugfix": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 116.61,
+            "notes": "schema+match_ok, unit=3/3"
+          },
+          "R3_arch_synthesis_es": {
+            "pts": 25.0,
+            "max": 25.0,
+            "sec": 11.7,
+            "notes": "checks=5/5, ttr=1.20, chars=10252"
+          },
+          "R1_webapp_orbital_sim": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 102.55,
+            "notes": "complete_html, smoke_ok(bonus=1.0), controls=4"
+          }
+        }
+      }
+    },
+    {
+      "record_id": "realwork_m5max-128gb-tb_apexswarm-v6-1-lab-tri-brain-turbo-iq-m5-max-128gb",
+      "date": "2026-12-12",
+      "timestamp": "2026-12-12 04:45:45",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v6.1-lab",
+        "git_commit": "bfdf360",
+        "engine": "ApexSwarm Hybrid/Council"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v6.1-Lab Tri-Brain Turbo-IQ (M5 Max 128GB)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "real-work-v1",
+        "profile": "full",
+        "scope": "4-daily-workflows",
+        "tasks_count": 4,
+        "thinking_mode": "auto"
+      },
+      "metrics": {
+        "score": 88.0,
+        "max_score": 100.0,
+        "wall_sec": 280.3,
+        "subtasks": {
+          "R4_fast_dev_turn": {
+            "pts": 15.0,
+            "max": 15.0,
+            "sec": 1.68,
+            "notes": "dt=1.68s"
+          },
+          "R2_tool_bugfix": {
+            "pts": 30.0,
+            "max": 30.0,
+            "sec": 115.6,
+            "notes": "schema+match_ok, unit=3/3"
+          },
+          "R3_arch_synthesis_es": {
+            "pts": 25.0,
+            "max": 25.0,
+            "sec": 12.99,
+            "notes": "checks=5/5, ttr=1.13, chars=10576"
+          },
+          "R1_webapp_orbital_sim": {
+            "pts": 18.0,
+            "max": 30.0,
+            "sec": 149.84,
+            "notes": "complete_html, web_errs=[\"inline <script> JS runtime error: TypeError: Cannot read properties of null (reading 'getBoundingClientRect')\"], controls=7"
+          }
+        }
       }
     }
   ],
