@@ -124,7 +124,7 @@ def test_parallel_writer_detection_and_numeric_reconciliation():
     assert spec is not None
     assert spec.language == "es"
     assert spec.requires_table is True
-    assert spec.target_sections == 4
+    assert 6 <= spec.target_sections <= 8
 
     # Must NOT trigger on short Q&A, code-only, JSON-only, or creative prose
     assert parallel_writer.detect_parallel_document_request("Explain git reset --soft HEAD~1") is None
@@ -350,3 +350,191 @@ def test_differential_behavioral_consensus_prunes_buggy_suites():
     )
     assert res_syn.can_close is False
     assert res_syn.reason == "agreed_syntax_error_blocked"
+
+
+def test_v62_readonly_explore_detector_and_write_syntax_guard():
+    from inkling_lab import tool_swarm
+    assert tool_swarm._is_readonly_explore_tool_calls([
+        {"function": {"name": "read_file", "arguments": '{"path": "a.py"}'}},
+        {"function": {"name": "run_command", "arguments": '{"command": "pytest -q"}'}},
+    ]) is True
+    assert tool_swarm._is_readonly_explore_tool_calls([
+        {"function": {"name": "run_command", "arguments": '{"command": "rm -rf dist && git commit -m x"}'}},
+    ]) is False
+    assert tool_swarm._is_readonly_explore_tool_calls([
+        {"function": {"name": "edit_file", "arguments": '{"path": "a.py", "old_text": "x", "new_text": "y"}'}},
+    ]) is False
+    assert tool_swarm._check_written_file_syntax([
+        {"function": {"name": "write_file", "arguments": '{"path": "ok.py", "content": "x = 1"}'}}
+    ]) is True
+    assert tool_swarm._check_written_file_syntax([
+        {"function": {"name": "write_file", "arguments": '{"path": "bad.py", "content": "def broken(:"}'}}
+    ]) is False
+    assert tool_swarm._check_written_file_syntax([
+        {"function": {"name": "write_file", "arguments": '{"path": "bad.json", "content": "{bad"}'}}
+    ]) is False
+
+
+def test_v62_web_artifact_parent_element_rect_and_ancestor_walk():
+    from inkling_lab.routing import validate_web_artifact
+    html = '''<!doctype html><html><body><canvas id="c"></canvas><script>
+      const c = document.getElementById("c");
+      const r = c.parentElement.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) throw new Error("bad rect");
+      let cur = c, steps = 0;
+      while (cur && steps < 10) { cur = cur.parentElement; steps++; }
+      if (steps >= 10) throw new Error("infinite parentElement loop");
+    </script></body></html>'''
+    ok, errs, _ = validate_web_artifact(html, "orbital.html")
+    assert ok is True, f"unexpected errs: {errs}"
+
+
+def test_v64_compute_tables_detector_and_roundtrip_validators():
+    from inkling_lab import compute_tables as ct
+
+    # Positive detections across CSV, Markdown table, SQL INSERT, JSONL
+    s_csv = ct.detect_computable_table_request(
+        "Generate a 60-row CSV inventory ledger with columns day,opening,inflow,outflow,closing. Return ONLY raw CSV."
+    )
+    assert s_csv is not None and s_csv.fmt == "csv" and s_csv.expected_rows == 60
+
+    s_md = ct.detect_computable_table_request(
+        "Produce a 36-month loan amortization schedule as a Markdown table with Month, Payment, Principal, Interest, Balance. Return ONLY the exact table."
+    )
+    assert s_md is not None and s_md.fmt == "markdown_table" and s_md.expected_rows == 36
+
+    s_sql = ct.detect_computable_table_request(
+        "Generate 40 deterministic SQL INSERT statements into orders(id,qty,unit_cents,total_cents). Return ONLY SQL."
+    )
+    assert s_sql is not None and s_sql.fmt == "sql_insert" and s_sql.expected_rows == 40
+
+    s_jl = ct.detect_computable_table_request(
+        "Emit 50 lines of valid JSONL telemetry records with seq,temp_c,rolling_avg. Output ONLY JSONL."
+    )
+    assert s_jl is not None and s_jl.fmt == "jsonl" and s_jl.expected_rows == 50
+
+    # Strict negative exclusions (code, architecture essay, short table, JSON array)
+    assert ct.detect_computable_table_request("Write a Python script to generate a 60-row CSV file.") is None
+    assert ct.detect_computable_table_request("Generate a 5-row CSV of colors.") is None
+    assert ct.detect_computable_table_request("Return ONLY a valid JSON array of 60 items.") is None
+
+    # Round-trip parsers + caller-supplied independent TableCheck invariants (sequences, relations, totals!)
+    csv_ok = "id,a,b,sum\n" + "\n".join(f"{i},{i*2},{i*3},{i*5}" for i in range(1, 21))
+    tc = {
+        "rows": 20,
+        "fields": ["id", "a", "b", "sum"],
+        "sequences": {"id": {"start": 1, "step": 1}},
+        "relations": {"sum": ["a", "+", "b"]},
+        "totals": {"sum": sum(i * 5 for i in range(1, 21))},
+    }
+    ok, n, rsn = ct.validate_and_parse_table(csv_ok, "csv", expected_rows=20, table_check=tc)
+    assert ok is True and n == 20 and rsn == "ok"
+
+    # Permutation bug must be caught by sequence invariant even when totals match!
+    csv_perm = "id,a,b,sum\n" + "\n".join(f"{i},{i*2},{i*3},{i*5}" for i in reversed(range(1, 21)))
+    ok_p, _, rsn_p = ct.validate_and_parse_table(csv_perm, "csv", expected_rows=20, table_check=tc)
+    assert ok_p is False and "seq" in rsn_p
+
+    # Non-executing SQL INSERT round-trip parser
+    sql_ok = "\n".join(f"INSERT INTO items (id, name, total) VALUES ({i}, 'item_{i}', {i*10});" for i in range(1, 21))
+    ok_s, n_s, _ = ct.validate_and_parse_table(sql_ok, "sql_insert", expected_rows=20)
+    assert ok_s is True and n_s == 20
+    ok_sbad, _, _ = ct.validate_and_parse_table("DROP TABLE items;\n" + sql_ok, "sql_insert", expected_rows=20)
+    assert ok_sbad is False
+
+
+def test_v64_tribrain_audit_incomplete_vector_and_winning_cluster_coverage():
+    import asyncio
+    from types import SimpleNamespace
+    from inkling_lab import tribrain_cascade as tbc
+
+    async def _run():
+        # Candidate 0 & 1 agree on a tiny 2-line probe while candidate 2 (different output!) produces 8 non-error lines
+        def fake_exec(code, node=None, timeout=5):
+            if "CAND_A" in code:
+                return SimpleNamespace(returncode=0, stdout="CASE 0: 1\nCASE 1: 2\nCASE 2: ERR:ValueError\nAPEX_TRIBRAIN_DIFF_OK\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="".join(f"CASE {k}: {k}\n" for k in range(8)) + "APEX_TRIBRAIN_DIFF_OK\n", stderr="")
+
+        res = await tbc.evaluate_differential_behavioral_consensus(
+            candidates=["# CAND_A", "# CAND_A", "# CAND_C"],
+            vectors=[(True, True), (True, True), (True, True)],
+            trunc_flags=[False, False, False],
+            cand_families=["qwen4", "qwen", "inkling"],
+            cand_ms=[5.0, 6.0, 7.0],
+            n_suites=1,
+            n_stdio=0,
+            probes=["print('probe')"],
+            is_js=False,
+            node_bin=None,
+            sandbox_exec=fake_exec,
+            gate=asyncio.Semaphore(4),
+            normalize_fn=lambda s: s.strip(),
+            speed_tier_fn=lambda ms: 1,
+            min_non_error_cases=5,
+        )
+        assert res.can_close is False and res.reason == "winning_cluster_low_probe_coverage"
+
+        # Incomplete vector (len=1 when n_suites=2) must be rejected!
+        res2 = await tbc.evaluate_differential_behavioral_consensus(
+            candidates=["# CAND_C", "# CAND_C"],
+            vectors=[(True,), (True,)],
+            trunc_flags=[False, False],
+            cand_families=["qwen4", "qwen"],
+            cand_ms=[5.0, 6.0],
+            n_suites=2,
+            n_stdio=0,
+            probes=["print('probe')"],
+            is_js=False,
+            node_bin=None,
+            sandbox_exec=fake_exec,
+            gate=asyncio.Semaphore(4),
+            normalize_fn=lambda s: s.strip(),
+            speed_tier_fn=lambda ms: 1,
+            min_non_error_cases=5,
+        )
+        assert res2.can_close is False and res2.reason == "fewer_than_two_eligible_families"
+
+    asyncio.run(_run())
+
+
+def test_v64_parallel_writer_post_repair_rechecks_finish_and_table():
+    import asyncio
+    from inkling_lab import parallel_writer as pw
+
+    async def _run():
+        spec = pw.ParallelDocSpec(language="en", item_count=4, requires_table=True, target_sections=2)
+        plan_json = '{"title":"T","shared_facts":{"ram_mb":512},"sections":[{"id":"s1","heading":"## 1. A","must_cover":"x","requires_table":false,"target_words":100},{"id":"s2","heading":"## 2. B","must_cover":"y","requires_table":true,"target_words":100}]}'
+        async def planner(_):
+            return {"choices": [{"message": {"content": plan_json}, "finish_reason": "stop"}], "usage": {}}
+        calls = {"n": 0}
+        async def worker(pl):
+            calls["n"] += 1
+            txt = pl["messages"][-1]["content"]
+            if "Rewrite section" in txt:
+                # Simulate repair STILL truncated (finish_reason=length) -> must abort cleanly to None!
+                return {"choices": [{"message": {"content": "## 2. B\n| A | B |\n|---|---|\n| 1 | 2 | " + "x"*200}, "finish_reason": "length"}], "usage": {}}
+            if "s2" in txt:
+                return {"choices": [{"message": {"content": "## 2. B\nNo table here " + "word "*40}, "finish_reason": "stop"}], "usage": {}}
+            return {"choices": [{"message": {"content": "## 1. A\n" + "valid prose "*30}, "finish_reason": "stop"}], "usage": {}}
+
+        res = await pw.run_parallel_writer("Design a system", spec, planner_chat=planner, planner_model="m", worker_chat=worker, worker_model="m")
+        assert res is None
+
+    asyncio.run(_run())
+
+
+def test_v64_jsonl_not_misclassified_as_single_json_object():
+    body = {
+        "model": "apex-swarm-auto",
+        "messages": [
+            {
+                "role": "user",
+                "content": (
+                    "Generate 80 JSONL sensor telemetry lines for seq=1..80. On each line emit a compact JSON object "
+                    "with keys seq, temp_dc, window_sum_3, alert. Return ONLY valid JSONL."
+                ),
+            }
+        ],
+    }
+    dec = routing.classify_turn(body)
+    assert dec.problem_kind != "json"

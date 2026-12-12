@@ -278,17 +278,18 @@ const makeStyle = () => {
     set(_t, k, v) { props[k] = String(v ?? ""); return true; }
   });
 };
-const makeEl = () => {
+const makeEl = (withParent = true) => {
   const cls = new Set();
   const kids = [];
   let _html = "";
+  const _par = withParent ? makeEl(false) : null;
   const el = {
     width: 800, height: 600, clientWidth: 800, clientHeight: 600, offsetWidth: 800, offsetHeight: 600,
     value: "600", textContent: "",
     get innerHTML() { return _html; },
     set innerHTML(v) { _html = String(v ?? ""); if (!_html) kids.length = 0; },
     children: kids, childNodes: kids, rows: kids, cells: kids, tBodies: kids, options: kids,
-    firstElementChild: null, lastElementChild: null, parentElement: null, parentNode: null,
+    firstElementChild: null, lastElementChild: null, parentElement: _par, parentNode: _par,
     style: makeStyle(),
     classList: {
       add: (...cs) => cs.forEach((c) => cls.add(c)),
@@ -1043,7 +1044,7 @@ def classify_turn(
         combined_contract,
         re.I,
     ) and not re.search(
-        r"(?:return|output|emit)\s+only\s+(?:valid\s+|self-contained\s+)?(?:python|javascript|js)\b",
+        r"(?:(?:return|output|emit)\s+only\s+(?:valid\s+|self-contained\s+)?(?:python|javascript|js)\b|\b(?:jsonl|ndjson|json\s+lines)\b)",
         combined_contract,
         re.I,
     ):
@@ -1067,7 +1068,7 @@ def classify_turn(
         combined_contract,
         re.I,
     ) and not re.search(
-        r"\b(?:python|javascript|typescript|html|svg|unified\s+diff|git\s+patch|markdown\s+table|tabla\s+markdown)\b",
+        r"\b(?:python|javascript|typescript|html|svg|unified\s+diff|git\s+patch|markdown\s+table|tabla\s+markdown|jsonl|ndjson|json\s+lines|csv|sql\s+insert)\b",
         last_user,
         re.I,
     ):
@@ -1129,7 +1130,25 @@ def classify_turn(
                 has_err = bool(re.match(r"^\s*(?:error\b|enoent\b|permission denied|no such file)", tool_out, re.I))
             else:
                 has_err = bool(_ERROR_RE.search(tool_out))
+            _has_shell_tool = any(
+                any(
+                    h in str(((t.get("function") if isinstance(t, dict) and isinstance(t.get("function"), dict) else t) or {}).get("name", "")).lower()
+                    for h in ("run_command", "bash", "shell", "exec", "terminal", "run_tests")
+                )
+                for t in tools
+                if isinstance(t, dict)
+            )
+            _shell_fast_err_on = (
+                os.environ.get("APEX_SHELL_FAST_FIRST_ERR", "1").strip().lower() not in ("0", "false", "no", "off")
+            )
             if has_err:
+                # In a live shell harness, a single first test/build failure (err_streak <= 1) is normal bug
+                # reproduction (running pytest/make to see the error). Use crisp 1-lane primary Inkling (~2-4s)
+                # and reserve multi-lane tool_swarm strictly for repeated failures (err_streak >= 2 death spiral)
+                # or edit_file/write_file schema/match failures!
+                _is_shell_cmd_tool = any(h in tool_name for h in ("run_command", "bash", "shell", "exec", "terminal", "run_tests"))
+                if _shell_fast_err_on and _has_shell_tool and _is_shell_cmd_tool and err_streak <= 1:
+                    return RouteDecision("fast", 1, f"shell_first_error_fast:{tool_name}", p_kind)
                 return RouteDecision("tool_swarm", default_tool_lanes, f"tool_error_recovery:{tool_name}", p_kind)
             _has_edit_tools = any(
                 any(
@@ -1141,6 +1160,7 @@ def classify_turn(
             )
             if (
                 _has_edit_tools
+                and (not (_shell_fast_err_on and _has_shell_tool))
                 and any(rt == tool_name or tool_name.startswith(f"{rt}_") or tool_name.endswith(f"_{rt}") for rt in _read_only_tools)
                 and len(tool_out) >= 120
                 and re.search(

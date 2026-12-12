@@ -81,6 +81,7 @@ _RESTRICTED_SYS_MODULES = frozenset({
     "time", "os", "sys", "subprocess", "socket", "threading", "multiprocessing",
     "pathlib", "shutil", "signal", "resource", "ctypes", "inspect", "platform",
     "tempfile", "glob", "urllib", "http", "asyncio", "concurrent",
+    "hashlib", "hmac", "secrets", "pickle",
 })
 
 
@@ -415,17 +416,25 @@ def sanitize_python_candidate(code: str, prompt: str = "") -> tuple[str, list[st
             notes.append("desugared_dataclass_isolated_exec")
 
     # 4. Flag any remaining restricted imports still actively used in pure algorithmic modules
+    #    (respects modules explicitly requested in the user prompt, e.g. hashlib/hmac for crypto tasks!)
+    _p_low = (prompt or "").lower()
+    _prompt_allowed = {
+        m for m in _RESTRICTED_SYS_MODULES
+        if re.search(rf"\b{re.escape(m)}\b", _p_low)
+    }
+    if any(k in _p_low for k in ("sha256", "sha-256", "md5", "hmac", "crypto", "vault")):
+        _prompt_allowed.update({"hashlib", "hmac"})
     try:
         t_fin = ast.parse(cur)
         for n in t_fin.body:
             if isinstance(n, ast.Import):
                 for a in n.names:
                     rm = a.name.split(".")[0]
-                    if rm in _RESTRICTED_SYS_MODULES:
+                    if rm in _RESTRICTED_SYS_MODULES and rm not in _prompt_allowed:
                         notes.append(f"active_restricted_import:{rm}")
             elif isinstance(n, ast.ImportFrom):
                 rm = (n.module or "").split(".")[0]
-                if rm in _RESTRICTED_SYS_MODULES or rm == "__future__":
+                if (rm in _RESTRICTED_SYS_MODULES and rm not in _prompt_allowed) or rm == "__future__":
                     notes.append(f"active_restricted_import:{rm}")
     except SyntaxError:
         pass

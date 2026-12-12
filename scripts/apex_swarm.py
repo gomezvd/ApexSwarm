@@ -929,7 +929,7 @@ class Swarm:
         self.ast_hygiene_enabled = _env_flag("APEX_AST_HYGIENE", True)
         self.dmtd_enabled = _env_flag("APEX_DMTD_GUARD", True)
         try:
-            self.wall_deadline_sec = float(os.environ.get("APEX_SWARM_WALL_DEADLINE_SEC", "540") or 0)
+            self.wall_deadline_sec = float(os.environ.get("APEX_SWARM_WALL_DEADLINE_SEC", "410") or 0)
         except ValueError:
             self.wall_deadline_sec = 540.0
         self.dmtd = DMTDStagnationGuard(
@@ -1468,7 +1468,7 @@ class Swarm:
             and self.fast_endpoint
             and self.fast_model
             and (
-                stage in {"fast_solver", "fast_program", "fast_tir_repair"}
+                stage in {"fast_solver", "fast_program", "fast_tir_repair", "fast_quant_sim", "fast_blind_test", "fast_runtime_repair"}
                 or (stage in {"program", "direct_candidate"} and budget <= 448 and not direct)
                 or (_strong_local_fast and stage in {"blind_test", "diff_probe", "discriminator"})
             )
@@ -2893,7 +2893,7 @@ class Swarm:
         cand_unsafe_imp: dict[str, bool] = {}
 
         def _sanitize_cand(c_str: str) -> str:
-            if not c_str or js or not self.v4_enabled:
+            if not c_str or js:
                 return c_str
             cleaned, s_notes = apex_v4_arena.sanitize_python_candidate(c_str, self.p.prompt)
             cand_unsafe_imp[cleaned] = apex_v4_arena.has_unsafe_sandbox_imports(s_notes)
@@ -3103,14 +3103,34 @@ class Swarm:
                 if self.v4_enabled and not js
                 else "Implement the complete requested solution cleanly and thoroughly. Output ONLY the final executable code."
             )
+            _fast_is_strong_ddw = bool(
+                self.fast_endpoint
+                and self.fast_model
+                and not bool(re.search(r"(?<![a-z0-9])(?:0\.5b|1\.5b|3b|4b|7b|8b|9b)(?![a-z0-9])", (self.fast_model or "").lower()))
+            )
             _ddw_local_fast_triad = bool(
                 (not self.parallel_specialist)
                 and (not _is_quant_sim)
                 and (not self.exclusive_swap)
-                and self.fast_endpoint
-                and self.fast_model
-                and not bool(re.search(r"(?<![a-z0-9])(?:0\.5b|1\.5b|3b|4b|7b|8b|9b)(?![a-z0-9])", (self.fast_model or "").lower()))
+                and _fast_is_strong_ddw
             )
+            _ddw_local_quant_triad = bool(
+                os.environ.get("APEX_LOCAL_QUANT_TRIBRAIN", "1").strip().lower() not in ("0", "false", "no", "off")
+                and _is_quant_sim
+                and (not js)
+                and (not self.parallel_specialist)
+                and (not self.exclusive_swap)
+                and _fast_is_strong_ddw
+                and bool(self.specialist_endpoint and self.specialist_model)
+            )
+            if _ddw_local_quant_triad:
+                # Reduce concurrent Inkling lanes from 7 -> 4 (2 deep solvers + 1 harness + 1 test) so local M5 Max
+                # never gets killed by _ddw_total_cap_s while gaining 3-family orthogonal diversity (Qwen4 + Qwen3.8 + Inkling)!
+                deep_n = 2
+                nt_direct = 1
+                deep_buds = [2048, 1280]
+            _local_quant_pre_harnesses: list[str] = []
+            _local_quant_origin: dict[str, str] = {}
             _fast_ddw_raw = ""
             _tribrain_spec_tests_raw: list[str] = []
             _tribrain_prim_tests_raw: list[str] = []
@@ -3390,6 +3410,154 @@ class Swarm:
                         effort=_dw_eff,
                     )
                     d_sol_tasks = [asyncio.create_task(clean_direct_coro)]
+            elif _ddw_local_quant_triad:
+                # Local Tri-Brain Quant-Sim Arena (v6.3): 0-UMA-contention sequential 3-family synthesis!
+                # Wave 1A: 2x diverse Qwen4-35B solvers + 1x Qwen4 CVaR harness + 1x Qwen4 API smoke test (~14-20s)
+                await self._progress(
+                    f"[ApexSwarm · Local Tri-Brain Quant Wave 1A] 2x {self.fast_model} solvers + CVaR harness + smoke test (0 UMA contention)...\n"
+                )
+                _lq_q4_p0 = (
+                    _clean_instruction
+                    + " Focus on online parameter/regime identification, anti-lock-in safety, exact spec adherence, and zero hardcoded magic scale thresholds."
+                )
+                _lq_q4_p1 = (
+                    "Design an orthogonal, mathematically principled, adaptive solution from scratch for <problem> "
+                    "(pure deterministic Python stdlib only; no `time`, `os`, `sys`, or `__future__`; explicit `__init__`, no `@dataclass`). "
+                    "Optimize worst-case tail/CVaR performance under unknown shifted hidden dynamics and adversarial regimes. Output ONLY executable code."
+                )
+                _lq_q4_res = await asyncio.gather(
+                    self.ask("fast_solver", _lq_q4_p0, 8192, 0, effort="none", extra_req={"temperature": 0.15}),
+                    self.ask("fast_solver", _lq_q4_p1, 8192, 0, effort="none", extra_req={"temperature": 0.40}),
+                    self.ask("fast_quant_sim", apex_v4_arena.QUANT_HARNESS_PROMPT, 4096, 0, effort="none", extra_req={"temperature": 0.15}),
+                    self.ask(
+                        "fast_blind_test",
+                        "Write a concise executable Python API smoke test (15-25 lines, top-level assert statements, NO imports of solution file, NO hand-guessed numerical constants) "
+                        "appended after the candidate to verify exact class/function names, call signatures, JSON-decoded list inputs, return types/keys, and non-NaN execution on a small synthetic input. Output code only.",
+                        2048, 0, effort="none", extra_req={"temperature": 0.1},
+                    ),
+                    return_exceptions=True,
+                )
+                _lq_q4_raws = [r if isinstance(r, str) else "" for r in _lq_q4_res]
+                for _qi_idx, _qraw in enumerate(_lq_q4_raws[:2]):
+                    _qc = extract_code_block(_qraw, kind)
+                    if _qc:
+                        _qc = _sanitize_cand(_qc)
+                    if _qc and _qc not in candidates:
+                        candidates.append(_qc)
+                        cand_trunc[_qc] = False
+                        cand_budget[_qc] = 1024
+                        cand_family[_qc] = fast_family
+                        _local_quant_origin[_qc] = f"{self.fast_model}#q4_{_qi_idx}"
+                _qh_q4 = extract_code_block(_lq_q4_raws[2], "python")
+                if _qh_q4 and is_valid_python_syntax(_qh_q4) and "APEX_QUANT_SCORES" in _qh_q4:
+                    _qh_q4c, _ = apex_v4_arena.sanitize_python_candidate(_qh_q4, "")
+                    _local_quant_pre_harnesses.append(_qh_q4c)
+                if _lq_q4_raws[3]:
+                    suites = _expand_suites([_lq_q4_raws[3]], existing=suites, family=fast_family)
+
+                # Wave 1B: 1x clean-room Qwen3.8-27B coding specialist + 1x Qwen3.8 CVaR harness (0 UMA contention, ~18-26s)
+                await self._progress(
+                    f"[ApexSwarm · Local Tri-Brain Quant Wave 1B] Clean-room {self.specialist_model} solver + orthogonal CVaR harness...\n"
+                )
+                _lq_s_raw = ""
+                _lq_sh_raw = ""
+                try:
+                    _lq_s_raw = await asyncio.wait_for(
+                        self.ask(
+                            "specialist_solver",
+                            _clean_instruction,
+                            10240, 0, effort="none", use_specialist=True, extra_req={"temperature": 0.15},
+                        ),
+                        timeout=75.0,
+                    )
+                except Exception:
+                    _lq_s_raw = ""
+                try:
+                    _lq_sh_raw = await asyncio.wait_for(
+                        self.ask(
+                            "specialist_quant_sim",
+                            apex_v4_arena.QUANT_HARNESS_PROMPT,
+                            4096, 0, effort="none", use_specialist=True, extra_req={"temperature": 0.15},
+                        ),
+                        timeout=45.0,
+                    )
+                except Exception:
+                    _lq_sh_raw = ""
+                _sc_lq = extract_code_block(_lq_s_raw, kind)
+                if _sc_lq:
+                    _sc_lq = _sanitize_cand(_sc_lq)
+                if _sc_lq:
+                    specialist_cands.add(_sc_lq)
+                    _local_quant_origin.setdefault(_sc_lq, f"{self.specialist_model}#spec0")
+                    if _sc_lq not in candidates:
+                        candidates.append(_sc_lq)
+                        cand_trunc[_sc_lq] = False
+                        cand_budget[_sc_lq] = 1536
+                        cand_family[_sc_lq] = spec_family
+                _qh_sp = extract_code_block(_lq_sh_raw, "python")
+                if _qh_sp and is_valid_python_syntax(_qh_sp) and "APEX_QUANT_SCORES" in _qh_sp:
+                    _qh_spc, _ = apex_v4_arena.sanitize_python_candidate(_qh_sp, "")
+                    _local_quant_pre_harnesses.append(_qh_spc)
+
+                # Fast 1-turn runtime smoke repair for any Wave 1A/1B candidate that throws a trivial API/KeyError crash
+                if suites and candidates:
+                    _sm_suite = suites[0]
+                    _sm_valid = await suite_is_valid(_sm_suite)
+                    if _sm_valid:
+                        _rep_add: list[tuple[str, str, str]] = []
+                        for _ci_c in list(candidates):
+                            _ok_sm, _err_sm = await check_detail(_ci_c, _sm_suite)
+                            if (not _ok_sm) and _err_sm and ("AssertionError" not in _err_sm):
+                                _is_sp_c = _ci_c in specialist_cands
+                                _rep_p = (
+                                    f"Your candidate for <problem> raised a runtime exception on a basic API smoke check:\n"
+                                    f"Error: {_err_sm[:380]}\n\n"
+                                    f"Previous code:\n```python\n{_ci_c[:9000]}\n```\n"
+                                    "Fix the exact runtime/key/attribute bug cleanly while preserving the full algorithm. Output ONLY executable Python code."
+                                )
+                                try:
+                                    _rr = await asyncio.wait_for(
+                                        self.ask(
+                                            "specialist_runtime_repair" if _is_sp_c else "fast_runtime_repair",
+                                            _rep_p,
+                                            10240 if _is_sp_c else 8192,
+                                            0,
+                                            effort="none",
+                                            use_specialist=_is_sp_c,
+                                            extra_req={"temperature": 0.1},
+                                        ),
+                                        timeout=45.0,
+                                    )
+                                    _rc = extract_code_block(_rr, kind)
+                                    if _rc:
+                                        _rc = _sanitize_cand(_rc)
+                                        _ok_r, _ = await check_detail(_rc, _sm_suite)
+                                        if _ok_r and _rc not in candidates:
+                                            _rep_add.append((_rc, cand_family.get(_ci_c, fast_family), _local_quant_origin.get(_ci_c, "repaired") + "_fix"))
+                                except Exception:
+                                    pass
+                        for _rc, _rfam, _rorig in _rep_add:
+                            candidates.append(_rc)
+                            cand_trunc[_rc] = False
+                            cand_budget[_rc] = 1280
+                            cand_family[_rc] = _rfam
+                            _local_quant_origin[_rc] = _rorig
+                            if _rfam == spec_family:
+                                specialist_cands.add(_rc)
+
+                # Wave 1C: 1x solo deep Inkling-2-Mini solver at full single-stream bandwidth + 1x Inkling CVaR harness (~50-75s!)
+                await self._progress(
+                    f"[ApexSwarm · Local Tri-Brain Quant Wave 1C] Solo deep {self.model} + CVaR harness ({len(candidates)} prior Qwen4/Qwen3.8 candidates)...\n"
+                )
+                clean_direct_coro = self.ask(
+                    "solver",
+                    _clean_instruction,
+                    16384,
+                    1536,
+                    effort=_dw_eff,
+                )
+                d_sol_tasks = [asyncio.create_task(clean_direct_coro)]
+                d_test_tasks = []
             else:
                 _ddw_arch_val = "general"
                 if not js and _par_ddw_spec:
@@ -3594,7 +3762,7 @@ class Swarm:
             p_dquant = set(d_quant_tasks)
             done_dsol = done_dtest = 0
             _ddw_t0 = time.monotonic()
-            _ddw_total_cap_s = 115.0 if (_is_quant_sim or (locals().get("_cheap_triad") or {}).get("active")) else 100.0
+            _ddw_total_cap_s = 120.0 if _ddw_local_quant_triad else (115.0 if (_is_quant_sim or (locals().get("_cheap_triad") or {}).get("active")) else 100.0)
             while (p_dsol and done_dsol < 1) or (p_dtest and done_dtest < nt_direct):
                 _rem_wall = _ddw_total_cap_s - (time.monotonic() - _ddw_t0)
                 if _rem_wall <= 0.5:
@@ -3636,7 +3804,7 @@ class Swarm:
 
             direct_rows = [r for r in self.trace[t0_direct:] if r.get("stage") == "solver" and r.get("model") == self.model]
             _ingest_solvers([_dval(t) for t in d_sol_tasks], deep_buds, direct_rows, candidates, cand_trunc, cand_budget)
-            _cand_origin_model: dict[str, str] = {c: str(self.model or "primary") for c in candidates}
+            _cand_origin_model: dict[str, str] = {c: _local_quant_origin.get(c, str(self.model or "primary")) for c in candidates}
             if d_spec_tasks:
                 for _sti, _st in enumerate(d_spec_tasks):
                     _s_raw = _dval(_st)
@@ -3667,7 +3835,17 @@ class Swarm:
                     return tuple(bool(ok) for ok, _ in chk)
 
                 _q_vecs = list(await asyncio.gather(*(_q_vec(c) for c in candidates)))
-                _q_harnesses = []
+                if _ddw_local_quant_triad and _q_useful and len(candidates) >= 2:
+                    # Prune degenerate 0%-pass blind tests so 1 hand-calc test typo never disqualifies all 3 families!
+                    _keep_q_idx = [
+                        si for si in range(len(_q_useful))
+                        if any(len(v) > si + 1 and v[si + 1] for v in _q_vecs)
+                    ]
+                    if len(_keep_q_idx) < len(_q_useful):
+                        _q_useful = [_q_useful[si] for si in _keep_q_idx]
+                        _q_vecs = [tuple([v[0], *[v[si + 1] for si in _keep_q_idx]]) if v else v for v in _q_vecs]
+                _q_harnesses = list(_local_quant_pre_harnesses)
+                _saved_q_harnesses.extend(_local_quant_pre_harnesses)
                 for _qt in d_quant_tasks:
                     _qh_code = extract_code_block(_dval(_qt), "python")
                     if _qh_code and is_valid_python_syntax(_qh_code) and "APEX_QUANT_SCORES" in _qh_code:
@@ -3760,6 +3938,7 @@ class Swarm:
                     _can_close_q = (
                         (len(_q_vecs[top_q]) >= 2 and top_pass_frac >= 0.999 and valid_harnesses_used >= 1)
                         or (_is_blind_dyn_q and _cheap_triad_active_q and len(viable_q) >= 1)
+                        or (_ddw_local_quant_triad and len(viable_q) >= 1)
                     )
                     if _can_close_q:
                         chosen_q = top_q
@@ -3775,6 +3954,7 @@ class Swarm:
                             and candidates[q_ranked[0]] != candidates[q_ranked[1]]
                             and (
                                 valid_harnesses_used == 0
+                                or _ddw_local_quant_triad
                                 or (
                                     _cvar_gap < 0.25
                                     and (
@@ -3785,25 +3965,28 @@ class Swarm:
                             )
                         )
                         if _need_referee:
-                            _finalists: list[int] = list(q_ranked[:2])
-                            _seen_fams: set[str] = {
-                                _cand_origin_model.get(candidates[_qi], f"cand_{_qi}").split("#")[0]
-                                for _qi in _finalists
-                            }
-                            for _qi in q_ranked[2:]:
+                            _safe_q_ranked = [idx for idx in q_ranked if not cand_unsafe_imp.get(candidates[idx], False)] or list(q_ranked)
+                            _max_fin = 3 if _ddw_local_quant_triad else 5
+                            _max_chars_fin = 5500 if _ddw_local_quant_triad else 14000
+                            _finalists: list[int] = []
+                            _seen_fams: set[str] = set()
+                            for _qi in _safe_q_ranked:
                                 _fam_tag = _cand_origin_model.get(candidates[_qi], f"cand_{_qi}").split("#")[0]
                                 if _fam_tag not in _seen_fams:
                                     _seen_fams.add(_fam_tag)
                                     _finalists.append(_qi)
-                                if len(_finalists) >= 5:
+                                if len(_finalists) >= _max_fin:
                                     break
+                            for _qi in _safe_q_ranked:
+                                if _qi not in _finalists and len(_finalists) < min(2, len(_safe_q_ranked)):
+                                    _finalists.append(_qi)
                             _letters = ["A", "B", "C", "D", "E"][:len(_finalists)]
                             _stats_str = " | ".join(
                                 f"{L}: tests={sum(_q_vecs[idx][1:])}/{max(0, len(_q_vecs[idx])-1)}, cvar={cand_cvar[idx]:.3f}"
                                 for L, idx in zip(_letters, _finalists)
                             )
                             _blocks_str = "\n\n".join(
-                                f"=== FINALIST {L} ===\n```python\n{candidates[idx][:14000]}\n```"
+                                f"=== FINALIST {L} ===\n```python\n{candidates[idx][:_max_chars_fin]}\n```"
                                 for L, idx in zip(_letters, _finalists)
                             )
                             _orth_ref_model = None
@@ -3813,23 +3996,29 @@ class Swarm:
                                 _orth_ref_model = "glm-5-3-flash-2"
                                 _orth_ref_ep = self.specialist_endpoint
                                 _orth_ref_extra = {"x_apex_direct_primary": True, "temperature": 0.1}
-                            ref_raw = await self.ask(
-                                "quant_referee",
-                                f"QUANTITATIVE & SPEC INVARIANT TOURNAMENT REFEREE: Compare Finalists {', '.join(_letters)} for <problem>.\n"
-                                f"Arena stats -> {_stats_str}.\n"
-                                "Evaluate strictly against <problem>:\n"
-                                "1) Clean standalone Python execution with zero forbidden imports (`time`, `os`, `sys`, `__future__`),\n"
-                                "2) Exact adherence to every signature, return type, and formal invariant/liveness/optimality criterion in <problem>,\n"
-                                "3) Superior ADAPTIVE mathematical rigor under unknown/shifted hidden parameters & structural breaks: strongly penalize passive/over-throttling heuristics, hardcoded magic thresholds, or fragile unregularized parametric fits; reward online parameter/delay/regime estimation, well-calibrated probabilities, anti-lock-in safety WITH high throughput/profit, and verified worst-case fault tolerance.\n\n"
-                                f"{_blocks_str}\n\n"
-                                f"Reply with ONLY a single letter ({'/'.join(_letters)}) on the final line.",
-                                2048,
-                                512,
-                                effort="low",
-                                model_override=_orth_ref_model,
-                                endpoint_override=_orth_ref_ep,
-                                extra_req=_orth_ref_extra,
-                            )
+                            try:
+                                ref_raw = await asyncio.wait_for(
+                                    self.ask(
+                                        "quant_referee",
+                                        f"QUANTITATIVE & SPEC INVARIANT TOURNAMENT REFEREE: Compare Finalists {', '.join(_letters)} for <problem>.\n"
+                                        f"Arena stats -> {_stats_str}.\n"
+                                        "Evaluate strictly against <problem>:\n"
+                                        "1) Clean standalone Python execution with zero forbidden imports (`time`, `os`, `sys`, `hashlib`, `numpy`, `__future__`),\n"
+                                        "2) Exact adherence to every signature, return type, and formal invariant/liveness/optimality criterion in <problem>,\n"
+                                        "3) Superior ADAPTIVE mathematical rigor under unknown/shifted hidden parameters & structural breaks: strongly penalize passive/over-throttling heuristics, hardcoded magic thresholds, or fragile unregularized parametric fits; reward online parameter/delay/regime estimation, well-calibrated probabilities, anti-lock-in safety WITH high throughput/profit, and verified worst-case fault tolerance.\n\n"
+                                        f"{_blocks_str}\n\n"
+                                        f"Reply with ONLY a single letter ({'/'.join(_letters)}) on the final line.",
+                                        1536,
+                                        384,
+                                        effort="low",
+                                        model_override=_orth_ref_model,
+                                        endpoint_override=_orth_ref_ep,
+                                        extra_req=_orth_ref_extra,
+                                    ),
+                                    timeout=55.0,
+                                )
+                            except Exception:
+                                ref_raw = ""
                             _pat = r"\b([" + "".join(_letters) + r"])\b"
                             m_pick = re.findall(_pat, (ref_raw or "").strip()[-40:])
                             if m_pick and m_pick[-1] in _letters:
@@ -5204,7 +5393,7 @@ class Swarm:
             # Prioritize: syntax valid -> non-truncated -> no fatal static regex error -> safe imports (v4) -> public stdio passes -> V4V weighted passes -> total passes -> Wave-2 CVaR -> deep budget -> consensus -> speed tier -> AST hygiene -> Surprisal (100%-passing AST-clean only)
             v = vectors[i]
             stdio_passes = sum(v[-n_stdio:]) if n_stdio else 0
-            safe_ok = (not cand_unsafe_imp.get(candidates[i], False)) if self.v4_enabled else True
+            safe_ok = not cand_unsafe_imp.get(candidates[i], False)
             n_u = len(useful)
             w_suite = (
                 round(sum(w for ok, w in zip(v[1 : 1 + n_u], kept_suite_weights) if ok), 4)
@@ -6324,7 +6513,6 @@ class Swarm:
                 and _fast_is_strong
                 and (not self.parallel_specialist)
                 and (not self.exclusive_swap)
-                and self.skip_stage_a
                 and bool(self.specialist_endpoint and self.specialist_model)
             )
         )
@@ -6398,7 +6586,10 @@ class Swarm:
             reviewed_out = draft
         elif self.p.kind in ("py", "python") and any(
             m.get("stage") == "v4_quantitative_arena" for m in self.matrix
-        ) and _is_blind_unknown_dynamics_prompt(self.p.prompt):
+        ) and (
+            _is_blind_unknown_dynamics_prompt(self.p.prompt)
+            or (not self.parallel_specialist)
+        ):
             # On blind unknown-physics numerical controllers, V4 Quantitative Arena already verified & selected the
             # best orthogonal policy; skip Wave-3 prose rewrite so adaptive numerical constants are never degraded!
             # (Spec-complete DISTRIBUTED_PROTOCOL tasks still run Wave-3 formal contract review!)
@@ -6424,7 +6615,7 @@ class Swarm:
             reviewed_out, _hdr_ch3 = reconcile_multifile_patch_headers(self.p.prompt, reviewed_out)
             if _hdr_ch3:
                 self.trace.append(dict(stage="contract_header_reconciled", format="bare_FILE", at="post_review"))
-        if self.v4_enabled and self.p.kind in ("py", "python") and reviewed_out:
+        if self.p.kind in ("py", "python") and reviewed_out:
             reviewed_out, _ = apex_v4_arena.sanitize_python_candidate(reviewed_out, self.p.prompt)
         return reviewed_out
 

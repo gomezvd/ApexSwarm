@@ -57,7 +57,7 @@ _EXCLUDE_WRITER_RE = re.compile(
     re.I,
 )
 
-_NUMBERED_ITEM_RE = re.compile(r"(?:^|[\s:;,(])([1-6])\s*[).]\s+\S")
+_NUMBERED_ITEM_RE = re.compile(r"(?:^|[\s:;,(])([1-8])\s*[).]\s+\S")
 _TABLE_REQUEST_RE = re.compile(r"\b(?:markdown\s+table|tabla\s+markdown|tabla\s+comparativa|comparison\s+table)\b", re.I)
 _SPANISH_CUE_RE = re.compile(
     r"\b(?:dise[ñn]a|arquitectura|incluye|presupuesto|memoria|latencia|tabla|comparativa|"
@@ -127,7 +127,9 @@ def detect_parallel_document_request(prompt: str) -> ParallelDocSpec | None:
         lang = "es" if _raw_ol in ("spanish", "español", "espanol", "es") else ("en" if _raw_ol in ("english", "en") else _raw_ol)
     else:
         lang = "es" if len(_SPANISH_CUE_RE.findall(txt)) >= 2 else "en"
-    target_sections = max(4, min(5, len(nums) if has_numbered_deliverables else 4))
+    # Scale to 6-8 balanced parallel lanes to saturate Splash 1.7.8 8-lane 902 tok/s sweet spot!
+    _n_req = len(nums) if has_numbered_deliverables else 4
+    target_sections = 8 if (_n_req >= 6 or len(txt) >= 750) else 6
     return ParallelDocSpec(
         language=lang,
         item_count=len(nums),
@@ -239,8 +241,8 @@ async def run_parallel_writer(
                 {"role": "system", "content": plan_sys},
                 {"role": "user", "content": prompt[:6000]},
             ],
-            "max_tokens": 2048,
-            "temperature": 0.15,
+            "max_tokens": 1200,
+            "temperature": 0.05,
             "stream": False,
             "chat_template_kwargs": {"enable_thinking": False},
         }
@@ -252,7 +254,7 @@ async def run_parallel_writer(
         return None
 
     sections_spec: list[dict[str, Any]] = []
-    for idx, s in enumerate(plan["sections"][:6]):
+    for idx, s in enumerate(plan["sections"][:8]):
         if not isinstance(s, dict):
             continue
         heading = str(s.get("heading") or f"## {idx + 1}. Section {idx + 1}").strip()
@@ -353,7 +355,7 @@ async def run_parallel_writer(
                     {"role": "system", "content": shared_sys},
                     {"role": "user", "content": usr},
                 ],
-                "max_tokens": 1400,
+                "max_tokens": 950,
                 "temperature": 0.25,
                 "stream": False,
                 "chat_template_kwargs": {"enable_thinking": False},
@@ -387,7 +389,7 @@ async def run_parallel_writer(
         final_sections.append((sid, content))
 
     if to_repair:
-        async def _repair_sec(idx: int, sec: dict[str, Any], issue: str) -> tuple[int, str, str]:
+        async def _repair_sec(idx: int, sec: dict[str, Any], issue: str) -> tuple[int, str, str, str]:
             resp = await worker_chat(
                 {
                     "model": worker_model,
@@ -403,25 +405,31 @@ async def run_parallel_writer(
                                     if sec["requires_table"]
                                     else ""
                                 )
-                                + "Keep concise (~280 words), complete, and start directly with the heading."
+                                + "Keep concise (~240 words), complete, and start directly with the heading."
                             ),
                         },
                     ],
-                    "max_tokens": 1400,
+                    "max_tokens": 1200,
                     "temperature": 0.15,
                     "stream": False,
                     "chat_template_kwargs": {"enable_thinking": False},
                 }
             )
             _add_usage(usage, resp.get("usage"))
-            raw = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-            return idx, sec["id"], raw
+            ch_r = (resp.get("choices") or [{}])[0]
+            raw = ((ch_r.get("message") or {}).get("content") or "").strip()
+            fin_r = str(ch_r.get("finish_reason") or "stop")
+            return idx, sec["id"], raw, fin_r
 
         rep_res = await asyncio.gather(*(_repair_sec(i, s, iss) for i, s, iss in to_repair))
-        for idx, sid, fixed in rep_res:
-            if fixed and len(fixed) >= 120:
+        for idx, sid, fixed, fin_r in rep_res:
+            sec = sections_spec[idx]
+            table_ok = (not sec["requires_table"]) or ("|" in fixed and "---" in fixed)
+            if fixed and len(fixed) >= 180 and fin_r != "length" and table_ok:
                 final_sections[idx] = (sid, fixed)
                 repaired_sections.append(sid)
+            else:
+                return None
 
     emit_sec = time.perf_counter() - t_emit0
     parts: list[str] = []

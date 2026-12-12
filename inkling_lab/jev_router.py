@@ -339,7 +339,7 @@ def should_skip_jev(body: dict[str, Any], heuristic_decision: Any) -> bool:
         "image_gen_turn",
     ):
         return True
-    if reason.startswith(("clean_tool_continuation:", "bugfix_read_continuation:", "tool_error_recovery:", "death_spiral:", "death_spiral_rescue:")):
+    if reason.startswith(("clean_tool_continuation:", "bugfix_read_continuation:", "tool_error_recovery:", "shell_first_error_fast:", "death_spiral:", "death_spiral_rescue:")):
         return True
     p_kind = str(getattr(heuristic_decision, "problem_kind", "") or "")
     _tools_jev = body.get("tools") or []

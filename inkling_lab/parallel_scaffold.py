@@ -113,7 +113,7 @@ def detect_multifile_scaffold_request(prompt: str) -> ScaffoldSpec | None:
 
     # Strictly require 3..6 source files and at least 2 code files (not just configs)
     code_files = [f for f in found if f.rsplit(".", 1)[-1].lower() not in ("json", "yaml", "yml", "toml")]
-    if not (3 <= len(found) <= 6) or len(code_files) < 2:
+    if not (3 <= len(found) <= 8) or len(code_files) < 2:
         return None
 
     exts = [f.rsplit(".", 1)[-1].lower() for f in code_files]

@@ -295,16 +295,17 @@ async def evaluate_differential_behavioral_consensus(
 
     active_suite_idxs = filter_non_degenerate_suites(vectors, n_suites) if n_suites else []
 
+    expected_vec_len = 1 + int(n_suites) + int(n_stdio)
     eligible: list[int] = []
     for i in range(n_cands):
         v = vectors[i] if i < len(vectors) else ()
-        if not v or not v[0]:
+        if not v or len(v) < expected_vec_len or not v[0]:
             continue
         if i < len(trunc_flags) and trunc_flags[i]:
             continue
         if safe_flags is not None and i < len(safe_flags) and not safe_flags[i]:
             continue
-        suites_ok = all(v[1 + s_idx] for s_idx in active_suite_idxs if (1 + s_idx) < len(v))
+        suites_ok = all(v[1 + s_idx] for s_idx in active_suite_idxs)
         stdio_ok = all(v[-int(n_stdio):]) if n_stdio else True
         if suites_ok and stdio_ok:
             eligible.append(i)
@@ -405,9 +406,10 @@ async def evaluate_differential_behavioral_consensus(
 
     # Only close if there is a UNIQUE cross-family consensus cluster (zero ambiguity!)
     if len(cross_clusters) == 1:
-        _, win_idxs, win_fams = cross_clusters[0]
+        win_sig, win_idxs, win_fams = cross_clusters[0]
         # Require zero syntax errors in agreed probe outputs!
-        agreed_text = "\n".join(cross_clusters[0][0])
+        agreed_text = "\n".join(win_sig)
+        win_non_err = sum(_probe_output_quality(s)[1] for s in win_sig)
         if "ERR:SyntaxError" in agreed_text:
             return DifferentialConsensusResult(
                 False,
@@ -415,10 +417,23 @@ async def evaluate_differential_behavioral_consensus(
                 -1,
                 tuple(sorted(win_fams)),
                 valid_probes,
-                total_non_err_best,
+                win_non_err,
                 len(active_suite_idxs),
                 f"Both families hit ERR:SyntaxError on probe:\n{agreed_text[:400]}",
                 "agreed_syntax_error_blocked",
+            )
+        # Require sufficient non-error probe coverage ON THE WINNING CLUSTER ITSELF (not an unrelated cluster!)
+        if win_non_err < min_non_error_cases:
+            return DifferentialConsensusResult(
+                False,
+                -1,
+                -1,
+                tuple(sorted(win_fams)),
+                valid_probes,
+                win_non_err,
+                len(active_suite_idxs),
+                f"Winning cluster probe coverage too low ({win_non_err} < {min_non_error_cases})",
+                "winning_cluster_low_probe_coverage",
             )
         by_fam: dict[str, list[int]] = {}
         for idx_c in win_idxs:
@@ -431,7 +446,7 @@ async def evaluate_differential_behavioral_consensus(
             best_per_fam[1],
             tuple(sorted(win_fams)),
             valid_probes,
-            total_non_err_best,
+            win_non_err,
             len(active_suite_idxs),
             "",
             "differential_behavioral_consensus",

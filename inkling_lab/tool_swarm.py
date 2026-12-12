@@ -125,6 +125,96 @@ def _tool_calls_label(tcs: Any) -> str:
     return ",".join(names[:3]) if names else "tool_call"
 
 
+_READONLY_TOOL_HINTS = ("read", "view", "cat", "grep", "rg", "search", "glob", "ls", "list", "find", "stat", "inspect")
+_CMD_TOOL_HINTS = ("run_command", "bash", "shell", "exec", "terminal", "command")
+_MUTATING_SHELL_RE = re.compile(
+    r"(?:>>?|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\bchown\b|\btee\b|\bsed\s+-i|\bperl\s+-i|"
+    r"\bgit\s+(?:add|commit|checkout|merge|rebase|reset|cherry-pick|push|stash|clean|rm)\b|"
+    r"\bpython3?\s+-c\b.*(?:write_text|write_bytes|open\([^)]*[\x27\x22][wa])|"
+    r"\bcat\s+<<|\bdd\b|\bmkdir\b|\btouch\b)",
+    re.I,
+)
+
+
+def _is_readonly_explore_tool_calls(tcs: Any) -> bool:
+    """True iff tool_calls is non-empty and every call is strictly read-only / diagnostic inspection."""
+    if not tcs or not isinstance(tcs, list):
+        return False
+    for tc in tcs:
+        if not isinstance(tc, dict):
+            return False
+        fn = tc.get("function") or {}
+        name = str(fn.get("name") or "").strip().lower()
+        if not name:
+            return False
+        if any(name == h or name.startswith(f"{h}_") or name.endswith(f"_{h}") for h in _READONLY_TOOL_HINTS):
+            continue
+        if any(h in name for h in _CMD_TOOL_HINTS):
+            raw_a = fn.get("arguments") or "{}"
+            try:
+                aobj = json.loads(raw_a) if isinstance(raw_a, str) else (raw_a if isinstance(raw_a, dict) else {})
+            except Exception:
+                return False
+            cmd = str(aobj.get("command") or aobj.get("cmd") or "").strip()
+            if not cmd or _MUTATING_SHELL_RE.search(cmd):
+                return False
+            continue
+        return False
+    return True
+
+
+def _edit_target_paths(tcs: Any) -> tuple[str, ...]:
+    """Extract sorted unique file paths mutated by edit_file/write_file tool calls."""
+    paths: set[str] = set()
+    for tc in tcs or []:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function") or {}
+        name = str(fn.get("name") or "").strip().lower()
+        if not any(w in name for w in ("edit", "write", "patch", "replace", "create")):
+            continue
+        raw_a = fn.get("arguments") or "{}"
+        try:
+            aobj = json.loads(raw_a) if isinstance(raw_a, str) else (raw_a if isinstance(raw_a, dict) else {})
+        except Exception:
+            continue
+        fp = str(aobj.get("path") or aobj.get("file_path") or aobj.get("filename") or "").strip()
+        if fp:
+            paths.add(fp)
+    return tuple(sorted(paths))
+
+
+def _check_written_file_syntax(tcs: Any) -> bool:
+    """Reject write_file calls containing broken Python or JSON syntax."""
+    for tc in tcs or []:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function") or {}
+        name = str(fn.get("name") or "").strip().lower()
+        if not any(w in name for w in ("write", "create")):
+            continue
+        raw_a = fn.get("arguments") or "{}"
+        try:
+            aobj = json.loads(raw_a) if isinstance(raw_a, str) else (raw_a if isinstance(raw_a, dict) else {})
+        except Exception:
+            return False
+        fp = str(aobj.get("path") or aobj.get("file_path") or "").strip().lower()
+        content = aobj.get("content")
+        if not isinstance(content, str) or not content.strip():
+            return False
+        if fp.endswith(".py"):
+            try:
+                ast.parse(content)
+            except SyntaxError:
+                return False
+        elif fp.endswith(".json"):
+            try:
+                json.loads(content)
+            except Exception:
+                return False
+    return True
+
+
 def _compact_error_line(raw: str, max_len: int = 160) -> str:
     txt = str(raw or "").replace("```", " ").strip()
     lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
@@ -204,8 +294,20 @@ async def run_tool_swarm(
 
     loaded_files = tool_opt.extract_loaded_files_from_messages(messages)
     _last_user_low = _last_user_text(messages).lower()
+    _has_shell_exec_tool = any(
+        any(
+            h in str(((t.get("function") if isinstance(t, dict) and isinstance(t.get("function"), dict) else t) or {}).get("name", "")).lower()
+            for h in ("run_command", "bash", "shell", "exec", "terminal", "run_tests")
+        )
+        for t in tools
+        if isinstance(t, dict)
+    )
+    # Single-shot synthetic Python sandbox verification applies strictly when the agent has NO live shell/test runner
+    # (e.g. IDE read_file+edit_file single-turn fix). When a real shell tool (`run_command`/`bash`) is present,
+    # interactive Terminal-Agent Upgrade C verifies edits cross-family in ~3-5s and lets real pytest/make validate!
     is_py_bugfix_turn = (
-        bool(loaded_files)
+        (not _has_shell_exec_tool)
+        and bool(loaded_files)
         and any(str(p).lower().endswith(".py") for p in loaded_files)
         and any(k in _last_user_low for k in ("pytest", "bug", "fix", "failed", "1)", "2)", "error"))
     )
@@ -237,6 +339,87 @@ async def run_tool_swarm(
             rescue_body = _append_zone4_blackboard_hint(rescue_body, _prior_bb_hint)
     _has_prior_bb = bool(_prior_bb_hint)
     n_clean_rescue = max(1, lanes // 3) if (is_spiral and lanes >= 3) else 0
+    _strong_fast_moe_ok = bool(
+        os.environ.get("APEX_FAST_TOOL_CASCADE", "1").strip().lower() not in ("0", "false", "no", "off")
+        and getattr(proxy, "is_hybrid", False)
+        and getattr(proxy, "fast_backend_url", None)
+        and getattr(proxy, "fast_backend_model", None)
+        and not bool(
+            re.search(
+                r"(?<![a-z0-9])(?:0\.5b|1\.5b|3b|4b|7b|8b|9b)(?![a-z0-9])",
+                str(getattr(proxy, "fast_backend_model", "") or "").lower(),
+            )
+        )
+    )
+    _has_spec_backend = bool(
+        getattr(proxy, "specialist_backend_url", None) and getattr(proxy, "specialist_backend_model", None)
+    )
+    _route_l = str(route_reason or "").strip().lower()
+
+    # Upgrade A (v6.2 Terminal-Agent): Turn-1 Fast Exploration Probe (<1s vs ~4-20s 6-lane Inkling).
+    # On initial user turns with tools (not explicit /apex max or spiral), fire 2 fast Qwen4 lanes;
+    # close immediately if BOTH return schema-valid, strictly read-only workspace exploration calls!
+    if (
+        _strong_fast_moe_ok
+        and (not is_spiral)
+        and (not is_py_bugfix_turn)
+        and messages
+        and messages[-1].get("role") == "user"
+        and _route_l not in ("explicit_max_with_tools", "explicit_research_with_tools")
+    ):
+        async def _t1_explore_lane(tv: float):
+            sub = dict(rescue_body if _has_prior_bb else base_body)
+            sub["model"] = proxy.fast_backend_model
+            sub["stream"] = False
+            sub["max_tokens"] = min(max_tokens, 2048)
+            sub["temperature"] = tv
+            ctk = dict(sub.get("chat_template_kwargs") or {})
+            ctk["enable_thinking"] = False
+            sub["chat_template_kwargs"] = ctk
+            sub.pop("reasoning_effort", None)
+            sub.pop("thinking_token_budget", None)
+            sub.pop("thinking_budget", None)
+            try:
+                return await proxy._backend_chat(sub, use_fast=True)
+            except Exception as exc:
+                return {"_error": str(exc)}
+
+        _e0, _e1 = await asyncio.gather(_t1_explore_lane(0.0), _t1_explore_lane(0.2))
+        _exp_ok: list[tuple[dict[str, Any], str, int, int, int]] = []
+        _exp_sw_tok = 0
+        for _er in (_e0, _e1):
+            if not isinstance(_er, dict) or "_error" in _er:
+                continue
+            _eu = _er.get("usage") or {}
+            _ept = int(_eu.get("prompt_tokens") or 0)
+            _ect = int(_eu.get("completion_tokens") or 0)
+            _exp_sw_tok += int(_eu.get("total_tokens") or (_ept + _ect))
+            _ech = (_er.get("choices") or [{}])[0]
+            _efin = str(_ech.get("finish_reason") or "stop")
+            _emsg = _ech.get("message") or {}
+            _etcs = _emsg.get("tool_calls") or []
+            if _efin == "length" or not _etcs:
+                continue
+            _vok, _, _ = validate_tool_calls(_etcs, tools, messages=messages)
+            if _vok and _is_readonly_explore_tool_calls(_etcs):
+                _exp_ok.append((_emsg, _efin, _ept, _ect, len(_etcs)))
+        if len(_exp_ok) == 2:
+            # Prefer lane with richer parallel read batching (or deterministic lane 0 on tie)
+            _w_msg, _w_fin, _w_pt, _w_ct, _ = max(_exp_ok, key=lambda x: x[4])
+            await on_progress(
+                f"[ApexSwarm · Terminal-Agent v6.2 Fast-Explore] 2/2 read-only exploration lanes verified ({_tool_calls_label(_w_msg.get('tool_calls'))}) -> instant close!\n"
+            )
+            return (
+                _w_msg,
+                _w_fin,
+                {
+                    "prompt_tokens": _w_pt,
+                    "completion_tokens": _w_ct,
+                    "total_tokens": _w_pt + _w_ct,
+                    "swarm_total_tokens": _exp_sw_tok,
+                },
+            )
+
     # Tri-Brain Fast Verified Tool-Swarm Wave 1 (Lab v6.0):
     # On non-spiral Python bugfix turns when Fast (Qwen4-35B) + Specialist (Qwen3.8-27B) are both co-resident,
     # run 0-UMA-contention sequential fast cross-family patch synthesis + dual orthogonal bug-catcher sandbox
@@ -258,7 +441,8 @@ async def run_tool_swarm(
         )
     )
     if _fast_tool_cascade_on:
-        _ft_target = next((p for p in loaded_files if p.lower().endswith(".py")), "")
+        _py_loaded = [p for p in loaded_files if p.lower().endswith(".py")]
+        _ft_target = next((p for p in _py_loaded if not os.path.basename(p).lower().startswith("test_")), _py_loaded[0] if _py_loaded else "")
         if _ft_target:
             _ft_orig = loaded_files[_ft_target]
             await on_progress(
@@ -311,9 +495,37 @@ async def run_tool_swarm(
                 except Exception:
                     return None
 
-            # Wave 1A: 100% fast-brain GPU bandwidth (2 edit lanes + 1 bug-catcher test in parallel)
-            _f1_0, _f1_1, _f1_test_res = await asyncio.gather(
-                _ft_fast_lane(0.0), _ft_fast_lane(0.25), _ft_fast_test()
+            _ft_probe_prompt = (
+                f"User bug requirements:\n{_last_user_text(messages)[:1600]}\n\n"
+                f"Original buggy `{_ft_target}` (already loaded in globals() above your snippet):\n"
+                f"```python\n{_ft_orig[:2800]}\n```\n"
+                "Write a COMPACT standalone Python 3 behavioral stress probe (<= 35 lines, NO `assert` statements, "
+                "NO `import` of the target module, do NOT redefine any class/def from it) that runs 6-10 deterministic "
+                "edge-case scenarios exercising EVERY numbered bug requirement with explicit deterministic clocks/inputs "
+                "and prints one line per case: `print(f'CASE {i}: {val!r}')` (wrapping each call in try/except Exception as e: "
+                "print(f'CASE {i}: ERR:{type(e).__name__}')). Output ONLY Python code:"
+            )
+
+            async def _ft_fast_probe():
+                req_p = {
+                    "model": proxy.fast_backend_model,
+                    "messages": [
+                        {"role": "system", "content": "Return ONLY executable Python code with NO assert statements and NO prose."},
+                        {"role": "user", "content": _ft_probe_prompt},
+                    ],
+                    "max_tokens": 1200,
+                    "temperature": 0.15,
+                    "stream": False,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                }
+                try:
+                    return await proxy._backend_chat(req_p, use_fast=True)
+                except Exception:
+                    return None
+
+            # Wave 1A: 100% fast-brain GPU bandwidth (2 edit lanes + 1 bug-catcher test + 1 assertion-free probe in parallel)
+            _f1_0, _f1_1, _f1_test_res, _f1_probe_res = await asyncio.gather(
+                _ft_fast_lane(0.0), _ft_fast_lane(0.25), _ft_fast_test(), _ft_fast_probe()
             )
 
             # Wave 1B: 100% specialist GPU bandwidth (1 clean-room edit lane + 1 orthogonal bug-catcher test)
@@ -355,8 +567,27 @@ async def run_tool_swarm(
                 except Exception:
                     return None
 
+            async def _ft_spec_probe():
+                req_p = {
+                    "model": proxy.specialist_backend_model,
+                    "messages": [
+                        {"role": "system", "content": "Return ONLY executable Python code with NO assert statements and NO prose."},
+                        {"role": "user", "content": _ft_probe_prompt},
+                    ],
+                    "max_tokens": 1200,
+                    "temperature": 0.1,
+                    "reasoning_effort": "none",
+                    "stream": False,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                }
+                try:
+                    return await proxy._backend_specialist_chat(req_p)
+                except Exception:
+                    return None
+
             _s1_edit_res = await _ft_spec_lane()
             _s1_test_res = await _ft_spec_test()
+            _s1_probe_res = await _ft_spec_probe()
 
             # Validate bug-catcher suites with strict AST hygiene:
             # 1) strip self-imports (`from <stem> import ...`) since target module is in globals(),
@@ -578,14 +809,100 @@ async def run_tool_swarm(
                     _cross_cand_ok = ("fast" in _passing_by_fam) and ("specialist" in _passing_by_fam)
                     _dual_suite_ok = len(_suite_fams) >= 2 and bool(_passing_by_fam)
 
-                if _cross_cand_ok or _dual_suite_ok:
+                # Differential Behavioral Stress Consensus fallback (v6.2):
+                # LLM-written assertion suites occasionally contain impossible hand-calc bugs (0% pass across ALL candidates!).
+                # Verify cross-family behavioral consensus on assertion-free probes + require output != buggy original!
+                _diff_win = None
+                if not (_cross_cand_ok or _dual_suite_ok):
+                    _ft_probes: list[str] = []
+                    for _pres in (_f1_probe_res, _s1_probe_res):
+                        if not isinstance(_pres, dict):
+                            continue
+                        _praw = ((_pres.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                        _pcode = extract_code_block(_praw, "python") or _praw.strip()
+                        _pcode = _self_imp_re.sub("", _pcode).strip()
+                        if not _pcode or "print(" not in _pcode:
+                            continue
+                        try:
+                            _past = ast.parse(_pcode)
+                        except SyntaxError:
+                            continue
+                        if _orig_top_defs and any(
+                            isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in _orig_top_defs
+                            for n in _past.body
+                        ):
+                            continue
+                        if _pcode not in _ft_probes:
+                            _ft_probes.append(_pcode)
+
+                    # Keep only non-degenerate assertion suites (suites that pass >= 1 candidate)
+                    _active_suites: list[str] = []
+                    for _, _sc in _ft_suites:
+                        for _, _, _, _, _patched_c, _, _ in _ft_cands:
+                            _pp = await asyncio.to_thread(
+                                apex_sandbox.execute, _patched_c + "\n\n" + _sc, node=None, timeout=4
+                            )
+                            if _pp.returncode == 0:
+                                _active_suites.append(_sc)
+                                break
+
+                    if _ft_probes and any(c[0] == "fast" for c in _ft_cands) and any(c[0] == "specialist" for c in _ft_cands):
+                        _orig_p_outs: list[str] = []
+                        for _pr in _ft_probes:
+                            _op = await asyncio.to_thread(apex_sandbox.execute, _ft_orig + "\n\n" + _pr, node=None, timeout=4)
+                            _orig_p_outs.append((_op.stdout or "").strip() if _op.returncode == 0 else f"__RC_{_op.returncode}__")
+
+                        _sig_fams: dict[tuple[str, ...], dict[str, list[tuple[dict[str, Any], str, float, int]]]] = {}
+                        for _cfam, _msg, _fin, _bon, _patched, _ct, _ in _ft_cands:
+                            # Must pass all non-degenerate assertion suites
+                            _ok_act = True
+                            for _asc in _active_suites:
+                                _ap = await asyncio.to_thread(apex_sandbox.execute, _patched + "\n\n" + _asc, node=None, timeout=4)
+                                if _ap.returncode != 0:
+                                    _ok_act = False
+                                    break
+                            if not _ok_act:
+                                continue
+                            _outs: list[str] = []
+                            _non_err_cases = 0
+                            _changed_from_orig = False
+                            _probe_ok = True
+                            for _pi, _pr in enumerate(_ft_probes):
+                                _cp = await asyncio.to_thread(apex_sandbox.execute, _patched + "\n\n" + _pr, node=None, timeout=4)
+                                if _cp.returncode != 0:
+                                    _probe_ok = False
+                                    break
+                                _so = (_cp.stdout or "").strip()
+                                if "ERR:SyntaxError" in _so or "ERR:NameError" in _so:
+                                    _probe_ok = False
+                                    break
+                                _clines = [ln for ln in _so.splitlines() if ln.strip().startswith("CASE")]
+                                _non_err_cases += sum(1 for ln in _clines if "ERR:" not in ln)
+                                if _so != _orig_p_outs[_pi]:
+                                    _changed_from_orig = True
+                                _outs.append(_so)
+                            if _probe_ok and _changed_from_orig and _non_err_cases >= 4:
+                                _k_out = tuple(_outs)
+                                _atomic_msg = _coalesce_single_file_edit(_msg, _ft_orig, _patched, _ft_target)
+                                _sig_fams.setdefault(_k_out, {}).setdefault(_cfam, []).append((_atomic_msg, _fin, _bon, _ct))
+
+                        for _k_out, _fmap in _sig_fams.items():
+                            if "fast" in _fmap and "specialist" in _fmap:
+                                _diff_win = max(_fmap["specialist"], key=lambda x: x[2])
+                                break
+
+                if _cross_cand_ok or _dual_suite_ok or _diff_win is not None:
                     # Prefer clean-room specialist edit when both pass, else best passing fast edit
-                    _win_pool = _passing_by_fam.get("specialist") or _passing_by_fam.get("fast")
-                    _win_msg, _win_fin, _, _win_ct = max(_win_pool, key=lambda x: x[2])
+                    if _diff_win is not None:
+                        _win_msg, _win_fin, _, _win_ct = _diff_win
+                        _hit_note = f"differential behavioral consensus across fast+specialist ({len(_ft_probes)} probe(s))"
+                    else:
+                        _win_pool = _passing_by_fam.get("specialist") or _passing_by_fam.get("fast")
+                        _win_msg, _win_fin, _, _win_ct = max(_win_pool, key=lambda x: x[2])
+                        _hit_note = f"{len(_ft_suites)}/{len(_ft_suites)} bug-catcher suite(s) across {sorted(_passing_by_fam.keys())}"
                     proxy.stats.sandbox_verified_count += 1
                     await on_progress(
-                        f"[ApexSwarm · Tri-Brain Tool Fast-Hit] Verified edit passed {len(_ft_suites)}/{len(_ft_suites)} "
-                        f"bug-catcher suite(s) across {sorted(_passing_by_fam.keys())} -> instant close!\n"
+                        f"[ApexSwarm · Tri-Brain Tool Fast-Hit] Verified edit passed {_hit_note} -> instant close!\n"
                     )
                     return (
                         _win_msg,

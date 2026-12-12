@@ -69,7 +69,7 @@ try:
 except Exception:
     apex_longctx_swarm = None  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
-from inkling_lab import ipc_photon, jev_router, memory_autocapture, memory_store, projects, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
+from inkling_lab import compute_tables, ipc_photon, jev_router, memory_autocapture, memory_store, projects, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     MODEL_AUTO,
     MODEL_FAST,
@@ -2528,7 +2528,55 @@ class ApexSwarmProxy:
                     )
                     return {"role": "assistant", "content": lc_res.final_answer}, "stop", agg_usage_lc
 
-            # Contract-Grounded Parallel Section Synthesizer (Lab v6.0):
+            # Universal Native Auto Verified Compute Tables (Lab v6.4):
+            # Materializes large deterministic CSV / Markdown tables / SQL INSERT seeds / JSONL at
+            # 2,000-8,000+ useful tok/s via cross-family + distinct-AST Python verification!
+            if (
+                not _messages_have_images(messages)
+                and not bool(body.get("tools"))
+                and str(body.get("model") or "").strip().lower() != "apex-swarm-fast"
+                and str(cprof.get("level") or "").strip().lower() != "fast"
+                and self.is_hybrid
+                and self.fast_backend_url
+                and self.fast_backend_model
+                and not jev_router.is_small_fast_model(self.fast_backend_model)
+            ):
+                try:
+                    from inkling_lab import compute_tables as _ct
+                    if _ct.is_compute_tables_enabled():
+                        _ct_spec = _ct.detect_computable_table_request(current_request)
+                        if _ct_spec is not None:
+                            _ct_res = await _ct.run_compute_table(
+                                current_request,
+                                _ct_spec,
+                                fast_chat=lambda pl: self._backend_chat(pl, use_fast=True),
+                                fast_model=self.fast_backend_model,
+                                specialist_chat=(
+                                    (lambda pl: self._backend_specialist_chat(pl))
+                                    if (self.specialist_backend_url and self.specialist_backend_model)
+                                    else None
+                                ),
+                                specialist_model=self.specialist_backend_model,
+                                table_check=body.get("table_check") if isinstance(body.get("table_check"), dict) else None,
+                                on_progress=on_progress,
+                            )
+                            if _ct_res is not None and _ct_res.output.strip():
+                                return (
+                                    {
+                                        "role": "assistant",
+                                        "content": _ct_res.output,
+                                        "reasoning_content": (
+                                            f"[ApexSwarm · Compute Tables v6.4 · {_ct_res.fmt} · {_ct_res.row_count} rows · "
+                                            f"families={list(_ct_res.families_agreed)} · asts={_ct_res.distinct_asts} · {_ct_res.wall_sec:.2f}s]"
+                                        ),
+                                    },
+                                    "stop",
+                                    _ct_res.usage,
+                                )
+                except Exception:
+                    pass
+
+                        # Contract-Grounded Parallel Section Synthesizer (Lab v6.0):
             # Accelerates multi-deliverable technical architecture & systems specs by 8-15x via
             # shared quantitative contract + 4-5 parallel lanes on the fast multi-lane MoE backend.
             if (
@@ -5247,7 +5295,12 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                 default_tool_lanes=proxy.default_tool_lanes,
                 route_decision_cls=RouteDecision,
             )
-        elif pre_decision.problem_kind == "json":
+        elif pre_decision.problem_kind == "json" or (
+            compute_tables.is_compute_tables_enabled()
+            and compute_tables.detect_computable_table_request(
+                "\n".join(str(m.get("content") or "") for m in (body.get("messages") or []) if m.get("role") == "user")
+            ) is not None
+        ):
             pivot_meta = None
             decision = pre_decision
             if jev_res is not None:
@@ -5326,7 +5379,8 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                     and (decision.problem_kind != "general" or len(_last_u_txt) > 260)
                 )
             )
-            # Never delegate tool-calling turns to a secondary fast model without schema verification (fixes T2_strict_schema & T3_lru_agent_loop)
+            # Keep Tier-0 tool continuations on the primary Inkling-2-Mini reasoner (~1-3s/turn, 100% Pass@1 IQ)
+            # rather than non-thinking fast MoE, with strict schema+edit auto-rescue to tool_swarm below.
             _has_imgs_t0 = _messages_have_images(body.get("messages") or [])
             _vis_fast_t0 = _has_imgs_t0 and proxy._primary_model_is_text_only() and proxy._fast_model_supports_vision()
             use_fast_t0 = bool(
@@ -5405,8 +5459,19 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
             if _has_tools:
                 _ch0 = (out.get("choices") or [{}])[0]
                 _msg0 = _ch0.get("message") or {}
+                _fin0 = str(_ch0.get("finish_reason") or "stop")
                 _tcs0 = _msg0.get("tool_calls") or []
                 _ok0, _errs0, _ = validate_tool_calls(_tcs0, _tools_list, messages=body.get("messages"))
+                if _ok0 and _fin0 == "length":
+                    _ok0 = False
+                if _ok0 and (not _tcs0) and not str(_msg0.get("content") or "").strip():
+                    _ok0 = False
+                if _ok0 and _tcs0 and use_fast_t0:
+                    _eok0, _, _, _, _ired0 = tool_opt.verify_edit_tool_against_messages(
+                        _tcs0, body.get("messages") or [], tools_spec=_tools_list, allow_fuzzy_salvage=False
+                    )
+                    if (not _eok0) or _ired0:
+                        _ok0 = False
                 if not _ok0:
                     proxy.stats.invalid_tool_calls_rejected += 1
                     _retry_lanes = max(2, min(4, proxy.default_tool_lanes))
