@@ -43,7 +43,7 @@
 | **Trabajo Real (`Real-Work v1`, 4 tareas)** | `100.0 / 100` (`240.3 s` pre-ratchet) | *(pendiente)* | **`100.0 / 100`** (`R1=30/30`, `R2=30/30`, `R3=25/25` en **`12–19 s`**, `R4=15/15` en `1.7–2.4 s`) | Bajar `R2` de `~115 s` a `<15 s` |
 | **Resultados Computables (`>2,000 tok/s`, CPU-materializado)** | `0/4` (`~197 s` · `0 tok/s`) | **`6,658–6,824 tok/s`** (`compute.py` / `adaptive`) · `NS8d 730.7 tok/s` mixtos | **`8/8 (100 %)` en `11.46 s` → `2,379.2 tok/s` útiles agregados** en 5 formatos sin flags (`JSON 3,806–4,841 tok/s` + `CSV/MD/SQL/JSONL 1,421 tok/s`) | Extender a `table_check` automático + generación de intérpretes tipo `NS8d` |
 | **Generación Abierta (Prosa / Arq / Multi-archivo, neuronal)** | `~25–38 tok/s` (`R3: 116.7 s`) | `229–233 tok/s` single-stream `Qwen4` (DFlash2 `4.83×` en `Qwen3.8`) | **`4/4 (100 %)` en `48.84 s` → `386.3 tok/s` visibles** (6–8 carriles; `scaffold_6files_py` 6/6 AST-válido a **`488.0 tok/s`**!) | Escalar a streaming progresivo por carril + speculative decoding de próxima generación |
-| **Regresiones (Tests unitarios)** | Baseline | `277` tests locales + `55` lab NS13 | **`811 passed` en Lab (`0` regresiones de código) → validando `815/815` en Producción `main`** | Mantener 0 regresiones en producción |
+| **Regresiones (Tests unitarios)** | Baseline | `277` tests locales + `55` lab NS13 | **`821 passed, 0 failed, 0 skipped`** (`76/76` archivos de tests en Producción `main` `57900ef`!) | 0 regresiones en producción |
 
 ---
 
