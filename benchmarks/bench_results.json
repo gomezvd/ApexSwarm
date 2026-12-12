@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "project": "ApexSwarm",
-  "updated_at": "2026-12-12T13:10:00+01:00",
+  "updated_at": "2026-12-12T13:50:00+01:00",
   "description": "Canonical provenance-complete registry of all ApexSwarm & local LLM benchmark measurements across hardware tiers.",
   "machines": {
     "m5max-128gb-tb": {
@@ -10066,6 +10066,47 @@
         "wall_sec": 48.84
       },
       "notes": "Pure neural open-ended decoding across 6-8 parallel Splash lanes with shared JSON contract & post-repair verification (Splash /tokenize): arch_hybrid_index_es 329.2 tok/s, arch_kv_cache_en 364.3 tok/s, arch_8sec_raft_en 357.0 tok/s, scaffold_6files_py (6/6 AST valid) 488.0 tok/s. Source: northstar_speed_v64_final.json."
+    },
+    {
+      "record_id": "terminal_bench41_hard_m5max-128gb-tb_apexswarm-v6-6-lab",
+      "date": "2026-12-12",
+      "timestamp": "2026-12-12T13:49:35+01:00",
+      "machine_id": "m5max-128gb-tb",
+      "machine": {
+        "id": "m5max-128gb-tb",
+        "chip": "Apple M5 Max",
+        "ram_gb": 128,
+        "hostname": "MacBook-Pro-de-Victor.local"
+      },
+      "software": {
+        "apexswarm_version": "v6.6-lab",
+        "git_commit": "9bfcac1",
+        "engine": "Splash 1.7.8 (Inkling-2-Mini + Qwen4-35B-A3B DFlash2) + TensorFold (Qwen3.8-27B DFlash2)"
+      },
+      "stack": {
+        "topology": "swarm",
+        "label": "ApexSwarm v6.6-Lab (Code Pre-Submit + API Pre-Mutation + Takeover)",
+        "model_id": "apex-swarm-auto"
+      },
+      "suite": {
+        "id": "terminal-bench-4.1-hard",
+        "profile": "full",
+        "scope": "6-hard-zero-hint",
+        "tasks_count": 6,
+        "thinking_mode": "hybrid"
+      },
+      "metrics": {
+        "score": 100.0,
+        "max_score": 100.0,
+        "passed": 6,
+        "total": 6,
+        "wall_sec": 379.26,
+        "total_seconds": 379.26,
+        "turns": 44,
+        "median_turn_sec": 3.13,
+        "tool_errors": 2
+      },
+      "notes": "6/6 (100% Pass@1) in 379.26s (-192.25s / 1.51x faster vs v6.4 571.51s; TB13 26.81s, TB14 14.84s, TB12 36.33s, TB16 68.36s). Full 76-file pytest: 811 passed, 0 code regressions. Source: tb41_hard_v66.json."
     }
   ],
   "photon_experiments": [

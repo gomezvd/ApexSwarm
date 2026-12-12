@@ -175,7 +175,7 @@ python scripts/update_benchs.py --render
 ## 4. Tablas Maestras de Resultados Verificados
 
 <!-- AUTO-GENERATED-RESULTS:START -->
-_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **183** · Última actualización: `2026-12-12T13:10:00+01:00`_
+_Registro JSON sincronizado automáticamente (`benchmarks/bench_results.json`) · Total mediciones registradas: **184** · Última actualización: `2026-12-12T13:50:00+01:00`_
 
 ### A. Catálogo Maestro `v3.1-extreme` — Suite Completa 6 Pilares (`24` tareas · `100 pts` · `Model-IQ Cloud` + `Apple Silicon Local`)
 
