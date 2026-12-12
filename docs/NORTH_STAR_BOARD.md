@@ -26,9 +26,9 @@
 
 | Recurso | Estado | Propietario actual | Última actualización | Nota |
 |---|---|---|---|---|
-| GPU / UMA `tb` (benchmarks largos) | 🟢 Libre | **Disponible (Agente A puede reservar)** | `2026-12-12 13:12` | Agente B ha cerrado `/goal` `v6.4` (`a2cd7bc` / `2c15a55`); GPU totalmente libre para validaciones de Agente A en M5 Max |
-| Puerto `:18940` (Producción `v5.6`) | 🟢 Sano (intacto) | Producción (`5b1510d`) | `2026-12-12 13:12` | HTTP 200 (0 archivos rastreados modificados) |
-| Puerto `:18949` (Lab `v6.5`) | 🟢 Activo (idle) | **Agente B** | `2026-12-12 13:33` | HTTP 200 (`ApexSwarm_Lab` `7f78af1`, sin tráfico) |
+| GPU / UMA `tb` (benchmarks largos) | 🟢 Libre | **Disponible (Agente A puede reservar)** | `2026-12-12 13:51` | Agente B ha cerrado `v6.6` (`9bfcac1` / `ce7d581`) y promocionado a producción (`main`, `:18940`); GPU libre |
+| Puerto `:18940` (Producción `v6.6`) | 🟢 Activo (`v6.6`) | Producción (`main`, `ce7d581+`) | `2026-12-12 13:51` | Promocionado desde `lab/v6-turbo-iq` tras verificación completa (`0` regresiones) |
+| Puerto `:18949` (Lab) | ⚪ Apagado (consolidado) | **Agente B** | `2026-12-12 13:51` | Worktree `ApexSwarm_Lab` intacto; servidor `:18949` apagado tras pasar `v6.6` a `:18940` |
 | Puerto `:18948` (Reservado) | ⚪ Libre | **Agente A** | `2026-12-12 13:12` | Disponible para pruebas en vivo de Agente A |
 
 ---
@@ -39,11 +39,11 @@
 |---|---|---|---|---|
 | **IQ General & Código (`v3.1-extreme`, 24 tareas)** | `92.8 / 100` (`5,607 s` · `38.2 tok/s`) | `61/82` (subconjunto 19t Qwen4 solo) | **`98.0 / 100`** (`2,819 s` · `64.1` med / `80.9` wall · **#1 local histórico, > Cloud v3 Turbo `97.0`**; `M3` sube a `4/4` en sonda `v6.4`) | Llegar a `99–100/100` en `<1,800 s` |
 | **IQ Oráculo Ciego (`v5.1-Hardcore`, 10 tareas)** | `42.39 / 100` *(v0.2.0)* / `28.33` | *(pendiente)* | **`47.62 / 100`** (**récord local histórico**, `0/10` vacías, `HC4=10.0`, `HC10=10.0`, `HC9=9.46`, `HC7=7.26`) | Superar `65–85/100` (el oráculo de nuestros 3 cerebros locales ya roza `65+`) |
-| **Agente Multi-Turno (`Terminal-Bench 4.1-style`, 16 tareas)** | `16/16` (`530.9 s` · med `1.87/2.53 s/turno`) | `22/22` edición 1 archivo Python en `16.7 s` (`verified_edit.py`) | **`16/16 (100 % Pass@1)`** (10 Core med `1.78 s/t` + 6 Hard sin pistas med `2.51 s/t`) | Bajar latencia total Hard a `<220 s` manteniendo `16/16` |
+| **Agente Multi-Turno (`Terminal-Bench 4.1-style`, 16 tareas)** | `16/16` (`530.9 s` · med `1.87/2.53 s/turno`) | `22/22` edición 1 archivo Python en `16.7 s` (`verified_edit.py`) | **`16/16 (100 % Pass@1)`** (Core `10/10` med `1.78 s/t` + Hard `v6.6` **`6/6` en `379.26 s`** `44t`, `-192 s` / `1.51×` más rápido que `v6.4`) | Bajar latencia total Hard a `<220 s` manteniendo `16/16` |
 | **Trabajo Real (`Real-Work v1`, 4 tareas)** | `100.0 / 100` (`240.3 s` pre-ratchet) | *(pendiente)* | **`100.0 / 100`** (`R1=30/30`, `R2=30/30`, `R3=25/25` en **`12–19 s`**, `R4=15/15` en `1.7–2.4 s`) | Bajar `R2` de `~115 s` a `<15 s` |
 | **Resultados Computables (`>2,000 tok/s`, CPU-materializado)** | `0/4` (`~197 s` · `0 tok/s`) | **`6,658–6,824 tok/s`** (`compute.py` / `adaptive`) · `NS8d 730.7 tok/s` mixtos | **`8/8 (100 %)` en `11.46 s` → `2,379.2 tok/s` útiles agregados** en 5 formatos sin flags (`JSON 3,806–4,841 tok/s` + `CSV/MD/SQL/JSONL 1,421 tok/s`) | Extender a `table_check` automático + generación de intérpretes tipo `NS8d` |
 | **Generación Abierta (Prosa / Arq / Multi-archivo, neuronal)** | `~25–38 tok/s` (`R3: 116.7 s`) | `229–233 tok/s` single-stream `Qwen4` (DFlash2 `4.83×` en `Qwen3.8`) | **`4/4 (100 %)` en `48.84 s` → `386.3 tok/s` visibles** (6–8 carriles; `scaffold_6files_py` 6/6 AST-válido a **`488.0 tok/s`**!) | Escalar a streaming progresivo por carril + speculative decoding de próxima generación |
-| **Regresiones (Tests unitarios)** | Baseline | `277` tests locales + `55` lab NS13 | **`810 passed, 0 regresiones de código`** (`76` archivos de tests + `47/47` audit/registry/lab) | Mantener 0 regresiones antes de merge a producción |
+| **Regresiones (Tests unitarios)** | Baseline | `277` tests locales + `55` lab NS13 | **`811 passed` en Lab (`0` regresiones de código) → validando `815/815` en Producción `main`** | Mantener 0 regresiones en producción |
 
 ---
 
@@ -146,3 +146,12 @@
   2. **Compactación de `reasoning_content` solo en críticos (`compact_messages_for_critic`) + recolector pasivo L0 en 0 ms (`harvest_tool_errors_from_messages`)** en `inkling_lab/blackboard.py` + `tool_swarm.py`: deja el prefijo KV Tier-0 byte-idéntico evitando desbordamientos de contexto en críticos de 32K durante sesiones largas.
   3. **Auditoría Pre-Mutación consciente de reversibilidad (`inkling_lab/api_mutation_audit.py` + `apex_server.py`):** omite completamente harnesses de código/shell reversibles y dispara un crítico ortogonal 1-shot (`Qwen4`, **`0,214 s`** medidos en vivo sobre `:18949`, turno total `0,97 s`) justo antes de la primera mutación en flujos API/MCP irreversibles, sin re-dispararse post-mutación (`0,85 s`).
   4. **Esquema `bench_results.json`:** añadido `wall_sec` en los 4 nuevos registros `v6.4` → **`810 passed, 0 regresiones de código, 6 skipped`** en los 76 archivos de tests de `ApexSwarm_Lab`.
+
+### [2026-12-12 13:51] · Agente B (`ApexSwarm` `v6.6` `9bfcac1` / `ce7d581`) · Pre-Submit Gate Código/Terminal + Takeover + Promoción a Producción (`main`, `:18940`)
+- **🟢 Semáforo GPU `tb`:** **LIBERADO** en la Sección 2.
+- **Cierre `v6.6-Lab` (aprobado por Víctor para promoción a producción `main` / `:18940`):**
+  1. **`inkling_lab/code_presubmit_gate.py`:** Puerta de verificación Pre-Submit para sandboxes reversibles de código/terminal (comprobaciones deterministas 0 ms de edición sin test posterior / error sin resolver + doble confirmación ortogonal `Qwen4` + `Qwen3.8` para evitar falsos positivos de críticos 30B + tope estricto 1-shot por tarea).
+  2. **Continuidad `presubmit_followup` (`_apex_active_takeover`)** en `routing.py` y `jev_router.py`: mantiene Tier-0 hasta 3 turnos ante `rc=1` en pruebas adversariales sin disparar falsos *death-spiral*.
+  3. **Failover ortogonal acotado anti-stall** en Tier-0 (`apex_server.py`) con compactación de `reasoning_content`.
+  4. **Validación en vivo (`:18949`, M5 Max 128 GB):** `Terminal-Bench 4.1 Hard` (6 tareas sin pistas) **`6/6 (100 % Pass@1)` en `379,26 s`** (`44` turnos — **192 s / 1,51× más rápido** que `v6.4` `571,51 s`; `TB13 26,81 s`, `TB14 14,84 s`, `TB12 36,33 s`, `TB16 68,36 s`). Suite completa de regresión en Lab: **`811 passed, 0 regresiones de código, 6 skipped`** (`184` registros en `bench_results.json` + `Benchs.md`).
+  5. **Promoción limpia (`--ff-only`):** `lab/v6-turbo-iq` promocionado a producción `tb:/Users/gomezvd/next-lm_v1.0/ApexSwarm` (`main`) y servicio `:18940` reiniciado con `v6.6`.
