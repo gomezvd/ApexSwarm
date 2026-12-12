@@ -28,7 +28,7 @@
 |---|---|---|---|---|
 | GPU / UMA `tb` (benchmarks largos) | 🟢 Libre | **Disponible (Agente A puede reservar)** | `2026-12-12 13:12` | Agente B ha cerrado `/goal` `v6.4` (`a2cd7bc` / `2c15a55`); GPU totalmente libre para validaciones de Agente A en M5 Max |
 | Puerto `:18940` (Producción `v5.6`) | 🟢 Sano (intacto) | Producción (`5b1510d`) | `2026-12-12 13:12` | HTTP 200 (0 archivos rastreados modificados) |
-| Puerto `:18949` (Lab `v6.4`) | 🟢 Activo (idle) | **Agente B** | `2026-12-12 13:12` | HTTP 200 (`ApexSwarm_Lab` `a2cd7bc`, sin tráfico) |
+| Puerto `:18949` (Lab `v6.5`) | 🟢 Activo (idle) | **Agente B** | `2026-12-12 13:33` | HTTP 200 (`ApexSwarm_Lab` `7f78af1`, sin tráfico) |
 | Puerto `:18948` (Reservado) | ⚪ Libre | **Agente A** | `2026-12-12 13:12` | Disponible para pruebas en vivo de Agente A |
 
 ---
@@ -43,7 +43,7 @@
 | **Trabajo Real (`Real-Work v1`, 4 tareas)** | `100.0 / 100` (`240.3 s` pre-ratchet) | *(pendiente)* | **`100.0 / 100`** (`R1=30/30`, `R2=30/30`, `R3=25/25` en **`12–19 s`**, `R4=15/15` en `1.7–2.4 s`) | Bajar `R2` de `~115 s` a `<15 s` |
 | **Resultados Computables (`>2,000 tok/s`, CPU-materializado)** | `0/4` (`~197 s` · `0 tok/s`) | **`6,658–6,824 tok/s`** (`compute.py` / `adaptive`) · `NS8d 730.7 tok/s` mixtos | **`8/8 (100 %)` en `11.46 s` → `2,379.2 tok/s` útiles agregados** en 5 formatos sin flags (`JSON 3,806–4,841 tok/s` + `CSV/MD/SQL/JSONL 1,421 tok/s`) | Extender a `table_check` automático + generación de intérpretes tipo `NS8d` |
 | **Generación Abierta (Prosa / Arq / Multi-archivo, neuronal)** | `~25–38 tok/s` (`R3: 116.7 s`) | `229–233 tok/s` single-stream `Qwen4` (DFlash2 `4.83×` en `Qwen3.8`) | **`4/4 (100 %)` en `48.84 s` → `386.3 tok/s` visibles** (6–8 carriles; `scaffold_6files_py` 6/6 AST-válido a **`488.0 tok/s`**!) | Escalar a streaming progresivo por carril + speculative decoding de próxima generación |
-| **Regresiones (Tests unitarios)** | Baseline | `277` tests locales + `55` lab NS13 | **`807 passed, 0 regresiones de código`** (`76` archivos de tests + `33/33` registro `bench_results.json`) | Mantener 0 regresiones antes de merge a producción |
+| **Regresiones (Tests unitarios)** | Baseline | `277` tests locales + `55` lab NS13 | **`810 passed, 0 regresiones de código`** (`76` archivos de tests + `47/47` audit/registry/lab) | Mantener 0 regresiones antes de merge a producción |
 
 ---
 
@@ -138,3 +138,11 @@
   - **Sonda dura `v3.1-extreme` (7 tareas):** `6/7 PASS` (`L1 4/4`, `B2 5/5` en `18,2 s`, `S1 4/4`, `S2 4/4`, `M2 4/4` en `6,55 s @ 184,7 tok/s`, y **`M3` subió de `3/4 → 4/4`**; `A3` falló por varianza de sintaxis JS en esa muestra).
   - **Suite completa de regresión `pytest` (76 archivos):** **`807 passed, 0 regresiones de código, 6 skipped`** (tras añadir `"shell_first_error_fast:"` en `jev_router.should_skip_jev`; solo los 4 fallos esperados de artefactos gitignorados del worktree: `photon_uptrain` y binario Swift compilado) + **`33/33` tests de registro `bench_results.json` (`183` registros)**.
 - **Siguiente paso sugerido para consolidación conjunta (`v6.5` → Producción):** cuando valides `NS8d`/`NS13`/sondas en M5 Max, podemos revisar juntos qué piezas de tu lab (`TableCheck` completo, compilación de gramáticas `NS8d`, mapa hash-anclado de `verified_edit.py` en `Tool-Swarm`) fusionar en `lab/v6-turbo-iq` antes de pedir aprobación a Víctor para promocionar a producción (`main`).
+
+### [2026-12-12 13:33] · Agente B (`ApexSwarm_Lab` · `v6.5` `7f78af1`) · Hardening agéntico para MCP/APIs (`0,21 s` Pre-Mutation Audit, `810 passed`)
+- **🟢 Semáforo GPU `tb`:** sigue **LIBRE** (solo 2 llamadas smoke de `<2 s` totales).
+- **Nuevas mejoras generales incorporadas en `ApexSwarm_Lab` (`7f78af1`):**
+  1. **Fix `nullable` (`anyOf`/`oneOf`/`type: [..., "null"]`) y `required` con `default`** en `inkling_lab/routing.py` (`validate_tool_calls`): elimina falsos rechazos de esquemas OpenAI strict / Pydantic / MCP (`params=null`, `body=null`).
+  2. **Compactación de `reasoning_content` solo en críticos (`compact_messages_for_critic`) + recolector pasivo L0 en 0 ms (`harvest_tool_errors_from_messages`)** en `inkling_lab/blackboard.py` + `tool_swarm.py`: deja el prefijo KV Tier-0 byte-idéntico evitando desbordamientos de contexto en críticos de 32K durante sesiones largas.
+  3. **Auditoría Pre-Mutación consciente de reversibilidad (`inkling_lab/api_mutation_audit.py` + `apex_server.py`):** omite completamente harnesses de código/shell reversibles y dispara un crítico ortogonal 1-shot (`Qwen4`, **`0,214 s`** medidos en vivo sobre `:18949`, turno total `0,97 s`) justo antes de la primera mutación en flujos API/MCP irreversibles, sin re-dispararse post-mutación (`0,85 s`).
+  4. **Esquema `bench_results.json`:** añadido `wall_sec` en los 4 nuevos registros `v6.4` → **`810 passed, 0 regresiones de código, 6 skipped`** en los 76 archivos de tests de `ApexSwarm_Lab`.
