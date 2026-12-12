@@ -9936,7 +9936,8 @@
           "HC8": 2.32,
           "HC9": 9.46,
           "HC10": 10.0
-        }
+        },
+        "wall_sec": 3399.9
       },
       "notes": "New all-time local record on v5.1-Hardcore (+4.16 pts over prior local record 43.46, +8.58 pts over best solo local Qwen4 39.04, 0/10 empty, 0 hashlib crashes, 0 timeouts). Source: output/lab_v6_eval/v51_hardcore_lab_v64."
     },
@@ -9979,7 +9980,8 @@
         "hard_passed": 6,
         "hard_wall_sec": 571.51,
         "hard_median_turn_sec": 2.51,
-        "total_seconds": 832.29
+        "total_seconds": 832.29,
+        "wall_sec": 832.29
       },
       "notes": "16/16 (100% Pass@1) across 10 Core + 6 Zero-Hint Hard multi-turn CLI/repo tasks (ASan/UBSan C11, 15K SQL CTE+AS-OF FX, opaque bytecode VM crack, asyncio 2PC deadlock, 3-branch semantic Git merge, C dylib ctypes ABI). Sources: tb41_core_v64.json & tb41_hard_v64.json."
     },
@@ -10019,7 +10021,8 @@
         "total_seconds": 11.46,
         "useful_tok_s_cpu_materialized": 2379.2,
         "json_arrays_useful_tok_s": 3806.0,
-        "compute_tables_useful_tok_s": 1421.2
+        "compute_tables_useful_tok_s": 1421.2,
+        "wall_sec": 11.46
       },
       "notes": "CPU-materialized cross-family verified compute (strictly separated from neural decoding) via Splash /tokenize. 4/4 JSON arrays in 4.61s (3806.0 tok/s, peak 4841.1 tok/s) + 4/4 Compute Tables (CSV, Markdown, SQL INSERT, JSONL) in 6.86s (1421.2 tok/s). Source: northstar_speed_v64_final.json."
     },
@@ -10059,7 +10062,8 @@
         "total_seconds": 48.84,
         "visible_tokens": 18868,
         "visible_tok_s_neural": 386.3,
-        "scaffold_6files_py_tok_s": 488.0
+        "scaffold_6files_py_tok_s": 488.0,
+        "wall_sec": 48.84
       },
       "notes": "Pure neural open-ended decoding across 6-8 parallel Splash lanes with shared JSON contract & post-repair verification (Splash /tokenize): arch_hybrid_index_es 329.2 tok/s, arch_kv_cache_en 364.3 tok/s, arch_8sec_raft_en 357.0 tok/s, scaffold_6files_py (6/6 AST valid) 488.0 tok/s. Source: northstar_speed_v64_final.json."
     }

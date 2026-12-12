@@ -69,7 +69,7 @@ try:
 except Exception:
     apex_longctx_swarm = None  # noqa: E402
 from apex_utils import extract_json_object, resolve_node_bin  # noqa: E402
-from inkling_lab import compute_tables, ipc_photon, jev_router, memory_autocapture, memory_store, projects, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
+from inkling_lab import api_mutation_audit, compute_tables, ipc_photon, jev_router, memory_autocapture, memory_store, projects, metal_swap, research_pipeline, tool_opt, tool_swarm, visual_judge, web_playtester, web_svg_pipeline  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     MODEL_AUTO,
     MODEL_FAST,
@@ -5494,10 +5494,57 @@ def create_app(proxy: ApexSwarmProxy) -> FastAPI:
                         },
                     }
                     return JSONResponse(out, headers=_mem_resp_headers)
+            # Reversibility-Aware Pre-Mutation Compliance Audit (Lab v6.5):
+            # Fires 1-shot orthogonal critic strictly BEFORE the 1st mutating call on irreversible API/MCP toolsets
+            # (never touches reversible code/shell sandboxes, read-only calls, or post-mutation turns).
+            _pma_meta: dict[str, Any] | None = None
+            if (
+                _has_tools
+                and api_mutation_audit.is_pre_mutation_audit_enabled()
+                and _tcs0
+                and api_mutation_audit.is_mutating_api_tool_call(_tcs0, _tools_list)
+                and not api_mutation_audit.has_prior_mutating_api_call(body.get("messages") or [], _tools_list)
+            ):
+                _crit_chat = None
+                _crit_model = ""
+                if (
+                    not use_fast_t0
+                    and proxy.is_hybrid
+                    and proxy.fast_backend_url
+                    and proxy.fast_backend_model
+                    and not jev_router.is_small_fast_model(proxy.fast_backend_model)
+                ):
+                    _crit_chat = lambda pl: proxy._backend_chat(pl, use_fast=True)
+                    _crit_model = proxy.fast_backend_model
+                elif proxy.specialist_backend_url and proxy.specialist_backend_model:
+                    _crit_chat = lambda pl: proxy._backend_specialist_chat(pl)
+                    _crit_model = proxy.specialist_backend_model
+                if _crit_chat is not None and _crit_model:
+                    async def _regen_t0_with_audit(feedback_block: str) -> dict[str, Any]:
+                        rev_body = dict(t0_body)
+                        rev_body["messages"] = proxy._append_zone4_user_tail(
+                            list(t0_body.get("messages") or []), feedback_block
+                        )
+                        rev_fwd = proxy._prepare_backend_payload(rev_body, use_fast=use_fast_t0)
+                        rev_out = await proxy._backend_chat(rev_fwd, use_fast=use_fast_t0)
+                        return ((rev_out.get("choices") or [{}])[0].get("message") or {})
+
+                    _final_msg0, _pma_meta = await api_mutation_audit.run_pre_mutation_audit(
+                        messages=body.get("messages") or [],
+                        tools_spec=_tools_list,
+                        proposed_message=_msg0,
+                        critic_chat=_crit_chat,
+                        critic_model=_crit_model,
+                        regenerate_fn=_regen_t0_with_audit,
+                    )
+                    if _pma_meta.get("revised"):
+                        out["choices"][0]["message"] = _final_msg0
             out["model"] = req_model
             x_meta = {"tier": decision.tier, "lanes": decision.lanes, "reason": decision.reason}
             if decision.route_mode:
                 x_meta["route_mode"] = decision.route_mode
+            if _pma_meta and _pma_meta.get("ran"):
+                x_meta["pre_mutation_audit"] = _pma_meta
             out["x_apex"] = x_meta
             return JSONResponse(out, headers=_mem_resp_headers)
 

@@ -26,7 +26,11 @@ import apex_sandbox  # noqa: E402
 import apex_swarm  # noqa: E402
 from apex_utils import extract_code_block  # noqa: E402
 from inkling_lab import design_craft, research_pipeline, tool_opt  # noqa: E402
-from inkling_lab.blackboard import WorkingBlackboard  # noqa: E402
+from inkling_lab.blackboard import (
+    WorkingBlackboard,
+    compact_messages_for_critic,
+    harvest_tool_errors_from_messages,
+)  # noqa: E402
 from inkling_lab.routing import (  # noqa: E402
     _RUN_PYTHON_TOOL,
     _add_swarm_usage,
@@ -312,6 +316,7 @@ async def run_tool_swarm(
         and any(k in _last_user_low for k in ("pytest", "bug", "fix", "failed", "1)", "2)", "error"))
     )
     bb = blackboard if blackboard is not None else WorkingBlackboard()
+    harvest_tool_errors_from_messages(messages, bb, max_items=6)
     _ts_session_id = str(body.get("apex_session_id") or body.get("session_id") or "").strip()
     _ts_repo_root = str(body.get("apex_memory_repo_root") or "").strip() or None
     _ts_pb_ids = [
@@ -531,6 +536,8 @@ async def run_tool_swarm(
             # Wave 1B: 100% specialist GPU bandwidth (1 clean-room edit lane + 1 orthogonal bug-catcher test)
             async def _ft_spec_lane():
                 sub = dict(rescue_body if _has_prior_bb else base_body)
+                if isinstance(sub.get("messages"), list):
+                    sub["messages"] = compact_messages_for_critic(sub["messages"], keep_last_reasoning=0)
                 sub["model"] = proxy.specialist_backend_model
                 sub["stream"] = False
                 sub["max_tokens"] = min(max_tokens, 8192)
@@ -1349,6 +1356,8 @@ async def run_tool_swarm(
 
     if (is_spiral or not valid_candidates) and getattr(proxy, "specialist_backend_url", None) and getattr(proxy, "specialist_backend_model", None):
         spec_sub = dict(rescue_body if is_spiral else base_body)
+        if isinstance(spec_sub.get("messages"), list):
+            spec_sub["messages"] = compact_messages_for_critic(spec_sub["messages"], keep_last_reasoning=0)
         _spec_tail = "\n".join(_text_of(m.get("content")) for m in (spec_sub.get("messages") or [])[-3:])
         _bb_spec = bb.render_compact(
             max_chars=600, slots=("failed_tools", "nogoods", "bugs"), exclude_text=_spec_tail

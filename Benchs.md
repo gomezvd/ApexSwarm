@@ -269,7 +269,7 @@ _Registro JSON sincronizado automÃ¡ticamente (`benchmarks/bench_results.json`) Â
 | 9 | 2026-11-29 | Model-IQ Direct (32K SSE) | **Kimi K3 (Raw)** | **58.35** | 3 | 8.6 | 8.4 | 10.0 | 7.2 | 7.7 | 10.0 | 0.0 | 0.0 | 6.5 | 0.0 | 298.1s | 2981s |
 | 10 | 2026-11-29 | Model-IQ Direct (32K SSE) | **DeepSeek v4.1 Flash (Raw)** | **53.46** | 2 | 8.3 | 5.3 | 10.0 | 7.2 | 1.3 | 1.4 | 0.0 | 0.0 | 10.0 | 10.0 | 92.3s | 923s |
 | 11 | 2026-11-29 | ApexSwarm + Model-IQ | **ApexSwarm Cloud v3 Turbo (DS4.1 + Muse-816B)** | **50.08** | 0 | 0.0 | 6.1 | 6.7 | 1.6 | 3.1 | 2.6 | 0.0 | 10.0 | 10.0 | 10.0 | 133.8s | 1338s |
-| 12 | 2026-12-12 | Splash 1.7.8 (Inkling-2-Mini + Qwen4-35B-A3B DFlash2) + TensorFold (Qwen3.8-27B DFlash2) | **ApexSwarm v6.4-Lab Tri-Brain (M5 Max 128GB)** | **47.62** | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0s | 0s |
+| 12 | 2026-12-12 | Splash 1.7.8 (Inkling-2-Mini + Qwen4-35B-A3B DFlash2) + TensorFold (Qwen3.8-27B DFlash2) | **ApexSwarm v6.4-Lab Tri-Brain (M5 Max 128GB)** | **47.62** | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0s | 3400s |
 | 13 | 2026-11-29 | Apple Silicon Local | **Inkling-2-Mini 1L (Local 30B)** | **43.46** | 4 | 2.3 | 7.0 | 0.0 | 10.0 | 4.2 | 0.0 | 0.0 | 0.0 | 10.0 | 10.0 | 203.3s | 2033s |
 | 14 | 2026-11-29 | Apple Silicon Local | **ApexSwarm v0.2.0 Local (30B + 4B)** | **42.39** | 0 | 0.0 | 2.4 | 10.0 | 10.0 | 0.0 | 0.0 | 0.0 | 0.0 | 10.0 | 10.0 | 473.3s | 4733s |
 

@@ -1288,25 +1288,78 @@ def validate_tool_calls(
             continue
 
         params = (spec_map.get(name) or {}).get("parameters") or {}
+        props = params.get("properties") or {}
+
+        def _schema_allows_null(pdef: Any) -> bool:
+            if not isinstance(pdef, dict):
+                return False
+            if pdef.get("nullable") is True:
+                return True
+            tval = pdef.get("type")
+            if tval == "null" or (isinstance(tval, list) and "null" in tval):
+                return True
+            for comb in ("anyOf", "oneOf"):
+                opts = pdef.get(comb)
+                if isinstance(opts, list) and any(isinstance(o, dict) and o.get("type") == "null" for o in opts):
+                    return True
+            return False
+
+        def _allowed_non_null_types(pdef: dict[str, Any]) -> set[str]:
+            tval = pdef.get("type")
+            out_t: set[str] = set()
+            if isinstance(tval, str) and tval != "null":
+                out_t.add(tval)
+            elif isinstance(tval, list):
+                out_t.update(x for x in tval if isinstance(x, str) and x != "null")
+            if not out_t:
+                for comb in ("anyOf", "oneOf"):
+                    opts = pdef.get(comb)
+                    if isinstance(opts, list):
+                        for o in opts:
+                            if isinstance(o, dict):
+                                ot = o.get("type")
+                                if isinstance(ot, str) and ot != "null":
+                                    out_t.add(ot)
+                                elif isinstance(ot, list):
+                                    out_t.update(x for x in ot if isinstance(x, str) and x != "null")
+            return out_t
+
         req_fields = params.get("required") or []
         for rf in req_fields:
-            if rf not in args or args[rf] is None:
-                errors.append(f"tc[{idx}] ({name}): missing required field '{rf}'")
-        props = params.get("properties") or {}
+            pdef_rf = props.get(rf)
+            has_default = isinstance(pdef_rf, dict) and ("default" in pdef_rf)
+            allows_null = _schema_allows_null(pdef_rf)
+            if rf not in args:
+                if not has_default:
+                    errors.append(f"tc[{idx}] ({name}): missing required field '{rf}'")
+            elif args[rf] is None:
+                if not (allows_null or has_default):
+                    errors.append(f"tc[{idx}] ({name}): missing required field '{rf}'")
+
         for k, v in args.items():
             pdef = props.get(k)
-            if isinstance(pdef, dict):
-                expected_t = pdef.get("type")
-                if expected_t == "string" and not isinstance(v, str):
-                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected string")
-                elif expected_t == "integer" and (not isinstance(v, int) or isinstance(v, bool)):
-                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected integer")
-                elif expected_t == "boolean" and not isinstance(v, bool):
-                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected boolean")
-                elif expected_t == "array" and not isinstance(v, list):
-                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected array")
-                elif expected_t == "object" and not isinstance(v, dict):
-                    errors.append(f"tc[{idx}] ({name}): field '{k}' expected object")
+            if not isinstance(pdef, dict):
+                continue
+            if v is None:
+                if not _schema_allows_null(pdef):
+                    # If not required (already reported above if required), check non-null type mismatch
+                    if k not in req_fields and _allowed_non_null_types(pdef):
+                        errors.append(f"tc[{idx}] ({name}): field '{k}' does not allow null")
+                continue
+            allowed = _allowed_non_null_types(pdef)
+            if not allowed:
+                continue
+            ok_type = (
+                ("string" in allowed and isinstance(v, str))
+                or ("integer" in allowed and isinstance(v, int) and not isinstance(v, bool))
+                or ("number" in allowed and isinstance(v, (int, float)) and not isinstance(v, bool))
+                or ("boolean" in allowed and isinstance(v, bool))
+                or ("array" in allowed and isinstance(v, list))
+                or ("object" in allowed and isinstance(v, dict))
+            )
+            if not ok_type:
+                exp_lbl = next(iter(allowed)) if len(allowed) == 1 else "/".join(sorted(allowed))
+                errors.append(f"tc[{idx}] ({name}): field '{k}' expected {exp_lbl}")
 
         # Bonus deterministic syntax check when a tool writes FULL Python, JSON, HTML, or JS files!
         # Exempt partial/hunk edit tools (edit_file, str_replace, patch_file, artifact_patch, etc.)

@@ -536,3 +536,119 @@ __all__ = [
     "VALID_SLOTS",
     "WorkingBlackboard",
 ]
+
+
+_HTTP_ERR_RE = re.compile(
+    r'(?:"(?:status|status_code|code)"\s*:\s*(4\d\d|5\d\d)|\bHTTP\s+(4\d\d|5\d\d)\b)',
+    re.I,
+)
+_RC_ERR_RE = re.compile(
+    r'(?:<returncode>\s*([1-9]\d*)\s*</returncode>|\b(?:exit(?:\s+code|\s+status)?|returncode)\s*[:=]\s*([1-9]\d*)\b)',
+    re.I,
+)
+_TRACEBACK_ERR_RE = re.compile(
+    r'(?:Traceback \(most recent call last\)|\b(?:AssertionError|TypeError|ValueError|KeyError|AttributeError|SyntaxError|RuntimeError|PermissionError|FileNotFoundError)\b)',
+)
+
+
+def compact_messages_for_critic(
+    messages: list[dict[str, Any]],
+    *,
+    keep_last_reasoning: int = 0,
+    max_tool_chars: int = 0,
+) -> list[dict[str, Any]]:
+    """Return a critic-only compacted copy of messages without mutating Tier-0 messages.
+
+    Stripping older assistant `reasoning_content`/`reasoning` blocks strictly inside critic/audit
+    payloads preserves 100% byte-identical Tier-0 KV prefix caching while preventing smaller-context
+    critics from overflowing on 50-80 turn trajectories.
+    """
+    if not messages:
+        return []
+    assistant_idxs = [
+        i for i, m in enumerate(messages)
+        if isinstance(m, dict) and m.get("role") == "assistant"
+        and (m.get("reasoning_content") or m.get("reasoning"))
+    ]
+    keep_set = set(assistant_idxs[-keep_last_reasoning:]) if keep_last_reasoning > 0 else set()
+    out: list[dict[str, Any]] = []
+    for i, m in enumerate(messages):
+        if not isinstance(m, dict):
+            out.append(m)
+            continue
+        mc = dict(m)
+        if i not in keep_set and mc.get("role") == "assistant":
+            mc.pop("reasoning_content", None)
+            mc.pop("reasoning", None)
+        if max_tool_chars > 0 and mc.get("role") == "tool" and isinstance(mc.get("content"), str):
+            raw_c = mc["content"]
+            if len(raw_c) > max_tool_chars:
+                head = max_tool_chars // 2
+                tail = max_tool_chars - head
+                mc["content"] = raw_c[:head] + "\n...[compacted for critic]...\n" + raw_c[-tail:]
+        out.append(mc)
+    return out
+
+
+def harvest_tool_errors_from_messages(
+    messages: list[dict[str, Any]],
+    bb: "WorkingBlackboard",
+    *,
+    max_items: int = 6,
+) -> int:
+    """Passively harvest 0ms intra-session L0 failure signals from prior tool outputs into blackboard.
+
+    Captures non-zero return codes, Python/Node tracebacks, and HTTP 4xx/5xx JSON API errors
+    strictly from the current session transcript (empty on turn 0; zero cross-task leakage).
+    """
+    if not messages:
+        return 0
+    added = 0
+    for idx, m in enumerate(messages):
+        if added >= max_items:
+            break
+        if not isinstance(m, dict) or m.get("role") != "tool":
+            continue
+        raw = m.get("content")
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        tname = str(m.get("name") or "tool").strip() or "tool"
+        err_kind = ""
+        m_http = _HTTP_ERR_RE.search(raw)
+        m_rc = _RC_ERR_RE.search(raw)
+        if m_http:
+            code = m_http.group(1) or m_http.group(2)
+            err_kind = f"HTTP {code}"
+        elif m_rc:
+            rc = m_rc.group(1) or m_rc.group(2)
+            err_kind = f"rc={rc}"
+        elif _TRACEBACK_ERR_RE.search(raw):
+            err_kind = "runtime_error"
+        else:
+            # Check compact JSON error payload {"error": "..."} or {"ok": false}
+            st = raw.lstrip()
+            if st.startswith("{") and len(st) <= 8000:
+                try:
+                    obj = json.loads(st)
+                    if isinstance(obj, dict) and (obj.get("error") or obj.get("ok") is False or obj.get("success") is False):
+                        err_kind = "api_error"
+                except Exception:
+                    pass
+        if not err_kind:
+            continue
+        # Extract the most informative error line
+        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        snippet = ""
+        for ln in reversed(lines):
+            if any(tok in ln for tok in ("Error", "Exception", "error", "status", "FAIL", "denied", "invalid", "40", "50")):
+                snippet = ln
+                break
+        if not snippet and lines:
+            snippet = lines[-1]
+        summary = _collapse_ws(f"{err_kind}: {snippet}", max_len=180)
+        bb.record_failed_attempt(
+            tool_or_lane=tname,
+            error_summary=summary,
+        )
+        added += 1
+    return added

@@ -538,3 +538,149 @@ def test_v64_jsonl_not_misclassified_as_single_json_object():
     }
     dec = routing.classify_turn(body)
     assert dec.problem_kind != "json"
+
+
+def test_v65_validate_tool_calls_nullable_anyof_oneof_and_defaults():
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "http_request",
+                "parameters": {
+                    "type": "object",
+                    "required": ["method", "url", "params", "body", "timeout_ms", "tag", "headers"],
+                    "properties": {
+                        "method": {"type": "string"},
+                        "url": {"type": "string"},
+                        "params": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+                        "body": {"oneOf": [{"type": "object"}, {"type": "null"}]},
+                        "timeout_ms": {"type": ["integer", "null"]},
+                        "tag": {"type": "string", "nullable": True},
+                        "headers": {"type": "object", "default": {}},
+                    },
+                },
+            },
+        }
+    ]
+    # Valid GET call with Pydantic/OpenAI strict nullable nulls + omitted defaulted required field
+    ok_tc = [
+        {
+            "function": {
+                "name": "http_request",
+                "arguments": json.dumps(
+                    {"method": "GET", "url": "/orders", "params": None, "body": None, "timeout_ms": None, "tag": None}
+                ),
+            }
+        }
+    ]
+    ok, errs, _ = routing.validate_tool_calls(ok_tc, tools)
+    assert ok is True and errs == [], f"Unexpected errors: {errs}"
+
+    # Must STILL reject missing non-nullable required field (`url`)
+    bad_missing = [
+        {
+            "function": {
+                "name": "http_request",
+                "arguments": json.dumps({"method": "GET", "params": None, "body": None, "timeout_ms": None, "tag": None}),
+            }
+        }
+    ]
+    ok2, errs2, _ = routing.validate_tool_calls(bad_missing, tools)
+    assert ok2 is False and any("url" in e for e in errs2)
+
+    # Must STILL reject wrong non-null type for anyOf([object, null])
+    bad_type = [
+        {
+            "function": {
+                "name": "http_request",
+                "arguments": json.dumps(
+                    {"method": "GET", "url": "/orders", "params": "not-an-object", "body": None, "timeout_ms": None, "tag": None}
+                ),
+            }
+        }
+    ]
+    ok3, errs3, _ = routing.validate_tool_calls(bad_type, tools)
+    assert ok3 is False and any("params" in e for e in errs3)
+
+
+def test_v65_critic_reasoning_compaction_and_l0_error_harvester():
+    from inkling_lab.blackboard import (
+        WorkingBlackboard,
+        compact_messages_for_critic,
+        harvest_tool_errors_from_messages,
+    )
+
+    orig = [
+        {"role": "user", "content": "Process order"},
+        {"role": "assistant", "content": "", "reasoning_content": "secret chain 1", "tool_calls": [{"id": "c1", "function": {"name": "get_order", "arguments": "{}"}}]},
+        {"role": "tool", "name": "get_order", "content": json.dumps({"status": 422, "error": "invalid customer_id"})},
+        {"role": "assistant", "content": "", "reasoning": "secret chain 2", "tool_calls": [{"id": "c2", "function": {"name": "run_check", "arguments": "{}"}}]},
+        {"role": "tool", "name": "run_check", "content": "<returncode>1</returncode>\nAssertionError: subtotal mismatch"},
+    ]
+    comp = compact_messages_for_critic(orig, keep_last_reasoning=0)
+    # Tier-0 original messages remain 100% byte-identical (KV prefix safe!)
+    assert orig[1]["reasoning_content"] == "secret chain 1"
+    assert orig[3]["reasoning"] == "secret chain 2"
+    # Critic copy strips older reasoning blocks cleanly
+    assert "reasoning_content" not in comp[1]
+    assert "reasoning" not in comp[3]
+
+    bb = WorkingBlackboard()
+    assert harvest_tool_errors_from_messages([{"role": "user", "content": "hi"}], bb) == 0
+    n_err = harvest_tool_errors_from_messages(orig, bb)
+    assert n_err == 2
+    rendered = bb.render_compact(max_chars=600, slots=("failed_tools",))
+    assert "422" in rendered and "rc=1" in rendered
+
+
+def test_v65_reversibility_aware_pre_mutation_api_audit():
+    from inkling_lab import api_mutation_audit as ama
+
+    code_tools = [
+        {"type": "function", "function": {"name": "run_command", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "edit_file", "parameters": {"type": "object", "properties": {}}}},
+    ]
+    assert ama.has_code_or_shell_tools(code_tools) is True
+    assert ama.is_mutating_api_tool_call([{"function": {"name": "edit_file", "arguments": "{}"}}], code_tools) is False
+
+    api_tools = [
+        {"type": "function", "function": {"name": "http_request", "parameters": {"type": "object", "required": ["method", "url"], "properties": {"method": {"type": "string"}, "url": {"type": "string"}, "body": {"anyOf": [{"type": "object"}, {"type": "null"}]}}}}},
+        {"type": "function", "function": {"name": "list_sent_emails", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "create_refund", "parameters": {"type": "object", "required": ["order_id", "amount_cents"], "properties": {"order_id": {"type": "string"}, "amount_cents": {"type": "integer"}}}}},
+    ]
+    assert ama.has_code_or_shell_tools(api_tools) is False
+    assert ama.is_mutating_api_tool_call([{"function": {"name": "http_request", "arguments": json.dumps({"method": "GET", "url": "/x"})}}], api_tools) is False
+    assert ama.is_mutating_api_tool_call([{"function": {"name": "list_sent_emails", "arguments": "{}"}}], api_tools) is False
+    assert ama.is_mutating_api_tool_call([{"function": {"name": "http_request", "arguments": json.dumps({"method": "POST", "url": "/x"})}}], api_tools) is True
+    assert ama.is_mutating_api_tool_call([{"function": {"name": "create_refund", "arguments": json.dumps({"order_id": "ORD-9", "amount_cents": 1250})}}], api_tools) is True
+
+    prior_clean = [{"role": "user", "content": "Refund 10% of $100 order ORD-9"}, {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "http_request", "arguments": json.dumps({"method": "GET", "url": "/orders/ORD-9"})}}]}]
+    assert ama.has_prior_mutating_api_call(prior_clean, api_tools) is False
+    prior_mut = prior_clean + [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "create_refund", "arguments": json.dumps({"order_id": "ORD-9", "amount_cents": 1000})}}]}]
+    assert ama.has_prior_mutating_api_call(prior_mut, api_tools) is True
+
+    # End-to-end REVISE -> bounded 1-shot regeneration catches wrong refund calculation before mutation
+    proposed = {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "create_refund", "arguments": json.dumps({"order_id": "ORD-9", "amount_cents": 1250})}}]}
+    corrected = {"role": "assistant", "content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "create_refund", "arguments": json.dumps({"order_id": "ORD-9", "amount_cents": 1000})}}]}
+    regen_calls: list[str] = []
+
+    async def fake_critic(_pl):
+        return {"choices": [{"message": {"content": json.dumps({"verdict": "REVISE", "issues": ["10% of $100 is 1000 cents, not 1250 cents"], "fix_guidance": "Set amount_cents=1000"})}}]}
+
+    async def fake_regen(fb: str):
+        regen_calls.append(fb)
+        return corrected
+
+    final_msg, meta = asyncio.run(
+        ama.run_pre_mutation_audit(
+            messages=prior_clean,
+            tools_spec=api_tools,
+            proposed_message=proposed,
+            critic_chat=fake_critic,
+            critic_model="test-critic",
+            regenerate_fn=fake_regen,
+        )
+    )
+    assert meta["ran"] is True and meta["verdict"] == "REVISE" and meta["revised"] is True
+    assert len(regen_calls) == 1 and "1000 cents" in regen_calls[0]
+    assert json.loads(final_msg["tool_calls"][0]["function"]["arguments"])["amount_cents"] == 1000
